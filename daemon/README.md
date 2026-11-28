@@ -3184,6 +3184,15 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   no driver for it and serves driverless under a `project_image` host
   check, every gate holds its tasks under another project's driver, and a
   verification refuses before it builds a room (#3627).
+- **`images.agent_base` names a no-image project's specifier image.** The
+  `images` section takes an optional `agent_base` beside `exporter` and
+  `review`: the digest-pinned Freeside Claude agent base
+  (`images/agent-claude/`) that a project with no project image runs its
+  warded specifier on (#3705). No other run uses it, and nothing reads it
+  until that specifier runs (#3621). It is not the instance's `agent_base`
+  section, which names the repository upkeep builds the base from. A `set`
+  replaces the whole `images` value, so it repeats `exporter` and `review`;
+  a value without the key leaves it unset.
 - **Two switches start real work.** The instance's `execution` section
   and a project's `enabled` section each take `{"enabled": true}` or
   `{"enabled": false}`, and an unset section reads as off. With both on,

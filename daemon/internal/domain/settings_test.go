@@ -22,8 +22,10 @@ func settingsImage(name string) domain.ImageRef {
 func instanceSettingsFixture() domain.InstanceSettings {
 	return domain.InstanceSettings{
 		HostTools: domain.HostToolsSettings{Container: "/usr/local/bin/container"},
-		Images:    domain.InstanceImageSettings{Exporter: settingsImage("exporter"), Review: settingsImage("review")},
-		SeedRoot:  "/rig/seed",
+		Images: domain.InstanceImageSettings{
+			Exporter: settingsImage("exporter"), Review: settingsImage("review"), AgentBase: new(settingsImage("agent-claude")),
+		},
+		SeedRoot: "/rig/seed",
 		Prompts: domain.PromptSettings{
 			PromptPackage: "/prompts/impl.json", SpecificationPromptPackage: "/prompts/spec.json",
 			RemediationPromptPackage: "/prompts/rem.json", VendorInstructions: "/prompts/CLAUDE.md",
@@ -361,6 +363,11 @@ func TestSettingsSectionRefusalsNameTheField(t *testing.T) {
 			domain.InstanceSectionImages, `{"exporter":"registry.local/exporter:latest","review":"` + string(settingsImage("review")) + `"}`,
 			"images.exporter is not a digest-pinned image reference",
 		},
+		{
+			domain.InstanceSectionImages, settingsImagesValue(`"registry.local/agent-claude:latest"`),
+			"images.agent_base is not a digest-pinned image reference",
+		},
+		{domain.InstanceSectionImages, settingsImagesValue(`""`), "images.agent_base is not a digest-pinned image reference"},
 		{domain.InstanceSectionSeedRoot, `"seed"`, "seed_root must be an absolute path"},
 		{
 			domain.InstanceSectionPrompts, `{"prompt_package":"/p","specification_prompt_package":"/p","remediation_prompt_package":"/p","vendor_instructions":"/"}`,
@@ -431,6 +438,32 @@ func TestSettingsSectionRefusalsNameTheField(t *testing.T) {
 		}, 1, settingsSetAt)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s %s: error %v, want it to contain %q", tc.section, tc.value, err, tc.want)
+		}
+	}
+}
+
+// settingsImagesValue is an images value with valid exporter and review
+// images and the JSON agentBase as its agent_base.
+func settingsImagesValue(agentBase string) string {
+	return `{"exporter":"` + string(settingsImage("exporter")) + `","review":"` + string(settingsImage("review")) +
+		`","agent_base":` + agentBase + `}`
+}
+
+// TestSettingsImagesAgentBaseIsOptional reads an images value with no
+// agent_base, as one stored before the key existed: it decodes as unset and
+// encodes to its own bytes. An explicit null reads the same way.
+func TestSettingsImagesAgentBaseIsOptional(t *testing.T) {
+	stored := `{"exporter":"` + string(settingsImage("exporter")) + `","review":"` + string(settingsImage("review")) + `"}`
+	for _, value := range []string{stored, settingsImagesValue("null")} {
+		settings, canonical, err := domain.DecodeInstanceSection(domain.InstanceSectionImages, json.RawMessage(value))
+		if err != nil {
+			t.Fatalf("DecodeInstanceSection(%s): %v", value, err)
+		}
+		if settings.Images.AgentBase != nil {
+			t.Errorf("%s: agent_base = %q, want unset", value, *settings.Images.AgentBase)
+		}
+		if string(canonical) != stored {
+			t.Errorf("%s: canonical value %s, want %s", value, canonical, stored)
 		}
 	}
 }
