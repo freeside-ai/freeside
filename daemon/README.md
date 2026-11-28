@@ -3297,11 +3297,72 @@ Build With The Deputy). To start real work on `prod`, with
 `DB="$HOME/Library/Application Support/Freeside/daemon/freeside.db"` and
 `FreesideMac` standing for
 `"$HOME/Applications/Freeside.app/Contents/MacOS/FreesideMac"`
-(app/README.md, Control The Supervised Daemon From A Command):
+(app/README.md, Control The Supervised Daemon From A Command), onboard with
+one command:
+
+```sh
+bash scripts/prod-onboard.sh --config <config.json> <durable directory>
+```
+
+Run it from a checkout of this repository that holds the installed app's
+build commit, and rerun it until it exits 0. Each run does every step that
+remains and stops at the first one only you can take: it prints one
+`approval=<command>` line and exits 3. Run that command, then the script
+again. It never stops, starts, pauses, or resumes `prod`; it prints those
+commands. The directory holds `prod`'s `settings.json`, seed root, and
+prompt packages for as long as `prod` runs, so it must be durable: a
+temporary directory is refused. The script's header lists every step, and
+the decision record is `devlog/2026-11-28-1037-prod-onboard-command.md`.
+
+| Stop | When | What you need |
+| --- | --- | --- |
+| `FreesideMac daemon stop` | A daemon holds the database and `auth prepare` or the onboarding review remains | Nothing |
+| A Codex login and `freesided enroll-codex` | A Codex reviewer has no store at `review.auth_snapshot` | The reviewer's Codex login (Enroll A Codex Subscription Identity) |
+| The GitHub App installation | `onboard` returned `installation_pending` | The installation URL it prints |
+| The owner's `freesided onboard ... -approve` | The onboarding review needs approval | `<dir>/onboard-review.json`; the command writes `<dir>/onboard-approved.json` |
+| `FreesideMac daemon start --timeout 30`, or `freesided execution resume -db "$DB"` when `prod` runs | The settings and switches are stored | Nothing |
+
+The config is `scripts/prod-onboard/config.example.json` filled in:
+
+- **`settings`** is a deputy settings file (the Settings table under Run An
+  Unreleased Build With The Deputy) less the keys the script computes:
+  `seed_root`, the three prompt packages, `repository.base_sha`,
+  `agent_tree.commit`, `images.agent`, `approved_recipe`,
+  `build.base_build_ref`, and `build.dns`. A config that sets one is
+  refused. Editing it before the import is safe: settings that differ from
+  the ones `auth prepare` read are prepared and reviewed again, since the
+  approval binds their digest.
+- **`prod_onboard.container_bin`**, optional, is the container CLI's
+  absolute path when `container` isn't on `PATH`. `settings import` stores
+  it, and `auth prepare` runs with its directory first on `PATH`.
+- **`prod_onboard.app`** is the installed `Freeside.app`. The prompt packages
+  are copied from `prompts/phase-1a` at its `FreesideBuildCommit`; a `-dirty`
+  build needs `prompt_commit` instead.
+- **`prod_onboard.placeholder`** is any digest-pinned image and recipe; the
+  onboarding approval's image and recipe replace them before the import.
+- **`prod_onboard.base_build_ref`, `dns`, and `onboard_args`** are the
+  `onboard` flags (Onboard Freeside for this repository). The script passes
+  the first two to `onboard` and writes the same values into `build`.
+- **`prod_onboard.instance_sections`** are the instance sections the
+  settings file has no key for (Store Instance And Project Settings):
+  `cordoned_launches`, required, and optionally `image_builds` and
+  `agent_base`.
+
+The script commits the agent tree `auth prepare` emits (Enroll An Agent
+Credential) on branch `prod-onboard/<project>` of `agent_tree.checkout`
+without changing that checkout's HEAD, index, or working tree, and refuses
+when a worktree has that branch checked out. Its last run does step 5
+below and prints `next=` for step 6. A `prod` that doesn't execute, or
+whose health lists a card that holds admission, prints each such card's id
+and diagnostic code and exits 1; fix the condition,
+run `freesided execution resume`, and rerun the script.
+
+By hand, the same steps are:
 
 1. **Enroll and onboard with `prod` stopped.** Run `FreesideMac daemon
    stop`, then `freesided auth add -db "$DB" ...` for each identity a run
-   uses (Enroll An Agent Credential) and `freesided onboard -db "$DB" ...`
+   uses, or `freesided auth prepare` over the volumes a deputy settings file
+   names (Enroll An Agent Credential), and `freesided onboard -db "$DB" ...`
    for the project (Onboard Freeside for this repository), then `FreesideMac
    daemon start --timeout 30`. Both commands refuse a database a daemon
    holds. An identity whose volume already exists goes through `freesided
@@ -3311,9 +3372,12 @@ Build With The Deputy). To start real work on `prod`, with
    -settings <absolute settings.json>` once, from a deputy settings file, or
    `freesided settings set` for each section (Store Instance And Project
    Settings). Both work on the running daemon.
-3. **Turn the switches on.**
+3. **Turn the switches on.** Set `cordoned_launches` first, since the
+   settings file has no key for it and no cordoned writer launches without
+   it (Store Instance And Project Settings).
 
    ```sh
+   freesided settings set -db "$DB" -section cordoned_launches -value '{"max_concurrent":1}'
    freesided settings set -db "$DB" -section execution -value '{"enabled":true}'
    freesided settings set -db "$DB" -project <project> -section enabled -value '{"enabled":true}'
    ```
@@ -3759,6 +3823,28 @@ can run.
 over the volume it already holds. An enrollment runs nothing until an agent in
 the admitted-agent tree names it and a lineup line selects that agent, or
 the routing policy orders the enrollment.
+
+**Prepare prod from a deputy settings file.** `freesided auth prepare -db
+"$DB" -settings <absolute settings.json> -out <absolute directory>` does for
+a stopped `prod` what a deputy start does before its preflight (#3711). It
+records the writer identities, and a Codex reviewer's, over the volumes and
+store that already exist, with the deputy's checks: an identity whose fixed
+bindings differ from the settings refuses, as does an enabled Claude
+identity the settings don't name, and a Codex reviewer with no store at
+`review.auth_snapshot` names the `enroll-codex` command. It then adopts the
+agent tree into `<out>/agent-tree.patch`, as `auth adopt` does, and compares
+it with `agent_tree.commit`. It prints one JSON line:
+`recorded_identities`, `agent_tree_matches`, the patch, the adoption report
+and log, and, once the tree matches, `review_configuration_digest`, the
+digest `prod`'s start requires for those settings, computed under `prod`'s
+own launch. On a mismatch, commit the patch, set `agent_tree.commit` to the
+new commit, and rerun. A rerun on a prepared store records nothing. It
+creates no volume, reads no credential, refuses a database a daemon holds,
+and uses `container` from `PATH`. A Claude reviewer on its own identity is
+enrolled by adoption and isn't listed. The digest is for the settings file
+as given; `settings import` stores that file only on a store with no
+settings yet. `scripts/prod-onboard.sh` runs it (Run The Installed Daemon
+From Its Settings).
 
 **A second writer subscription.** Create its volume once, with `auth add
 -client claude_code` under its own identity, `-account`, and
