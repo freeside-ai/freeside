@@ -79,7 +79,7 @@ func TestLaterAdmissionsStartAtTheRunBase(t *testing.T) {
 		t.Fatalf("first admission at %+v with run base %+v, want the tip %+v", admission.Base, base, tip)
 	}
 	if _, _, _, err := f.engine.recordAttempt(
-		t.Context(), run.ID, run.Stages[0].ID, first, nil, "pending", &admission, base,
+		t.Context(), run.ID, run.Stages[0].ID, first, nil, "pending", new(store.OfferAdmission(admission)), base,
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestARunStoredWithoutABaseAdoptsItsEarliestAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, _, err := f.engine.recordAttempt(
-		t.Context(), legacy.ID, stage.ID, feedbackID, nil, "pending", &next, base,
+		t.Context(), legacy.ID, stage.ID, feedbackID, nil, "pending", new(store.OfferAdmission(next)), base,
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestAFirstAdmissionThatLostTheRaceHolds(t *testing.T) {
 	if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error { return tx.PutRun(t.Context(), raced) }); err != nil {
 		t.Fatal(err)
 	}
-	_, _, _, err = f.engine.recordAttempt(t.Context(), run.ID, run.Stages[0].ID, id, nil, "pending", &admission, base)
+	_, _, _, err = f.engine.recordAttempt(t.Context(), run.ID, run.Stages[0].ID, id, nil, "pending", new(store.OfferAdmission(admission)), base)
 	if !errors.Is(err, errRunBaseRecorded) || !errors.Is(err, exec.ErrInputUnavailable) {
 		t.Fatalf("recordAttempt = %v, want errRunBaseRecorded joined with ErrInputUnavailable", err)
 	}
@@ -206,7 +206,7 @@ func TestAFirstAdmissionThatLostTheRaceHolds(t *testing.T) {
 		t.Fatalf("next pass admitted at %+v with base %+v, %v; want %+v", admission.Base, base, err, won)
 	}
 	if _, _, _, err := f.engine.recordAttempt(
-		t.Context(), run.ID, run.Stages[0].ID, id, nil, "pending", &admission, base,
+		t.Context(), run.ID, run.Stages[0].ID, id, nil, "pending", new(store.OfferAdmission(admission)), base,
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestAHeldRunFollowsTheTipUntilItsFirstAdmission(t *testing.T) {
 		t.Fatalf("admit implementation: admitted %t, %v", admitted, err)
 	}
 	if _, _, _, err := h.engine.recordAttempt(
-		t.Context(), binding.run.ID, stage.ID, implementationID, binding.purpose, entry.Status, &implementation, base,
+		t.Context(), binding.run.ID, stage.ID, implementationID, binding.purpose, entry.Status, new(store.OfferAdmission(implementation)), base,
 	); err != nil {
 		t.Fatal(err)
 	}

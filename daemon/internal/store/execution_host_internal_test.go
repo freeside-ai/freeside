@@ -25,8 +25,7 @@ func TestRemoveExecutionHostRefusesAHostThatHoldsALaunch(t *testing.T) {
 	if err := st.Write(ctx, func(tx *WriteTx) error { return tx.AddExecutionHost(ctx, host) }); err != nil {
 		t.Fatal(err)
 	}
-	setCordonedCap(t, st, 2)
-	held := cordonedCapAdmissionOn(t, "1-held", domain.BackendCordonedHostProcess, host.ID)
+	held := cordonedCapAdmission(t, "1-held", domain.BackendCordonedHostProcess, host.ID)
 	if err := admitCordonedCap(t, st, held); err != nil {
 		t.Fatal(err)
 	}

@@ -33,7 +33,7 @@ func (c RunnerBackendClass) Uncordoned() bool {
 // RunsUnderCordon reports whether c's launch runs as host processes under the
 // cordon's supervisor: the cordoned class and each uncordoned one. An
 // uncordoned run keeps every denial its settings don't lift, so it shares the
-// cordoned run's launch path, egress, launch cap, and run-end proof; only its
+// cordoned run's launch path, egress, host count, and run-end proof; only its
 // rule file and its proof differ.
 func (c RunnerBackendClass) RunsUnderCordon() bool {
 	return c == BackendCordonedHostProcess || c.Uncordoned()

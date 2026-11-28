@@ -26,8 +26,8 @@ type uncordonedPlacement struct {
 	capabilities domain.CapabilitySnapshot
 }
 
-// placeUncordoned chooses the host an uncordoned writer launch of class runs
-// on under mode (#3629). It re-checks, from the host records and proofs read
+// placeUncordoned finds the hosts an uncordoned writer launch of class can
+// run on under mode (#3629). It re-checks, from the host records and proofs read
 // in one transaction, the three things an uncordoned launch needs: a host
 // whose run account isn't the daemon owner's, which is the only place the
 // Simulator and desktop-control settings are honored; a host open to the
@@ -39,8 +39,10 @@ type uncordonedPlacement struct {
 // proof_not_current when this daemon yields no configuration for the class
 // on the host, or no passed proof of it exists there that declares the
 // class's unattended floor (domain.RequiredCapabilities), so a weaker proof
-// on one host never shadows a full one on another. It takes the open host
-// with the lowest id. When none is open it refuses with a
+// on one host never shadows a full one on another. It returns each open
+// host's placement, in id order, for the store to choose among by worktree,
+// load, and count (store.AdmissionOffers), and the conditions that close each
+// other host. When none is open it refuses with a
 // *domain.CordonedLaunchCapError naming every host and its conditions, with
 // none ahead, joined with errUncordonedHostsClosed. It writes nothing; the
 // store re-checks the run account (store.ReadTx.RequireUncordonedHost) and
@@ -48,14 +50,15 @@ type uncordonedPlacement struct {
 // recorded, and the start authority again before the driver starts it.
 func (e *Engine) placeUncordoned(
 	ctx context.Context, mode domain.OperatingMode, class domain.RunnerBackendClass,
-) (uncordonedPlacement, error) {
+) ([]uncordonedPlacement, map[domain.ExecutionHostID][]domain.ExecutionHostCondition, error) {
 	floor, err := domain.RequiredCapabilities(mode, class, nil)
 	if err != nil {
-		return uncordonedPlacement{}, fmt.Errorf("place the %s launch: %w", class, err)
+		return nil, nil, fmt.Errorf("place the %s launch: %w", class, err)
 	}
 	var (
 		hold   domain.CordonedLaunchHold
-		placed *uncordonedPlacement
+		open   []uncordonedPlacement
+		closed = make(map[domain.ExecutionHostID][]domain.ExecutionHostCondition)
 	)
 	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
 		hosts, err := tx.ListExecutionHosts(ctx)
@@ -67,19 +70,21 @@ func (e *Engine) placeUncordoned(
 			if err != nil {
 				return err
 			}
-			if len(closing) == 0 && placed == nil {
-				placed = &placement
+			if len(closing) == 0 {
+				open = append(open, placement)
+			} else {
+				closed[host.ID] = closing
 			}
 			hold.Hosts = append(hold.Hosts, domain.CordonedLaunchHost{HostID: host.ID, Conditions: closing})
 		}
 		return nil
 	}); err != nil {
-		return uncordonedPlacement{}, fmt.Errorf("place the %s launch: %w", class, err)
+		return nil, nil, fmt.Errorf("place the %s launch: %w", class, err)
 	}
-	if placed != nil {
-		return *placed, nil
+	if len(open) > 0 {
+		return open, closed, nil
 	}
-	return uncordonedPlacement{}, fmt.Errorf("place the %s launch: %w",
+	return nil, nil, fmt.Errorf("place the %s launch: %w",
 		class, errors.Join(errUncordonedHostsClosed, &domain.CordonedLaunchCapError{Hold: hold}))
 }
 

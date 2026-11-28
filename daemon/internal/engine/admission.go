@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -194,16 +195,22 @@ type admitter struct {
 	floor                      []exec.Capability
 	environment                AdmissionEnvironment
 	now                        func() time.Time
-	// cordon is the cordoned writer backend (WithCordonedWriters), nil
-	// when the daemon composed none; a writer attempt resolved to the
-	// cordon then holds rather than run in the ward. Its configuration
-	// digest is fixed for the backend's life, so it is read once.
-	cordon                    exec.ConfigurationBoundBackend
-	cordonConfigurationDigest domain.Digest
+	// cordons are the cordoned writer backends by execution host
+	// (WithCordonedWriters), empty when the daemon composed none; a writer
+	// attempt resolved to the cordon then holds rather than run in the
+	// ward.
+	cordons map[domain.ExecutionHostID]hostCordon
 	// uncordonedConfiguration yields the configuration an uncordoned class
 	// runs under on a host, "" where it has none
 	// (WithUncordonedConfigurations); nil yields none anywhere.
 	uncordonedConfiguration UncordonedConfiguration
+}
+
+// hostCordon is one host's cordoned writer backend and its configuration
+// digest, which is fixed for the backend's life, so it is read once.
+type hostCordon struct {
+	backend             exec.ConfigurationBoundBackend
+	configurationDigest domain.Digest
 }
 
 // ErrCordonNotConformant holds a writer attempt resolved to the cordoned
@@ -228,30 +235,42 @@ var ErrWriterClassChanged = errors.New("the run's writer class has changed since
 // writerClassChangedPrefix names the notice of a refused class change.
 const writerClassChangedPrefix = "writer-class-changed-"
 
-// WithCordonedWriters gives the admitter the cordoned writer backend, so an
-// implementer or remediator attempt whose resolved class is the cordon is
-// admitted on it (plan §5.7, Cordoned Runs). It applies after WithAdmission,
-// whose mode decides whether the cordon's configuration digest must be
-// bound. Without it a cordoned writer attempt holds under
+// WithCordonedWriters gives the admitter a cordoned writer backend per
+// execution host, so an implementer or remediator attempt whose resolved
+// class is the cordon is offered on each host and the store places it on
+// one (plan §5.7, Cordoned Runs; store.AdmissionOffers). It applies after
+// WithAdmission, whose mode decides whether each cordon's configuration
+// digest must be bound. Without it a cordoned writer attempt holds under
 // backend_not_conformant.
-func WithCordonedWriters(cordon exec.ConfigurationBoundBackend) Option {
+func WithCordonedWriters(cordons map[domain.ExecutionHostID]exec.ConfigurationBoundBackend) Option {
 	return func(e *Engine) error {
-		if cordon == nil {
-			return errors.New("with cordoned writers: nil backend")
-		}
-		if cordon.Name() != string(domain.BackendCordonedHostProcess) {
-			return fmt.Errorf("with cordoned writers: backend %q is not %s",
-				cordon.Name(), domain.BackendCordonedHostProcess)
+		if len(cordons) == 0 {
+			return errors.New("with cordoned writers: no backend")
 		}
 		if e.admission == nil {
 			return errors.New("with cordoned writers: admission is not configured")
 		}
-		digest := cordon.ConfigurationDigest()
-		if e.admission.environment.OperatingMode == domain.ModeUnattended &&
-			(!contentaddr.Valid(string(digest)) || digest == domain.UnboundBackendConfigurationDigest) {
-			return fmt.Errorf("with cordoned writers: unattended cordon configuration digest %q is not bound", digest)
+		configured := make(map[domain.ExecutionHostID]hostCordon, len(cordons))
+		for host, cordon := range cordons {
+			if host == "" {
+				return errors.New("with cordoned writers: empty execution host id")
+			}
+			if cordon == nil {
+				return fmt.Errorf("with cordoned writers: host %s: nil backend", host)
+			}
+			if cordon.Name() != string(domain.BackendCordonedHostProcess) {
+				return fmt.Errorf("with cordoned writers: host %s: backend %q is not %s",
+					host, cordon.Name(), domain.BackendCordonedHostProcess)
+			}
+			digest := cordon.ConfigurationDigest()
+			if e.admission.environment.OperatingMode == domain.ModeUnattended &&
+				(!contentaddr.Valid(string(digest)) || digest == domain.UnboundBackendConfigurationDigest) {
+				return fmt.Errorf("with cordoned writers: host %s: unattended cordon configuration digest %q is not bound",
+					host, digest)
+			}
+			configured[host] = hostCordon{backend: cordon, configurationDigest: digest}
 		}
-		e.admission.cordon, e.admission.cordonConfigurationDigest = cordon, digest
+		e.admission.cordons = configured
 		return nil
 	}
 }
@@ -285,9 +304,10 @@ func WithUncordonedConfigurations(configuration UncordonedConfiguration) Option 
 // digest admitAttemptIn reads for it. It is the function the start authority
 // checks a recorded admission against
 // (admissionauth.Authority.BackendConfigurationDigestFor), and it is fixed
-// for the life of the process. A cordoned attempt with no cordon composed
-// yields "", which matches no recorded admission, and so does an uncordoned
-// attempt on a host the composition yields no configuration for; an
+// for the life of the process. A cordoned attempt on a host with no cordon
+// composed yields "", which matches no recorded admission, and so does an
+// uncordoned attempt on a host the composition yields no configuration for,
+// and any other class off the daemon's host, the only host it runs on. An
 // uncordoned class never falls through to the ward's digest.
 func (a *admitter) runningConfigurationDigest(
 	host domain.ExecutionHostID, class string, image domain.ImageRef,
@@ -299,10 +319,14 @@ func (a *admitter) runningConfigurationDigest(
 		return a.uncordonedConfiguration(host, runner)
 	}
 	if class == string(domain.BackendCordonedHostProcess) {
-		if a.cordon == nil {
+		cordon, ok := a.cordons[host]
+		if !ok {
 			return ""
 		}
-		return a.cordonConfigurationDigest
+		return cordon.configurationDigest
+	}
+	if host != domain.DaemonHostID {
+		return ""
 	}
 	if bound, ok := a.backend.(exec.ImageBoundBackend); ok {
 		digest, _, _ := bound.ConformanceFor(string(image))
@@ -703,10 +727,12 @@ func writerEgressRefusal(
 	return nil
 }
 
-// admitAttempt runs the capability gate and builds the durable record for one
-// attempt, or reports that no admitter is configured. The input digest is the
-// content address of the invocation's own binding, so the record names the
-// inputs the stage ran against rather than a second notion of them.
+// admitAttemptOffers runs the capability gate and builds the durable record
+// for one attempt, once per host it may run on, or reports that no admitter
+// is configured. The store chooses among the offers in the transaction that
+// records one (store.AdmissionOffers). The input digest is the content
+// address of the invocation's own binding, so the record names the inputs
+// the stage ran against rather than a second notion of them.
 //
 // It also returns the run's base (runBase) the admission started from,
 // before any of the three exceptions replaced its commit. recordAttempt
@@ -717,16 +743,16 @@ func writerEgressRefusal(
 // base, the repository check, the writer class, and the recorded project
 // settings revision all come from that one read, so the revision an
 // admission records names the values that admitted it.
-func (e *Engine) admitAttempt(
+func (e *Engine) admitAttemptOffers(
 	ctx context.Context, binding invocationBinding, stage domain.Stage, invocationID domain.InvocationID,
-) (domain.ExecutionAdmission, domain.BaseRevision, bool, error) {
+) (store.AdmissionOffers, domain.BaseRevision, bool, error) {
 	if e.admission == nil {
-		return domain.ExecutionAdmission{}, domain.BaseRevision{}, false, nil
+		return store.AdmissionOffers{}, domain.BaseRevision{}, false, nil
 	}
 	env := e.admission.environment
 	project, err := e.projectAuthority(ctx, binding.run.ProjectID)
 	if err != nil {
-		return domain.ExecutionAdmission{}, domain.BaseRevision{}, false, fmt.Errorf(
+		return store.AdmissionOffers{}, domain.BaseRevision{}, false, fmt.Errorf(
 			"admit invocation %q: %w", invocationID, err)
 	}
 	// The run's base comes first: the image is selected for it, so a run
@@ -734,29 +760,29 @@ func (e *Engine) admitAttempt(
 	if e.derive != nil {
 		workspace, tip, err := e.derive(ctx, invocationID, project)
 		if err != nil {
-			return domain.ExecutionAdmission{}, domain.BaseRevision{}, false, fmt.Errorf(
+			return store.AdmissionOffers{}, domain.BaseRevision{}, false, fmt.Errorf(
 				"admit invocation %q: derive environment: %w", invocationID, err)
 		}
 		env.Workspace, env.Base = workspace, tip
 	}
 	base, err := runBase(ctx, e.store, binding.run, env.Base)
 	if err != nil {
-		return domain.ExecutionAdmission{}, domain.BaseRevision{}, false, fmt.Errorf(
+		return store.AdmissionOffers{}, domain.BaseRevision{}, false, fmt.Errorf(
 			"admit invocation %q: %w", invocationID, err)
 	}
 	// A run of one project is never admitted against another's repository,
 	// and a repository edit holds its in-flight runs here until it is
 	// undone or the run is stopped.
 	if e.projectAuthoritySource != nil && !project.sameRepository(base) {
-		return domain.ExecutionAdmission{}, domain.BaseRevision{}, false, fmt.Errorf(
+		return store.AdmissionOffers{}, domain.BaseRevision{}, false, fmt.Errorf(
 			"admit invocation %q: run %s base %s#%d@%s, project %q names %s#%d@%s: %w",
 			invocationID, binding.run.ID, base.Repo, base.RepositoryID, base.BaseRef,
 			binding.run.ProjectID, project.Repo, project.RepositoryID, project.BaseRef,
 			domain.ErrRepositoryIdentityMismatch)
 	}
 	env.Base = base
-	admission, admitted, err := e.admitAttemptIn(ctx, env, project, binding, stage, invocationID)
-	return admission, base, admitted, err
+	offers, admitted, err := e.admitAttemptIn(ctx, env, project, binding, stage, invocationID)
+	return offers, base, admitted, err
 }
 
 // runBase returns the base run's admissions start from. A run's base is
@@ -812,11 +838,15 @@ func runHasAttempt(run domain.Run) bool {
 var errRunBaseRecorded = errors.New("run recorded another base since this admission read it")
 
 // admitAttemptIn admits one attempt under env, whose Workspace and Base are
-// already the attempt's own, and project, the run's project authority.
+// already the attempt's own, and project, the run's project authority. A
+// cordoned writer is offered on every host whose cordon clears the class's
+// floor, and an uncordoned one on every host open to it; each names the
+// rest as closed, with why. Every other attempt has one offer, on the
+// daemon's host.
 func (e *Engine) admitAttemptIn(
 	ctx context.Context, env AdmissionEnvironment, project ProjectAuthority, binding invocationBinding,
 	stage domain.Stage, invocationID domain.InvocationID,
-) (domain.ExecutionAdmission, bool, error) {
+) (store.AdmissionOffers, bool, error) {
 	// Only the implementer and the remediator have a writer class; the
 	// specifier and clean verification run on the ward. A writer under the
 	// cordon, cordoned or uncordoned, is never placed on the ward, and a
@@ -828,11 +858,11 @@ func (e *Engine) admitAttemptIn(
 		var err error
 		class, err = e.writerClass(ctx, binding.run, project)
 		if err != nil {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
+			return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
 		}
 		cordoned = class.RunsUnderCordon()
-		if class == domain.BackendCordonedHostProcess && e.admission.cordon == nil {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf(
+		if class == domain.BackendCordonedHostProcess && len(e.admission.cordons) == 0 {
+			return store.AdmissionOffers{}, false, fmt.Errorf(
 				"admit invocation %q: no %s backend is composed: %w", invocationID,
 				domain.BackendCordonedHostProcess, errors.Join(ErrCordonNotConformant, store.ErrBackendNotConformant))
 		}
@@ -847,12 +877,12 @@ func (e *Engine) admitAttemptIn(
 		var err error
 		repair, err = readRepairTaskRefusal(ctx, e.store, binding.run)
 		if err != nil {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf(
+			return store.AdmissionOffers{}, false, fmt.Errorf(
 				"admit invocation %q: read repair refusal: %w", invocationID, err)
 		}
 		image, err := e.selectImage(ctx, invocationID, env.Base, repair)
 		if err != nil {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf(
+			return store.AdmissionOffers{}, false, fmt.Errorf(
 				"admit invocation %q: select image: %w", invocationID, err)
 		}
 		env.ImageRef = image
@@ -870,71 +900,97 @@ func (e *Engine) admitAttemptIn(
 	// is the class's own (domain.RequiredCapabilities), not the ward's, and a
 	// cordon that declares less holds the attempt as unproven.
 	//
-	// An uncordoned writer is placed on a host first (placeUncordoned): its
-	// proof is that host's proof of its class, and its floor is the class's.
-	backendConfigurationDigest := e.admission.backendConfigurationDigest
-	host := domain.DaemonHostID
+	// An uncordoned writer is offered on each host open to it
+	// (placeUncordoned): its proof is that host's proof of its class, and its
+	// floor is the class's.
 	var (
-		snapshot exec.Admission
-		err      error
+		hosts  []hostAdmission
+		closed map[domain.ExecutionHostID][]domain.ExecutionHostCondition
 	)
 	if class.Uncordoned() {
-		placement, placeErr := e.placeUncordoned(ctx, env.OperatingMode, class)
+		placements, closedBy, placeErr := e.placeUncordoned(ctx, env.OperatingMode, class)
 		if placeErr != nil {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, placeErr)
+			return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, placeErr)
 		}
 		floor, floorErr := domain.RequiredCapabilities(env.OperatingMode, class, nil)
 		if floorErr != nil {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, floorErr)
+			return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, floorErr)
 		}
-		var declared exec.CapabilitySet
-		if placement.capabilities != nil {
-			declared = exec.NewCapabilitySet(placement.capabilities...)
+		for _, placement := range placements {
+			var declared exec.CapabilitySet
+			if placement.capabilities != nil {
+				declared = exec.NewCapabilitySet(placement.capabilities...)
+			}
+			snapshot, err := exec.CheckDeclaredCapabilities(string(class), declared, floor)
+			if err != nil {
+				return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: host %s: %w",
+					invocationID, placement.host, errors.Join(store.ErrBackendNotConformant, err))
+			}
+			hosts = append(hosts, hostAdmission{
+				host: placement.host, snapshot: snapshot, configurationDigest: placement.digest,
+			})
 		}
-		snapshot, err = exec.CheckDeclaredCapabilities(string(class), declared, floor)
-		if err != nil {
-			err = errors.Join(store.ErrBackendNotConformant, err)
-		}
-		host, backendConfigurationDigest = placement.host, placement.digest
+		closed = closedBy
 	} else if cordoned {
 		floor, floorErr := domain.RequiredCapabilities(env.OperatingMode, domain.BackendCordonedHostProcess, nil)
 		if floorErr != nil {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, floorErr)
+			return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, floorErr)
 		}
-		snapshot, err = exec.CheckCapabilities(e.admission.cordon, floor)
-		if err != nil {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf("admit invocation %q: %w", invocationID,
-				errors.Join(ErrCordonNotConformant, store.ErrBackendNotConformant, err))
-		}
-		backendConfigurationDigest = ""
-		if env.OperatingMode == domain.ModeUnattended {
-			backendConfigurationDigest = e.admission.cordonConfigurationDigest
-		}
-	} else if bound, ok := e.admission.backend.(exec.ImageBoundBackend); ok {
-		digest, declared, proved := bound.ConformanceFor(string(env.ImageRef))
-		if env.OperatingMode == domain.ModeUnattended {
-			if !proved {
-				return domain.ExecutionAdmission{}, false, fmt.Errorf(
-					"admit invocation %q: image %s: %w", invocationID, env.ImageRef,
-					errors.Join(ErrImageNotProved, domain.ErrAdmissionConfigurationMismatch))
+		var refusals error
+		closed = make(map[domain.ExecutionHostID][]domain.ExecutionHostCondition)
+		for _, host := range slices.Sorted(maps.Keys(e.admission.cordons)) {
+			cordon := e.admission.cordons[host]
+			snapshot, err := exec.CheckCapabilities(cordon.backend, floor)
+			if err != nil {
+				closed[host] = []domain.ExecutionHostCondition{domain.ExecutionHostProofNotCurrent}
+				refusals = errors.Join(refusals, fmt.Errorf("host %s: %w", host, err))
+				continue
 			}
-			if !contentaddr.Valid(string(digest)) || digest == domain.UnboundBackendConfigurationDigest {
-				return domain.ExecutionAdmission{}, false, fmt.Errorf(
-					"admit invocation %q: backend configuration digest %q: %w",
-					invocationID, digest, domain.ErrConformanceConfigurationUnbound)
+			var digest domain.Digest
+			if env.OperatingMode == domain.ModeUnattended {
+				digest = cordon.configurationDigest
 			}
-			backendConfigurationDigest = digest
+			hosts = append(hosts, hostAdmission{host: host, snapshot: snapshot, configurationDigest: digest})
 		}
-		snapshot, err = exec.CheckDeclaredCapabilities(e.admission.backend.Name(), declared, e.admission.floor)
+		if len(hosts) == 0 {
+			return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID,
+				errors.Join(ErrCordonNotConformant, store.ErrBackendNotConformant, refusals))
+		}
 	} else {
-		snapshot, err = exec.CheckCapabilities(e.admission.backend, e.admission.floor)
-	}
-	if err != nil {
-		return domain.ExecutionAdmission{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
+		backendConfigurationDigest := e.admission.backendConfigurationDigest
+		var (
+			snapshot exec.Admission
+			err      error
+		)
+		if bound, ok := e.admission.backend.(exec.ImageBoundBackend); ok {
+			digest, declared, proved := bound.ConformanceFor(string(env.ImageRef))
+			if env.OperatingMode == domain.ModeUnattended {
+				if !proved {
+					return store.AdmissionOffers{}, false, fmt.Errorf(
+						"admit invocation %q: image %s: %w", invocationID, env.ImageRef,
+						errors.Join(ErrImageNotProved, domain.ErrAdmissionConfigurationMismatch))
+				}
+				if !contentaddr.Valid(string(digest)) || digest == domain.UnboundBackendConfigurationDigest {
+					return store.AdmissionOffers{}, false, fmt.Errorf(
+						"admit invocation %q: backend configuration digest %q: %w",
+						invocationID, digest, domain.ErrConformanceConfigurationUnbound)
+				}
+				backendConfigurationDigest = digest
+			}
+			snapshot, err = exec.CheckDeclaredCapabilities(e.admission.backend.Name(), declared, e.admission.floor)
+		} else {
+			snapshot, err = exec.CheckCapabilities(e.admission.backend, e.admission.floor)
+		}
+		if err != nil {
+			return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
+		}
+		hosts = []hostAdmission{{
+			host: domain.DaemonHostID, snapshot: snapshot, configurationDigest: backendConfigurationDigest,
+		}}
 	}
 	inputDigest, err := binding.invocation.ComputeInputDigest()
 	if err != nil {
-		return domain.ExecutionAdmission{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
+		return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
 	}
 	// A maintenance task runs at its refusal's tip and starts without
 	// hydration: the image's baked manifests disagree with that tip's, so the
@@ -942,7 +998,7 @@ func (e *Engine) admitAttemptIn(
 	var hydration domain.WorkspaceHydration
 	if repair != nil {
 		if env.Base.RepositoryID != repair.RepositoryID {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf(
+			return store.AdmissionOffers{}, false, fmt.Errorf(
 				"admit invocation %q: base repository %d, repair refusal %s names %d: %w",
 				invocationID, env.Base.RepositoryID, repair.ID, repair.RepositoryID,
 				domain.ErrRepositoryIdentityMismatch)
@@ -957,18 +1013,18 @@ func (e *Engine) admitAttemptIn(
 	// the item the conflict's cycle published, runs there too (issue #2699).
 	tip, atTip, err := handoffConflictAdmission(ctx, e.store, binding.run.ID, invocationID)
 	if err != nil {
-		return domain.ExecutionAdmission{}, false, fmt.Errorf(
+		return store.AdmissionOffers{}, false, fmt.Errorf(
 			"admit invocation %q: read handoff conflict authority: %w", invocationID, err)
 	}
 	if !atTip {
 		if tip, atTip, err = handoffConflictTipAdmission(ctx, e.store, binding.run.ID, stage, invocationID); err != nil {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf(
+			return store.AdmissionOffers{}, false, fmt.Errorf(
 				"admit invocation %q: read handoff conflict tip: %w", invocationID, err)
 		}
 	}
 	if atTip {
 		if env.Base.Repo != tip.Repo || env.Base.RepositoryID != tip.RepositoryID || env.Base.BaseRef != tip.BaseRef {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf(
+			return store.AdmissionOffers{}, false, fmt.Errorf(
 				"admit invocation %q: base %s#%d@%s, the run was admitted at %s#%d@%s: %w",
 				invocationID, env.Base.Repo, env.Base.RepositoryID, env.Base.BaseRef,
 				tip.Repo, tip.RepositoryID, tip.BaseRef, domain.ErrRepositoryIdentityMismatch)
@@ -981,7 +1037,7 @@ func (e *Engine) admitAttemptIn(
 		stage.ID == productionStageID(binding.run.ID) && stage.Name == productionStageName
 	if isSpecification {
 		if e.specification == nil {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf(
+			return store.AdmissionOffers{}, false, fmt.Errorf(
 				"admit invocation %q: specification stage has no specification workflow", invocationID)
 		}
 		promptPackageDigest = e.specification.promptPackage
@@ -990,7 +1046,7 @@ func (e *Engine) admitAttemptIn(
 		if stage.ID != remediationStageID(binding.run.ID, round) || stage.Name != productionStageName ||
 			e.productionPublication == nil ||
 			!contentaddr.Valid(string(e.productionPublication.remediationPromptPackage)) {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf(
+			return store.AdmissionOffers{}, false, fmt.Errorf(
 				"admit invocation %q: remediation prompt package is unavailable", invocationID)
 		}
 		isProduction = true
@@ -999,7 +1055,7 @@ func (e *Engine) admitAttemptIn(
 	if stage.ID == operatorFeedbackStageID(invocationID) && stage.Name == productionStageName {
 		if e.productionPublication == nil ||
 			!contentaddr.Valid(string(e.productionPublication.remediationPromptPackage)) {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf(
+			return store.AdmissionOffers{}, false, fmt.Errorf(
 				"admit invocation %q: operator-feedback prompt package is unavailable", invocationID)
 		}
 		isProduction = true
@@ -1015,7 +1071,7 @@ func (e *Engine) admitAttemptIn(
 		// failure carries a manifest the cordon can't honor, so it holds
 		// until the setting is warded again rather than run without it.
 		if err := e.refuseCordonedManifest(ctx, binding.run); err != nil {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
+			return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
 		}
 		env.EgressProfile = domain.EgressHostOpen
 	} else if stage.Name == productionStageName {
@@ -1024,12 +1080,12 @@ func (e *Engine) admitAttemptIn(
 		// below, because the operator chose it for this attempt.
 		policy, err := e.writerEgressPolicy(ctx, binding.run)
 		if err != nil {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf(
+			return store.AdmissionOffers{}, false, fmt.Errorf(
 				"admit invocation %q egress policy: %w", invocationID, err)
 		}
 		requested, err := domain.EgressProfileFromPolicy(policy)
 		if err != nil {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf(
+			return store.AdmissionOffers{}, false, fmt.Errorf(
 				"admit invocation %q egress policy: %w",
 				invocationID, errors.Join(ErrEgressPolicyRefused, err))
 		}
@@ -1041,13 +1097,13 @@ func (e *Engine) admitAttemptIn(
 			return err
 		}); err != nil {
 			if !errors.Is(err, store.ErrNotFound) {
-				return domain.ExecutionAdmission{}, false, fmt.Errorf(
+				return store.AdmissionOffers{}, false, fmt.Errorf(
 					"admit invocation %q production attempt: %w", invocationID, err)
 			}
 		} else if attempt.CapabilityManifestDigest != nil {
 			manifest, err := e.capabilityManifestForRun(ctx, binding.run, *attempt.CapabilityManifestDigest)
 			if err != nil {
-				return domain.ExecutionAdmission{}, false, fmt.Errorf(
+				return store.AdmissionOffers{}, false, fmt.Errorf(
 					"admit invocation %q capability manifest: %w", invocationID, err)
 			}
 			env.EgressProfile = manifest.EgressProfile
@@ -1057,7 +1113,7 @@ func (e *Engine) admitAttemptIn(
 		if err := writerEgressRefusal(
 			e.admission.environment.EnforceableEgressProfiles, policy, env.EgressProfile,
 		); err != nil {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf(
+			return store.AdmissionOffers{}, false, fmt.Errorf(
 				"admit invocation %q: %w", invocationID, err)
 		}
 	}
@@ -1066,7 +1122,7 @@ func (e *Engine) admitAttemptIn(
 		ctx, binding, inputDigest, promptPackageDigest, isSpecification, wardWriter,
 	)
 	if err != nil {
-		return domain.ExecutionAdmission{}, false, fmt.Errorf(
+		return store.AdmissionOffers{}, false, fmt.Errorf(
 			"admit invocation %q stage inputs: %w", invocationID,
 			undeliverableWriterInputs(binding.run, stage, invocationID, err))
 	}
@@ -1078,7 +1134,7 @@ func (e *Engine) admitAttemptIn(
 			"set the task or project writer class to %s before the run's first writer to deliver them",
 			errOperatorInputsUndeliverable, class, len(stageInputs.Attachments),
 			domain.BackendFreshVMReadOnlyVolumeHandoff)
-		return domain.ExecutionAdmission{}, false, fmt.Errorf(
+		return store.AdmissionOffers{}, false, fmt.Errorf(
 			"admit invocation %q stage inputs: %w", invocationID,
 			undeliverableWriterInputs(binding.run, stage, invocationID, refusal))
 	}
@@ -1102,12 +1158,12 @@ func (e *Engine) admitAttemptIn(
 			profileDigest = &digest
 			return nil
 		}); err != nil {
-			return domain.ExecutionAdmission{}, false,
+			return store.AdmissionOffers{}, false,
 				fmt.Errorf("admit invocation %q: trusted profile for %q: %w", invocationID, env.Base.Repo, err)
 		}
 		if env.OperatingMode == domain.ModeUnattended &&
 			profile.Review.ConfigDigest != env.ReviewConfigurationDigest {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf(
+			return store.AdmissionOffers{}, false, fmt.Errorf(
 				"admit invocation %q: review configuration for %q: %w",
 				invocationID, env.Base.Repo,
 				reviewConfigurationUnapprovedError(
@@ -1125,7 +1181,7 @@ func (e *Engine) admitAttemptIn(
 		if !ok {
 			// A lineup admitter runs ward stages only; a stage no role runs
 			// has no agent to bind and no identity to run under.
-			return domain.ExecutionAdmission{}, false, &AgentAdmissionRefusal{
+			return store.AdmissionOffers{}, false, &AgentAdmissionRefusal{
 				Refusal: domain.AdmissionRefusal{Check: domain.AdmissionCheckAgentRole},
 				err: fmt.Errorf(
 					"admit invocation %q: stage %q has no ward role: %w", invocationID, stage.Name, ErrAgentNotAdmissible),
@@ -1133,7 +1189,7 @@ func (e *Engine) admitAttemptIn(
 		}
 		if env.Agents.Gate != nil {
 			if err := env.Agents.Gate(ctx); err != nil {
-				return domain.ExecutionAdmission{}, false, &AgentAdmissionRefusal{
+				return store.AdmissionOffers{}, false, &AgentAdmissionRefusal{
 					Refusal: domain.AdmissionRefusal{Check: domain.AdmissionCheckAgentGate},
 					err: fmt.Errorf(
 						"admit invocation %q: role %s: %w", invocationID, role, errors.Join(ErrAgentNotAdmissible, err)),
@@ -1144,7 +1200,7 @@ func (e *Engine) admitAttemptIn(
 		// admission and before the router (plan §5.13, Specifier Triage).
 		if role == domain.RoleSpecifier {
 			if err := e.triageSpecifier(ctx, *env.Agents, binding.run.ID, e.admission.now); err != nil {
-				return domain.ExecutionAdmission{}, false, fmt.Errorf("admit invocation %q: triage: %w", invocationID, err)
+				return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: triage: %w", invocationID, err)
 			}
 		}
 		admittedAt = e.admission.now()
@@ -1152,13 +1208,13 @@ func (e *Engine) admitAttemptIn(
 		// admission, and a routed line's marked pool holds the attempt
 		// (plan §5.4, routing policy). Admission then reads the line.
 		if err := env.Agents.routeBeforeAdmission(ctx, e.store, binding.run.ID, role, admittedAt); err != nil {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
+			return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
 		}
 		resolved, err := resolveAgentAdmission(
 			ctx, e.store, *env.Agents, binding.run.ID, role, promptPackageDigest, admittedAt,
 		)
 		if err != nil {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
+			return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
 		}
 		agent = &resolved
 		identity := resolved.enrollment.AuthIdentityID
@@ -1172,61 +1228,81 @@ func (e *Engine) admitAttemptIn(
 	}
 	settings, err := admissionSettingsRevisions(env.InstanceSettingsRevision, project.SettingsRevision)
 	if err != nil {
-		return domain.ExecutionAdmission{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
+		return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
 	}
-	admission, err := domain.NewExecutionAdmission(domain.ExecutionAdmissionInput{
-		InvocationID:               invocationID,
-		RunID:                      binding.run.ID,
-		StageID:                    stage.ID,
-		AttemptID:                  attemptIDFor(invocationID),
-		Backend:                    snapshot.Backend,
-		Capabilities:               snapshot.Declared.Snapshot(),
-		BackendConfigurationDigest: backendConfigurationDigest,
-		OperatingMode:              env.OperatingMode,
-		CredentialMode:             env.CredentialMode,
-		EgressProfile:              env.EgressProfile,
-		CapabilityManifestDigest:   capabilityManifestDigest,
-		ImageRef:                   env.ImageRef,
-		SpecDigest:                 binding.run.SpecDigest,
-		PolicyDigest:               binding.run.PolicyDigest,
-		InputDigest:                inputDigest,
-		StageInputs:                &stageInputs,
-		Base:                       env.Base,
-		Workspace:                  env.Workspace,
-		AuthIdentityID:             env.AuthIdentityID,
-		TrustProfileDigest:         profileDigest,
-		BackupEncryptionWaiver:     env.BackupEncryptionWaiver,
-		AgentBinding:               agentBinding,
-		WorkspaceHydration:         hydration,
-		SettingsRevisions:          settings,
-		RecipeBinding:              project.RecipeBinding,
-		// Every launch but an uncordoned one runs on the daemon's host until
-		// admission chooses one (#2166).
-		ExecutionHostID: host,
-		AdmittedAt:      admittedAt,
-	})
+	offers := store.AdmissionOffers{Closed: closed}
+	for _, host := range hosts {
+		admission, err := e.buildAdmission(ctx, domain.ExecutionAdmissionInput{
+			InvocationID:               invocationID,
+			RunID:                      binding.run.ID,
+			StageID:                    stage.ID,
+			AttemptID:                  attemptIDFor(invocationID),
+			Backend:                    host.snapshot.Backend,
+			Capabilities:               host.snapshot.Declared.Snapshot(),
+			BackendConfigurationDigest: host.configurationDigest,
+			OperatingMode:              env.OperatingMode,
+			CredentialMode:             env.CredentialMode,
+			EgressProfile:              env.EgressProfile,
+			CapabilityManifestDigest:   capabilityManifestDigest,
+			ImageRef:                   env.ImageRef,
+			SpecDigest:                 binding.run.SpecDigest,
+			PolicyDigest:               binding.run.PolicyDigest,
+			InputDigest:                inputDigest,
+			StageInputs:                &stageInputs,
+			Base:                       env.Base,
+			Workspace:                  env.Workspace,
+			AuthIdentityID:             env.AuthIdentityID,
+			TrustProfileDigest:         profileDigest,
+			BackupEncryptionWaiver:     env.BackupEncryptionWaiver,
+			AgentBinding:               agentBinding,
+			WorkspaceHydration:         hydration,
+			SettingsRevisions:          settings,
+			RecipeBinding:              project.RecipeBinding,
+			ExecutionHostID:            host.host,
+			AdmittedAt:                 admittedAt,
+		}, agent, isProduction)
+		if err != nil {
+			return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
+		}
+		offers.Admissions = append(offers.Admissions, admission)
+	}
+	return offers, true, nil
+}
+
+// hostAdmission is what one host's backend contributes to an attempt's
+// offer on that host: the capabilities it declared and the configuration
+// digest the admission binds.
+type hostAdmission struct {
+	host                domain.ExecutionHostID
+	snapshot            exec.Admission
+	configurationDigest domain.Digest
+}
+
+// buildAdmission builds one offer and rechecks it before it can be stored:
+// against the agent closure it names, so a resolver bug cannot persist a
+// binding reconstruction would refuse, and, for a production writer,
+// against what its driver can deliver.
+func (e *Engine) buildAdmission(
+	ctx context.Context, input domain.ExecutionAdmissionInput, agent *agentAdmission, isProduction bool,
+) (domain.ExecutionAdmission, error) {
+	admission, err := domain.NewExecutionAdmission(input)
 	if err != nil {
-		return domain.ExecutionAdmission{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
+		return domain.ExecutionAdmission{}, err
 	}
 	if agent != nil {
-		// The record is rechecked against the closure it names before it is
-		// stored, so a resolver bug cannot persist a binding reconstruction
-		// would refuse.
 		if err := domain.ValidateAdmissionSelectionDerivations(
 			admission, agent.selection, agent.adapter, agent.route,
 			agent.launch, agent.stage, agent.enrollment, agent.generation, agent.identity,
 		); err != nil {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
+			return domain.ExecutionAdmission{}, err
 		}
 	}
 	if isProduction {
-		if err := e.validateProductionDelivery(ctx, invocationID, admission); err != nil {
-			return domain.ExecutionAdmission{}, false, fmt.Errorf(
-				"admit invocation %q production delivery: %w", invocationID, err,
-			)
+		if err := e.validateProductionDelivery(ctx, input.InvocationID, admission); err != nil {
+			return domain.ExecutionAdmission{}, fmt.Errorf("production delivery: %w", err)
 		}
 	}
-	return admission, true, nil
+	return admission, nil
 }
 
 func (e *Engine) validateProductionDelivery(

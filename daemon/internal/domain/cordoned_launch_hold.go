@@ -28,7 +28,9 @@ type CordonedLaunchHost struct {
 }
 
 // CordonedLaunchCount is how many cordoned launches a host runs and how many
-// it may. A limit of 0 means no cap is set, so the host takes none.
+// it may: the host's CordonedCount. A limit of 0 means no cap is set, so the
+// host takes none; only a hold recorded before #2166 retired the instance cap
+// carries one.
 type CordonedLaunchCount struct {
 	Running int `json:"running"`
 	Limit   int `json:"limit"`

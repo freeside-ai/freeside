@@ -891,3 +891,15 @@ func TestAdmitAttemptResolvesInvocationArtifactsIntoStageRoles(t *testing.T) {
 			err, domain.ErrStageInputsNotCanonical)
 	}
 }
+
+// admitAttempt is admitAttemptOffers for a test that reads one offer: the
+// only one, or the first host's.
+func (e *Engine) admitAttempt(
+	ctx context.Context, binding invocationBinding, stage domain.Stage, invocationID domain.InvocationID,
+) (domain.ExecutionAdmission, domain.BaseRevision, bool, error) {
+	offers, base, admitted, err := e.admitAttemptOffers(ctx, binding, stage, invocationID)
+	if err != nil || !admitted {
+		return domain.ExecutionAdmission{}, base, admitted, err
+	}
+	return offers.Admissions[0], base, true, nil
+}

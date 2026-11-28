@@ -166,48 +166,75 @@ FROM export_rejections WHERE invocation_id = ?`
 // ErrImmutableConflict; a new admission under a renamed repository (same id)
 // moves the row to the new name (#1537).
 func (tx *WriteTx) RecordExecutionAdmission(ctx context.Context, admission domain.ExecutionAdmission) error {
-	return tx.RecordExecutionAdmissionReserving(ctx, admission, nil)
+	_, err := tx.RecordExecutionAdmissionReserving(ctx, OfferAdmission(admission), nil)
+	return err
 }
 
 // RecordExecutionAdmissionReserving is RecordExecutionAdmission under a
-// memory budget: a new admission that takes a usage-pool slot also reserves
-// memory, gated right after the pool so a launch waiting on its slot never
-// joins the memory order, and before the dispatch reservation, which would
-// already count as holding. A nil memory reserves nothing.
+// memory budget, for an admission offered on one or more hosts: it records
+// the offer placeAdmission chooses and returns it. A byte-identical replay of
+// any offer converges on the stored row and keeps its recorded host, with no
+// new choice. Every gate runs on the chosen offer. A new admission that takes
+// a usage-pool slot also reserves memory, gated right after the pool so a
+// launch waiting on its slot never joins the memory order, and before the
+// dispatch reservation, which would already count as holding. A nil memory
+// reserves nothing.
 func (tx *WriteTx) RecordExecutionAdmissionReserving(
-	ctx context.Context, admission domain.ExecutionAdmission, memory *MemoryReservation,
-) error {
-	if admission.BackupEncryptionWaiver != nil {
-		return fmt.Errorf("record execution admission %q: %w",
-			admission.InvocationID, domain.ErrBackupEncryptionWaiverUnsupported)
+	ctx context.Context, offers AdmissionOffers, memory *MemoryReservation,
+) (domain.ExecutionAdmission, error) {
+	if err := offers.validate(); err != nil {
+		return domain.ExecutionAdmission{}, fmt.Errorf("record execution admission: %w", err)
 	}
+	invocation := offers.Admissions[0].InvocationID
+	if offers.Admissions[0].BackupEncryptionWaiver != nil {
+		return domain.ExecutionAdmission{}, fmt.Errorf("record execution admission %q: %w",
+			invocation, domain.ErrBackupEncryptionWaiverUnsupported)
+	}
+	existing, err := tx.existingBody(ctx, selectExecutionAdmissionBodySQL, invocation)
+	if err != nil {
+		return domain.ExecutionAdmission{}, fmt.Errorf("record execution admission %q: %w", invocation, err)
+	}
+	placement := cordonedPlacement{admission: offers.Admissions[0]}
+	if existing == nil {
+		if placement, err = tx.placeAdmission(ctx, offers); err != nil {
+			return domain.ExecutionAdmission{}, fmt.Errorf("record execution admission %q: %w", invocation, err)
+		}
+	} else {
+		for _, offer := range offers.Admissions {
+			body, err := encode(offer)
+			if err != nil {
+				return domain.ExecutionAdmission{}, fmt.Errorf("record execution admission %q: %w", invocation, err)
+			}
+			if body == string(existing) {
+				placement.admission = offer
+			}
+		}
+	}
+	admission := placement.admission
 	body, err := encode(admission)
 	if err != nil {
-		return fmt.Errorf("record execution admission %q: %w", admission.InvocationID, err)
+		return domain.ExecutionAdmission{}, fmt.Errorf("record execution admission %q: %w", invocation, err)
 	}
 	run, err := tx.requireAdmissionGates(ctx, admission)
 	if err != nil {
-		return fmt.Errorf("record execution admission %q: %w", admission.InvocationID, err)
-	}
-	existing, err := tx.existingBody(ctx, selectExecutionAdmissionBodySQL, admission.InvocationID)
-	if err != nil {
-		return fmt.Errorf("record execution admission %q: %w", admission.InvocationID, err)
+		return domain.ExecutionAdmission{}, fmt.Errorf("record execution admission %q: %w", invocation, err)
 	}
 	if existing != nil {
 		if string(existing) != body {
-			return fmt.Errorf("record execution admission %q: %w", admission.InvocationID, ErrImmutableConflict)
+			return domain.ExecutionAdmission{}, fmt.Errorf("record execution admission %q: %w",
+				invocation, ErrImmutableConflict)
 		}
 		// Register on the replay path too, so a replay heals a store that
 		// recorded the admission before this write existed. The replayed base
 		// may name the repository from before a rename (#1537), so it
 		// verifies the repository id without renaming the row back.
 		if err := tx.registerAdmittedProject(ctx, run.ProjectID, admission.Base, false); err != nil {
-			return fmt.Errorf("record execution admission %q: %w", admission.InvocationID, err)
+			return domain.ExecutionAdmission{}, fmt.Errorf("record execution admission %q: %w", invocation, err)
 		}
-		return nil
+		return admission, nil
 	}
-	if err := tx.requireNewAdmissionGates(ctx, run, admission, memory); err != nil {
-		return fmt.Errorf("record execution admission %q: %w", admission.InvocationID, err)
+	if err := tx.requireNewAdmissionGates(ctx, run, placement, memory); err != nil {
+		return domain.ExecutionAdmission{}, fmt.Errorf("record execution admission %q: %w", invocation, err)
 	}
 	identity, agentDigest, enrollmentID, enrollmentGeneration, host := admissionColumns(admission)
 	inserted, err := tx.putImmutableInserted(ctx, recordExecutionAdmissionSQL,
@@ -219,7 +246,7 @@ func (tx *WriteTx) RecordExecutionAdmissionReserving(
 		},
 		selectExecutionAdmissionBodySQL, []any{admission.InvocationID}, body)
 	if err != nil {
-		return fmt.Errorf("record execution admission %q: %w", admission.InvocationID, err)
+		return domain.ExecutionAdmission{}, fmt.Errorf("record execution admission %q: %w", invocation, err)
 	}
 	// The observation milestone rides only the inserting transaction so every
 	// lane records it atomically with the fact; it is projection, not
@@ -227,19 +254,18 @@ func (tx *WriteTx) RecordExecutionAdmissionReserving(
 	// byte-identical replay against a pre-0024 database must not backfill it
 	// (the migration's no-backfill rule).
 	if !inserted {
-		return nil
+		return admission, nil
 	}
 	if err := tx.reserveAdmittedDispatch(ctx, admission); err != nil {
-		return err
+		return domain.ExecutionAdmission{}, err
 	}
-	invocation := admission.InvocationID
 	if err := tx.AppendRunMilestone(ctx, domain.RunMilestone{
 		RunID: admission.RunID, Kind: domain.MilestoneInvocationAdmitted,
 		InvocationID: &invocation, RecordedAt: admission.AdmittedAt,
 	}); err != nil {
-		return fmt.Errorf("record execution admission %q: %w", admission.InvocationID, err)
+		return domain.ExecutionAdmission{}, fmt.Errorf("record execution admission %q: %w", invocation, err)
 	}
-	return nil
+	return admission, nil
 }
 
 // requireAdmissionGates runs the gates every admission write runs, a replay
@@ -267,10 +293,11 @@ func (tx *WriteTx) requireAdmissionGates(
 }
 
 // requireNewAdmissionGates runs the gates only a new record runs, never an
-// exact replay, after requireAdmissionGates.
+// exact replay, after requireAdmissionGates, on the placed admission.
 func (tx *WriteTx) requireNewAdmissionGates(
-	ctx context.Context, run domain.Run, admission domain.ExecutionAdmission, memory *MemoryReservation,
+	ctx context.Context, run domain.Run, placement cordonedPlacement, memory *MemoryReservation,
 ) error {
+	admission := placement.admission
 	// The credential-integrity half of §5.4 admission rule 4 runs only on
 	// this new-record path, never in scanExecutionAdmission's re-gate
 	// (RequireGenerationUnmarked): a generation the probe marked admits
@@ -292,7 +319,7 @@ func (tx *WriteTx) requireNewAdmissionGates(
 	if err := tx.RequireUsagePoolCapacity(ctx, admission); err != nil {
 		return err
 	}
-	if err := tx.RequireCordonedLaunchCap(ctx, admission); err != nil {
+	if err := tx.requireCordonedPlace(ctx, placement); err != nil {
 		return err
 	}
 	return tx.RequireExecutionMemory(ctx, admission, memory)
@@ -334,17 +361,18 @@ func (tx *WriteTx) reserveAdmittedDispatch(ctx context.Context, admission domain
 var ErrAdmissionNotSupersedable = errors.New("execution admission cannot be superseded")
 
 // SupersedeUnstartedExecutionAdmission replaces stale, the stored unattended
-// admission of an attempt the driver never started, with fresh, an admission
-// of the same attempt under another backend configuration (issue #3433). It
-// is the one exception to the admission's write-once rule. Without it, an
+// admission of an attempt the driver never started, with fresh, the offer
+// placeAdmission chooses among admissions of the same attempt under another
+// backend configuration (issue #3433), and returns fresh. It is the one
+// exception to the admission's write-once rule. Without it, an
 // attempt admitted under configuration A and still waiting when the daemon
 // moved to B could never start: the start authority refuses A in a process
 // that yields B, and a recorded attempt replays only its stored admission.
 //
 // It refuses with ErrAdmissionNotSupersedable, writing nothing, unless the
 // stored row is exactly stale, both are unattended, fresh names the same
-// invocation, run, stage, attempt, and base, the two bind different
-// configurations, and the invocation has no export, outcome, export
+// invocation, run, stage, attempt, and base, the two differ in their host or
+// the configuration they bind, and the invocation has no export, outcome, export
 // rejection, or import start: any of those means the attempt ran. Proving
 // the driver holds no intent for the invocation is the caller's half,
 // because only the driver knows. fresh then passes every gate a new
@@ -357,80 +385,94 @@ var ErrAdmissionNotSupersedable = errors.New("execution admission cannot be supe
 // records one per invocation. A credentialed fresh admission takes the
 // dispatch reservation a new admission takes.
 func (tx *WriteTx) SupersedeUnstartedExecutionAdmission(
-	ctx context.Context, stale, fresh domain.ExecutionAdmission, memory *MemoryReservation,
-) error {
-	refuse := func(format string, args ...any) error {
-		return fmt.Errorf("supersede execution admission %q: %s: %w",
-			stale.InvocationID, fmt.Sprintf(format, args...), ErrAdmissionNotSupersedable)
+	ctx context.Context, stale domain.ExecutionAdmission, offers AdmissionOffers, memory *MemoryReservation,
+) (domain.ExecutionAdmission, error) {
+	fail := func(err error) (domain.ExecutionAdmission, error) {
+		return domain.ExecutionAdmission{}, fmt.Errorf("supersede execution admission %q: %w", stale.InvocationID, err)
 	}
-	if fresh.BackupEncryptionWaiver != nil {
-		return fmt.Errorf("supersede execution admission %q: %w",
-			stale.InvocationID, domain.ErrBackupEncryptionWaiverUnsupported)
+	refuse := func(format string, args ...any) (domain.ExecutionAdmission, error) {
+		return fail(fmt.Errorf("%s: %w", fmt.Sprintf(format, args...), ErrAdmissionNotSupersedable))
 	}
-	if stale.OperatingMode != domain.ModeUnattended || fresh.OperatingMode != domain.ModeUnattended {
-		return refuse("operating modes %q and %q, want unattended", stale.OperatingMode, fresh.OperatingMode)
+	if err := offers.validate(); err != nil {
+		return fail(err)
 	}
-	if fresh.InvocationID != stale.InvocationID || fresh.RunID != stale.RunID ||
-		fresh.StageID != stale.StageID || fresh.AttemptID != stale.AttemptID {
+	// Every offer shares the fields checked before placement, so they are
+	// checked on the first.
+	first := offers.Admissions[0]
+	if first.BackupEncryptionWaiver != nil {
+		return fail(domain.ErrBackupEncryptionWaiverUnsupported)
+	}
+	if stale.OperatingMode != domain.ModeUnattended || first.OperatingMode != domain.ModeUnattended {
+		return refuse("operating modes %q and %q, want unattended", stale.OperatingMode, first.OperatingMode)
+	}
+	if first.InvocationID != stale.InvocationID || first.RunID != stale.RunID ||
+		first.StageID != stale.StageID || first.AttemptID != stale.AttemptID {
 		return refuse("fresh admission names invocation %q of run %q, stage %q, attempt %q",
-			fresh.InvocationID, fresh.RunID, fresh.StageID, fresh.AttemptID)
+			first.InvocationID, first.RunID, first.StageID, first.AttemptID)
 	}
-	if fresh.Base != stale.Base {
-		return refuse("fresh admission starts at %s, the stored one at %s", fresh.Base.BaseSHA, stale.Base.BaseSHA)
-	}
-	if fresh.BackendConfigurationDigest == stale.BackendConfigurationDigest {
-		return refuse("both admissions bind configuration %s", stale.BackendConfigurationDigest)
+	if first.Base != stale.Base {
+		return refuse("fresh admission starts at %s, the stored one at %s", first.Base.BaseSHA, stale.Base.BaseSHA)
 	}
 	staleBody, err := encode(stale)
 	if err != nil {
-		return fmt.Errorf("supersede execution admission %q: %w", stale.InvocationID, err)
-	}
-	freshBody, err := encode(fresh)
-	if err != nil {
-		return fmt.Errorf("supersede execution admission %q: %w", stale.InvocationID, err)
+		return fail(err)
 	}
 	existing, err := tx.existingBody(ctx, selectExecutionAdmissionBodySQL, stale.InvocationID)
 	if err != nil {
-		return fmt.Errorf("supersede execution admission %q: %w", stale.InvocationID, err)
+		return fail(err)
 	}
 	if existing == nil {
-		return fmt.Errorf("supersede execution admission %q: %w", stale.InvocationID, ErrNotFound)
+		return fail(ErrNotFound)
 	}
 	if string(existing) != staleBody {
 		return refuse("the stored admission is not %s", stale.ID)
 	}
 	var started bool
 	if err := tx.tx.QueryRowContext(ctx, executionAttemptStartedSQL, stale.InvocationID).Scan(&started); err != nil {
-		return fmt.Errorf("supersede execution admission %q: %w", stale.InvocationID, err)
+		return fail(err)
 	}
 	if started {
 		return refuse("the attempt has a recorded export, outcome, or import start")
 	}
+	placement, err := tx.placeAdmission(ctx, offers)
+	if err != nil {
+		return fail(err)
+	}
+	fresh := placement.admission
+	if fresh.Host() == stale.Host() && fresh.BackendConfigurationDigest == stale.BackendConfigurationDigest {
+		return refuse("both admissions bind configuration %s on host %s", stale.BackendConfigurationDigest, stale.Host())
+	}
+	freshBody, err := encode(fresh)
+	if err != nil {
+		return fail(err)
+	}
 	run, err := tx.requireAdmissionGates(ctx, fresh)
 	if err != nil {
-		return fmt.Errorf("supersede execution admission %q: %w", stale.InvocationID, err)
+		return fail(err)
 	}
-	if err := tx.requireNewAdmissionGates(ctx, run, fresh, memory); err != nil {
-		return fmt.Errorf("supersede execution admission %q: %w", stale.InvocationID, err)
+	if err := tx.requireNewAdmissionGates(ctx, run, placement, memory); err != nil {
+		return fail(err)
 	}
 	if _, err := tx.tx.ExecContext(ctx, recordSupersededExecutionAdmissionSQL,
 		stale.ID, stale.InvocationID, fresh.ID, formatTime(fresh.AdmittedAt), staleBody); err != nil {
-		return fmt.Errorf("supersede execution admission %q: %w", stale.InvocationID, err)
+		return fail(err)
 	}
 	identity, agentDigest, enrollmentID, enrollmentGeneration, host := admissionColumns(fresh)
 	result, err := tx.tx.ExecContext(ctx, supersedeExecutionAdmissionSQL,
 		fresh.ID, identity, agentDigest, enrollmentID, enrollmentGeneration, host,
 		formatTime(fresh.AdmittedAt), freshBody, stale.InvocationID, stale.ID)
 	if err != nil {
-		return fmt.Errorf("supersede execution admission %q: %w", stale.InvocationID, err)
+		return fail(err)
 	}
 	if updated, err := result.RowsAffected(); err != nil {
-		return fmt.Errorf("supersede execution admission %q: %w", stale.InvocationID, err)
+		return fail(err)
 	} else if updated != 1 {
-		return fmt.Errorf("supersede execution admission %q: updated %d rows: %w",
-			stale.InvocationID, updated, errRowInconsistent)
+		return fail(fmt.Errorf("updated %d rows: %w", updated, errRowInconsistent))
 	}
-	return tx.reserveAdmittedDispatch(ctx, fresh)
+	if err := tx.reserveAdmittedDispatch(ctx, fresh); err != nil {
+		return domain.ExecutionAdmission{}, err
+	}
+	return fresh, nil
 }
 
 // ListSupersededExecutionAdmissions returns the admissions superseded for

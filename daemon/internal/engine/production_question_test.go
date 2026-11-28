@@ -172,7 +172,7 @@ func newBlockedImplementationFixtureCore(
 		t.Fatalf("admit implementation = admitted %t, %v", admitted, err)
 	}
 	_, effective, bound, err := engine.recordAttempt(
-		t.Context(), binding.run.ID, stage.ID, implementationID, binding.purpose, entry.Status, &admission, base,
+		t.Context(), binding.run.ID, stage.ID, implementationID, binding.purpose, entry.Status, new(store.OfferAdmission(admission)), base,
 	)
 	if err != nil || !bound {
 		t.Fatalf("record implementation attempt = bound %t, %v", bound, err)

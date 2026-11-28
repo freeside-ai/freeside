@@ -2,123 +2,356 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// RequireCordonedLaunchCap bounds how many cordoned launches run at once
-// (plan §5.4, Machine Capacity; issue #3471). A cordoned launch has no VM, so
-// it reserves nothing against the memory budget; the instance's
-// cordoned_launches.max_concurrent caps it instead. It runs on a new
-// admission and on a supersession, never on an exact replay, and does nothing
-// for an admission on another class or one that names no identity, which
-// takes no pool slot and starts no writer, as the memory gate skips it.
+// AdmissionOffers is what a caller hands the admitting write for one new
+// admission (#2166): the admission it built for each host it can run on, and
+// the hosts it found closed to the launch with the conditions that close
+// each: a cordon that declares less than the class's floor reads as
+// proof_not_current, and an uncordoned launch names what placeUncordoned
+// found.
+// The store chooses one admission, so the choice reads the counts, waits, and
+// proofs of the transaction that records it. Every admission names the same
+// invocation, run, stage, attempt, class, mode, and base, so they differ only
+// in what the host decides: the host, its configuration digest, its declared
+// capabilities, and the id those derive. Only a launch under the cordon has
+// more than one host to offer; every other class runs on the daemon's host
+// and offers one admission. A host neither offered nor closed has no cordon
+// here.
+type AdmissionOffers struct {
+	Admissions []domain.ExecutionAdmission
+	Closed     map[domain.ExecutionHostID][]domain.ExecutionHostCondition
+}
+
+// OfferAdmission is the offers of an admission that can run on one host only.
+func OfferAdmission(admission domain.ExecutionAdmission) AdmissionOffers {
+	return AdmissionOffers{Admissions: []domain.ExecutionAdmission{admission}}
+}
+
+// ErrUncordonedUnplaced joins placement's refusal of an uncordoned launch. It
+// waits on hosts a cordoned launch doesn't need, and a wait records no hosts,
+// so it takes no place in the cordoned launch order: a full host of its own
+// would otherwise hold back a cordoned launch another host has room for.
+var ErrUncordonedUnplaced = errors.New("the uncordoned launch waits outside the cordoned launch order")
+
+// ErrInvalidAdmissionOffers refuses offers that are empty, name a host twice,
+// close a host for no condition, differ in more than their host, or offer a
+// class that doesn't run under the cordon on more than one host.
+var ErrInvalidAdmissionOffers = errors.New("invalid admission offers")
+
+func (o AdmissionOffers) validate() error {
+	if len(o.Admissions) == 0 {
+		return fmt.Errorf("no admission offered: %w", ErrInvalidAdmissionOffers)
+	}
+	first := o.Admissions[0]
+	hosts := make(map[domain.ExecutionHostID]bool, len(o.Admissions)+len(o.Closed))
+	for _, admission := range o.Admissions {
+		if admission.InvocationID != first.InvocationID || admission.RunID != first.RunID ||
+			admission.StageID != first.StageID || admission.AttemptID != first.AttemptID ||
+			admission.Backend != first.Backend || admission.OperatingMode != first.OperatingMode ||
+			admission.Base != first.Base {
+			return fmt.Errorf("offer %q differs from offer %q beyond its host: %w",
+				admission.ID, first.ID, ErrInvalidAdmissionOffers)
+		}
+		if hosts[admission.Host()] {
+			return fmt.Errorf("host %q offered twice: %w", admission.Host(), ErrInvalidAdmissionOffers)
+		}
+		hosts[admission.Host()] = true
+	}
+	for host, conditions := range o.Closed {
+		if host == "" || hosts[host] || len(conditions) == 0 {
+			return fmt.Errorf("closed host %q empty, offered, or closed for no condition: %w",
+				host, ErrInvalidAdmissionOffers)
+		}
+		hosts[host] = true
+	}
+	if len(hosts) > 1 && !domain.RunnerBackendClass(first.Backend).RunsUnderCordon() {
+		return fmt.Errorf("class %q offered on %d hosts: %w", first.Backend, len(hosts), ErrInvalidAdmissionOffers)
+	}
+	return nil
+}
+
+// offerOn is the admission offered on host, if any.
+func (o AdmissionOffers) offerOn(host domain.ExecutionHostID) (domain.ExecutionAdmission, bool) {
+	for _, admission := range o.Admissions {
+		if admission.Host() == host {
+			return admission, true
+		}
+	}
+	return domain.ExecutionAdmission{}, false
+}
+
+// cordonedPlacement is placeAdmission's choice: admission is the offer every
+// gate then runs on and the write records. capped says the cordoned count
+// applies to it; refusal, when set, is the count's refusal, which
+// requireNewAdmissionGates returns where the cap gate always ran, after the
+// usage pool, so a launch waiting on its pool slot never joins the cordoned
+// order.
+type cordonedPlacement struct {
+	admission domain.ExecutionAdmission
+	capped    bool
+	refusal   error
+}
+
+// placeAdmission chooses the host a new admission runs on (plan §5.7
+// Placement; issue #2166). An admission on another class, or one that names
+// no identity, takes no pool slot and starts no writer, so it isn't counted
+// and keeps its one offer.
 //
-// It refuses with a *domain.CordonedLaunchCapError, which matches
-// domain.ErrCordonedLaunchCap, when no cap is set, when the cordoned launches
-// already running number the cap, or when an older task's cordoned launch
-// waits ahead of this one. The error's fact names the admission's host,
-// always the daemon's until admission chooses one (#2166), and the instance
-// cap stands in for that host's limit. The cap is read from the stored
-// record in this transaction, so a set applies from the next admission. A
-// launch counts as running while its admission holds a pool slot and has no
-// recorded export or outcome: a finished cordoned run has no process left on
-// the host, so unlike the memory reservation it frees its place before its
-// handoff closes. An admission that is already running, such as a supersession
-// of one whose dispatch stands, passes without a new decision, under a cap
-// lowered or cleared since, as a held memory reservation does. A pass ends the
-// launch's cordoned_launch wait.
-func (tx *WriteTx) RequireCordonedLaunchCap(ctx context.Context, admission domain.ExecutionAdmission) error {
-	if !domain.RunnerBackendClass(admission.Backend).RunsUnderCordon() || admission.AuthIdentityID == nil {
-		return nil
+// A launch under the cordon, cordoned or uncordoned, goes to an eligible
+// host with room. A host is eligible when it was offered, its offer passes
+// the host's current proof (the mint conformance gate the admission then
+// passes again), and it is in no condition that closes every launch. A host
+// the caller closed reads as the conditions it named, one with no offer as
+// unreachable, and an offer its proof doesn't cover as proof_not_current.
+// An uncordoned launch takes a place in its host's count like a cordoned
+// one, because it is a cordoned launch with some denials lifted. A host's
+// room is its CordonedCount against the launches under the cordon running
+// there: a launch holds its place from admission until its
+// export or outcome is recorded, which the cordon records only once the run's
+// end is proven on its host, so a place stays held while its host is
+// unreachable. Among eligible hosts with room it prefers the host of the
+// task's latest launch under the cordon, which holds its worktree and warm caches,
+// then the one running fewest cordoned launches, then the lowest id. The
+// daemon's host gets no preference.
+//
+// The choice waits under the cordoned_launch_cap hold
+// (*domain.CordonedLaunchCapError) when no eligible host has room, or when an
+// older task's cordoned launch waits. Every cordoned launch can use the same
+// hosts, so any older live wait holds a newer launch back; an uncordoned
+// launch waits behind them but never joins their order
+// (ErrUncordonedUnplaced). The refusal's fact names every
+// host, in id order, with what closes it and, when full, its count. When no
+// offer passes its host's proof at all, the admission is the first offer and
+// carries no refusal, so the conformance gate refuses it as not proven, as it
+// did before placement.
+//
+// A launch that already holds a place, such as a supersession of one whose
+// dispatch stands, keeps its recorded host while that host is offered,
+// proven, and in no condition that closes every launch, under a count
+// lowered since, as a held memory reservation does. Otherwise it is placed
+// again like a new launch, with its own place left out of the counts, so a
+// readmission whose host's configuration moved or closed goes to another
+// host.
+func (tx *WriteTx) placeAdmission(ctx context.Context, offers AdmissionOffers) (cordonedPlacement, error) {
+	first := offers.Admissions[0]
+	if !domain.RunnerBackendClass(first.Backend).RunsUnderCordon() || first.AuthIdentityID == nil {
+		return cordonedPlacement{admission: first}, nil
 	}
 	running, err := tx.runningCordonedLaunches(ctx)
 	if err != nil {
-		return fmt.Errorf("cordoned launch %q cap: %w", admission.InvocationID, err)
+		return cordonedPlacement{}, fmt.Errorf("place cordoned launch %q: %w", first.InvocationID, err)
 	}
-	if !slices.Contains(running, admission.InvocationID) {
-		if err := tx.requireCordonedPlace(ctx, admission, running); err != nil {
-			return err
+	counts := make(map[domain.ExecutionHostID]int)
+	holders := make([]domain.InvocationID, 0, len(running))
+	var held domain.ExecutionHostID
+	for _, launch := range running {
+		if launch.invocation == first.InvocationID {
+			held = launch.host
+			continue
+		}
+		counts[launch.host]++
+		holders = append(holders, launch.invocation)
+	}
+	hosts, err := tx.ListExecutionHosts(ctx)
+	if err != nil {
+		return cordonedPlacement{}, fmt.Errorf("place cordoned launch %q: %w", first.InvocationID, err)
+	}
+	for _, offer := range offers.Admissions {
+		if !slices.ContainsFunc(hosts, func(host domain.ExecutionHost) bool { return host.ID == offer.Host() }) {
+			// The run-account gate names an uncordoned launch's missing host.
+			if err := tx.RequireUncordonedHost(ctx, offer); err != nil {
+				return cordonedPlacement{}, err
+			}
+			return cordonedPlacement{}, fmt.Errorf("place cordoned launch %q on host %q: %w",
+				first.InvocationID, offer.Host(), ErrNotFound)
 		}
 	}
-	if _, err := tx.tx.ExecContext(ctx, deleteLaunchWaitSQL, admission.InvocationID); err != nil {
-		return fmt.Errorf("end cordoned launch %q wait: %w", admission.InvocationID, err)
-	}
-	return nil
-}
-
-// requireCordonedPlace is the cap's decision for a launch not yet running.
-func (tx *WriteTx) requireCordonedPlace(
-	ctx context.Context, admission domain.ExecutionAdmission, running []domain.InvocationID,
-) error {
-	record, err := tx.InstanceSettingsRecord(ctx)
+	worktree, err := tx.taskWorktreeHost(ctx, first.RunID)
 	if err != nil {
-		return fmt.Errorf("cordoned launch %q cap: %w", admission.InvocationID, err)
+		return cordonedPlacement{}, fmt.Errorf("place cordoned launch %q: %w", first.InvocationID, err)
 	}
-	limit, err := record.CordonedLaunches()
+	var (
+		considered = make([]domain.CordonedLaunchHost, 0, len(hosts))
+		open       []domain.ExecutionAdmission
+		proven     *domain.ExecutionAdmission
+	)
+	for _, host := range hosts {
+		closed := make(map[domain.ExecutionHostCondition]bool)
+		for _, observed := range host.Conditions {
+			if observed.Condition.ClosesEveryLaunch() {
+				closed[observed.Condition] = true
+			}
+		}
+		offer, offered := offers.offerOn(host.ID)
+		closedBy, callerClosed := offers.Closed[host.ID]
+		switch {
+		case callerClosed:
+			for _, condition := range closedBy {
+				closed[condition] = true
+			}
+		case !offered:
+			if len(closed) == 0 {
+				closed[domain.ExecutionHostUnreachable] = true
+			}
+		default:
+			err := tx.requireBackendConformant(ctx, offer, backendConformanceMint)
+			switch {
+			case err == nil:
+				if proven == nil {
+					proven = &offer
+				}
+			case conformanceRefusal(err):
+				closed[domain.ExecutionHostProofNotCurrent] = true
+			default:
+				return cordonedPlacement{}, fmt.Errorf("place cordoned launch %q: %w", first.InvocationID, err)
+			}
+		}
+		if host.ID == held && offered && len(closed) == 0 {
+			return cordonedPlacement{admission: offer, capped: true}, nil
+		}
+		entry := domain.CordonedLaunchHost{HostID: host.ID, Conditions: []domain.ExecutionHostCondition{}}
+		if count, limit := counts[host.ID], host.CordonedCount(); count >= limit {
+			closed[domain.ExecutionHostCordonedCountFull] = true
+			entry.CordonedCount = &domain.CordonedLaunchCount{Running: count, Limit: limit}
+		}
+		for _, condition := range domain.AllExecutionHostConditions {
+			if closed[condition] {
+				entry.Conditions = append(entry.Conditions, condition)
+			}
+		}
+		considered = append(considered, entry)
+		if len(entry.Conditions) == 0 {
+			open = append(open, offer)
+		}
+	}
+	if proven == nil {
+		return cordonedPlacement{admission: first}, nil
+	}
+	createdAt, err := tx.runTaskCreatedAt(ctx, first.RunID)
 	if err != nil {
-		return fmt.Errorf("cordoned launch %q cap: %w", admission.InvocationID, err)
-	}
-	// No cap set reads as a full count with a limit of 0: the host takes no
-	// cordoned launch until the operator sets one.
-	maxConcurrent := 0
-	if limit != nil {
-		maxConcurrent = limit.MaxConcurrent
-	}
-	createdAt, err := tx.runTaskCreatedAt(ctx, admission.RunID)
-	if err != nil {
-		return fmt.Errorf("cordoned launch %q cap: %w", admission.InvocationID, err)
+		return cordonedPlacement{}, fmt.Errorf("place cordoned launch %q: %w", first.InvocationID, err)
 	}
 	self := launchWait{
-		invocation: admission.InvocationID, resource: LaunchWaitCordonedLaunch,
-		run: admission.RunID, taskCreatedAt: createdAt,
+		invocation: first.InvocationID, resource: LaunchWaitCordonedLaunch,
+		run: first.RunID, taskCreatedAt: createdAt,
 	}
-	ahead, err := tx.launchesAhead(ctx, LaunchWaitCordonedLaunch, self, running, admission.AdmittedAt)
+	ahead, err := tx.launchesAhead(ctx, LaunchWaitCordonedLaunch, self, holders, first.AdmittedAt)
 	if err != nil {
-		return fmt.Errorf("cordoned launch %q cap: %w", admission.InvocationID, err)
+		return cordonedPlacement{}, fmt.Errorf("place cordoned launch %q: %w", first.InvocationID, err)
 	}
-	// The older launches ahead are counted for a full host too, so the fact
-	// says how many wait ahead whichever closes the launch, as the memory
-	// gate's does.
-	if len(running) >= maxConcurrent {
-		return fmt.Errorf("cordoned launch %q: %d of %d running: %w",
-			admission.InvocationID, len(running), maxConcurrent,
-			cordonedCapRefusal(admission, &domain.CordonedLaunchCount{Running: len(running), Limit: maxConcurrent}, ahead))
+	if ahead > 0 || len(open) == 0 {
+		var refusal error = &domain.CordonedLaunchCapError{
+			Hold: domain.CordonedLaunchHold{Hosts: considered, Ahead: ahead},
+		}
+		if domain.RunnerBackendClass(first.Backend).Uncordoned() {
+			refusal = errors.Join(ErrUncordonedUnplaced, refusal)
+		}
+		return cordonedPlacement{admission: *proven, capped: true, refusal: fmt.Errorf(
+			"cordoned launch %q: %d of %d hosts open, %d older cordoned launches wait ahead: %w",
+			first.InvocationID, len(open), len(hosts), ahead, refusal)}, nil
 	}
-	if ahead > 0 {
-		return fmt.Errorf("cordoned launch %q: %d older cordoned launches wait ahead: %w",
-			admission.InvocationID, ahead, cordonedCapRefusal(admission, nil, ahead))
+	// open is in id order, so the first host with the fewest wins a tie.
+	chosen := open[0]
+	for _, offer := range open[1:] {
+		if counts[offer.Host()] < counts[chosen.Host()] {
+			chosen = offer
+		}
+	}
+	if i := slices.IndexFunc(open, func(offer domain.ExecutionAdmission) bool {
+		return offer.Host() == worktree
+	}); i >= 0 {
+		chosen = open[i]
+	}
+	return cordonedPlacement{admission: chosen, capped: true}, nil
+}
+
+// requireCordonedPlace is the cordoned count's gate on a placed admission: it
+// returns the placement's refusal, or ends the launch's cordoned_launch wait
+// on a pass. An admission the count doesn't apply to passes.
+func (tx *WriteTx) requireCordonedPlace(ctx context.Context, placement cordonedPlacement) error {
+	if !placement.capped {
+		return nil
+	}
+	if placement.refusal != nil {
+		return placement.refusal
+	}
+	if _, err := tx.tx.ExecContext(ctx, deleteLaunchWaitSQL, placement.admission.InvocationID); err != nil {
+		return fmt.Errorf("end cordoned launch %q wait: %w", placement.admission.InvocationID, err)
 	}
 	return nil
 }
 
-// cordonedCapRefusal is the cap's refusal for the one host the launch was
-// considered for, with ahead older launches: full when count is set, open
-// otherwise.
-func cordonedCapRefusal(
-	admission domain.ExecutionAdmission, count *domain.CordonedLaunchCount, ahead int,
-) *domain.CordonedLaunchCapError {
-	host := domain.CordonedLaunchHost{HostID: admission.Host(), Conditions: []domain.ExecutionHostCondition{}}
-	if count != nil {
-		host.Conditions = []domain.ExecutionHostCondition{domain.ExecutionHostCordonedCountFull}
-		host.CordonedCount = count
+// conformanceRefusal reports whether err is the conformance gate refusing an
+// admission's proof, rather than failing to read it.
+func conformanceRefusal(err error) bool {
+	return errors.Is(err, ErrBackendNotConformant) ||
+		errors.Is(err, domain.ErrConformanceConfigurationUnbound) ||
+		errors.Is(err, domain.ErrAdmissionConfigurationMismatch) ||
+		errors.Is(err, domain.ErrAdmissionExceedsConformance)
+}
+
+// taskWorktreeHost is the host of the latest admission under the cordon,
+// cordoned or uncordoned, of the task whose run runID is, which holds the
+// task's worktree, or "" when the task has none. The stored body decides the
+// class, the host, and the order.
+func (tx *ReadTx) taskWorktreeHost(ctx context.Context, runID domain.RunID) (domain.ExecutionHostID, error) {
+	run, err := tx.GetRun(ctx, runID)
+	if err != nil {
+		return "", err
 	}
-	return &domain.CordonedLaunchCapError{
-		Hold: domain.CordonedLaunchHold{Hosts: []domain.CordonedLaunchHost{host}, Ahead: ahead},
+	if run.TaskID == "" {
+		return "", nil
 	}
+	ids, err := queryIDs[domain.InvocationID](ctx, tx, listTaskExecutionAdmissionsSQL, string(run.TaskID))
+	if err != nil {
+		return "", fmt.Errorf("list task %q admissions: %w", run.TaskID, err)
+	}
+	var latest *domain.ExecutionAdmission
+	for _, id := range ids {
+		admission, err := tx.GetExecutionAdmissionRecord(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		if !domain.RunnerBackendClass(admission.Backend).RunsUnderCordon() {
+			continue
+		}
+		if latest == nil || !admission.AdmittedAt.Before(latest.AdmittedAt) {
+			latest = &admission
+		}
+	}
+	if latest == nil {
+		return "", nil
+	}
+	return latest.Host(), nil
+}
+
+const listTaskExecutionAdmissionsSQL = `
+SELECT invocation_id FROM execution_admissions
+WHERE run_id IN (SELECT id FROM runs WHERE task_id = ?)
+ORDER BY rowid`
+
+// runningCordonedLaunch is one cordoned launch that holds its host's place.
+type runningCordonedLaunch struct {
+	invocation domain.InvocationID
+	host       domain.ExecutionHostID
 }
 
 // runningCordonedLaunches returns every cordoned execution admission that
-// holds a pool slot and has no recorded export or outcome. The stored body is
-// the authority for the class, as it is for the slot's identity.
-func (tx *ReadTx) runningCordonedLaunches(ctx context.Context) ([]domain.InvocationID, error) {
+// holds a pool slot and has no recorded export or outcome, with the host it
+// runs on. The stored body is the authority for the class and the host, as it
+// is for the slot's identity.
+func (tx *ReadTx) runningCordonedLaunches(ctx context.Context) ([]runningCordonedLaunch, error) {
 	candidates, err := queryIDs[domain.InvocationID](ctx, tx, listSlotCandidateExecutionsSQL, "")
 	if err != nil {
 		return nil, fmt.Errorf("list slot-holding executions: %w", err)
 	}
-	var running []domain.InvocationID
+	var running []runningCordonedLaunch
 	for _, id := range candidates {
 		terminal, err := tx.executionTerminal(ctx, id)
 		if err != nil {
@@ -132,9 +365,9 @@ func (tx *ReadTx) runningCordonedLaunches(ctx context.Context) ([]domain.Invocat
 			return nil, err
 		}
 		// An uncordoned run is a cordoned launch with some denials lifted,
-		// so it takes a place under the same cap.
+		// so it takes a place in its host's count.
 		if domain.RunnerBackendClass(admission.Backend).RunsUnderCordon() {
-			running = append(running, id)
+			running = append(running, runningCordonedLaunch{invocation: id, host: admission.Host()})
 		}
 	}
 	return running, nil

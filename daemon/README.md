@@ -2784,24 +2784,49 @@ one. A launch waiting for its pool slot joins that order only once the slot
 is free, and a launch nothing retries any more, such as a review that failed
 for good, leaves it five minutes after its last refusal.
 
-**A cordoned launch counts against a cap, not the budget** (#3471). A
-cordoned writer has no VM, so its execution admission reserves no memory.
-The instance's `cordoned_launches.max_concurrent` setting (Store Instance
-And Project Settings) caps how many run at once, and **no cordoned launch
-starts until a cap is set.** A cordoned launch counts from its admission
-until its export or outcome is recorded. One over the cap, or with no cap
-set, stays pending under a `cordoned_launch_cap` hold until it starts.
-The hold's `cordoned_launch` fact names each host the launch was
-considered for, what closes it (`cordoned_count_full`, with the running
-count and the cap, 0 when none is set), and how many older launches wait
-ahead. Every launch names the daemon's own host, `daemon`, until
-admission chooses among hosts (#2166); the stage driver refuses a new
-cordoned start that names no host, and any start on another host, and
-that attempt alone holds under `backend_not_conformant`. Free places go
-to the oldest task first, in an order of their own: a launch waiting for
-a cordoned place never holds back a warded launch that fits the budget,
-and one waiting for memory never holds back a cordoned launch under the
-cap. Usage-pool slots are unchanged.
+**A cordoned launch counts against its host's count, not the budget**
+(#3471, #2166). A cordoned writer has no VM, so its execution admission
+reserves no memory. Each execution host runs at most its cordoned count
+of cordoned launches at once: 4 by default, or the host's override (Set A
+Host's Cordoned Count). A launch holds its host's place from its admission
+until its export or outcome is recorded, which the cordon records only
+once the run's end is proven on that host, so a place stays held while its
+host is unreachable.
+
+Admission places each cordoned launch on one host, in the transaction that
+records it. A host is eligible when the daemon composes a cordon for it
+whose declared capabilities clear the class's floor, its current proof
+covers that cordon, and it is in no condition that closes every launch
+(such as `lost`, `unreachable`, or `other_build`). Among eligible hosts
+with room, a launch goes to the host of its task's latest cordoned launch,
+which holds the task's worktree, then to the host running fewest cordoned
+launches, ties to the lowest id. The daemon's own host gets no preference.
+An uncordoned launch (Run The Cordoned Writer) is placed the same way among
+the hosts open to it, and counts against its host with the cordoned ones.
+The admission records its host, and that host's configuration digest and
+capabilities; the conformance gate checks that host's proof, and the start
+authority refuses an unattended start whose digest isn't the one its
+host's cordon yields now. A recorded attempt whose host's configuration
+moved before it started is admitted and placed again (#3433). For a
+cordoned launch only the daemon's own host, `daemon`, is offered today: a named host's gate runs
+its starts, but admission and the start authority learn its cordon only
+with #3784, so placement reads it as `unreachable`. The stage driver
+refuses a new cordoned start that names no host or a host with no composed
+gate, and that attempt alone holds under `backend_not_conformant`.
+
+With no eligible host with room, a launch stays pending under a
+`cordoned_launch_cap` hold until a place frees. The hold's
+`cordoned_launch` fact names every host in id order, with what closes it
+(`proof_not_current` for a host whose cordon or proof doesn't cover the
+launch, `unreachable` for a host with no cordon composed,
+`cordoned_count_full` with the running count and the limit, and any
+stored condition that closes every launch), and how many older launches
+wait ahead. With no host's cordon clearing the floor at all, the launch
+holds under `backend_not_conformant` instead. Free places go to the oldest
+task first, in an order of their own: a launch waiting for a cordoned place
+never holds back a warded launch that fits the budget, and one waiting for
+memory never holds back a cordoned launch with a place. Usage-pool slots
+are unchanged.
 
 The publication lane advances independent runs at once (#3214). Each pass
 starts each run's pending tasks in that run's own goroutine and doesn't wait
@@ -7723,9 +7748,11 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   `cordoned_host_process`, `host_open` whatever egress the run's policy
   asks for, and the image selection picked, which verification and rebuild
   compare against. Under `unattended` its floor is the cordon's four
-  capabilities and it binds the cordon's configuration digest, which the
-  store's proof gate and the start authority re-check; under
-  `attended_dev` it needs none. `freesided inspect task` shows the class as
+  capabilities and it binds its host's cordon's configuration digest,
+  which the store's proof gate and the start authority re-check against
+  that host; under `attended_dev` it needs none. The attempt is offered on
+  every host whose cordon clears the floor, and the store places it on one
+  (Bound Container Memory). `freesided inspect task` shows the class as
   each admission's `backend`.
 - **A run keeps its first writer's class.** Every later writer admission
   of the run, a remediation round or an operator-feedback turn, must
@@ -7745,10 +7772,13 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   manifests.
 - **A missing or unproven cordon holds, never falls back.** A writer
   resolved to the cordon on a daemon that composed none, or under
-  `unattended` with a cordon that declares less than its four
-  capabilities, holds its own invocation under `backend_not_conformant`
+  `unattended` where no host's cordon declares its four capabilities,
+  holds its own invocation under `backend_not_conformant`
   (`ErrCordonNotConformant`) and records nothing. It never runs on the
-  ward. So a daemon with no `-cordon-agent-cli` holds every writer until a
+  ward. A host whose cordon's proof failed is closed to every launch, so an
+  attended one whose only host is so closed waits under
+  `cordoned_launch_cap` until the proof passes, though attended needs no
+  proof. So a daemon with no `-cordon-agent-cli` holds every writer until a
   project sets `writer_class` to warded.
 - **Attachments refuse a cordoned writer.** The cordoned driver can't
   deliver attached files yet (#3593), so an attempt whose stage inputs
@@ -7763,7 +7793,7 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   `uncordoned_simulator_host_process`, `uncordoned_desktop_host_process`,
   or `uncordoned_simulator_desktop_host_process` (`domain.UncordonedClass`,
   #3629). Each runs under the cordon's rules where they share a path: the
-  host's network, no memory reservation, the cordoned launch cap, and a run
+  host's network, no memory reservation, a place in its host's count, and a run
   that pins its first writer's class, so a setting changed mid-run holds
   the next writer as a `writer_class` change does. The Simulator classes
   declare `supports_cordoned_launch_denial_outside_simulator` in place of
@@ -7776,17 +7806,19 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   any host in a `no_simulator` or `no_desktop_control` the class needs, and
   under `unattended` any host where this daemon yields no configuration
   for the class or has no passed proof of it (`proof_not_current`), then
-  takes the open host with the lowest id. The admission records that host,
-  and under `unattended` the host's configuration digest and its proof's
-  capabilities. The store refuses an uncordoned admission on a host with no
+  offers each open host, and the store places the launch among them as it
+  does a cordoned one (Bound Container Memory). The admission records that
+  host, and under `unattended` the host's configuration digest and its
+  proof's capabilities. The store refuses an uncordoned admission on a host with no
   record or the daemon owner's account
   (`domain.ErrUncordonedOnDaemonOwnerHost`), and the start authority
   re-checks the account and the host's own proof before the driver starts.
 - **A launch no host can take holds.** With every host closed, the writer
   holds its own invocation under `cordoned_launch_cap`, whose fact names
-  each host and what closes it, with none ahead, and records nothing. It
-  joins no cordoned launch order, so it holds back no cordoned launch, and
-  a pass after a host opens admits it.
+  each host and what closes it, with none ahead, and records nothing. One
+  whose open hosts are all full, or that has an older cordoned launch
+  waiting ahead, holds the same way. Neither joins the cordoned launch
+  order, so it holds back no cordoned launch, and a later pass admits it.
 - **No uncordoned launch runs yet.** The uncordoned classes have no rule
   file until #3630 and #3631 add them, so the composed daemon yields no
   uncordoned configuration (every `unattended` uncordoned launch holds on

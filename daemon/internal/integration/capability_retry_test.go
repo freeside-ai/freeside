@@ -685,7 +685,9 @@ func TestCapabilityRetryHoldsWhenItsRunNowResolvesTheCordon(t *testing.T) {
 					Fetcher: fetcher, Blobs: blobs, Now: func() time.Time { return admittedAt },
 					PromptPackageDigest: capabilityRetrySpecificationPrompt,
 				}),
-				engine.WithCordonedWriters(cordon),
+				engine.WithCordonedWriters(map[domain.ExecutionHostID]exec.ConfigurationBoundBackend{
+					domain.DaemonHostID: cordon,
+				}),
 				// The project names no writer class, so its writers now
 				// resolve to the cordon.
 				engine.WithProjectAuthority(engine.FixedProjectAuthority(engine.ProjectAuthority{

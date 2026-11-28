@@ -346,11 +346,11 @@ func (tx *ReadTx) RequireHostVerificationConformant(
 }
 
 // admissionHost names the execution host whose proof an admission is gated
-// against. The gates take it from the admission here, never from a caller,
-// so no caller can pair an admission with another host's proof. It is the
-// host the admission records, the daemon's for every admission that
-// records none, so an uncordoned launch is gated by the proof of the host
-// that runs it (#3629).
+// against: the host the admission records (#2166), so the gate re-checks the
+// current proof of the host the launch runs on. The gates take it from the
+// admission here, never from a caller, so no caller can pair an admission
+// with another host's proof. An admission recorded before hosts existed
+// names none and reads as the daemon's host, where it ran.
 func admissionHost(admission domain.ExecutionAdmission) domain.ExecutionHostID {
 	return admission.Host()
 }

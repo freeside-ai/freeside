@@ -392,7 +392,8 @@ func TestReleasedImportKeepsCurrentPolicyAcrossBackendChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
-		return tx.SupersedeUnstartedExecutionAdmission(ctx, admission, readmitted, nil)
+		_, err := tx.SupersedeUnstartedExecutionAdmission(ctx, admission, store.OfferAdmission(readmitted), nil)
+		return err
 	}); err != nil {
 		t.Fatalf("supersede the unstarted admission: %v", err)
 	}

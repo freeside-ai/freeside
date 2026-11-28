@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"encoding/json"
 	"fmt"
 	"reflect"
 	"testing"
@@ -14,16 +13,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-func recordCordonedCap(t *testing.T, st *store.Store, maxConcurrent int, at time.Time) {
+// setDaemonHostCondition records the daemon's host in condition.
+func setDaemonHostCondition(t *testing.T, st *store.Store, condition domain.ExecutionHostCondition, at time.Time) {
 	t.Helper()
-	value, err := json.Marshal(domain.CordonedLaunchSettings{MaxConcurrent: maxConcurrent})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
-		_, err := tx.AppendInstanceSettingsRevision(t.Context(), domain.InstanceSettingsInput{
-			Section: domain.InstanceSectionCordonedLaunches, Value: value, SetBy: "cli:operator",
-		}, at)
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+		_, err := tx.SetExecutionHostCondition(t.Context(), domain.DaemonHostID, condition, at)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -66,7 +60,7 @@ func newCordonedImplementer(t *testing.T) cordonedImplementer {
 		BackendName: string(domain.BackendCordonedHostProcess),
 		Caps:        exec.NewCapabilitySet(domain.CordonedCapabilities()...),
 	}
-	engine.admission.cordon, engine.admission.cordonConfigurationDigest = cordon, cordon.ConfigurationDigest()
+	engine.admission.cordons = daemonCordon(cordon)
 	proof, err := domain.NewBackendConformance(domain.BackendConformanceInput{
 		Backend: domain.BackendCordonedHostProcess, Outcome: domain.ConformancePassed,
 		ConfigurationDigest: cordon.ConfigurationDigest(), Capabilities: domain.CordonedCapabilities(),
@@ -89,18 +83,20 @@ func newCordonedImplementer(t *testing.T) cordonedImplementer {
 	}
 }
 
-// TestCordonedDispatchWaitsForACapAndReservesNoMemory: with no cap set an
-// implementer the admitter places on the cordon stays pending under a
-// cordoned_launch_cap hold, in the cordoned launch order; once a cap is set
-// it starts, though the memory budget is full, because a cordoned launch
+// TestCordonedDispatchWaitsForAPlaceAndReservesNoMemory: with the daemon's
+// host, its only host, closed, an implementer the admitter places on the
+// cordon stays pending under a cordoned_launch_cap hold naming the host and
+// what closes it, in the cordoned launch order; once the host opens it
+// starts there, though the memory budget is full, because a cordoned launch
 // reserves no memory, and starting clears the hold and the wait (#3471,
-// #3472).
-func TestCordonedDispatchWaitsForACapAndReservesNoMemory(t *testing.T) {
+// #3472, #2166).
+func TestCordonedDispatchWaitsForAPlaceAndReservesNoMemory(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	c := newCordonedImplementer(t)
 	f, driver, engine, cordon, runID, id := c.specificationFixture, c.driver, c.engine, c.cordon, c.runID, c.id
 	fillMemory(t, f.store, runID, 3072, 3072, *f.now)
+	setDaemonHostCondition(t, f.store, domain.ExecutionHostOtherBuild, *f.now)
 	if _, err := engine.Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -108,17 +104,15 @@ func TestCordonedDispatchWaitsForACapAndReservesNoMemory(t *testing.T) {
 	if hold == nil || hold.Reason != domain.HoldCordonedLaunchCap {
 		t.Fatalf("hold = %+v, want cordoned_launch_cap", hold)
 	}
-	// No cap set reads as the daemon's host with a full count of 0.
 	wantFact := domain.CordonedLaunchHold{Hosts: []domain.CordonedLaunchHost{{
-		HostID:        domain.DaemonHostID,
-		Conditions:    []domain.ExecutionHostCondition{domain.ExecutionHostCordonedCountFull},
-		CordonedCount: &domain.CordonedLaunchCount{Running: 0, Limit: 0},
+		HostID:     domain.DaemonHostID,
+		Conditions: []domain.ExecutionHostCondition{domain.ExecutionHostOtherBuild},
 	}}}
 	if hold.CordonedLaunch == nil || !reflect.DeepEqual(*hold.CordonedLaunch, wantFact) {
 		t.Fatalf("hold fact = %+v, want %+v", hold.CordonedLaunch, wantFact)
 	}
 	if _, started := driver.StartSpec(id); started {
-		t.Fatal("a cordoned dispatch started with no cap set")
+		t.Fatal("a cordoned dispatch started with its only host closed")
 	}
 	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
 		_, resource, waiting, err := tx.LaunchWait(ctx, id)
@@ -130,13 +124,18 @@ func TestCordonedDispatchWaitsForACapAndReservesNoMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	recordCordonedCap(t, f.store, 1, *f.now)
+	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+		_, err := tx.ClearExecutionHostCondition(ctx, domain.DaemonHostID, domain.ExecutionHostOtherBuild)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := engine.Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
 	spec, started := driver.StartSpec(id)
 	if !started {
-		t.Fatal("a cordoned dispatch under the cap did not start beside a full memory budget")
+		t.Fatal("a cordoned dispatch with a place free did not start beside a full memory budget")
 	}
 	if spec.RunnerClass != domain.BackendCordonedHostProcess || spec.ExecutionHostID != domain.DaemonHostID {
 		t.Fatalf("started with runner class %q on host %q, want the cordon on the daemon's host",

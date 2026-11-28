@@ -71,8 +71,9 @@ func requireHostsClosed(t *testing.T, admitted bool, err error, hosts ...domain.
 // host and its setting's condition, joins no cordoned launch order, and
 // writes nothing. Hosts added later in conditions that close them, every
 // launch's or the Simulator's, still hold it; a desktop-control condition
-// doesn't close a Simulator launch. Once a host is open the next pass admits
-// it on the open host with the lowest id, and the store records it.
+// doesn't close a Simulator launch. Once hosts are open the next pass offers
+// it on each of them, the store places it on the lowest id when neither runs
+// a launch nor holds the task's worktree, and records it.
 func TestUncordonedWriterWaitsForAHostThatCanTakeIt(t *testing.T) {
 	t.Parallel()
 	f := newInputFilesFixture(t)
@@ -89,6 +90,22 @@ func TestUncordonedWriterWaitsForAHostThatCanTakeIt(t *testing.T) {
 		_, _, waiting, err := tx.LaunchWait(t.Context(), f.binding.invocation.ID)
 		if waiting {
 			return errors.New("the held launch joined a launch order")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The store's own refusal, an open host with no room, joins none either.
+	full := errors.Join(store.ErrUncordonedUnplaced, &domain.CordonedLaunchCapError{})
+	if err := recordLaunchOrder(t.Context(), f.store, f.engine.signet, f.run.ID,
+		f.binding.invocation.ID, full, agentTestAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
+		_, _, waiting, err := tx.LaunchWait(t.Context(), f.binding.invocation.ID)
+		if waiting {
+			return errors.New("the unplaced launch joined a launch order")
 		}
 		return err
 	}); err != nil {
@@ -149,7 +166,7 @@ func TestUnattendedUncordonedPlacementNeedsTheHostsProof(t *testing.T) {
 	f := newInputFilesFixture(t)
 	addRunnerHost(t, f.store, "attic")
 	addRunnerHost(t, f.store, "studio")
-	place := func() (uncordonedPlacement, error) {
+	place := func() ([]uncordonedPlacement, map[domain.ExecutionHostID][]domain.ExecutionHostCondition, error) {
 		return f.engine.placeUncordoned(t.Context(), domain.ModeUnattended, class)
 	}
 	unproven := []domain.CordonedLaunchHost{
@@ -159,7 +176,7 @@ func TestUnattendedUncordonedPlacementNeedsTheHostsProof(t *testing.T) {
 		closedHost("studio", domain.ExecutionHostProofNotCurrent),
 	}
 
-	_, err := place()
+	_, _, err := place()
 	requireHostsClosed(t, false, err, unproven...)
 
 	f.engine.admission.uncordonedConfiguration = func(host domain.ExecutionHostID, got domain.RunnerBackendClass) domain.Digest {
@@ -168,7 +185,7 @@ func TestUnattendedUncordonedPlacementNeedsTheHostsProof(t *testing.T) {
 		}
 		return ""
 	}
-	_, err = place()
+	_, _, err = place()
 	requireHostsClosed(t, false, err, unproven...)
 
 	ceiling, _ := domain.ProvableCapabilities(class)
@@ -199,16 +216,24 @@ func TestUnattendedUncordonedPlacementNeedsTheHostsProof(t *testing.T) {
 		}
 	}
 	record("attic", weaker)
-	_, err = place()
+	_, _, err = place()
 	requireHostsClosed(t, false, err, unproven...)
 
 	record("studio", ceiling)
-	placement, err := place()
+	placements, closed, err := place()
 	if err != nil {
 		t.Fatalf("place with a proof: %v", err)
 	}
-	if placement.host != "studio" || placement.digest != digest || !reflect.DeepEqual(placement.capabilities, ceiling) {
-		t.Fatalf("placement = %+v, want studio under %s with %v", placement, digest, ceiling)
+	if len(placements) != 1 || placements[0].host != "studio" || placements[0].digest != digest ||
+		!reflect.DeepEqual(placements[0].capabilities, ceiling) {
+		t.Fatalf("placements = %+v, want studio alone under %s with %v", placements, digest, ceiling)
+	}
+	// The hosts it can't use reach the store's hold with their own
+	// conditions, not as unreachable.
+	if want := map[domain.ExecutionHostID][]domain.ExecutionHostCondition{
+		"attic": unproven[0].Conditions, domain.DaemonHostID: unproven[1].Conditions,
+	}; !reflect.DeepEqual(closed, want) {
+		t.Fatalf("closed = %v, want %v", closed, want)
 	}
 }
 

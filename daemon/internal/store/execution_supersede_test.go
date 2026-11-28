@@ -62,6 +62,29 @@ func seedConformanceOn(t *testing.T, s *store.Store, host domain.ExecutionHostID
 	}
 }
 
+// seedHostConformance stores host, unless it is already stored, with a
+// passed ward proof of digest on it.
+func seedHostConformance(t *testing.T, s *store.Store, host domain.ExecutionHostID, digest domain.Digest) {
+	t.Helper()
+	if err := s.Write(context.Background(), func(tx *store.WriteTx) error {
+		err := tx.AddExecutionHost(context.Background(), extraExecutionHost(host, string(host)))
+		if errors.Is(err, domain.ErrExecutionHostExists) {
+			return nil
+		}
+		return err
+	}); err != nil {
+		t.Fatalf("add host %s: %v", host, err)
+	}
+	record, err := domain.NewBackendConformance(domain.BackendConformanceInput{
+		Backend: domain.BackendFreshVMReadOnlyVolumeHandoff, Outcome: domain.ConformancePassed,
+		ConfigurationDigest: digest, Capabilities: conformantCapabilities(t), ProvedAt: admissionEpoch,
+	})
+	if err != nil {
+		t.Fatalf("NewBackendConformance: %v", err)
+	}
+	recordConformanceOn(t, s, host, record)
+}
+
 // newSupersedeFixture records the stale admission; staleMutate and
 // freshMutate adjust the two admissions' inputs, and freshConformant says
 // whether the fresh configuration has a passed conformance record.
@@ -95,17 +118,13 @@ func newSupersedeFixture(
 	if freshConformant {
 		seedConformanceFor(t, s, supersedeConfigDigest)
 	}
-	// A proof is read on the host an admission names, so a fixture that
-	// names another host records it with both configurations proved there.
-	for _, host := range []domain.ExecutionHostID{f.admission.ExecutionHostID, fresh.ExecutionHostID} {
-		if host == "" || host == domain.DaemonHostID {
-			continue
-		}
-		if _, err := readExecutionHost(t, s, host); errors.Is(err, store.ErrNotFound) {
-			addHost(t, s, extraExecutionHost(host, string(host)))
-			seedConformanceOn(t, s, host, f.admission.BackendConfigurationDigest)
-			seedConformanceOn(t, s, host, supersedeConfigDigest)
-		}
+	// The conformance gate reads the proof of an admission's own host, so an
+	// admission placed elsewhere has its host stored and proved there too.
+	if host := f.admission.Host(); host != domain.DaemonHostID {
+		seedHostConformance(t, s, host, f.admission.BackendConfigurationDigest)
+	}
+	if host := fresh.Host(); host != domain.DaemonHostID && freshConformant {
+		seedHostConformance(t, s, host, fresh.BackendConfigurationDigest)
 	}
 	if err := recordAdmission(t, s, f.admission); err != nil {
 		t.Fatalf("record stale admission: %v", err)
@@ -116,7 +135,8 @@ func newSupersedeFixture(
 func (f supersedeFixture) supersede(t *testing.T) error {
 	t.Helper()
 	return f.store.Write(context.Background(), func(tx *store.WriteTx) error {
-		return tx.SupersedeUnstartedExecutionAdmission(context.Background(), f.stale, f.fresh, nil)
+		_, err := tx.SupersedeUnstartedExecutionAdmission(context.Background(), f.stale, store.OfferAdmission(f.fresh), nil)
+		return err
 	})
 }
 
@@ -233,6 +253,27 @@ func TestExecutionAdmissionHostColumn(t *testing.T) {
 				t.Fatalf("superseding admission host column = %q, want %q", got, tc.afterSupersede)
 			}
 		})
+	}
+}
+
+// TestSupersedeAcceptsAnotherHostUnderTheSameConfiguration: placement may
+// move a re-admission to another host whose backend binds the stale
+// admission's own configuration, and that is a supersession, not a replay of
+// the same admission (#2166).
+func TestSupersedeAcceptsAnotherHostUnderTheSameConfiguration(t *testing.T) {
+	t.Parallel()
+	var staleDigest domain.Digest
+	f := newSupersedeFixture(t, func(in *domain.ExecutionAdmissionInput) {
+		staleDigest = in.BackendConfigurationDigest
+	}, func(in *domain.ExecutionAdmissionInput) {
+		in.ExecutionHostID = "mac-studio"
+		in.BackendConfigurationDigest = staleDigest
+	}, true)
+	if err := f.supersede(t); err != nil {
+		t.Fatalf("supersede onto another host under the same configuration: %v", err)
+	}
+	if got := f.storedHostColumn(t); got != "mac-studio" {
+		t.Fatalf("superseding admission host column = %q, want mac-studio", got)
 	}
 }
 

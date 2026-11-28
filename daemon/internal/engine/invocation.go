@@ -806,7 +806,7 @@ func (e *Engine) dispatchAdmittedIntent(
 	// already admitted, which is the same mistake as letting the current
 	// configuration decide whether to read the record at all.
 	var (
-		fresh        *domain.ExecutionAdmission
+		fresh        *store.AdmissionOffers
 		admittedBase domain.BaseRevision
 	)
 	if !attemptRecorded(binding.run, invocationID) {
@@ -834,7 +834,7 @@ func (e *Engine) dispatchAdmittedIntent(
 		}); err != nil {
 			return false, false, fmt.Errorf("intent %q: %w", entry.IdempotencyKey, err)
 		}
-		admission, base, admitted, err := e.admitAttempt(ctx, binding, stage, invocationID)
+		offers, base, admitted, err := e.admitAttemptOffers(ctx, binding, stage, invocationID)
 		if err != nil {
 			// A backend below the floor is a typed refusal (§5.7): nothing
 			// is appended and nothing is started, so the intent stays
@@ -842,7 +842,7 @@ func (e *Engine) dispatchAdmittedIntent(
 			return false, false, fmt.Errorf("intent %q: %w", entry.IdempotencyKey, err)
 		}
 		if admitted {
-			fresh, admittedBase = &admission, base
+			fresh, admittedBase = &offers, base
 		}
 	} else if reserved, err := e.readmitStaleAdmission(ctx, binding, stage, invocationID); err != nil {
 		// A recorded attempt that never started and was admitted under a
@@ -1387,20 +1387,20 @@ func decodeInvocationRequest(payload []byte) (invocationRequest, error) {
 // with no audited class or an admission for an attempt that was never
 // appended, and a crash between them is exactly when the record matters.
 // purpose is written only on a new attempt; a replay leaves the recorded
-// attempt, purpose included, as it is. admittedBase is the run's base fresh
-// was admitted from (admitAttempt), which the write records on a run that
-// has none; it is unused without fresh.
+// attempt, purpose included, as it is. fresh is the new attempt's offers,
+// one per host it may run on, and the write records the one the store
+// places (store.AdmissionOffers); the offers differ only in their host, so
+// every check here reads the first. admittedBase is the run's base fresh
+// was admitted from (admitAttemptOffers), which the write records on a run
+// that has none; it is unused without fresh.
 func (e *Engine) recordAttempt(
 	ctx context.Context, runID domain.RunID, stageID domain.StageID,
 	invocationID domain.InvocationID, purpose *domain.AttemptPurpose,
-	outboxStatus string, fresh *domain.ExecutionAdmission, admittedBase domain.BaseRevision,
+	outboxStatus string, fresh *store.AdmissionOffers, admittedBase domain.BaseRevision,
 ) (bool, domain.ExecutionAdmission, bool, error) {
 	added := false
 	var effective domain.ExecutionAdmission
 	bound := fresh != nil
-	if fresh != nil {
-		effective = *fresh
-	}
 	err := e.store.Write(ctx, func(tx *store.WriteTx) error {
 		if err := requireTaskExecutionOpen(ctx, &tx.ReadTx, runID); err != nil {
 			return err
@@ -1497,10 +1497,10 @@ func (e *Engine) recordAttempt(
 			return err
 		}
 		if fresh != nil {
-			if err := e.requireAdmissionProjectReady(ctx, &tx.ReadTx, *fresh, run.ProjectID); err != nil {
+			if err := e.requireAdmissionProjectReady(ctx, &tx.ReadTx, fresh.Admissions[0], run.ProjectID); err != nil {
 				return err
 			}
-			if err := e.requireReviewConfigurationApproved(ctx, tx, *fresh); err != nil {
+			if err := e.requireReviewConfigurationApproved(ctx, tx, fresh.Admissions[0]); err != nil {
 				return err
 			}
 			// The run's first admission records the base every later one
@@ -1528,11 +1528,11 @@ func (e *Engine) recordAttempt(
 			return err
 		}
 		if fresh != nil {
-			memory, err := e.executionMemory(ctx, &tx.ReadTx, run, *fresh)
+			memory, err := e.executionMemory(ctx, &tx.ReadTx, run, fresh.Admissions[0])
 			if err != nil {
 				return err
 			}
-			if err := tx.RecordExecutionAdmissionReserving(ctx, *fresh, memory); err != nil {
+			if effective, err = tx.RecordExecutionAdmissionReserving(ctx, *fresh, memory); err != nil {
 				return err
 			}
 			// §5.7 requires a waived admission to surface its degraded
@@ -1540,7 +1540,7 @@ func (e *Engine) recordAttempt(
 			// transaction: an admission committed without its notice would
 			// leave unattended work running on the exception with nothing
 			// telling the operator so.
-			if fresh.BackupEncryptionWaiver != nil {
+			if effective.BackupEncryptionWaiver != nil {
 				createdAt := e.admission.now().UTC()
 				subject := domain.Subject{
 					Type: domain.SubjectRun, ID: domain.SubjectID(run.ID), RunID: &run.ID,
@@ -1550,7 +1550,7 @@ func (e *Engine) recordAttempt(
 					return err
 				}
 				item, err := waivedPostureItem(
-					run, invocationID, *fresh.BackupEncryptionWaiver, createdAt, names,
+					run, invocationID, *effective.BackupEncryptionWaiver, createdAt, names,
 				)
 				if err != nil {
 					return err
