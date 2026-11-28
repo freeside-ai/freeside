@@ -4526,3 +4526,44 @@ denials of the owner's files the spike found readable.
 answers to its open decisions, measured by the #3596 spike
 ([report](../spikes/cordoned-shared-host.md));
 [decision note](../../devlog/2026-11-25-0151-cordoned-runs-on-hosts.md).)
+
+## Revision 138 ("Trusted Warm Build Caches"):
+
+1. **A ward room may start from a trusted build cache** (Section
+   [6](../plan.md#6-verification), Trusted Build Caches). The daemon builds a Go build
+   and lint cache only from a commit on the default branch, in a clean ward
+   room that starts cold, by the approved recipe. The cache is content-addressed and bound to
+   the toolchain and project image digests. A room receives it read-only and
+   copies it into its own writable cache, and nothing a writer, candidate, or
+   verifier writes reaches a stored cache. It covers verification,
+   handoff-check, and warded writer rooms; the cordoned self-check and the
+   slot executor keep their caches.
+2. **A seeded room is still a clean room, and an unusable cache decides no
+   verdict** (Section [6](../plan.md#6-verification), Trusted Build Caches). A seeded
+   run executes every test it selects; no test result is reused. A cache
+   that is missing, mismatched, or refused means a cold run, never a failed,
+   skipped, or passed check.
+3. **The proof names the cache as evidence of what ran** (Section
+   [6](../plan.md#6-verification), The Verification State Algebra): its digest, or that
+   the run was cold, the way it names the base. It is not a match key, so a
+   later cache build leaves a proof valid.
+4. **The cache is control-plane state, not continuity** (Section
+   [5.8](../plan.md#58-control-plane-trust)). No invocation writes it, so the rule
+   against carrying state from one invocation to another still holds.
+5. **The owner accepts the residual** (Section [14](../plan.md#14-risks)): building
+   the cache runs merged code, and a seeded run trusts Go's cache keys.
+
+Rejected: one cache that every room shares and writes, as the cordoned
+self-check's host caches are, and writing a candidate's cache back, since
+either lets a candidate plant output a later run trusts; reusing test
+results, since a cached pass is not a run; making the cache digest a match
+key, since a seeded and a cold run prove the same thing and a key would void
+same-head verification reuse (#3445) each time a new cache is built; and
+building the cache by compiling and linting alone, so no repository code runs
+while it is written, which the approved-recipe rule replaces.
+
+Nothing in this revision is built yet: #3414 builds it for verification
+rooms, then a later unit for warded writer rooms, on tracker #3418.
+
+(Owner's throughput assessment of 2026-11-18 and the rules set in #3409;
+[decision note](../../devlog/2026-11-28-0909-trusted-build-caches.md).)
