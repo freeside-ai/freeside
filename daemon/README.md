@@ -1475,7 +1475,9 @@ the PEM-copy pattern that can be detected from one machine.
 
 ## Running a Dev Daemon
 
-Agents and scripts run the `ephemeral` tier and nothing else. The
+Agents and scripts run the `ephemeral` tier and nothing else, apart from
+the `prod` lifecycle commands an owner's delegation covers in one proof
+run. The
 [environment rules](../docs/plan.md#environments-prod-dev-and-ephemeral) are
 the authority; this section says which command to reach for.
 
@@ -1503,7 +1505,11 @@ the authority; this section says which command to reach for.
   Both of its tiers are the operator's: omitting the tier installs `prod`,
   and the `dev` install is the operator's own too. Its `--prod` flag lets a
   non-interactive caller confirm `prod` on the operator's explicit
-  instruction; an agent never passes it on its own.
+  instruction; an agent never passes it on its own. The one exception is
+  a proof session the owner delegated `prod`'s lifecycle commands to,
+  which may run the `prod` install from a default-branch build for that
+  run ([plan §10](../docs/plan.md#environments-prod-dev-and-ephemeral),
+  Rules).
 - **Attaching to production is an operator act.** The `FreesideMacProd` Xcode
   scheme runs a Debug build with `FREESIDE_ENV=prod`, so it connects to the
   `prod` daemon on port `7331`. It is not a passive attachment: the build
@@ -1516,8 +1522,11 @@ the authority; this section says which command to reach for.
 
 **Production resources.** Only the operator touches these: through the
 `prod` install, or through the operator-only acts above, such as the
-`FreesideMacProd` scheme. Agent, script, and `ephemeral` work never does;
-this is a rule, not an enforced boundary. The values are the `prod` column
+`FreesideMacProd` scheme. The one exception is a proof session the owner
+delegated `prod`'s lifecycle commands to, through those commands only and
+for that run ([plan §10](../docs/plan.md#environments-prod-dev-and-ephemeral),
+Rules). Other agent, script, and `ephemeral` work never does; this is a
+rule, not an enforced boundary. The values are the `prod` column
 of the plan's derived identifiers table, where `<root>` is the state root:
 
 | Identifier | `prod` |
