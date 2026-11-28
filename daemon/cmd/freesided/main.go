@@ -813,15 +813,22 @@ const installedTailscaleWait = time.Minute
 func storedExecution(root, stateDir, listenAddr string, logger *slog.Logger) *daemoncompose.StoredExecution {
 	return &daemoncompose.StoredExecution{ReadManualSubmission: func(path string) (map[domain.ProjectID]engine.ManualInitiator, error) {
 		return readManualSubmissionProjects(path, logger)
-	}, Launch: daemoncompose.RunLaunch{
+	}, Launch: prodRunLaunch(stateDir, filepath.Join(root, "daemon"), filepath.Join(root, "credentials"), listenAddr)}
+}
+
+// prodRunLaunch is the launch the installed daemon composes its driver from.
+// auth prepare computes the review configuration digest prod's start
+// requires from the same launch, so the two can't bind different values.
+func prodRunLaunch(stateDir, appStateDir, appCredentialsDir, listenAddr string) daemoncompose.RunLaunch {
+	return daemoncompose.RunLaunch{
 		StateDir:    stateDir,
-		AppStateDir: filepath.Join(root, "daemon"), AppCredentialsDir: filepath.Join(root, "credentials"),
+		AppStateDir: appStateDir, AppCredentialsDir: appCredentialsDir,
 		ListenPort:            listenPort(listenAddr),
 		ProviderEndpoints:     []string{unattendedProviderEndpoints},
 		ReviewWorkspaceSizeMB: unattendedReviewWorkspaceSizeMB,
 		RunConformance:        true,
 		OperatingMode:         domain.ModeUnattended,
-	}}
+	}
 }
 
 // runWithDriverlessRetry runs the start on a context from newContext. When the
