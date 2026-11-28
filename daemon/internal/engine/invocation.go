@@ -1149,18 +1149,23 @@ func (e *Engine) collectWorkflowTerminal(ctx context.Context, runID domain.RunID
 			if closed {
 				return exec.StageResult{}, false, nil
 			}
-			var pendingDispatch bool
+			var pendingDispatch, stopped bool
 			if outboxErr := e.store.Read(ctx, func(tx *store.ReadTx) error {
 				entry, getErr := tx.GetOutbox(ctx, string(attempt.InvocationID))
 				if getErr != nil {
 					return getErr
 				}
 				pendingDispatch = !entry.Dispatched()
-				return nil
+				if !pendingDispatch {
+					// A Stop that proved the launch never happened retired the
+					// intent (retireStoppedInvocations).
+					stopped, getErr = endedUnderStop(ctx, tx, runID, attempt.InvocationID)
+				}
+				return getErr
 			}); outboxErr != nil {
 				return exec.StageResult{}, false, fmt.Errorf("outbox intent: %w", outboxErr)
 			}
-			if pendingDispatch {
+			if pendingDispatch || stopped {
 				return exec.StageResult{}, false, nil
 			}
 		}

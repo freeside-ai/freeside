@@ -8693,7 +8693,9 @@ unprovable: the stop records `failed_to_stop`, logs one line that names the
 reason, and isn't retried in that process. A stop settles that way only when
 nothing left could still clear, judged on an inventory taken after the local
 launch paths ended; while another child's failure may clear, it keeps
-retrying.
+retrying. The engine's next pass after a confirmation retires the attempt's
+held intent and records its canceled outcome, which frees its usage-pool slot
+and memory.
 
 A failed stop attempt is retried with exponential backoff, from one second up
 to 256, and its warning is logged again only when the error changes. The coverage

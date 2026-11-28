@@ -422,6 +422,133 @@ func (e *Engine) cancellationRuns(ctx context.Context, cancellation domain.TaskC
 	return runs, err
 }
 
+// retireStoppedInvocations ends each attempt that a confirmed Stop proved
+// never launched: it was admitted, its intent is undispatched, and the driver
+// doesn't know it. A confirmed Stop closes no workflow, so nothing else retires
+// such an intent or ever records a terminal for it.
+//
+// It runs inside the engine's pass, before dispatch lists any intent, rather
+// than with the confirmation: the cancellation coordinator runs beside the
+// pass, and an outcome or retirement it wrote could land between a dispatch's
+// reads and fail the pass. A crash before it runs costs nothing, because the
+// next pass decides the same thing from the same records.
+func (e *Engine) retireStoppedInvocations(ctx context.Context) error {
+	for _, kind := range invocationIntentKinds {
+		var stopped []store.QueueEntry
+		if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
+			pending, err := tx.ListPendingOutbox(ctx, kind)
+			if err != nil {
+				return err
+			}
+			for _, entry := range pending {
+				_, ok, err := stoppedAdmission(ctx, tx, domain.InvocationID(entry.IdempotencyKey))
+				if err != nil {
+					return err
+				}
+				if ok {
+					stopped = append(stopped, entry)
+				}
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		for _, entry := range stopped {
+			id := domain.InvocationID(entry.IdempotencyKey)
+			// Any other answer, a refused inspection included, leaves the
+			// invocation to its ordinary path.
+			if _, err := e.driver.Inspect(ctx, id); !errors.Is(err, exec.ErrUnknownInvocation) {
+				continue
+			}
+			binding, err := e.pendingIntentBinding(ctx, entry)
+			if err != nil || binding.run.ID == "" {
+				continue
+			}
+			err = e.store.Write(ctx, func(tx *store.WriteTx) error {
+				admission, ok, err := stoppedAdmission(ctx, &tx.ReadTx, id)
+				if err != nil {
+					return err
+				}
+				if !ok || admission.RunID != binding.run.ID {
+					return errReplay
+				}
+				if err := cancelUnlaunchedAttempt(ctx, tx, admission); err != nil {
+					return err
+				}
+				return retireInvocationIntent(ctx, tx, entry, binding.run.ID, binding.invocation.ConversationID)
+			})
+			if err != nil && !errors.Is(err, errReplay) {
+				return fmt.Errorf("retire stopped invocation %q: %w", id, err)
+			}
+		}
+	}
+	return nil
+}
+
+// stoppedAdmission returns id's admission, and ok only when it has one, holds
+// no export, and its task's Stop is confirmed.
+func stoppedAdmission(
+	ctx context.Context, tx *store.ReadTx, id domain.InvocationID,
+) (admission domain.ExecutionAdmission, ok bool, err error) {
+	admission, err = tx.GetExecutionAdmissionRecord(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return admission, false, nil
+	}
+	if err != nil {
+		return admission, false, err
+	}
+	if _, err := tx.GetExecutionExportRecord(ctx, id); !errors.Is(err, store.ErrNotFound) {
+		return admission, false, err
+	}
+	run, err := tx.GetRun(ctx, admission.RunID)
+	if err != nil || run.TaskID == "" {
+		return admission, false, err
+	}
+	task, err := tx.GetTask(ctx, run.TaskID)
+	if err != nil {
+		return admission, false, err
+	}
+	c := task.Cancellation
+	return admission, c != nil && c.State == domain.TaskCancellationConfirmed, nil
+}
+
+// cancelUnlaunchedAttempt records the canceled outcome the driver records for
+// an attempt it launched, unless a refused Start already recorded one. A
+// retired intent counts as dispatched, so without an outcome the attempt would
+// hold its usage-pool slot and its memory, and block restart readiness, for
+// good.
+func cancelUnlaunchedAttempt(ctx context.Context, tx *store.WriteTx, admission domain.ExecutionAdmission) error {
+	if _, err := tx.GetExecutionOutcomeRecord(ctx, admission.InvocationID); !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	at := time.Now().UTC()
+	// A clock set back since the admission must not refuse the outcome.
+	if at.Before(admission.AdmittedAt) {
+		at = admission.AdmittedAt
+	}
+	return tx.RecordExecutionOutcome(ctx, domain.ExecutionOutcome{
+		InvocationID: admission.InvocationID, AdmissionID: admission.ID,
+		Status:  domain.ExecutionOutcomeCanceled,
+		Summary: "Stopped before it launched.", RecordedAt: at,
+	})
+}
+
+// endedUnderStop reports whether id holds an outcome and its run's task has a
+// Stop. A retired intent of an invocation the driver doesn't know reads as a
+// lost launch unless this says a Stop retired it. Any Stop state counts,
+// because a restore lets the operator stop the task again, and a task never
+// loses its Stop.
+func endedUnderStop(ctx context.Context, tx *store.ReadTx, runID domain.RunID, id domain.InvocationID) (bool, error) {
+	_, err := tx.GetExecutionOutcomeRecord(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return runTaskHasStop(ctx, tx, runID)
+}
+
 // acknowledgeTaskStop records an attempt's outcome. The store refuses it with
 // store.ErrCancellationBinding when the task's episode, run membership, or
 // sync epoch changed after the Stop was accepted. None of those changes back,

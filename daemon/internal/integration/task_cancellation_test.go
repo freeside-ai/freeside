@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
@@ -274,5 +277,200 @@ func TestTaskStopRetiresItsSpecificationFailureCard(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// TestConfirmedStopRetiresAHeldNeverLaunchedRemediation is #3573: a
+// remediation whose recorded attempt never started is held again on every
+// pass. Once a Stop that proved it never launched confirms, its intent is
+// retired and no later pass holds it.
+func TestConfirmedStopRetiresAHeldNeverLaunchedRemediation(t *testing.T) {
+	t.Parallel()
+	p := newProductionPublicationHarness(t, "")
+	driver := p.configureAdjudicator(t)
+	_, findings := p.startAdjudicatedExternalReview(t, "this leaks the handle")
+	p.scriptCleanReview(2, p.baseSHA, p.replay.HeadSHA)
+	scriptAdjudication(t, driver, remediateVerdict(findings[0].ID))
+	if _, err := p.reconcileLanes(); err != nil {
+		t.Fatal(err)
+	}
+
+	remediationID := domain.InvocationID(fmt.Sprintf("inv-remediate-2-%s", p.runID))
+	var checks, proofs atomic.Int32
+	p.restartDurableState(t)
+	// Every pass after the first recovers the reservation the last one made,
+	// which needs the lock a daemon always holds.
+	lock, err := daemonlock.Acquire(p.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Close() })
+	p.workflow = p.newEngineForMode(
+		t, productionCrashSeams{}, true, map[domain.Digest]bool{p.recipeD: true}, domain.ModeUnattended, false,
+		engine.WithDaemonLock(lock),
+		// The refusal a Start whose pre-job probe failed returns, which the
+		// engine answers the same way from its off-pass check.
+		engine.WithStartAuthorityCheck(func(_ context.Context, id domain.InvocationID, _ exec.StartSpec) error {
+			if id == remediationID {
+				checks.Add(1)
+				return fmt.Errorf("pre-job probe: %w", exec.ErrPreJobRefused)
+			}
+			return nil
+		}),
+		engine.WithTaskCancellationRuntime(engine.TaskCancellationRuntime{
+			Timeout: time.Minute,
+			StopRun: func(ctx context.Context, run domain.Run, reviews []domain.ReviewRequestRecord) ([]string, error) {
+				for _, stage := range run.Stages {
+					for _, attempt := range stage.Attempts {
+						err := p.driver.Cancel(ctx, attempt.InvocationID)
+						if attempt.InvocationID == remediationID {
+							// The fake driver never saw it; the ward's proof stands in
+							// for a terminal result.
+							if !errors.Is(err, exec.ErrUnknownInvocation) {
+								return nil, fmt.Errorf("the held remediation launched: %w", err)
+							}
+							proofs.Add(1)
+							continue
+						}
+						if err != nil {
+							return nil, err
+						}
+						if _, err := p.driver.Collect(ctx, attempt.InvocationID); err != nil {
+							return nil, err
+						}
+					}
+				}
+				for _, review := range reviews {
+					if _, err := p.reviewer.Poll(ctx, review.InvocationID); err != nil {
+						return nil, err
+					}
+				}
+				return nil, nil
+			},
+		}),
+	)
+	var (
+		run   domain.Run
+		entry store.QueueEntry
+		holds []domain.RunHoldSpan
+		task  domain.Task
+	)
+	// until passes the engine until done holds; the start check and the Stop
+	// both finish off the pass.
+	until := func(what string, pass func(context.Context) error, done func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(time.Minute); ; time.Sleep(5 * time.Millisecond) {
+			if err := pass(p.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
+				var err error
+				if run, err = tx.GetRun(p.ctx, p.runID); err != nil {
+					return err
+				}
+				if task, err = tx.GetTask(p.ctx, run.TaskID); err != nil {
+					return err
+				}
+				if entry, err = tx.GetOutbox(p.ctx, string(remediationID)); err != nil {
+					return err
+				}
+				// The pass that records this hold also clears it, when it reads the
+				// attempt's result, so only the history shows it between passes.
+				holds, err = tx.ListRunHoldSpans(p.ctx, p.runID)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if done() {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("no pass reached: %s (holds %+v, cancellation %+v)", what, holds, task.Cancellation)
+			}
+		}
+	}
+	reconcile := func(ctx context.Context) error {
+		_, err := p.workflow.Reconcile(ctx)
+		return err
+	}
+	until("the held remediation", reconcile, func() bool {
+		return slices.ContainsFunc(holds, func(hold domain.RunHoldSpan) bool {
+			return hold.Reason == domain.HoldAdmissionPolicyRefused && hold.InvocationID != nil && *hold.InvocationID == remediationID
+		})
+	})
+	recorded := slices.ContainsFunc(run.Stages, func(stage domain.Stage) bool {
+		return slices.ContainsFunc(stage.Attempts, func(attempt domain.Attempt) bool {
+			return attempt.InvocationID == remediationID
+		})
+	})
+	if !recorded || entry.Dispatched() {
+		t.Fatalf("held remediation: attempt recorded %t, intent dispatched %t; want only the attempt", recorded, entry.Dispatched())
+	}
+
+	if err := p.store.Write(p.ctx, func(tx *store.WriteTx) error {
+		return tx.PutDevice(p.ctx, domain.Device{ID: "client-device", DisplayName: "Client", Status: domain.DeviceActive, PairedAt: p.now})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := p.store.ServerState(p.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.attention.Submit(p.ctx, signet.ClientCommand{
+		CommandID: "stop-held-remediation", DeviceID: "client-device", Kind: domain.CommandKindStopTask,
+		ExpectedEntityVersion: state.Revision,
+		StopTask:              signet.StopTaskPayload{TaskID: run.TaskID, ProjectID: p.projectID, ExpectedSyncEpoch: state.SyncEpoch},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// A requested Stop has proven nothing yet, so a pass retires nothing.
+	requested := true
+	until("a pass under the requested Stop", reconcile, func() bool {
+		requested = task.Cancellation != nil && task.Cancellation.State == domain.TaskCancellationRequested
+		return true
+	})
+	if !requested || entry.Dispatched() {
+		t.Fatalf("pass under the Stop: requested %t, intent dispatched %t; want only the request", requested, entry.Dispatched())
+	}
+	until("the confirmed Stop", p.workflow.ReconcileTaskCancellations, func() bool {
+		return task.Cancellation != nil && task.Cancellation.State != domain.TaskCancellationRequested
+	})
+	if task.Cancellation.State != domain.TaskCancellationConfirmed || proofs.Load() == 0 {
+		t.Fatalf("Stop ended %s after %d proofs, want it confirmed by one", task.Cancellation.State, proofs.Load())
+	}
+	until("the retired intent", reconcile, func() bool { return entry.Dispatched() })
+	// A retired intent counts as dispatched, so only the attempt's canceled
+	// outcome keeps it from holding its slot and memory for good.
+	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
+		outcome, err := tx.GetExecutionOutcomeRecord(p.ctx, remediationID)
+		if err != nil {
+			return err
+		}
+		if outcome.Status != domain.ExecutionOutcomeCanceled {
+			t.Errorf("never-launched remediation ended %s, want canceled", outcome.Status)
+		}
+		readiness, err := tx.RestartReadiness(p.ctx, time.Now().UTC(), nil)
+		if err == nil && slices.ContainsFunc(readiness.Blockers, func(b domain.RestartBlocker) bool {
+			return b.Kind == domain.RestartBlockerExecutionLaunch
+		}) {
+			t.Errorf("a never-launched remediation still holds its slot: %+v", readiness.Blockers)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	checked, recordedHolds := checks.Load(), len(holds)
+	for range 3 {
+		if err := reconcile(p.ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	until("the last hold read", func(context.Context) error { return nil }, func() bool { return true })
+	if checks.Load() != checked || len(holds) != recordedHolds {
+		t.Fatalf("passes after the confirmed Stop checked the start %d more times and took its holds from %d to %+v, want no change",
+			checks.Load()-checked, recordedHolds, holds)
+	}
+	if _, err := p.driver.Inspect(p.ctx, remediationID); !errors.Is(err, exec.ErrUnknownInvocation) {
+		t.Fatalf("the retired remediation reached the driver: %v", err)
 	}
 }
