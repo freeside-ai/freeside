@@ -740,7 +740,11 @@ own additions to that format.
   doesn't remove a unit, only its merge does, so every session queries
   claims live before claiming or starting. Write each entry as a bare `#N`,
   or `#N (contract)` for a contract unit. The projection never authorizes
-  work or replaces a PR's verification and review gates.
+  work or replaces a PR's verification and review gates. A status session
+  checks the projection by running merge cleanup's read-only
+  `tracker-refresh.sh` on each open tracker, where `OK changed` means
+  drift, and checks claims on tracked units with `trackercollect claims`
+  (`scripts/trackercollect/README.md`); neither repairs anything.
 - **Exit.** A tracker's close sentence requires its units merged and
   its Owner-run entries resolved, because an owner-run item may close
   without a PR. A wave tracker's Exit carries the §11 adversarial review as
