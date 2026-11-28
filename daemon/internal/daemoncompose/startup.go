@@ -217,6 +217,11 @@ func ComposeClaudeWorkflow(
 	if err := recoverDaemonReservations(ctx, memory, rebuild, cfg.Claude.ContainerBin); err != nil {
 		return nil, err
 	}
+	// Sweep leftover image scratch after recovery stops any builder an
+	// earlier process left and before any upkeep pass or rebuild can run.
+	if err := SweepImageScratch(cfg.Claude.SeedRoot, cfg.Logger); err != nil && cfg.Logger != nil {
+		cfg.Logger.Warn("sweep leftover image scratch", "seed_root", cfg.Claude.SeedRoot, "error", err)
+	}
 	work := daemonWorkRunner{store: st, running: running, memory: memory, containerPath: cfg.Claude.ContainerBin}
 	claudeWiring, err = composeClaudeDriver(ctx, st, blobs, *cfg.Claude, work, claudeUsageCaptures, cfg.Logger)
 	if err != nil {

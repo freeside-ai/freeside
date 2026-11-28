@@ -3517,13 +3517,17 @@ listen port, still exit. Fix the cause, then run `freesided execution
 resume` to restart the daemon on the records.
 
 The host checks run before composition and stop at the first failure, which
-the card names with what it found and its fix. They use the preflight's
-names: `host_tools.container` (an executable file at the stored path),
+the card names with what it found and its fix. They use the preflight's names:
+`host_tools.container` (an executable file at the stored path),
 `host_tools.git` (`git` resolves on the daemon's `PATH`), `exporter_image`,
 `reviewer_image`, `shadow_reviewer_image` when configured, and
 `agent_base_image` for a project with no project image (each in the local
 image store), `seed_root` (a clean seed checkout), `prompt_packages`,
-and `review_instructions`. Composition names `judgment_configuration`,
+and `review_instructions`. Before checking `seed_root`, a start removes
+leftover per-pass image scratch a crashed daemon left under
+`<seed-root>/project-image-rebuild` and `<seed-root>/image-upkeep` (after
+holding the App authority lock, so a declined gate removes nothing).
+Composition names `judgment_configuration`,
 `agent_selection` (a role whose lineup line does not resolve, or a reviewer
 whose auth mode the review section does not accept),
 `host_verification_conformance` (the macOS verification executor's
@@ -7007,6 +7011,10 @@ Each pass reads the tip, fetches it into a scratch checkout under
   build again; the start pass measures again, since a new daemon can
   decide differently. Raising the policy card and submitting the repair
   task are later units (#2335, #2336).
+
+Before checking the seed root or running a pass, a start removes leftover
+per-pass image scratch a crashed daemon left under
+`<seed-root>/project-image-rebuild` and `<seed-root>/image-upkeep`.
 
 **Host faults.** A failure that is the host's, not the repository's,
 records a `host_fault` refusal and converges the advisory

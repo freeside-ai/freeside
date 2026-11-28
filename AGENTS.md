@@ -561,6 +561,11 @@ lists only the names resolved against it. All under `daemon/`:
   patterns), and `cmd/freesided/rig.go` (deletes the recorded containers
   and lineup probe networks a stale or held rig left, and decides which
   remaining names reach a review journal).
+- **Image scratch cleanup:**
+  `internal/daemoncompose/image_scratch_sweep.go` (deletes leftover per-pass
+  project-image rebuild and image-upkeep scratch directories under the seed
+  root, and decides which entries match the name prefix, are real
+  directories, and sit inside the seed root).
 - **Credential injection, admission, and runner capabilities:**
   `internal/engine/agent_admission.go` (choosing an agent chooses which
   credential runs), `internal/engine/admission.go` (the runner capability
