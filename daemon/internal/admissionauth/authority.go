@@ -36,11 +36,12 @@ import (
 //     record without it.
 //   - Current backend conformance, before a start or recovery only
 //     (AuthenticateStart): an unattended intent starts only when the running
-//     backend of the admission's class yields the admission's configuration
-//     digest for the admission's image (BackendConfigurationDigestFor), and
-//     that configuration's current durable record still authorizes it. A
-//     cordoned admission is checked against the cordon, a warded one against
-//     the ward, so neither starts on the other's configuration.
+//     backend of the admission's class on the admission's recorded host
+//     yields the admission's configuration digest for the admission's image
+//     (BackendConfigurationDigestFor), and that configuration's current
+//     durable record still authorizes it. A cordoned admission is checked
+//     against its host's cordon, a warded one against the ward, so neither
+//     starts on the other's configuration or on another host's.
 //   - Under current policy, the run's project authority (Projects), read in
 //     the same transaction: the admitted base must name the project's
 //     current repository, repository ID, and base ref

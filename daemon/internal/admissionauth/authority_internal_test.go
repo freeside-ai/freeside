@@ -708,15 +708,19 @@ func TestAttendedProtectedPatternsWithoutProfile(t *testing.T) {
 }
 
 // The start authority checks an admission's bound configuration against the
-// running backend of the admission's own class on the admission's own host,
-// so an unattended cordoned admission starts only while the cordon yields its
-// digest, a warded one only while the ward does (#3472), and an uncordoned
-// one only while its host yields its digest (#3629).
-func TestRunnableConfigurationReadsTheAdmissionsClass(t *testing.T) {
+// running backend of the admission's own class on its recorded host, so an
+// unattended cordoned admission starts only while its host's cordon yields
+// its digest, a warded one only while the ward does (#3472, #2166), and an
+// uncordoned one only while its host yields its digest (#3629). An
+// admission on host B bound to the daemon host's cordon is refused, as is
+// one recording no host, which is the daemon's, bound to B's.
+func TestRunnableConfigurationReadsTheAdmissionsClassAndHost(t *testing.T) {
 	t.Parallel()
+	const hostB domain.ExecutionHostID = "host-b"
 	ward := domain.Digest("sha256:" + strings.Repeat("1", 64))
 	cordon := domain.Digest("sha256:" + strings.Repeat("2", 64))
-	studio := domain.Digest("sha256:" + strings.Repeat("3", 64))
+	cordonB := domain.Digest("sha256:" + strings.Repeat("3", 64))
+	studio := domain.Digest("sha256:" + strings.Repeat("4", 64))
 	authority := Authority{
 		BackendConfigurationDigestFor: func(host domain.ExecutionHostID, class domain.RunnerBackendClass, _ string) domain.Digest {
 			switch {
@@ -724,6 +728,8 @@ func TestRunnableConfigurationReadsTheAdmissionsClass(t *testing.T) {
 				return studio
 			case class.Uncordoned():
 				return ""
+			case class == domain.BackendCordonedHostProcess && host == hostB:
+				return cordonB
 			case class == domain.BackendCordonedHostProcess:
 				return cordon
 			}
@@ -736,10 +742,15 @@ func TestRunnableConfigurationReadsTheAdmissionsClass(t *testing.T) {
 		bound  domain.Digest
 		starts bool
 	}{
+		{domain.BackendCordonedHostProcess, domain.DaemonHostID, cordon, true},
+		{domain.BackendCordonedHostProcess, domain.DaemonHostID, ward, false},
+		{domain.BackendCordonedHostProcess, hostB, cordonB, true},
+		{domain.BackendCordonedHostProcess, hostB, cordon, false},
 		{domain.BackendCordonedHostProcess, "", cordon, true},
-		{domain.BackendCordonedHostProcess, "", ward, false},
+		{domain.BackendCordonedHostProcess, "", cordonB, false},
+		{domain.BackendFreshVMReadOnlyVolumeHandoff, domain.DaemonHostID, ward, true},
 		{domain.BackendFreshVMReadOnlyVolumeHandoff, "", ward, true},
-		{domain.BackendFreshVMReadOnlyVolumeHandoff, "", cordon, false},
+		{domain.BackendFreshVMReadOnlyVolumeHandoff, domain.DaemonHostID, cordon, false},
 		{domain.BackendUncordonedSimulatorHostProcess, "studio", studio, true},
 		{domain.BackendUncordonedSimulatorHostProcess, "attic", studio, false},
 	} {
@@ -748,10 +759,10 @@ func TestRunnableConfigurationReadsTheAdmissionsClass(t *testing.T) {
 			Backend: string(tc.class), BackendConfigurationDigest: tc.bound, ExecutionHostID: tc.host,
 		})
 		if tc.starts && err != nil {
-			t.Fatalf("%s admission bound to its running digest refused: %v", tc.class, err)
+			t.Fatalf("%s admission on %q bound to its running digest refused: %v", tc.class, tc.host, err)
 		}
 		if !tc.starts && !errors.Is(err, domain.ErrAdmissionConfigurationMismatch) {
-			t.Fatalf("%s admission bound to the other class's digest = %v, want a mismatch", tc.class, err)
+			t.Fatalf("%s admission on %q bound to another digest = %v, want a mismatch", tc.class, tc.host, err)
 		}
 	}
 }

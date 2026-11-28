@@ -1559,24 +1559,32 @@ func composeClaudeDriver(
 }
 
 // runningConfigurationDigestFor is the start authority's view of which
-// configuration this process runs each class under: the ward's per writer
-// image, the cordon's one configuration when a cordon is composed, and ""
-// otherwise, which matches no recorded admission. It reads the same digests
+// configuration this process runs each class under on each host: the ward's
+// per writer image, the cordon's one configuration when a cordon is
+// composed, and "" otherwise, which matches no recorded admission. Only the
+// daemon's host's cordon is composed here: a named host's gate runs its
+// starts, but its digest joins this view only with #3784, so every class
+// yields "" on another host until then. It reads the same digests
 // admission binds (engine.WithAdmission and engine.WithCordonedWriters), so
-// an admission starts only on the backend of the class it was admitted to.
-// An uncordoned class yields "" on every host: this daemon composes no
-// uncordoned rule file until #3630 and #3631 supply each host's
+// an admission starts only on the backend of the class and host it was
+// admitted to. An uncordoned class yields "" on every host: this daemon
+// composes no uncordoned rule file until #3630 and #3631 supply each host's
 // configuration for their class, so no unattended uncordoned admission
 // starts.
 func runningConfigurationDigestFor(
 	wardBackend *ward.Backend, cordon *ComposedCordon,
 ) func(domain.ExecutionHostID, domain.RunnerBackendClass, string) domain.Digest {
-	return func(_ domain.ExecutionHostID, class domain.RunnerBackendClass, image string) domain.Digest {
+	return func(host domain.ExecutionHostID, class domain.RunnerBackendClass, image string) domain.Digest {
+		onDaemonHost := host == domain.DaemonHostID
 		switch class {
 		case domain.BackendFreshVMReadOnlyVolumeHandoff:
-			return wardBackend.ConfigurationDigestFor(image)
+			if onDaemonHost {
+				return wardBackend.ConfigurationDigestFor(image)
+			}
 		case domain.BackendCordonedHostProcess:
-			return cordon.ConfigurationDigest()
+			if onDaemonHost {
+				return cordon.ConfigurationDigest()
+			}
 		case domain.BackendCredentialFreeHostVerification, domain.BackendUncordonedSimulatorHostProcess,
 			domain.BackendUncordonedDesktopHostProcess, domain.BackendUncordonedSimulatorDesktopHostProcess:
 		}
