@@ -122,6 +122,24 @@ type ExecutionHost struct {
 	Conditions []HostObservedCondition `json:"conditions"`
 }
 
+// DefaultCordonedCount is how many cordoned launches, writers and
+// self-checks together, a host runs at once when the operator sets no
+// override (plan §5.4 Machine Capacity; owner, 2026-11-28). Writers are
+// CPU-bound: four writers' builds saturated the reference host's CPU, while
+// eight held normal memory pressure and four checks beside four writers ran
+// slower with no failure. Until the pressure hold (#3423) exists, the count is
+// the only guard on a host's load.
+const DefaultCordonedCount = 4
+
+// CordonedCount is how many cordoned launches the host runs at once: the
+// operator's override, or DefaultCordonedCount when none is set.
+func (h ExecutionHost) CordonedCount() int {
+	if h.CordonedCountOverride != nil {
+		return *h.CordonedCountOverride
+	}
+	return DefaultCordonedCount
+}
+
 // Validate reports whether the host record is consistent: an id and a name
 // with no surrounding space or line break; a reach exactly when the host
 // isn't the daemon's; the daemon's host running as the daemon owner with no
