@@ -266,7 +266,7 @@ type RecipeReader func(ctx context.Context, commitSHA string) ([]byte, error)
 // RecipeBindingWriter appends binding to project's settings as a
 // recipe_binding revision, through the settings gate, in tx.
 type RecipeBindingWriter func(
-	ctx context.Context, tx *store.InternalTx, project domain.ProjectID, binding domain.RecipeBinding,
+	ctx context.Context, tx *store.WriteTx, project domain.ProjectID, binding domain.RecipeBinding,
 ) error
 
 // Onboard composes a fresh workflow audit, owner policy, and the reusable
@@ -746,7 +746,7 @@ func (o Onboard) recipeBindingChanges(ctx context.Context, binding RecipeBinding
 func (o Onboard) bindRecipe(
 	ctx context.Context, review RecipeBindingReview, profile domain.AutomationTrustProfile,
 ) error {
-	if err := o.Store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+	if err := o.Store.Write(ctx, func(tx *store.WriteTx) error {
 		if err := tx.RecordInactiveTrustProfile(ctx, profile, o.Now().UTC()); err != nil {
 			return err
 		}

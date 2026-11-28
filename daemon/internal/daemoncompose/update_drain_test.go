@@ -77,7 +77,7 @@ func TestProbeUnlessDrainingStartsNoProbeWhilePaused(t *testing.T) {
 	var probe CredentialIntegrityProbe = func(context.Context) ([]operations.CredentialIntegrityOutcome, error) {
 		return nil, nil
 	}
-	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		_, err := tx.AppendInstanceSettingsRevision(ctx, domain.InstanceSettingsInput{
 			Section: domain.InstanceSectionExecutionPause, Value: json.RawMessage(`{"state":"requested"}`),
 			SetBy: "cli:operator",

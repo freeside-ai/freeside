@@ -15,9 +15,9 @@ VALUES (?, ?, ?, ?, ?)`
 // AppendInstanceSettingsRevision records the next instance settings
 // revision, which the store numbers here, after the instance's last. The
 // domain constructor refuses a value its section's rules refuse and a clear
-// of a required section. It is on InternalTx because the instance settings
-// are daemon-internal and never synchronized to clients.
-func (tx *InternalTx) AppendInstanceSettingsRevision(
+// of a required section. It is on WriteTx because client projections read
+// instance settings (GET /settings), so each write advances the sync revision.
+func (tx *WriteTx) AppendInstanceSettingsRevision(
 	ctx context.Context, in domain.InstanceSettingsInput, setAt time.Time,
 ) (domain.InstanceSettingsRevision, error) {
 	var last int

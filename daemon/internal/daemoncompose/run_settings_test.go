@@ -69,7 +69,7 @@ func seedRunSettingsAt(
 	t.Helper()
 	ctx := context.Background()
 	st := storetest.Open(t, path, store.Options{})
-	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		for _, section := range domain.AllInstanceSettingsSections {
 			value, ok := instance[section]
 			if !ok {

@@ -200,7 +200,7 @@ func TestExecutionPauseResumesOffline(t *testing.T) {
 	}
 	err = daemoncompose.RequestExecutionPause(ctx, st, "cli:operator", time.Now())
 	if err == nil {
-		err = st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		err = st.Write(ctx, func(tx *store.WriteTx) error {
 			_, err := tx.AppendInstanceSettingsRevision(ctx, domain.InstanceSettingsInput{
 				Section: domain.InstanceSectionExecutionPause, Value: json.RawMessage(`{"state":"released"}`),
 				SetBy: "daemon:execution-pause",

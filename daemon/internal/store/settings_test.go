@@ -26,7 +26,7 @@ func appendInstanceSettings(t *testing.T, s *store.Store, section domain.Instanc
 	t.Helper()
 	ctx := context.Background()
 	var revision domain.InstanceSettingsRevision
-	err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+	err := s.Write(ctx, func(tx *store.WriteTx) error {
 		var err error
 		revision, err = tx.AppendInstanceSettingsRevision(ctx, domain.InstanceSettingsInput{
 			Section: section, Value: json.RawMessage(value), SetBy: "cli:operator",
@@ -42,7 +42,7 @@ func appendProjectSettings(
 	t.Helper()
 	ctx := context.Background()
 	var revision domain.ProjectSettingsRevision
-	err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+	err := s.Write(ctx, func(tx *store.WriteTx) error {
 		var err error
 		revision, err = tx.AppendProjectSettingsRevision(ctx, domain.ProjectSettingsInput{
 			ProjectID: project, Section: section, Value: json.RawMessage(value), SetBy: "cli:operator",

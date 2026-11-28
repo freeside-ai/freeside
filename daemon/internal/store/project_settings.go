@@ -28,9 +28,9 @@ var ErrProjectRepositoryMismatch = errors.New("project settings name a repositor
 // recipe_binding, or writer_class revision is refused when the record it
 // would make holds both an image and a binding, or a binding and a warded
 // writer_class (ProjectSettingsRecord.CheckRecipeSource). It is on
-// InternalTx because project settings are daemon-internal and never
-// synchronized to clients.
-func (tx *InternalTx) AppendProjectSettingsRevision(
+// WriteTx because client projections read project settings (GET /settings),
+// so each write advances the sync revision.
+func (tx *WriteTx) AppendProjectSettingsRevision(
 	ctx context.Context, in domain.ProjectSettingsInput, setAt time.Time,
 ) (domain.ProjectSettingsRevision, error) {
 	// The recipe memo answers for the settings this transaction has read; an

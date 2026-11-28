@@ -488,7 +488,7 @@ func newOnboardBuilder(
 // writeRecipeBinding appends a no-image project's recipe binding with the
 // write freesided settings set makes, so onboarding passes the same gate.
 func writeRecipeBinding(
-	ctx context.Context, tx *store.InternalTx, project domain.ProjectID, binding domain.RecipeBinding,
+	ctx context.Context, tx *store.WriteTx, project domain.ProjectID, binding domain.RecipeBinding,
 ) error {
 	value, err := json.Marshal(binding)
 	if err != nil {

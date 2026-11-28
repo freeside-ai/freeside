@@ -31,7 +31,7 @@ func setExecutionPause(t *testing.T, st *store.Store, state domain.ExecutionPaus
 	if state != "" {
 		value = json.RawMessage(`{"state":"` + string(state) + `"}`)
 	}
-	if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
 		_, err := tx.AppendInstanceSettingsRevision(t.Context(), domain.InstanceSettingsInput{
 			Section: domain.InstanceSectionExecutionPause, Value: value, SetBy: "cli:operator",
 		}, drainEpoch)

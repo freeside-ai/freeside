@@ -502,7 +502,7 @@ func TestSettingsImportAcceptsAStoreOnlyEverPausedCappedOrSwitched(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
 		for _, input := range []domain.InstanceSettingsInput{
 			{Section: domain.InstanceSectionExecutionPause, Value: json.RawMessage(`{"state":"requested"}`)},
 			{Section: domain.InstanceSectionExecutionPause},
@@ -617,5 +617,65 @@ func TestSettingsImportThroughTheRunningDaemon(t *testing.T) {
 	}
 	if settings.Instance.HostTools.Container != container {
 		t.Fatalf("stored container tool %q, want %q", settings.Instance.HostTools.Container, container)
+	}
+}
+
+// TestSettingsSetAndImportAdvanceServerRevision verifies that writing settings
+// through settings set and settings import advances ServerState.Revision so
+// paired clients see the change on the sync heartbeat.
+func TestSettingsSetAndImportAdvanceServerRevision(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	seedTemplateStore(t, dbPath)
+
+	readRevision := func(path string) int64 {
+		t.Helper()
+		st, err := store.OpenExisting(ctx, path, store.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		state, err := st.ServerState(ctx)
+		if closeErr := st.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state.Revision
+	}
+
+	before := readRevision(dbPath)
+	if _, err := runSettings(t, ctx, "set", "-db", dbPath, "-section", "host_tools",
+		"-value", `{"container":"`+settingsTestContainer+`"}`); err != nil {
+		t.Fatal(err)
+	}
+	afterInstance := readRevision(dbPath)
+	if afterInstance != before+1 {
+		t.Fatalf("revision after instance settings set = %d, want %d", afterInstance, before+1)
+	}
+
+	if _, err := runSettings(t, ctx, "set", "-db", dbPath, "-project", "project-widgets",
+		"-section", "allowed_paths", "-value", `["src/**"]`); err != nil {
+		t.Fatal(err)
+	}
+	afterProject := readRevision(dbPath)
+	if afterProject != afterInstance+1 {
+		t.Fatalf("revision after project settings set = %d, want %d", afterProject, afterInstance+1)
+	}
+
+	// Import into a fresh store also advances the revision once for its
+	// transaction.
+	importDB := filepath.Join(t.TempDir(), "import.db")
+	seedTemplateStore(t, importDB)
+	beforeImport := readRevision(importDB)
+	settingsPath, _ := writeDeputySettings(t, deputySettingsFixture(t), 0o600)
+	if _, err := runSettings(t, ctx, "import", "-db", importDB, "-settings", settingsPath,
+		"-container-bin", settingsTestContainer); err != nil {
+		t.Fatal(err)
+	}
+	afterImport := readRevision(importDB)
+	if afterImport != beforeImport+1 {
+		t.Fatalf("revision after settings import = %d, want %d", afterImport, beforeImport+1)
 	}
 }
