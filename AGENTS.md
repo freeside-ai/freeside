@@ -546,7 +546,12 @@ lists only the names resolved against it. All under `daemon/`:
   protocol that carries a launch's token and its end report, the install
   check that refuses to serve from an install the run account could
   change, the seed it stages, and the conformance records that cross back
-  to the daemon), and
+  to the daemon), `internal/daemoncompose/execution_hosts.go` (makes the
+  daemon's SSH key, writes each named host's known-hosts file from its
+  pinned key, and builds the forward and the gate that carry a launch's
+  token to that host), `cmd/freesided/execution_host.go` (scans and pins
+  the host key that forward trusts, and prints the daemon's public key),
+  and
   `cmd/freesided/cordon.go` (the probe verb a probe launch runs, the
   supervise verb that runs every launch, the serve verb a host launcher
   runs, and the flags the configuration comes from).
