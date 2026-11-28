@@ -23,6 +23,11 @@ Evidence basis: the run itself from `main` at `<sha>`, the state root
 `<name>`, the operator's reports on <devices>, and screenshots attached to
 <issues>. No unit issue's checklist was edited.
 
+**Delegation:** <"<the owner's grant, in their words>" (owner, <date>),
+then each delegated `prod` command and its result, one per line, with the
+backup recorded as taken and never its path; or "none: every `prod`
+command was the operator's">.
+
 ### The Run
 
 | Step | Result |
@@ -169,6 +174,11 @@ is not the requested path.>
 
 Preparation verified: <target prerequisites closed; no open PR for it;
 credentials; app access; environment>. Not verified: <list>.
+
+**Delegation:** <"<the owner's grant, in their words>" (owner, <date>),
+then each delegated `prod` command and its result, one per line, with the
+backup recorded as taken and never its path; or "none: every `prod`
+command was the operator's">.
 
 No production run, submission, specification approval, or target PR was
 created. <Anything that was created or spent: onboarding, images, a filed

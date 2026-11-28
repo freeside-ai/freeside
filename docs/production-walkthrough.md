@@ -866,7 +866,9 @@ scenario's specification.
 
 After the fixture pass and before the real run's deputy starts, the
 operator's devices need what this list names. Each item says how to check it
-and how to fix it. The app's commands are the operator's to run
+and how to fix it. The app's commands are the operator's to run, unless
+the owner delegated `prod`'s lifecycle commands for the run, when the
+proof session runs the ones the delegation covers
 ([plan §10](plan.md#environments-prod-dev-and-ephemeral)).
 
 - **`prod` runs without execution** from an installed app that includes

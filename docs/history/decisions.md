@@ -4567,3 +4567,43 @@ rooms, then a later unit for warded writer rooms, on tracker #3418.
 
 (Owner's throughput assessment of 2026-11-18 and the rules set in #3409;
 [decision note](../../devlog/2026-11-28-0909-trusted-build-caches.md).)
+
+## Revision 139 ("Delegated `prod` Lifecycle"):
+
+1. **The owner may delegate `prod`'s lifecycle commands to a proof session
+   for one run** (Section [10](../plan.md#10-operations-and-onboarding),
+   Environments). The owner grants it in their own words in that run's
+   session; nothing else grants it, and it ends when the run's close-out is
+   recorded or the session ends.
+2. **The delegation covers a closed list** (Section
+   [10](../plan.md#10-operations-and-onboarding), Environments): the `prod`
+   installer from a default-branch build, the installed app's `daemon
+   start|stop|status`, killing the `prod` daemon for launchd to restart,
+   `freesided execution pause`, `resume`, and `status`, a backup of
+   `prod`'s database, and a restart of the Apple `container` service. The
+   onboarding approval, merging real-work pull requests, exit dispositions,
+   and everything the list doesn't name stay the owner's.
+3. **A delegated session backs up first and hands back** (Section
+   [10](../plan.md#10-operations-and-onboarding), Environments). It backs up
+   `prod`'s database before its first command that changes `prod`, keeps
+   the backup, and at close-out resumes a `prod` it paused and leaves the
+   daemon running.
+4. **The owner's harness enforces it, not the daemon** (Section
+   [10](../plan.md#10-operations-and-onboarding), Environments). The repository
+   stores no grant, and nothing in the daemon checks one.
+5. **Revision 125's operator-only pause changes** (Sections
+   [5.2](../plan.md#52-the-daemon-and-its-supervisor) and
+   [10](../plan.md#10-operations-and-onboarding), Environments): in a delegated run the
+   session runs `execution pause` and `execution resume`.
+
+Rejected: an agent-owned production host, since a second agent-controlled
+App on a repository whose `main` needs no approving review could merge; a
+scoped client credential, since a daemon credential can't authorize launchd
+or operating-system actions; and keeping every `prod` command with the
+owner, which costs the owner's time while `prod` runs no real work to
+protect.
+
+Revisit once Stage 1 of tracker #3201 lands and `prod` carries real work.
+
+(Owner decision of 2026-11-28 on #3754;
+[decision note](../../devlog/2026-11-28-1030-delegate-prod-lifecycle.md).)
