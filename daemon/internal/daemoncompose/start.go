@@ -616,7 +616,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		fakeSched.SetLogger(cfg.Logger)
 	} else if claudeWiring != nil {
 		loops, err = ComposeClaudeLoops(parent, st, attention, blobs, claudeStartup, claudeWiring, workflow, upkeeps,
-			runDoctor, d.Usage.CollectAll, late)
+			runDoctor, d.Usage.CollectAll, late, &doctorConvergenceLock)
 		if err != nil {
 			return nil, composeErr(err)
 		}
@@ -981,21 +981,10 @@ func newDoctorPass(
 		// this lock before every dispatch.
 		replay := reserveIntegrityProbe(runCtx, claudeWiring.work, passProbe, cfg.Logger)
 		endProbe()
-		// Project readiness reads GitHub before the lock too, for the same
-		// reason; only its store-local checks and its writes run under it.
+		// Project readiness reads GitHub only in each project's own loop
+		// (projectReadinessSet.run), so a pass, the startup one included,
+		// reruns only its store-local checks.
 		readiness := claudeWiring.readiness
-		var observations []readinessObservationOf
-		if readiness != nil {
-			for _, evaluator := range readiness.evaluators {
-				observation, ok, err := evaluator.observe(runCtx)
-				if err != nil {
-					return err
-				}
-				if ok {
-					observations = append(observations, readinessObservationOf{evaluator, observation})
-				}
-			}
-		}
 		doctorConvergenceLock.Lock()
 		defer doctorConvergenceLock.Unlock()
 		doctor := operations.Doctor{
@@ -1020,21 +1009,13 @@ func newDoctorPass(
 		}
 		err = errors.Join(err, doctor.ConcludeProjectReadinessExcept(runCtx, evaluated))
 		// A failed doctor check does not keep readiness from being
-		// recorded, so a start or pass that reports one still leaves the
-		// record the gate reads.
-		for _, observed := range observations {
-			_, readinessErr := observed.evaluator.commit(runCtx, observed.observation, doctor)
-			err = errors.Join(err, readinessErr)
+		// refreshed, so a trust profile changed since the last observation
+		// is still caught.
+		if readiness != nil {
+			err = errors.Join(err, readiness.refresh(runCtx, doctor))
 		}
 		return err
 	}
-}
-
-// readinessObservationOf is one evaluator's observation, which a pass
-// commits under the doctor's lock.
-type readinessObservationOf struct {
-	evaluator   *projectReadinessEvaluator
-	observation projectReadinessObservation
 }
 
 // reserveIntegrityProbe runs a doctor pass's credential-integrity probe once
@@ -1220,6 +1201,14 @@ func (d *Daemon) startClaudeLoops(
 	d.Go(func() {
 		upkeepTrigger.Run(ctx, logger)
 	})
+	// Each project's readiness loop, which makes the daemon's first GitHub
+	// observation of its readiness; like the trigger it logs a failed
+	// observation and runs until ctx ends.
+	if loops.ReadinessLoop != nil {
+		d.Go(func() {
+			loops.ReadinessLoop(ctx)
+		})
+	}
 }
 
 // startScenarioLoops starts the scenario's forge, publication lane, and

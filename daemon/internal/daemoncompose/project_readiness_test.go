@@ -6,7 +6,9 @@ import (
 	"log/slog"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -41,10 +43,14 @@ type readinessFixture struct {
 	attention *signet.Service
 	now       time.Time
 	tipErr    error
-	fetchID   int64
-	fetches   int
-	bot       *fakeBotIdentity
-	base      *baseInputsMemo
+	// tipReads counts base tip reads, the first GitHub call of an
+	// observation; a read waits on tipHeld while it is set.
+	tipReads int
+	tipHeld  chan struct{}
+	fetchID  int64
+	fetches  int
+	bot      *fakeBotIdentity
+	base     *baseInputsMemo
 	// authority is what the project's settings grant, which the
 	// evaluator reads live; settingsErr refuses them instead.
 	authority   engine.ProjectAuthority
@@ -118,7 +124,15 @@ func (f *readinessFixture) evaluator(composed *domain.SettingsRevisions) *projec
 		},
 		agentImage: f.agentImage, reviewConfigurationDigest: readinessReviewDigest,
 		github: projectReadinessGitHub{
-			observeTip: func(_ context.Context, _, branch string) (string, error) {
+			observeTip: func(ctx context.Context, _, branch string) (string, error) {
+				f.tipReads++
+				if f.tipHeld != nil {
+					select {
+					case <-f.tipHeld:
+					case <-ctx.Done():
+						return "", ctx.Err()
+					}
+				}
 				if f.tipErr != nil {
 					return "", f.tipErr
 				}
@@ -156,18 +170,29 @@ func (f *readinessFixture) doctor() operations.Doctor {
 	}
 }
 
-// evaluate runs a full evaluation, as the doctor pass does.
+// evaluate runs a full evaluation, as the project's loop does when one is
+// due, and returns the record under the project's current settings.
 func (f *readinessFixture) evaluate(e *projectReadinessEvaluator) domain.ProjectReadiness {
 	f.t.Helper()
-	observation, ok, err := e.observe(f.t.Context())
-	if err != nil || !ok {
-		f.t.Fatalf("observe: ok %v, err %v", ok, err)
-	}
-	readiness, err := e.commit(f.t.Context(), observation, f.doctor())
-	if err != nil {
+	if err := e.observeIfDue(f.t.Context(), 0, &sync.Mutex{}, f.doctor()); err != nil {
 		f.t.Fatal(err)
 	}
+	_, readiness, found, err := e.readPrior(f.t.Context())
+	if err != nil || !found {
+		f.t.Fatalf("record after the evaluation: found %v, err %v", found, err)
+	}
 	return readiness
+}
+
+// observeIfDue runs one tick of the project's loop under a daily full
+// interval and reports whether it observed.
+func (f *readinessFixture) observeIfDue(e *projectReadinessEvaluator) bool {
+	f.t.Helper()
+	reads := f.tipReads
+	if err := e.observeIfDue(f.t.Context(), 24*time.Hour, &sync.Mutex{}, f.doctor()); err != nil {
+		f.t.Fatal(err)
+	}
+	return f.tipReads != reads
 }
 
 func (f *readinessFixture) refresh(e *projectReadinessEvaluator) {
@@ -271,8 +296,9 @@ func TestProjectReadinessBreakAndRepair(t *testing.T) {
 
 // TestProjectReadinessRefilesABlockingCard: a readiness card filed Blocking
 // by a daemon from before the card turned advisory is concluded and filed
-// again Advisory, since a card's posture is fixed when it is filed; until
-// then the open Blocking card would hold every project's admissions.
+// again Advisory on the first observation, since a card's posture is fixed
+// when it is filed; until then the open Blocking card would hold every
+// project's admissions.
 func TestProjectReadinessRefilesABlockingCard(t *testing.T) {
 	t.Parallel()
 	f := newReadinessFixture(t)
@@ -301,7 +327,7 @@ func TestProjectReadinessRefilesABlockingCard(t *testing.T) {
 	if err := f.operatingGate(); !errors.Is(err, domain.ErrBlockingSystemHealth) {
 		t.Fatalf("operating gate under the old card = %v, want ErrBlockingSystemHealth", err)
 	}
-	f.refresh(f.evaluator(nil))
+	f.evaluate(f.evaluator(nil))
 	cards := f.openCards()
 	if len(cards) != 1 || cards[0].ID == old.ID || cards[0].Posture == nil ||
 		*cards[0].Posture != domain.HealthPostureAdvisory {
@@ -370,8 +396,10 @@ func TestProjectReadinessCardConcludedByAnotherComposition(t *testing.T) {
 }
 
 // TestProjectReadinessNewRevisionsStartNotReady: revisions no evaluation has
-// recorded read as not ready, and an evaluation under them leaves the
-// record of other revisions alone.
+// recorded read as not ready, and a refresh under them writes no record and
+// files no card, since its GitHub-side results would all be guesses; the
+// first observation under them records them, and leaves the record of other
+// revisions alone.
 func TestProjectReadinessNewRevisionsStartNotReady(t *testing.T) {
 	t.Parallel()
 	f := newReadinessFixture(t)
@@ -379,23 +407,17 @@ func TestProjectReadinessNewRevisionsStartNotReady(t *testing.T) {
 	revisions := &domain.SettingsRevisions{Instance: 2, Project: 1}
 	e := f.evaluator(revisions)
 	f.refresh(e)
-	readiness := f.stored(revisions)
-	if readiness.Ready() {
-		t.Fatalf("unevaluated revisions read as ready: %+v", readiness)
+	if _, _, found, err := e.readPrior(t.Context()); err != nil || found {
+		t.Fatalf("refresh under unevaluated revisions: found %v, err %v", found, err)
 	}
-	for _, result := range readiness.NotPassed() {
-		if result.Check.StoreLocal() || result.Status != domain.ProjectReadinessUnavailable {
-			t.Fatalf("unevaluated result = %+v", result)
-		}
+	if err := f.gateErr(e, readinessProject); err == nil || !strings.Contains(err.Error(), "not yet evaluated") {
+		t.Fatalf("gate under unevaluated revisions = %v, want not yet evaluated", err)
 	}
-	if len(f.openCards()) != 1 {
-		t.Fatal("unevaluated revisions opened no card")
+	if cards := f.openCards(); len(cards) != 0 {
+		t.Fatalf("a refresh under unevaluated revisions filed cards %+v", cards)
 	}
 	if readiness := f.evaluate(e); !readiness.Ready() {
 		t.Fatalf("evaluated revisions not ready: %+v", readiness.NotPassed())
-	}
-	if len(f.openCards()) != 0 {
-		t.Fatal("evaluated revisions left the card open")
 	}
 	if !f.stored(nil).Ready() {
 		t.Fatal("the file-settings record changed")
@@ -503,11 +525,12 @@ func TestProjectReadinessWriterImage(t *testing.T) {
 	}
 }
 
-// TestProjectReadinessRetriesRemote: a dispatch pass re-observes a
-// GitHub-side check that did not pass, unavailable or failed, at most once
-// per interval, so a repair concludes the card without the daily doctor
-// pass; it does not re-observe a record whose GitHub-side checks passed.
-func TestProjectReadinessRetriesRemote(t *testing.T) {
+// TestProjectReadinessObservesWhenDue: a project's loop observes on its
+// first tick, re-observes a GitHub-side check that did not pass,
+// unavailable or failed, on every tick, so a repair concludes the card
+// within the retry interval, and re-observes a record that passed only once
+// the full interval has passed.
+func TestProjectReadinessObservesWhenDue(t *testing.T) {
 	t.Parallel()
 	for name, tipErr := range map[string]error{
 		"unavailable": &url.Error{Op: "Get", URL: "https://api.github.com", Err: errors.New("timeout")},
@@ -518,30 +541,135 @@ func TestProjectReadinessRetriesRemote(t *testing.T) {
 			f := newReadinessFixture(t)
 			f.tipErr = tipErr
 			e := f.evaluator(nil)
-			if f.evaluate(e).Ready() {
-				t.Fatal("a broken tip read evaluated ready")
+			if !f.observeIfDue(e) {
+				t.Fatal("the first tick observed nothing")
 			}
-			if _, retried, err := e.retryRemote(t.Context()); err != nil || retried {
-				t.Fatalf("retry inside the interval: retried %v, err %v", retried, err)
+			if len(f.openCards()) != 1 {
+				t.Fatal("a broken tip read filed no card")
 			}
 			f.tipErr = nil
 			f.now = f.now.Add(projectReadinessRetryInterval)
-			observation, retried, err := e.retryRemote(t.Context())
-			if err != nil || !retried {
-				t.Fatalf("retry after the interval: retried %v, err %v", retried, err)
-			}
-			if readiness, err := e.commit(t.Context(), observation, f.doctor()); err != nil || !readiness.Ready() {
-				t.Fatalf("retried readiness = %+v, err %v", readiness.NotPassed(), err)
+			if !f.observeIfDue(e) {
+				t.Fatal("a tick did not retry a check that did not pass")
 			}
 			if len(f.openCards()) != 0 {
 				t.Fatal("a ready retry left the card open")
 			}
 			f.now = f.now.Add(projectReadinessRetryInterval)
-			if _, retried, err := e.retryRemote(t.Context()); err != nil || retried {
-				t.Fatalf("retry of a record that passed: retried %v, err %v", retried, err)
+			if f.observeIfDue(e) {
+				t.Fatal("a tick re-observed a record that passed inside the full interval")
+			}
+			f.now = f.now.Add(24 * time.Hour)
+			if !f.observeIfDue(e) {
+				t.Fatal("a tick past the full interval observed nothing")
 			}
 		})
 	}
+}
+
+// TestProjectReadinessRetriesAFailedCommit: an observation whose commit
+// fails is tried again on the next tick, even when its record holds every
+// GitHub-side check passed, so a card the failed commit did not file is
+// filed within the retry interval and not after the full one.
+func TestProjectReadinessRetriesAFailedCommit(t *testing.T) {
+	t.Parallel()
+	f := newReadinessFixture(t)
+	e := f.evaluator(nil)
+	f.evaluate(e)
+	f.trust(readinessReviewDigest, selectorRepositoryID+1, "broken/**")
+	f.now = f.now.Add(25 * time.Hour)
+	// The record is written before the card is converged, so a doctor with
+	// no attention service fails the commit after the record has changed.
+	broken := f.doctor()
+	broken.Attention = nil
+	if err := e.observeIfDue(t.Context(), 24*time.Hour, &sync.Mutex{}, broken); err == nil {
+		t.Fatal("a commit with no attention service succeeded")
+	}
+	if len(f.openCards()) != 0 {
+		t.Fatal("the failed commit filed a card")
+	}
+	f.now = f.now.Add(projectReadinessRetryInterval)
+	if !f.observeIfDue(e) {
+		t.Fatal("the tick after a failed commit did not observe")
+	}
+	if cards := f.openCards(); len(cards) != 1 ||
+		!strings.Contains(cards[0].Reason, string(domain.ProjectReadinessTrustProfile)) {
+		t.Fatalf("open cards after the retry = %+v, want one naming trust_profile", cards)
+	}
+}
+
+// TestProjectReadinessRefreshWaitsForAnObservation: the store-local refresh
+// a doctor pass or a dispatch runs writes nothing and reads no GitHub for a
+// project not yet observed, so a start files no card naming every
+// GitHub-side check unavailable; the gate refuses the project until the
+// first observation.
+func TestProjectReadinessRefreshWaitsForAnObservation(t *testing.T) {
+	t.Parallel()
+	f := newReadinessFixture(t)
+	e := f.evaluator(nil)
+	f.refresh(e)
+	if f.tipReads != 0 {
+		t.Fatalf("refresh read the tip %d times", f.tipReads)
+	}
+	if cards := f.openCards(); len(cards) != 0 {
+		t.Fatalf("refresh of an unobserved project filed cards %+v", cards)
+	}
+	if err := f.gateErr(e, readinessProject); err == nil || !strings.Contains(err.Error(), "not yet evaluated") {
+		t.Fatalf("gate before the first observation = %v, want not yet evaluated", err)
+	}
+	if readiness := f.evaluate(e); !readiness.Ready() {
+		t.Fatalf("observed project not ready: %+v", readiness.NotPassed())
+	}
+	if err := f.gateErr(e, readinessProject); err != nil {
+		t.Fatalf("gate after the first observation = %v", err)
+	}
+}
+
+// TestProjectReadinessLoopsRunApart: each project's loop observes on its
+// own, so while one project's tip read stalls, the other's loop commits
+// its record and its gate passes, and neither the doctor's convergence lock
+// nor a refresh waits on the stalled read (#3212). The stalled project's
+// loop commits once its read returns.
+func TestProjectReadinessLoopsRunApart(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newReadinessFixture(t)
+		g := f.secondProject()
+		g.tipHeld = make(chan struct{})
+		// The stalled project comes first, so a set that ran its projects in turn
+		// would never reach the ready one.
+		set := &projectReadinessSet{evaluators: []*projectReadinessEvaluator{g.evaluator(nil), f.evaluator(nil)}}
+		var lock sync.Mutex
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			set.run(ctx, 24*time.Hour, &lock, f.doctor(), slog.New(slog.DiscardHandler))
+		}()
+		synctest.Wait()
+		if err := gateErrOf(t, f.store, set, readinessProject); err != nil {
+			t.Fatalf("the ready project waited on the stalled one: %v", err)
+		}
+		if err := gateErrOf(t, f.store, set, otherReadinessProject); err == nil ||
+			!strings.Contains(err.Error(), "not yet evaluated") {
+			t.Fatalf("stalled project gate = %v, want not yet evaluated", err)
+		}
+		if !lock.TryLock() {
+			t.Fatal("the stalled read holds the doctor's convergence lock")
+		}
+		err := set.refresh(t.Context(), f.doctor())
+		lock.Unlock()
+		if err != nil {
+			t.Fatalf("refresh during the stalled read = %v", err)
+		}
+		close(g.tipHeld)
+		synctest.Wait()
+		if err := gateErrOf(t, f.store, set, otherReadinessProject); err != nil {
+			t.Fatalf("the stalled project after its read returned = %v", err)
+		}
+		cancel()
+		<-done
+	})
 }
 
 // gateErr runs the readiness gate of a daemon evaluating e for project in a
@@ -765,8 +893,8 @@ func TestProjectReadinessFollowsSettings(t *testing.T) {
 		!strings.Contains(notReady.Reason, "allowed_paths is empty") {
 		t.Fatalf("gate with refused settings = %v", err)
 	}
-	if _, ok, err := e.observe(t.Context()); err != nil || ok {
-		t.Fatalf("observe with refused settings: ok %v, err %v", ok, err)
+	if f.observeIfDue(e) {
+		t.Fatal("a tick observed a project whose settings are refused")
 	}
 	f.refresh(e)
 }

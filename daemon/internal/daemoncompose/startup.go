@@ -446,20 +446,8 @@ func ComposeClaudeWorkflow(
 	}
 	if cfg.Claude.OperatingMode == domain.ModeUnattended {
 		production.HealthRefresh = func(refreshCtx context.Context) error {
-			// A retry reads GitHub before the lock is taken, as the doctor
-			// pass does.
-			var observations []readinessObservationOf
-			if claudeWiring.readiness != nil {
-				for _, evaluator := range claudeWiring.readiness.evaluators {
-					observation, observed, err := evaluator.retryRemote(refreshCtx)
-					if err != nil {
-						return err
-					}
-					if observed {
-						observations = append(observations, readinessObservationOf{evaluator, observation})
-					}
-				}
-			}
+			// Readiness reads GitHub only in each project's loop, so a
+			// dispatch never waits on it.
 			doctorConvergenceLock.Lock()
 			defer doctorConvergenceLock.Unlock()
 			doctor := operations.Doctor{
@@ -474,11 +462,6 @@ func ComposeClaudeWorkflow(
 			}
 			if claudeWiring.readiness == nil {
 				return nil
-			}
-			for _, observed := range observations {
-				if _, err := observed.evaluator.commit(refreshCtx, observed.observation, doctor); err != nil {
-					return err
-				}
 			}
 			return claudeWiring.readiness.refresh(refreshCtx, doctor)
 		}
@@ -546,6 +529,9 @@ type ClaudeLoops struct {
 	ActiveReconciler     *ActiveResourceReconciler
 	IntakeReconcilerLoop *intakeReconciler
 	UpkeepTrigger        *imageUpkeepTrigger
+	// ReadinessLoop observes each evaluated project's GitHub-side readiness
+	// checks until its context ends; nil when the daemon evaluates none.
+	ReadinessLoop func(context.Context)
 }
 
 // ComposeClaudeLoops builds the Claude loops without starting any, so it
@@ -556,6 +542,7 @@ func ComposeClaudeLoops(
 	parent context.Context, st *store.Store, attention *signet.Service, blobs *signet.BlobStore, cfg ClaudeStartupConfig,
 	claudeWiring *ClaudeComposition, workflow *engine.Engine, upkeeps imageUpkeeps,
 	runDoctor func(context.Context) error, collectUsage func(context.Context) error, late *StartupBindings,
+	doctorConvergenceLock *sync.Mutex,
 ) (_ *ClaudeLoops, err error) {
 	var (
 		claudeSched          *scheduler.Scheduler
@@ -605,8 +592,21 @@ func ComposeClaudeLoops(
 		gate:         claudeWiring.ReadinessGate(),
 		now:          func() time.Time { return time.Now().UTC() },
 	}
-	return &ClaudeLoops{
+	loops := &ClaudeLoops{
 		ClaudeSched: claudeSched, ActiveReconciler: activeReconciler,
 		IntakeReconcilerLoop: intakeReconcilerLoop, UpkeepTrigger: upkeepTrigger,
-	}, nil
+	}
+	if readiness := claudeWiring.readiness; readiness != nil {
+		doctor := operations.Doctor{
+			Store: st, Attention: attention, ProjectID: domain.ProjectID("project-system"), Now: cfg.Now,
+		}
+		logger := cfg.Logger
+		if logger == nil {
+			logger = slog.New(slog.DiscardHandler)
+		}
+		loops.ReadinessLoop = func(ctx context.Context) {
+			readiness.run(ctx, cfg.DoctorInterval, doctorConvergenceLock, doctor, logger)
+		}
+	}
+	return loops, nil
 }

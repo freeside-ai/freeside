@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -32,13 +33,16 @@ import (
 // keyed by the composed instance revision and that project revision
 // (settingsKey); a settings-file or flag composition keys it by nil.
 //
-// It has two entry points. A full evaluation is split so that no lock or
-// store transaction waits on GitHub: observe runs the three checks that read
-// GitHub or the base tree (repository_base, publication_authority,
-// writer_image) and holds nothing, and commit then runs the two store-local
-// checks, writes the record, and converges the card. refresh re-runs only
-// the store-local checks, before every unattended dispatch, and writes only
-// when a result changed.
+// Its GitHub-side checks run only in its own loop (run), so no start,
+// doctor pass, or dispatch waits on GitHub, and one project's stalled read
+// never delays another project's evaluation (#3212). An observation is
+// split so that no lock or store transaction waits on GitHub: it runs the
+// three checks that read GitHub or the base tree (repository_base,
+// publication_authority, writer_image) holding nothing, and commit then
+// runs the two store-local checks, writes the record, and converges the
+// card under the doctor's convergence lock. refresh re-runs only the
+// store-local checks, on every doctor pass and before every unattended
+// dispatch, and writes only when a result changed.
 //
 // The GitHub reads go through the daemon's own App authority: the ref read
 // and base fetch use the publication token, so they send an installation
@@ -57,17 +61,17 @@ type projectReadinessEvaluator struct {
 	github                    projectReadinessGitHub
 	now                       func() time.Time
 
-	// observeMu serializes observations, which the doctor pass and a
-	// dispatch pass's retry can both start. It guards verifiedTip,
-	// verifiedFor, and lastObserved and is never held with the doctor's
-	// convergence lock.
-	observeMu sync.Mutex
+	// verifiedTip, verifiedFor, and lastObserved are touched only by the
+	// evaluator's loop, its one observer, so they take no lock.
+	//
 	// verifiedTip is the last tip whose fetch carried verifiedFor's
 	// repository id. A commit's repository cannot change, so a tip already
 	// verified is not fetched again while the settings name that repository.
 	verifiedTip string
 	verifiedFor readinessRepository
-	// lastObserved is when the last observation started.
+	// lastObserved is when the last observation that committed started. An
+	// observation whose reads or commit failed leaves it alone, so the next
+	// tick tries again rather than waiting out the full interval.
 	lastObserved time.Time
 }
 
@@ -122,10 +126,11 @@ func settingsRefused(err error) bool {
 	return errors.Is(err, engine.ErrProjectSettingsRefused)
 }
 
-// projectReadinessRetryInterval is how often a dispatch pass re-observes a
+// projectReadinessRetryInterval is how often a project's loop re-observes a
 // project whose record holds a GitHub-side check that did not pass, so a
 // start that could not reach GitHub, or a repair made outside the daemon,
-// is not held until the next doctor pass, which runs daily.
+// is not held until the next full observation, which runs once per doctor
+// interval.
 const projectReadinessRetryInterval = time.Minute
 
 // projectReadinessGitHub is what the GitHub-side checks read.
@@ -171,53 +176,64 @@ func unavailable(format string, args ...any) checkOutcome {
 	return checkOutcome{status: domain.ProjectReadinessUnavailable, detail: boundDetail(fmt.Sprintf(format, args...))}
 }
 
-// observe runs the GitHub-side checks. It holds no lock and opens no write
-// transaction; it reads the project's settings and the prior record under
-// their key, so a check GitHub could not answer keeps an earlier pass for
-// the same key. ok is false, with nothing observed, for a project whose
-// settings the authority source refuses.
-func (e *projectReadinessEvaluator) observe(ctx context.Context) (observation projectReadinessObservation, ok bool, err error) {
-	e.observeMu.Lock()
-	defer e.observeMu.Unlock()
-	in, prior, found, err := e.readPrior(ctx)
-	if settingsRefused(err) {
-		return projectReadinessObservation{}, false, nil
+// run keeps the project's GitHub-side checks current until ctx ends. It
+// observes once when it starts, then on every projectReadinessRetryInterval
+// tick that observeIfDue finds an observation due, and commits each one
+// under lock with doctor. A failed observation or commit is logged, and the
+// next tick tries again.
+func (e *projectReadinessEvaluator) run(
+	ctx context.Context, fullInterval time.Duration, lock sync.Locker, doctor operations.Doctor, logger *slog.Logger,
+) {
+	ticker := time.NewTicker(projectReadinessRetryInterval)
+	defer ticker.Stop()
+	for {
+		if err := e.observeIfDue(ctx, fullInterval, lock, doctor); err != nil && ctx.Err() == nil {
+			logger.Warn("project readiness observation failed", "project", e.project, "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
-	if err != nil {
-		return projectReadinessObservation{}, false, err
-	}
-	observation, err = e.observeLocked(ctx, in, prior, found)
-	return observation, err == nil, err
 }
 
-// retryRemote observes again when the stored record is missing or holds a
-// GitHub-side check that did not pass, at most once per
-// projectReadinessRetryInterval, and reports whether it did. A failed check
+// observeIfDue observes the GitHub-side checks and commits the observation
+// when one is due: none has run since the daemon started, fullInterval has
+// passed since the last, or the record under the project's current settings
+// is missing or holds a GitHub-side check that did not pass. A failed check
 // is retried as well as an unavailable one, so a repair outside the daemon
-// (an App reinstalled, an image rebuilt) concludes the card within the
-// interval instead of at the next daily doctor pass. It skips rather than
-// waits while another observation runs. Like observe, it holds no lock the
-// engine waits on.
-func (e *projectReadinessEvaluator) retryRemote(ctx context.Context) (projectReadinessObservation, bool, error) {
-	if !e.observeMu.TryLock() {
-		return projectReadinessObservation{}, false, nil
-	}
-	defer e.observeMu.Unlock()
-	if e.now().Sub(e.lastObserved) < projectReadinessRetryInterval {
-		return projectReadinessObservation{}, false, nil
-	}
+// (an App reinstalled, an image rebuilt) concludes the card within the retry
+// interval instead of at the next full observation. A project whose
+// settings the authority source refuses is not observed. The reads hold no
+// lock; only the commit takes lock.
+func (e *projectReadinessEvaluator) observeIfDue(
+	ctx context.Context, fullInterval time.Duration, lock sync.Locker, doctor operations.Doctor,
+) error {
 	in, prior, found, err := e.readPrior(ctx)
 	if settingsRefused(err) {
-		return projectReadinessObservation{}, false, nil
+		return nil
 	}
 	if err != nil {
-		return projectReadinessObservation{}, false, err
+		return err
 	}
-	if found && !remoteNotPassed(prior) {
-		return projectReadinessObservation{}, false, nil
+	due := e.lastObserved.IsZero() || e.now().Sub(e.lastObserved) >= fullInterval ||
+		!found || remoteNotPassed(prior)
+	if !due {
+		return nil
 	}
-	observation, err := e.observeLocked(ctx, in, prior, found)
-	return observation, err == nil, err
+	started := e.now()
+	observation, err := e.observeChecks(ctx, in, prior, found)
+	if err != nil {
+		return err
+	}
+	lock.Lock()
+	defer lock.Unlock()
+	if _, err := e.commit(ctx, observation, doctor); err != nil {
+		return err
+	}
+	e.lastObserved = started
+	return nil
 }
 
 // readPrior reads the project's current settings and the record under their
@@ -250,11 +266,12 @@ func remoteNotPassed(readiness domain.ProjectReadiness) bool {
 	return false
 }
 
-func (e *projectReadinessEvaluator) observeLocked(
+// observeChecks runs the three GitHub-side checks for in. A check GitHub
+// could not answer keeps an earlier pass in prior.
+func (e *projectReadinessEvaluator) observeChecks(
 	ctx context.Context, in readinessInputs, prior domain.ProjectReadiness, found bool,
 ) (projectReadinessObservation, error) {
 	now := e.now().UTC()
-	e.lastObserved = now
 	if in.repository != e.verifiedFor {
 		e.verifiedTip, e.verifiedFor = "", in.repository
 	}
@@ -292,10 +309,12 @@ func (e *projectReadinessEvaluator) commit(
 }
 
 // refresh re-runs the store-local checks against the stored record and keeps
-// its other results. With no record yet (none evaluated under these
-// settings), the other checks are unavailable, so the project is not ready.
-// It writes and converges only when a result changed. The caller holds the
-// doctor's convergence lock.
+// its other results. It writes and converges only when a result changed. With
+// no record yet (nothing observed under these settings) it writes nothing:
+// the gate already refuses the project as not yet evaluated, and a record
+// here would only file a card naming every GitHub-side check unavailable
+// moments before the loop's first observation. The caller holds the doctor's
+// convergence lock.
 func (e *projectReadinessEvaluator) refresh(ctx context.Context, doctor operations.Doctor) error {
 	_, err := e.converge(ctx, nil, doctor)
 	return err
@@ -331,6 +350,9 @@ func (e *projectReadinessEvaluator) converge(
 		return domain.ProjectReadiness{}, fmt.Errorf("project %s readiness: %w", e.project, err)
 	}
 	observed := observation != nil && domain.SameSettings(observation.key, in.key)
+	if !observed && !found {
+		return domain.ProjectReadiness{}, nil
+	}
 	var remote []domain.ProjectReadinessResult
 	if observed {
 		remote = observation.results
@@ -511,6 +533,18 @@ func (s *projectReadinessSet) projects() []domain.ProjectID {
 		projects = append(projects, e.project)
 	}
 	return projects
+}
+
+// run runs each project's loop until ctx ends, so one project's stalled
+// GitHub read never delays another's observation (#3212).
+func (s *projectReadinessSet) run(
+	ctx context.Context, fullInterval time.Duration, lock sync.Locker, doctor operations.Doctor, logger *slog.Logger,
+) {
+	var wg sync.WaitGroup
+	for _, e := range s.evaluators {
+		wg.Go(func() { e.run(ctx, fullInterval, lock, doctor, logger) })
+	}
+	wg.Wait()
 }
 
 // refresh refreshes each project's store-local checks. One project's
