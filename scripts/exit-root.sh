@@ -3,6 +3,8 @@
 #
 # Usage: exit-root.sh --pass PASS --build SHA [--machine FILE] [--template DIR]
 #                     [--replace-intent] NAME
+#        exit-root.sh --rehearse --pass LABEL --template DIR --build SHA
+#                     [--machine FILE] NAME
 #
 # Creates <roots_dir>/NAME (roots_dir from the machine file) for a deputy
 # pass, such as `fixture` or `seeded-routing`, or a scenario pass,
@@ -26,6 +28,8 @@
 #                    an expired one; the approval digest changes. A review
 #                    that fails on an expired intent says to rerun with this
 #                    flag.
+#   --rehearse       rehearse a real run's configuration on a new root (A
+#                    rehearsal, below); needs --template
 #
 # A pass directory holds settings.json (deputy settings keys), the submit
 # inputs (task.md, policy.json, publication.json, work-unit.json), and an
@@ -126,6 +130,30 @@
 # <root>/instance --listen <listen_host>:<port>, which stays in the
 # foreground; a scenario instance is single-use, so a rerun is refused.
 #
+# A rehearsal (--rehearse, #3753) runs a real run's template on a new
+# ephemeral root before the owner is booked, so defects in the real
+# configuration surface without the operator. It shares step 1's refusals
+# and fetch, step 3's build (which also builds freeside-project-image), and
+# step 4's render, then:
+#   a. Reads .freeside/verify.json at the fetched tip, the bytes
+#      `freesided onboard` reads, and builds the project image with
+#      freeside-project-image, which runs every recipe command in the image.
+#      The builder gets only the image flags from the machine file's
+#      onboard_args lists (see builder_flags) and
+#      -local-registry-port exit_root.rehearsal.local_registry_port, a
+#      registry no onboarding pushes to. It has no token source, so it
+#      clones anonymously and a private repository's build fails; that
+#      project's recipe is proven at onboarding instead.
+#   b. Renders the settings again with images.agent set to the built image,
+#      stops with approval=codex_enrollment (exit 3) as step 5 does when a
+#      Codex reviewer's store is missing, and runs `freesided probe-lineup`
+#      with no rig token, whose writer calls take the probe path
+#      `auth add` takes.
+# It never runs onboard, prelaunch, deputy, submit, routing, set-pool-limit,
+# or auth add, needs no App credential, and reads or writes nothing under
+# the prod root. Its root is single-use: a rerun names a new root, and no
+# deputy pass resumes one.
+#
 # Stdout: root=<root>, api_url=<url> once known, client=<command> (attaches
 # the Debug app, built from the same <sha> source tree as the deputy, once
 # the deputy serves: dev-instance.sh --attach), one approval=<step> per
@@ -133,19 +161,23 @@
 # before submit, and, on a ready root, submit=<command>, which submits the
 # pass's inputs once the deputy is started. A scenario pass prints its
 # approval= line, then dev-instance.sh's own root= (the instance), api_url=,
-# and task= lines.
+# and task= lines. A rehearsal prints root=, then image=<ref> once the
+# image builds, probe=<root>/daemon/lineup-probe.json once the probe
+# passes, and rehearsal=passed last.
 # Progress goes to stderr; logs go to <root>/logs.
 #
 # Exit codes: 0 when the root is ready, 3 when it stopped for an approval,
 # 2 on a usage error or refusal, 1 on any other failure, including a failed
 # fetch of the base ref and a tip no recorded image serves yet. A scenario
-# pass exits with dev-instance.sh's code.
+# pass exits with dev-instance.sh's code. A rehearsal exits 0 only when both
+# the image build and the probe passed, and 1 when either failed.
 #
 # Bash 3.2 compatible (macOS /bin/bash). Needs jq, git, go, and lsof.
 set -euo pipefail
 
 usage() {
   echo 'usage: exit-root.sh --pass PASS --build SHA [--machine FILE] [--template DIR] [--replace-intent] NAME' >&2
+  echo '       exit-root.sh --rehearse --pass LABEL --template DIR --build SHA [--machine FILE] NAME' >&2
   exit 2
 }
 say() { echo "exit-root: $*" >&2; }
@@ -163,10 +195,12 @@ build=''
 machine="${HOME:-}/.config/freeside/exit-root-machine.json"
 template=''
 replace_intent=false
+rehearse=false
 name=''
 while [[ $# -gt 0 ]]; do
   case $1 in
   --replace-intent) replace_intent=true ;;
+  --rehearse) rehearse=true ;;
   --pass | --build | --machine | --template)
     [[ $# -ge 2 && -n "$2" ]] || usage
     case $1 in
@@ -212,6 +246,11 @@ scenario:*)
   [[ "$pass" =~ ^[a-z0-9][a-z0-9-]*$ ]] || refuse "pass name \"$pass\" must be lowercase letters, digits, and '-'"
   ;;
 esac
+if [[ "$rehearse" == true ]]; then
+  [[ -z "$scenario" ]] || refuse '--rehearse does not apply to a scenario pass'
+  [[ -n "$template" ]] || refuse "--rehearse needs --template, the real run's template"
+  [[ "$replace_intent" == false ]] || refuse '--rehearse runs no onboarding review, so --replace-intent does not apply'
+fi
 
 [[ -f "$machine" ]] || refuse "no machine file at $machine (copy scripts/exit-root/machine.example.json there and fill it in)"
 jq -e 'type == "object" and (.exit_root | type == "object") and ((.settings // {}) | type == "object")' \
@@ -361,6 +400,36 @@ if [[ -z "$scenario" ]]; then
       refuse "$list must be an array of strings without a flag the script sets or -approve"
   done
 
+  if [[ "$rehearse" == true ]]; then
+    # flag_pairs splits one onboard_args list into [name, value] pairs, each
+    # either "-name value" or "-name=value" with one or two dashes; onboard's
+    # only boolean flags are the ones the loop above refuses. A pair never
+    # spans the two lists.
+    # shellcheck disable=SC2016 # jq's variables, not the shell's
+    jq_flags='def flag_pairs: if length == 0 then empty
+      elif (.[0] | test("^--?[^-=][^=]*=")) then (.[0] | sub("^--?"; "") | capture("^(?<n>[^=]+)=(?<v>.*)$") | [.n, .v]), (.[1:] | flag_pairs)
+      elif (.[0] | test("^--?[^-]")) and length >= 2 then [(.[0] | sub("^--?"; "")), .[1]], (.[2:] | flag_pairs)
+      else error("\(.[0]) is not a flag with a value") end;
+    def pairs($r): ((.exit_root.onboard_args // []) | flag_pairs), ((.exit_root.repositories[$r].onboard_args // []) | flag_pairs);'
+    jq -e --arg r "$repo" "$jq_flags"'[pairs($r)] | length >= 0' "$machine" >/dev/null 2>&1 ||
+      refuse "the machine file's onboard_args must hold flags with values, as freesided onboard reads them"
+    rehearsal_port=$(mval '(.exit_root.rehearsal | objects | .local_registry_port)')
+    if ! [[ "$rehearsal_port" =~ ^[0-9]+$ ]] || ((rehearsal_port < 1024 || rehearsal_port > 65535)); then
+      refuse 'a rehearsal needs exit_root.rehearsal.local_registry_port, a loopback registry port from 1024 to 65535 that no onboarding uses'
+    fi
+    jq -e --arg r "$repo" --arg p "$rehearsal_port" "$jq_flags"'
+      all(pairs($r); .[0] != "local-registry-port" or (.[1] | tostring) != $p)' "$machine" >/dev/null ||
+      refuse "exit_root.rehearsal.local_registry_port $rehearsal_port is onboarding's -local-registry-port; a rehearsal must never push into the registry real roots' images come from"
+    # builder_flags: the image flags freeside-project-image takes, by an
+    # allowlist so a new App flag in onboard_args never reaches the builder.
+    # -registry is left out too, so the image lands only in the rehearsal's
+    # own loopback registry.
+    builder_flags=()
+    while IFS= read -r arg; do builder_flags+=("$arg"); done < <(jq -r --arg r "$repo" "$jq_flags"'
+      pairs($r) | select(.[0] | IN("base-image", "base-build-ref", "dns", "build-proxy", "image-name",
+        "go-module-dir", "swift-package-dir", "ref-tag", "git", "container", "temp-dir")) | "-" + .[0], .[1]' "$machine")
+  fi
+
   # Every pass renders the deputy at the base ref's tip, so it fetches that
   # first, before anything on the root is created or changed: the deputy's
   # repository_base and implementer_image checks read the base from this
@@ -386,6 +455,10 @@ port_listening() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
 
 if [[ -e "$root" || -L "$root" ]]; then
   [[ -f "$state" ]] || refuse "$root exists but holds no exit-root.json; name a new root"
+  # Each rehearsal attempt keeps its own record as it ran.
+  [[ "$rehearse" == false ]] || refuse "$root already exists; a rehearsal root is single-use, so name a new root"
+  [[ "$(state_get .rehearsal)" != true ]] ||
+    refuse "$root is a rehearsal root, which is single-use; name a new root for this pass"
   recorded_pass=$(state_get .pass)
   [[ "$recorded_pass" == "$pass" ]] || refuse "$root was made for the \"$recorded_pass\" pass, not \"$pass\""
   port=$(state_get .port)
@@ -402,8 +475,11 @@ else
   done
   mkdir -m 0700 "$root"
   mkdir -m 0700 "$root/daemon" "$root/seed" "$logs"
-  jq -n --arg pass "$pass" --argjson port "$port" '{version: "exit-root-v1", pass: $pass, port: $port}' >"$state"
+  jq -n --arg pass "$pass" --argjson port "$port" --argjson rehearsal "$rehearse" '
+    {version: "exit-root-v1", pass: $pass, port: $port} + (if $rehearsal then {rehearsal: true} else {} end)' >"$state"
   say "created $root (port $port)"
+  # Printed now, so a build that fails below still names the root.
+  [[ "$rehearse" == false ]] || printf 'root=%s\n' "$root"
 fi
 mkdir -p "$logs" "$root/builds"
 listen="$listen_host:$port"
@@ -425,6 +501,13 @@ if [[ ! -d "$build_dir" ]]; then
       >"$logs/build.log" 2>&1 || {
       tail -n 20 "$logs/build.log" >&2
       die "go build failed at $build_sha"
+    }
+  fi
+  if [[ "$rehearse" == true ]]; then
+    (cd "$partial/src/daemon" && go build -o "$partial/freeside-project-image" ./cmd/freeside-project-image) \
+      >>"$logs/build.log" 2>&1 || {
+      tail -n 20 "$logs/build.log" >&2
+      die "go build of freeside-project-image failed at $build_sha"
     }
   fi
   mv "$partial" "$build_dir"
@@ -635,6 +718,9 @@ commit_tree() {
 }
 
 emit_head() {
+  # A rehearsal printed root= when it made the root and serves no deputy
+  # to attach.
+  [[ "$rehearse" == false ]] || return 0
   printf 'root=%s\n' "$root"
   local url
   url=$(state_get .api_url)
@@ -756,7 +842,11 @@ require_review_store() {
     -input-file "$login/auth.json" -auth-store-root "$input_root" -auth-store "$snapshot")"
   command+="&& $(printf '%q ' rm -rf "$login")"
   emit_head
-  say "the reviewer's store $snapshot does not exist; enroll the reviewer, then rerun this command"
+  if [[ "$rehearse" == true ]]; then
+    say "the reviewer's store $snapshot does not exist; enroll the reviewer, then rehearse again on a new root"
+  else
+    say "the reviewer's store $snapshot does not exist; enroll the reviewer, then rerun this command"
+  fi
   say "never put a raw codex login at $snapshot (docs/production-walkthrough.md, Enroll The Reviewer Before The First Start)"
   printf 'approval=codex_enrollment: %s\n' "${command% }"
   exit 3
@@ -888,6 +978,43 @@ start_key() {
   fi
   printf '%s\n%s\n' "$settings_key" "$enrollments" | git -C "$repo_root" hash-object --stdin
 }
+
+# ------------------------------------------------------------- rehearsal
+# A rehearsal builds the real project's image, then probes the real lineup
+# on it, and stops there: nothing below this block runs on its root.
+if [[ "$rehearse" == true ]]; then
+  mkdir -p "$root/rehearsal"
+  recipe_file="$root/rehearsal/verify.json"
+  git -C "$repo_checkout" show "$base_tip:.freeside/verify.json" >"$recipe_file" 2>"$logs/verify-recipe.err" || {
+    tail -n 20 "$logs/verify-recipe.err" >&2
+    die "$base_ref's tip $base_tip in $repo_checkout has no readable .freeside/verify.json, which onboarding would refuse too"
+  }
+  say "building the project image at $base_tip and running its recipe proof (log: $logs/project-image.err)"
+  "$build_dir/freeside-project-image" -db "$root/daemon/freeside.db" -repository "$repo" \
+    -repository-id "$(jq -r '.repository.repository_id // empty' "$work/sources.json")" -commit "$base_tip" \
+    -recipe "$recipe_file" -local-registry-port "$rehearsal_port" ${builder_flags[@]+"${builder_flags[@]}"} \
+    >"$logs/project-image.json" 2>"$logs/project-image.err" || {
+    tail -n 20 "$logs/project-image.err" >&2
+    say "if $repo is private, its image can't build without the App's token, and its recipe is proven at onboarding instead"
+    die "the project image build or its recipe proof failed at $base_tip; see $logs/project-image.err"
+  }
+  image=$(jq -r '.image_ref // empty' "$logs/project-image.json")
+  [[ -n "$image" ]] || die "freeside-project-image printed no image_ref; see $logs/project-image.json"
+  state_set image "\"$image\""
+  printf 'image=%s\n' "$image"
+  # images.agent is the built image; approved_recipe keeps the placeholder,
+  # which probe-lineup doesn't read.
+  render_settings
+  require_review_store
+  say "probing the lineup on $image (one short call per launch; log: $logs/probe-lineup.err)"
+  "$freesided" probe-lineup -root "$root" >"$logs/probe-lineup.json" 2>"$logs/probe-lineup.err" || {
+    tail -n 20 "$logs/probe-lineup.err" >&2
+    die "probe-lineup failed; see $logs/probe-lineup.err and, when it wrote one, $root/daemon/lineup-probe.json"
+  }
+  printf 'probe=%s\n' "$root/daemon/lineup-probe.json"
+  printf 'rehearsal=passed\n'
+  exit 0
+fi
 
 # Prelaunch compares agent_tree.commit only with the patch the last start
 # wrote, and a new build's prompt packages, a changed machine file, or a new
