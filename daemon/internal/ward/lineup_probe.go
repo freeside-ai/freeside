@@ -69,8 +69,18 @@ const (
 	// lineupProbeExportTimeout bounds the export, which runs detached from
 	// the caller's cancellation for the reason readCredProof gives: a
 	// container CLI killed inside an export leaves its temporary archive
-	// behind.
-	lineupProbeExportTimeout = 2 * time.Minute
+	// behind. Apple container 1.1.0 builds the whole archive before it
+	// writes a byte, and on a loaded host that took up to 213 seconds for
+	// the agent image's 766 MB rootfs (#3718), so the budget is a little
+	// over twice that. The enrollment lease covers it.
+	lineupProbeExportTimeout = 8 * time.Minute
+	// lineupProbeExportStalled leads the error of an export that ran out of
+	// lineupProbeExportTimeout. It is fixed text, so it carries no runtime
+	// output.
+	lineupProbeExportStalled = "the lineup probe's export ran out of its 8-minute budget: Apple container's API server " +
+		"builds the whole archive before it writes, and a heavily loaded host slows that down; " +
+		"run the command again once the host is less busy, and if it fails again, " +
+		"run `container system stop`, then `container system start`, which stops every container on this host"
 	// lineupProbeCodexExpiryFloor is the least access-token lifetime a Codex
 	// probe starts with. The probe never refreshes, so a token that could
 	// expire inside the call is renewed by the operator first.
@@ -521,6 +531,12 @@ func (r *lineupProbeRun) collect(ctx context.Context, outputCap int64) (out Line
 	defer cancel()
 	tarPath := filepath.Join(dir, "rootfs.tar")
 	if err := r.ops.materializeRootFS(exportCtx, r.name, tarPath, CheckTeardown); err != nil {
+		// The CLI runtime's error holds the killed process's exit status,
+		// and names the deadline only in its text, so the budget's own
+		// context says whether the export ran out of time.
+		if exportCtx.Err() != nil {
+			return LineupProbeOutput{}, fmt.Errorf("%s: %w", lineupProbeExportStalled, err)
+		}
 		return LineupProbeOutput{}, err
 	}
 	if err := ctx.Err(); err != nil {

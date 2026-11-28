@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
@@ -233,15 +234,24 @@ func TestJudgeLineupProbeBoundsRefusalText(t *testing.T) {
 
 // lineupProbeFakeRuntime is the fake runtime with the probe container's
 // export replaced by the files its command would have written. Every other
-// container exports as the fake runtime does.
+// container exports as the fake runtime does. exportFailure, when set, is
+// what the probe container's export returns instead; it runs outside the
+// fake's lock, so it may block until its context ends.
 type lineupProbeFakeRuntime struct {
 	*fakeRuntime
-	files []tarFile
+	files         []tarFile
+	exportFailure func(context.Context) error
 }
 
 func (r *lineupProbeFakeRuntime) ExportRootFS(ctx context.Context, id string, dest io.Writer, limit int64) error {
 	if !strings.HasPrefix(id, "freeside-lineup-probe-") {
 		return r.fakeRuntime.ExportRootFS(ctx, id, dest, limit)
+	}
+	if r.exportFailure != nil {
+		r.mu.Lock()
+		r.record("export %s", id)
+		r.mu.Unlock()
+		return r.exportFailure(ctx)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -489,6 +499,37 @@ func TestProbeLineupImageRefusesAnExportStillHoldingTheCredential(t *testing.T) 
 			}
 		})
 	}
+}
+
+// TestLineupProbeCollectNamesAnExportThatRanOutOfBudget runs collect in a
+// synctest bubble against an export that never finishes, so the export
+// budget runs out in bubble time. The error names the stall and still
+// carries the teardown check's failure.
+func TestLineupProbeCollectNamesAnExportThatRanOutOfBudget(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		rt := newLineupProbeSequenceRuntime(t)
+		rt.exportFailure = func(ctx context.Context) error {
+			<-ctx.Done()
+			return errors.New("container export: signal: killed")
+		}
+		run := newLineupProbeSequenceRun(t, rt)
+		start := time.Now()
+		_, err := run.collect(t.Context(), lineupProbeOutputCap)
+		if !strings.Contains(fmt.Sprint(err), lineupProbeExportStalled) {
+			t.Fatalf("collect = %v, want the stall named", err)
+		}
+		var cf *ConformanceFailure
+		if !errors.As(err, &cf) || cf.Check != CheckTeardown {
+			t.Fatalf("collect = %v, want the teardown check's failure inside", err)
+		}
+		if waited := time.Since(start); waited != lineupProbeExportTimeout {
+			t.Fatalf("the export ran %v, want its %v budget", waited, lineupProbeExportTimeout)
+		}
+		if budget := fmt.Sprintf("its %d-minute budget", lineupProbeExportTimeout/time.Minute); !strings.Contains(lineupProbeExportStalled, budget) {
+			t.Fatalf("lineupProbeExportStalled = %q, want it to name %q", lineupProbeExportStalled, budget)
+		}
+	})
 }
 
 func TestProbeLineupImageRefusesAnExportWithoutAStatus(t *testing.T) {
