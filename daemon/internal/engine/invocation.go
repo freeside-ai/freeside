@@ -790,6 +790,22 @@ func (e *Engine) refuseStart(
 	return fmt.Errorf("intent %q: start: %w", entry.IdempotencyKey, err)
 }
 
+// refuseNotReadyReplay answers a recorded attempt that waits on its project's
+// readiness with a dispatch reservation standing. The reservation counts
+// against the usage pool, so one project's hold would keep another project's
+// attempt from starting; it is released when the driver has no record of the
+// invocation, and the hold stays (#3213). Any other answer from Inspect keeps
+// it: the driver may be running the invocation, and releasing a running
+// invocation's slot would let the pool run past its limit.
+func (e *Engine) refuseNotReadyReplay(
+	ctx context.Context, entry store.QueueEntry, invocationID domain.InvocationID, refusal error,
+) error {
+	if _, err := e.driver.Inspect(ctx, invocationID); !errors.Is(err, exec.ErrUnknownInvocation) {
+		return refusal
+	}
+	return e.refuseStart(ctx, entry, invocationID, true, refusal)
+}
+
 // dispatchAdmittedIntent admits, records, and starts one pending intent.
 func (e *Engine) dispatchAdmittedIntent(
 	ctx context.Context, entry store.QueueEntry, binding invocationBinding,
@@ -882,6 +898,9 @@ func (e *Engine) dispatchAdmittedIntent(
 				return false, false, obsErr
 			}
 			return false, true, nil
+		}
+		if fresh == nil && entry.Status == "dispatching" && errors.Is(err, domain.ErrProjectNotReady) {
+			return false, false, e.refuseNotReadyReplay(ctx, entry, invocationID, err)
 		}
 		return false, false, err
 	}
@@ -1433,6 +1452,25 @@ func (e *Engine) recordAttempt(
 					// downgrade it to an unbound start. Reading the record
 					// also re-gates it, so a floor raised in the meantime
 					// stops the replay here.
+					//
+					// Readiness is asked of the record as it stands, before
+					// that re-gate: a refused re-gate ends the pass for every
+					// project, so a project that is not ready would keep the
+					// others waiting on a stale policy of its own, and its
+					// reservation would stay (#3213). The un-regated record only
+					// refuses here; everything below reads the re-gated one.
+					record, err := tx.GetExecutionAdmissionRecord(ctx, invocationID)
+					if err != nil && !errors.Is(err, store.ErrNotFound) {
+						return fmt.Errorf("replayed invocation %q: %w", invocationID, err)
+					}
+					if err == nil {
+						if record.AuthIdentityID != nil && outboxStatus == "dispatching" && (e.databaseLock == nil || !e.databaseLock.Held()) {
+							return ErrDispatchRecoveryUnlocked
+						}
+						if err := e.requireAdmissionProjectReady(ctx, &tx.ReadTx, record, run.ProjectID); err != nil {
+							return fmt.Errorf("replayed invocation %q: %w", invocationID, err)
+						}
+					}
 					stored, found, err := tx.LookupExecutionAdmission(ctx, invocationID)
 					switch {
 					case err != nil:
@@ -1441,9 +1479,6 @@ func (e *Engine) recordAttempt(
 						// treating a closed gate as a legacy attempt.
 						return fmt.Errorf("replayed invocation %q: %w", invocationID, err)
 					case found:
-						if stored.AuthIdentityID != nil && outboxStatus == "dispatching" && (e.databaseLock == nil || !e.databaseLock.Held()) {
-							return ErrDispatchRecoveryUnlocked
-						}
 						// A recorded admission whose driver never started is
 						// still new unattended operation about to begin, so
 						// the operating-state gate holds here too (#319): a
@@ -1451,9 +1486,6 @@ func (e *Engine) recordAttempt(
 						// leak one last start. The record itself stays
 						// readable — this gates the start, not the row.
 						if err := tx.RequireUnattendedAdmissible(ctx, stored); err != nil {
-							return fmt.Errorf("replayed invocation %q: %w", invocationID, err)
-						}
-						if err := e.requireAdmissionProjectReady(ctx, &tx.ReadTx, stored, run.ProjectID); err != nil {
 							return fmt.Errorf("replayed invocation %q: %w", invocationID, err)
 						}
 						if err := e.requireReviewConfigurationApproved(ctx, tx, stored); err != nil {
@@ -1470,6 +1502,21 @@ func (e *Engine) recordAttempt(
 							return fmt.Errorf("replayed invocation %q: %w", invocationID, err)
 						}
 						effective, bound = stored, true
+						// A refused or held start gave the reservation back.
+						// Taking it again here, in the transaction that checked
+						// the pool, keeps a crash after the driver starts, or
+						// another lane's admission, from counting this slot as
+						// free. A write that changes nothing rolls back below.
+						if stored.AuthIdentityID != nil {
+							reserved, err := tx.TryMarkOutboxDispatching(ctx, string(invocationID))
+							if err != nil {
+								return fmt.Errorf("replayed invocation %q: %w", invocationID, err)
+							}
+							if reserved {
+								added = true
+								return nil
+							}
+						}
 					case e.admission == nil:
 						// No record exists, so there is no durable decision to
 						// honour here and the only question is what to do in
