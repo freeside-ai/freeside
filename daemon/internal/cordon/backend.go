@@ -42,6 +42,9 @@ type Backend struct {
 	newHost         func() (hostProcesses, error)
 	start           func(processSpec) (process, error)
 	startSupervisor func(supervisorSpec) (supervisorProcess, error)
+	// newSimulator is the Simulator under an environment, for recovery's
+	// device step; tests replace it.
+	newSimulator func(env []string) simulatorHost
 	// facts reads the approvals the program that starts runs holds
 	// (hostfacts.go). New sets the real reader, and only this package's
 	// tests replace it.
@@ -99,7 +102,7 @@ func NewForClass(cfg Config, class domain.RunnerBackendClass, seeder Seeder) (*B
 	return &Backend{
 		cfg: cfg, class: class, rules: rules, seeder: seeder,
 		daemonPath: daemonPath, daemonDigest: daemonDigest,
-		newHost: newHostProcesses, start: startExec, startSupervisor: startSupervisorExec,
+		newHost: newHostProcesses, start: startExec, startSupervisor: startSupervisorExec, newSimulator: newSimulatorHost,
 		facts: hostFactsReader, detached: make(chan struct{}),
 	}, nil
 }

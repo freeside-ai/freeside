@@ -201,11 +201,17 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 		}
 		return supervisorDone, nil
 	}
+	var devices *deviceEnd
 	if req.Simulator != nil {
 		// Recorded before the program starts, so whoever ends the run knows
 		// which devices it can't have created.
-		if err := s.recordBaseline(ctx, *req.Simulator); err != nil {
+		base, err := s.recordBaseline(ctx, *req.Simulator)
+		if err != nil {
 			return s.failWithoutProgram(ctx, target, lim, err)
+		}
+		devices = &deviceEnd{
+			sim: s.simulator(req.Simulator.Env), l: s.l, runID: s.runID, base: base, tracked: map[string][]claimedProcess{},
+			said: func(err error) { _, _ = fmt.Fprintf(said, "cordon supervise %s: the end is held: %v\n", s.runID, err) },
 		}
 	}
 	spec := processSpec{argv: req.Program.Argv, dir: req.Program.Dir, env: req.Program.Env, secret: s.secret}
@@ -266,6 +272,18 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 		return supervisorFailed, fmt.Errorf("cordon: sync the agent's output: %w", err)
 	}
 	end.EndedBy, end.ExitCode = endedBy, exitCode
+	if devices != nil {
+		// Before the step's first command, so a recovery that finds this
+		// process dead in it still records this end.
+		if err := writeHeld(s.l, end); err != nil {
+			return supervisorFailed, err
+		}
+		// A cancellation ends no hold: it is in the marker, which outranks
+		// this end once it is recorded.
+		if err := devices.await(context.WithoutCancel(ctx)); err != nil {
+			return supervisorFailed, err
+		}
+	}
 	if err := writeEndRecord(s.l, end); err != nil {
 		return supervisorFailed, err
 	}
@@ -274,18 +292,18 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 
 // recordBaseline takes the run's device baseline and records it, synced,
 // in its own directory.
-func (s *superviseEnv) recordBaseline(ctx context.Context, req simulatorRequest) error {
+func (s *superviseEnv) recordBaseline(ctx context.Context, req simulatorRequest) (simBaseline, error) {
 	base, err := takeBaseline(ctx, s.simulator(req.Env), s.runID)
 	if err != nil {
-		return err
+		return simBaseline{}, err
 	}
 	if err := makeSyncedDir(filepath.Dir(s.l.simulator)); err != nil {
-		return err
+		return simBaseline{}, err
 	}
 	if err := makeSyncedDir(s.l.simulator); err != nil {
-		return err
+		return simBaseline{}, err
 	}
-	return writeRecordUpTo(s.l.baseline, base, maxSimulatorRecordBytes)
+	return base, writeRecordUpTo(s.l.baseline, base, maxSimulatorRecordBytes)
 }
 
 // makeSyncedDir creates dir if it is missing and syncs its parent, so a

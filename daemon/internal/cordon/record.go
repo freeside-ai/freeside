@@ -20,7 +20,8 @@ import (
 
 // A launch's records live in its ctl directory, which no launch can read or
 // write, so each says only what the daemon or its supervisor wrote. Each is
-// created once and never replaced. No record names a path: every path a
+// created once and never replaced, but for the one that shows what holds a
+// Simulator run's end (simend.go). No record names a path: every path a
 // reader acts on follows from RunsRoot and the run ID (layoutFor).
 
 // ErrNoEndRecord means a launch has no proven end: it is running, it was
@@ -49,6 +50,13 @@ type endRecord struct {
 func writeEndRecord(l layout, rec endRecord) error {
 	rec.Version = endRecordVersion
 	return writeRecord(l.ended, rec)
+}
+
+// writeHeld records the end a supervisor will record once its run's device
+// step is done.
+func writeHeld(l layout, rec endRecord) error {
+	rec.Version = endRecordVersion
+	return writeRecord(l.held, rec)
 }
 
 // readEndRecord reads runID's end record, refusing one that isn't this

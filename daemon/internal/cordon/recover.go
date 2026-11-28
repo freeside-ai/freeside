@@ -173,6 +173,11 @@ func (b *Backend) RequestCancellation(ctx context.Context, runID string) error {
 //     with no export record is what an interrupted export left, and it is
 //     removed first.
 //
+// A Simulator run whose supervisor is gone takes the device step (simend.go)
+// after that proof and waits while something holds it. It then ends as its
+// supervisor was about to record, when it had begun that step, and lost
+// otherwise.
+//
 // An error commits nothing and Recover may be called again. Export's
 // refusals pass through unchanged, so the caller can tell one that will
 // repeat (a *ScanRefusalError, ErrWorktreeReplaced, ErrNotExportable) from
@@ -268,7 +273,8 @@ func (b *Backend) awaitEnd(ctx context.Context, l layout, runID string) (endReco
 // and returns the run's end record. With host set, it first proves the run
 // ended: a fresh canary under the run's rule file reads as a member as the
 // original did, so the proof finds and ends whatever of the run is still
-// alive.
+// alive. Then it takes a Simulator run's device step, and the end is the one
+// the run's supervisor was holding, if it recorded one.
 func (b *Backend) endLost(ctx context.Context, l layout, runID string, host hostProcesses, reason string) (endRecord, string, error) {
 	if host != nil {
 		target := proofTarget{tag: l.tag, control: l.control}
@@ -282,7 +288,17 @@ func (b *Backend) endLost(ctx context.Context, l layout, runID string, host host
 			return endRecord{}, "", &BlockedError{RunID: runID, EndedBy: EndedByLost, Err: err}
 		}
 	}
-	err := writeEndRecord(l, endRecord{RunID: runID, EndedBy: EndedByLost, ExitCode: -1})
+	end := endRecord{RunID: runID, EndedBy: EndedByLost, ExitCode: -1}
+	if host != nil {
+		held, err := b.endHeldDevices(ctx, l, runID)
+		if err != nil {
+			return endRecord{}, "", err
+		}
+		if held != nil {
+			end, reason = *held, ""
+		}
+	}
+	err := writeEndRecord(l, end)
 	switch {
 	case errors.Is(err, fs.ErrExist):
 		// The supervisor recorded its end between this run's last read and
@@ -291,11 +307,33 @@ func (b *Backend) endLost(ctx context.Context, l layout, runID string, host host
 	case err != nil:
 		return endRecord{}, "", err
 	}
-	end, err := readEndRecord(l, runID)
+	end, err = readEndRecord(l, runID)
 	if err != nil {
 		return endRecord{}, "", err
 	}
 	return end, reason, nil
+}
+
+// endHeldDevices takes the device step of a run whose program started over a
+// Simulator baseline, and returns the end its supervisor was about to record
+// when it began that step, or nil when it recorded none. A held end with no
+// baseline to end its devices by stays held.
+func (b *Backend) endHeldDevices(ctx context.Context, l layout, runID string) (*endRecord, error) {
+	held, err := readHeld(l, runID)
+	if err != nil {
+		return nil, err
+	}
+	devices, err := b.recoveredDeviceEnd(l, runID)
+	if err != nil {
+		return nil, err
+	}
+	if devices == nil {
+		if held != nil {
+			return nil, fmt.Errorf("cordon: %s's end is held, and its device baseline is gone", runID)
+		}
+		return nil, nil
+	}
+	return held, b.endDevices(ctx, devices)
 }
 
 // lostReason is a lost run's reason, or the generic one when a supervisor

@@ -162,9 +162,12 @@ type layout struct {
 	// run/ and ctl/: outside RUN_ROOT, so no launch can write it.
 	dir, export string
 	// simulator is the run's device records' directory, outside dir so they
-	// outlive it, and baseline the record taken before its program starts
-	// (simdevices.go). Only a Simulator launch has them.
-	simulator, baseline string
+	// outlive it, baseline the record taken before its program starts
+	// (simdevices.go), and simulatorEnd the last one of its device step
+	// (simend.go). held is the end record the supervisor was about to write
+	// when it began that step, and deviceHold what holds it now. Only a Simulator launch
+	// has them.
+	simulator, baseline, simulatorEnd, held, deviceHold string
 }
 
 func layoutFor(runsRoot, runID string) layout {
@@ -184,6 +187,8 @@ func layoutFor(runsRoot, runID string) layout {
 		messages: filepath.Join(ctl, "messages"), inputClosed: filepath.Join(ctl, "input-closed.json"),
 		dir: dir, export: filepath.Join(dir, "export"),
 		simulator: simulator, baseline: filepath.Join(simulator, "baseline.json"),
+		simulatorEnd: filepath.Join(simulator, "ended.json"),
+		held:         filepath.Join(ctl, "held.json"), deviceHold: filepath.Join(ctl, "device-hold.json"),
 	}
 }
 
