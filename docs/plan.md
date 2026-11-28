@@ -1,6 +1,6 @@
 ---
 title: Freeside Project Plan
-revision: 140
+revision: 141
 status: active
 updated: 2026-11-28
 ---
@@ -2788,7 +2788,9 @@ its own sequence:
 3. The run's host shows that no process of the run is alive, ending any the
    run left behind, because the agent's exit doesn't end its children. For a
    run with the Simulator setting it also shuts down and deletes the devices
-   the run created and shows their processes gone (Cordoned Runs).
+   the run marked as its own and shows their processes gone, and it waits
+   while any other device that wasn't running when the run started is running
+   (Cordoned Runs).
 4. The trusted exporter, run outside the cordon, by the daemon on its own
    host or by the program that starts runs on an extra host, reads the
    worktree as untrusted bytes and gives the importer the same manifests,
@@ -3361,9 +3363,21 @@ uncordoned, never as cordoned:
   launches, so a run with a Simulator can step around every denial (#3526).
   #3596 measured a run that built an app, booted a device, and took its
   screenshot. The run-end proof doesn't see a device, which outlived it, so
-  export waits on a second condition: the host shuts down and deletes the
-  devices the run created and shows their processes gone. Two launchd
-  services outlive that shutdown (Section [14](#14-risks)).
+  export waits on a second condition. Freeside gives each run a prefix for
+  the names of the devices it creates, and the host records the devices that
+  exist before the run starts. At the end it shuts down and deletes each
+  device that carries the prefix and wasn't there before, and shows its
+  processes gone. It never touches another device. Any other device, in any
+  device set, that wasn't running at the start and is running at the end
+  holds the export until it stops: macOS doesn't record which run made a
+  device, so it may be the owner's. The hold has no timeout, shows as a
+  health notice, and also covers a run that was canceled, stalled, or lost.
+  Two limits are accepted (revision 141): a stopped device without the prefix
+  stays, with whatever the run put in it, so a run can stop one before it
+  ends and avoid the hold; and a device already running when the run started
+  isn't covered, so a run could use one of the owner's and leave its app
+  there. Two launchd services also outlive the shutdown (Section
+  [14](#14-risks)).
 - **Desktop control.** One setting covers screen capture and input: capturing
   a window or the screen, a screenshot of a Mac app window with a system
   capture tool included, and clicking and typing, a browser driven on screen
@@ -3386,9 +3400,10 @@ desktop run types into another app, run as the run account outside the rule
 file and outside the run-end proof. On `agent` that reaches everything `agent`
 can, other runs' worktrees and later runs' tokens included (Section
 [14](#14-risks)), which is why neither setting is honored on the owner's
-account. The one-at-a-time rule doesn't extend to Simulator runs unless the
-unit that builds the device shutdown can't tell one run's devices from
-another's. Revision 134's per-run grants (#3473, #3478) are gone.
+account. The daemon admits at most one Simulator run per host at a time, as it
+does a desktop run, because a device without its run's prefix can't be told
+from another run's; a run whose end is held counts (revision 141). Revision
+134's per-run grants (#3473, #3478) are gone.
 
 **How an uncordoned run is admitted.** `unattended` admits one only on a host
 whose run account isn't the daemon owner's, on a proof of its own that keeps
@@ -3396,8 +3411,9 @@ every denial its project's setting doesn't lift (Operating Modes); the
 daemon's host is never eligible. A launch whose project has a setting and that
 finds no eligible host waits under a visible hold that names why, and never
 runs without the setting. Its run-end proof covers the run's own sandboxed
-processes, and a Simulator run exports only once its devices are gone too
-(The First Ward Gate). A setting waives no denial (Section
+processes, and a Simulator run exports only once the devices it marked are
+gone too and no other newly running device remains (The First Ward Gate).
+A setting waives no denial (Section
 [3.1](#31-autonomy-inside-the-ward)); it lifts its own part and records the
 run as uncordoned. Section [10](#10-operations-and-onboarding)'s rule that
 host-side runners are `ephemeral` only names it as an exception.
@@ -3424,7 +3440,8 @@ and steer it live (Writer Outcome Authority).
 
 **How it ends.** By the cordoned handoff (The First Ward Gate): the daemon
 exports the worktree only after the run's host shows that no process of the
-run is alive and, for a Simulator run, that its devices are gone. The
+run is alive and, for a Simulator run, that the devices it marked are gone and
+no other newly running device remains. The
 transcript is evidence, never an outcome, as for a warded writer (Writer
 Outcome Authority).
 
@@ -3834,7 +3851,9 @@ exported as usual, and everything else is ended, shown gone, and lost, with
 the ordinary `execution_failure` card offering the retry. The operator may
 declare the host lost, which fails every attempt on it, releases their leases
 and places, and refuses the host until it shows that no run of the daemon's is
-alive there and no Simulator device a lost run created remains. Declaring a
+alive there and no Simulator device a lost run marked remains, and no other
+that started running during it still runs. A stopped device without the
+run's prefix can't be told from the owner's, so it isn't covered. Declaring a
 host lost is the operator's accepted exception to the single-writer rule: a
 writer may still be running on that host, so the declaration names the
 identities it held for rotation at the vendor. No other path starts a second
@@ -8655,37 +8674,36 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 140 ("Stage 1's Live Run Shows the Outcome"):
+Revision 141 ("Tag and Hold for Simulator Devices"):
 
-1. **Live runs show Stage 1's outcome**
-   (Section [11](#11-roadmap-build-order-and-coordination), One Daemon for
-   Every Project, in Three Stages): a real Freeside issue reaching a ready
-   pull request on the installed daemon, the run recovered after `kill -9`
-   and, on that recovered install, a card approved from the phone with no
-   new pairing; and a deputy run completing after `execution pause` and
-   `prod` executing again after `execution resume`. "Live runs" lets the
-   deputy evidence come from a later exit run; the phone approval stays
-   with the recovered install.
-2. **Automated tests show that neither process opens the App authority
-   beside the other** (same section), which a live run can show only as an
-   absence.
-3. **The memory waits stay with a live run until automated tests show
-   both as the daemon composes them** (same section): image upkeep's and a
-   scheduled proof pass's, on a full budget. The live form needs a writer, a
-   push, and a scheduled pass to meet on a full budget, which the 2026-11-26
-   attempt never reached.
+1. **A Simulator run's host deletes the devices the run marked and holds for
+   the rest** (Section
+   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+   Runs and The First Ward Gate). Each run gets a prefix for its devices'
+   names. At its end the host deletes each device that carries it and wasn't
+   there before the run, and the export waits, with no timeout, while any
+   other device that wasn't running at the start is running. This narrows
+   revision 134's "the devices the run created", which macOS gives no
+   reliable way to tell.
+2. **The owner accepts two limits** (Sections
+   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes) and
+   [14](#14-risks)): a stopped device without the prefix stays, with whatever
+   the run put in it, so a run can stop one before it ends and avoid the
+   hold; and a device already running when the run started isn't covered.
+3. **One Simulator run per host at a time** (Section
+   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+   Runs), held runs included. The plan left this to the unit that builds
+   the device shutdown, if it couldn't tell one run's devices from another's.
 
-Rejected: keeping every clause in the live run, since that attempt spent
-the owner's hour and reached none of #3208's six steps; and moving the
-crash or phone clauses to tests, since they are the tracker's stated
-outcome and the phone must keep the pairing it had before the crash.
+Rejected: deleting every device that appears during a run, since the owner's
+sessions share the run account and make devices too; one run at a time as
+the whole answer, since it separates runs from each other but not from those
+sessions; and a new or reused host condition for a busy host, since
+`cordoned_count_full` already means busy and `no_simulator` means the host
+can't run the Simulator at all.
 
-#3785 adds the tests for both waits where the daemon composes them, and #3797
-those for a push reaching upkeep; until both merge, #3208 keeps its memory
-step.
-
-(Proposed in #3755; the owner accepts it by merging its pull request;
-[decision note](../devlog/2026-11-28-1153-proof-step-classification.md).)
+(Owner decision of 2026-11-28 on #3630;
+[decision note](../devlog/2026-11-28-1445-simulator-tag-and-hold.md).)
 
 ## 14. Risks
 
@@ -8702,7 +8720,7 @@ step.
 | **Maintenance tasks Freeside opens for itself** | Project-image upkeep submits a task only for a refusal that needs a repository repair, through the ordinary submission primitive with a daemon origin and the refusal record as its source (Section [5.12](#512-workflow-definition-initiators-and-artifacts)). It passes the ordinary specification approval and the full publication gate like any operator-submitted task, never files an issue, and opens at most one task per refusal record. Residual: operator attention on a task nobody asked for, bounded by the refusal classes that may open one (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes)). |
 | **Wardless roles on the host** | A judgment role runs outside the ward, so nothing sandboxes it and no egress proxy sits in front of its harness. Its safety rests on the call launch, which an adapter proves per build against the real harness; Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Admission, holds the launch's clauses, the interim hand-audit exception, and credential handling on the host. The answer is schema-validated and bounded by its site's authority contract, the model sees only the site's allowlisted, redacted fields, and a shadow's output reaches only the advisory store. Residual: a harness update can change what a launch flag means, which is why the proof is per pinned build and not per harness; a host administrator policy file that no launch flag switches off is outside that per-build proof (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)); and a shadow whose enrollment shares its primary's usage pool draws on a vendor quota that Freeside does not meter (Section [5.13](#513-deterministic-components-judgment-calls-and-the-effect-registry)). |
 | **Host-side macOS verification** | This row is the slot executor, which verifies the macOS-host commands of every candidate the self-check doesn't take, and of a cordoned candidate only by the operator's setting; a cordoned candidate's self-check has its own row below (revision 137). The executor holds no credential and runs no agent; a sandbox profile that denies all network but the slot's own reserved ports on the host's own addresses, plus per-uid packet-filter rules for off-host traffic, write confinement to the job directory, a digest-keyed offline dependency cache, and a home reset confine each job, each conformance-proven and probed live before the recipe runs (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), macOS Execution). Residual: candidate test code runs as a pooled uid on the operator's host, so a sandbox or kernel escape reaches the host, with the operator's state behind uid separation and `0700` modes. A job's listener on a reserved port is reachable from other uids on the host, and from off-host only past the packet filter, a layer the probe can't exercise; and a host process that binds a reserved port during a job is reachable from it. |
-| **Cordoned runs on a shared account** | A cordoned writer runs on a host as that host's run account, held by fixed denials, each conformance-proven on its host and probed before every unattended job. The run account is the owner's on the daemon's host, and on an extra host `agent`, which the owner's own unconfined sessions share. The denials: no reading the run account's credentials or the login keychain or using them through a key agent; no reading or writing any instance's daemon state or the enrolled tokens, directly or through the container runtime; nothing started outside the cordon through launchd, Launch Services, or a Simulator; no signal, attach, or connection to a daemon's socket or to the program that starts runs on a host; no write to anything the daemon, import, clean verification, or publication trusts but the owner's temporary directory and Clang module cache, including the programs Freeside runs on any host; and no read or write of another task's checkout (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned Runs). The token reaches the CLI alone and travels to an extra host with each launch, stored on none; no process the daemon starts carries a secret in its arguments or environment; export waits until no process of the run is alive; and import, review, and publication are unchanged. A writer run the operator marks for material the owner doesn't trust gets a warded run on the daemon's host. The harness's review of each action is a second check, not a boundary. The owner accepts the residual (revisions 134 and 137), the exposure hand-run sessions on the same account already carry. Residual: a missed rule or a sandbox bug exposes the run account; on the daemon's host the owner's credentials and Freeside's App key sit on the same account as the agent, behind the denials alone; the CLI process holds the provider token; the end-of-run proof rests on finding every process the run started, weaker than a VM's end; and the network is open on every host while the network rule is held (#3477), so anything a tool can read, it can send. What the spikes measured and no rule closes: a tool reads the environment of any other process on the account, so a secret another session keeps in its environment, such as another agent's token, is exposed, and on an extra host the owner's unconfined sessions read a run's environment and a run reads theirs; a run can write outside the denied places, including files that run code later outside the cordon, such as other projects' source and Git hooks, shell startup files, Git configuration, and the version-manager directories and tool and dependency caches that every run and the owner's sessions share (#3596); the denials are a fixed list, so a run reads whatever the account can read and the list doesn't name, such as the second Claude configuration directory and the fleet's signing key the spike found on the Mac mini, which #3600 and #3603 have since denied; cordoned runs that share the account aren't isolated from each other beyond the denial of each other's checkouts; the clipboard is open, and so are the screen and input on a host where the program that starts runs holds their approvals, which is why such a host runs only projects with the setting and the daemon's host runs no cordoned work while that program holds either (#3602); a run's headless browser runs with its own sandbox off, so the cordon is the only wall around a page's content, and it writes two preference files outside the run; and the nested sandboxes of SwiftPM, Xcode, the CLI, and the browser are off, because the cordon's can't nest. The Simulator and desktop control, each a standing project setting honored only on a host whose run account isn't the daemon owner's, record the run as uncordoned, and such a run reaches everything its run account can, other runs' worktrees and later runs' tokens included, because device processes and the commands it types run outside the rule file and the run-end proof. Measured by #3596: a desktop-control run can type into any app in the session, so it can run commands outside the cordon, and the owner's own keystrokes land in its window while it is frontmost; macOS charges the screen and input approvals to the program that starts runs, so they reach every run on an approved host, which runs only projects with the setting until its proof shows otherwise (#3602); two Simulator launchd services outlive each Simulator run's device shutdown; and the owner's unconfined sessions on `agent` reach the program that starts runs, and so does code a cordoned run plants for them, such as a shell startup file the fleet's automation sources (#3596 item 1), which then runs with the account's whole reach, other runs' checkouts, later runs' tokens, and the host's reports of run ends and verdicts included, so a host is trusted as far as those sessions are; the spike's stand-in also sat where they could replace it, and the fleet's install doesn't (#3623). |
+| **Cordoned runs on a shared account** | A cordoned writer runs on a host as that host's run account, held by fixed denials, each conformance-proven on its host and probed before every unattended job. The run account is the owner's on the daemon's host, and on an extra host `agent`, which the owner's own unconfined sessions share. The denials: no reading the run account's credentials or the login keychain or using them through a key agent; no reading or writing any instance's daemon state or the enrolled tokens, directly or through the container runtime; nothing started outside the cordon through launchd, Launch Services, or a Simulator; no signal, attach, or connection to a daemon's socket or to the program that starts runs on a host; no write to anything the daemon, import, clean verification, or publication trusts but the owner's temporary directory and Clang module cache, including the programs Freeside runs on any host; and no read or write of another task's checkout (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned Runs). The token reaches the CLI alone and travels to an extra host with each launch, stored on none; no process the daemon starts carries a secret in its arguments or environment; export waits until no process of the run is alive; and import, review, and publication are unchanged. A writer run the operator marks for material the owner doesn't trust gets a warded run on the daemon's host. The harness's review of each action is a second check, not a boundary. The owner accepts the residual (revisions 134 and 137), the exposure hand-run sessions on the same account already carry. Residual: a missed rule or a sandbox bug exposes the run account; on the daemon's host the owner's credentials and Freeside's App key sit on the same account as the agent, behind the denials alone; the CLI process holds the provider token; the end-of-run proof rests on finding every process the run started, weaker than a VM's end; and the network is open on every host while the network rule is held (#3477), so anything a tool can read, it can send. What the spikes measured and no rule closes: a tool reads the environment of any other process on the account, so a secret another session keeps in its environment, such as another agent's token, is exposed, and on an extra host the owner's unconfined sessions read a run's environment and a run reads theirs; a run can write outside the denied places, including files that run code later outside the cordon, such as other projects' source and Git hooks, shell startup files, Git configuration, and the version-manager directories and tool and dependency caches that every run and the owner's sessions share (#3596); the denials are a fixed list, so a run reads whatever the account can read and the list doesn't name, such as the second Claude configuration directory and the fleet's signing key the spike found on the Mac mini, which #3600 and #3603 have since denied; cordoned runs that share the account aren't isolated from each other beyond the denial of each other's checkouts; the clipboard is open, and so are the screen and input on a host where the program that starts runs holds their approvals, which is why such a host runs only projects with the setting and the daemon's host runs no cordoned work while that program holds either (#3602); a run's headless browser runs with its own sandbox off, so the cordon is the only wall around a page's content, and it writes two preference files outside the run; and the nested sandboxes of SwiftPM, Xcode, the CLI, and the browser are off, because the cordon's can't nest. The Simulator and desktop control, each a standing project setting honored only on a host whose run account isn't the daemon owner's, record the run as uncordoned, and such a run reaches everything its run account can, other runs' worktrees and later runs' tokens included, because device processes and the commands it types run outside the rule file and the run-end proof. Measured by #3596: a desktop-control run can type into any app in the session, so it can run commands outside the cordon, and the owner's own keystrokes land in its window while it is frontmost; macOS charges the screen and input approvals to the program that starts runs, so they reach every run on an approved host, which runs only projects with the setting until its proof shows otherwise (#3602); two Simulator launchd services outlive each Simulator run's device shutdown; a stopped Simulator device without its run's prefix stays, with whatever the run put in it, and a device already running when a run started isn't covered, so a run could use one of the owner's and leave its app there (revision 141); and the owner's unconfined sessions on `agent` reach the program that starts runs, and so does code a cordoned run plants for them, such as a shell startup file the fleet's automation sources (#3596 item 1), which then runs with the account's whole reach, other runs' checkouts, later runs' tokens, and the host's reports of run ends and verdicts included, so a host is trusted as far as those sessions are; the spike's stand-in also sat where they could replace it, and the fleet's install doesn't (#3623). |
 | **A cordoned candidate's self-check** | A candidate that only cordoned or uncordoned runs wrote, and every candidate of a project with no project image, is checked after import on a host: a fresh checkout of the imported commit, under the writer's cordon as the run account, with no credential and no agent, a fresh workspace per command, and a verdict bound to that commit (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned Verification). Its verdict proves that the recipe's commands passed on that host for that commit, not a clean room: a check uses the run's `PATH`, the tool and dependency caches every run and the owner's sessions share, and the host's network, so a writer, an earlier run, or an owner's session could plant what a check runs. A failed required command still blocks publication at the re-gate. The project's CI and the owner's review of the pull request are the independent check; a project with no CI gets the same self-check, and its pull request says no independent check ran (Section [5.5](#55-the-ci-trust-boundary)). A warded candidate, and any head a warded run or no Freeside run helped write, keeps the slot executor in a project with a project image. The owner accepts the residual (revision 137, replacing revision 135's cordoned verifier). Residual: a host supplies the verdict, so a compromised host, or code a run planted for an unconfined session there, can report a pass, with CI and the owner's review behind it; a check reads the environment of every process on the account and whatever the account can read beyond the denials, and can render it into an image text scanning can't inspect; and no check has run on an extra host yet, since #3596 used stand-ins. |
 | **Trusted build cache** | A ward room may start from a Go build and lint cache the daemon built (Section [6](#6-verification), Trusted Build Caches; revision 138). The daemon builds it only from a default-branch commit, in a clean ward room that starts cold, by the approved recipe, never from another cache. It is bound to the toolchain and image digests, reaches a room read-only as the source of the room's own copy, and is never written back from a writer, candidate, or verifier. A seeded run still executes every test it selects, its proof names the cache or that the run was cold, and a cache that can't be used means a cold run, never a verdict. Residual: building the cache runs the recipe's tests, so merged code runs in the room that writes it, and the cache is trusted as far as the owner's review of that code is; merged code that writes a bad entry under a valid key reaches every later room seeded from that cache. A seeded run also trusts Go's cache keys to reuse output only for identical inputs, so a toolchain defect there would let stale output stand in for a compile. |
 | **Workspace-handoff uncertainty** | Resolved by the workspace-handoff spike: the strong class is declared and conformance-gated (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes)); the same-VM fallback is refuted by execution, never implemented or declared. |
