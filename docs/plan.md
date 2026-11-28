@@ -1,8 +1,8 @@
 ---
 title: Freeside Project Plan
-revision: 137
+revision: 138
 status: active
-updated: 2026-11-25
+updated: 2026-11-28
 ---
 
 # Freeside
@@ -93,6 +93,7 @@ why.
     - [Managed Reachability Relay (Deferred, Unscheduled)](#managed-reachability-relay-deferred-unscheduled)
     - [Readiness Registry (Deferred)](#readiness-registry-deferred)
 - [6. Verification](#6-verification)
+  - [Trusted Build Caches](#trusted-build-caches)
   - [The Verification State Algebra](#the-verification-state-algebra)
 - [7. Review Policy](#7-review-policy)
   - [The Pre-Publication Review Anchor](#the-pre-publication-review-anchor)
@@ -2993,7 +2994,10 @@ image record gains the Go manifest hashes) and is needed before Freeside is
 onboarded (Section [11](#11-roadmap-build-order-and-coordination)). Revision
 113 lets one project image carry more than one toolchain path, each keyed by
 its own module directory, when a repository's checks need them, as
-Freeside's will carry Go and Swift (#2881).
+Freeside's will carry Go and Swift (#2881). A Go room's build and lint caches
+start empty under the room's own home, or are seeded from the trusted build
+cache (Section [6](#6-verification), Trusted Build Caches); the module cache
+baked into the image is separate from both.
 
 The declared verification recipe runs verbatim with networking disabled. The
 builder proves both that this clean run passes and that the baked dependency
@@ -3931,6 +3935,13 @@ proves the continuity volume empty before its invocation's first launch, and
 proves each scratch volume empty before its sole launch. It then journals their
 runtime fingerprints, lifecycle bindings, exact mount targets, and expected
 options.
+
+The trusted build cache (Section [6](#6-verification), Trusted Build Caches)
+is neither continuity nor a state volume. The daemon builds it from merged
+commits, no invocation writes it, and a seeded writer receives it read-only
+and works in its own copy, which ends with the room, so nothing crosses from
+one invocation to another through it. In a seeded writer, the cache's
+read-only source joins the mounts the inspection below matches.
 
 Immediately before every writer start, runtime inspection must match three
 things:
@@ -6213,6 +6224,42 @@ Verification; revision 137). Its outputs are
 run-bound artifacts cited by AttentionItems. False-ready tracking under Section
 [12](#12-exit-criteria-definitions) starts on day one.
 
+### Trusted Build Caches
+
+A ward room may start from a warm Go build and lint cache that the daemon
+built, so a verification, a handoff check, or a warded writer doesn't compile
+the project from scratch (revision 138). The cache is trusted control-plane
+input, like the project image, so a seeded room is still a clean room. Its
+rules:
+
+- **Built only from merged code.** The daemon builds a cache only from a
+  commit on the project's default branch, in a clean ward room that starts
+  cold, by running the approved recipe. No writer, candidate, or unmerged
+  commit builds one, and no cache is built from another.
+- **Bound to what built it.** A cache is content-addressed and bound to the
+  builder's toolchain digest and the project image digest. A room uses a
+  cache only when its content matches its digest and both bindings match
+  the room's own.
+- **Read-only at its source.** A room receives the cache read-only and copies
+  it into its own writable cache. Nothing a writer, candidate, or verifier
+  writes ever reaches a stored cache.
+- **No test result is reused.** A seeded run executes every test it selects;
+  a cached pass is not a run. Compile, vet, and lint output keyed by its
+  inputs may come from the cache, as it does within one run.
+- **An unusable cache decides no verdict.** A cache that is missing,
+  mismatched, or refused means a cold run, never a failed, skipped, or
+  passed check.
+- **Named in the proof.** A pass names the cache its room was seeded from,
+  or that the run was cold (The Verification State Algebra, below).
+
+The cache covers ward rooms: a project image's verification and
+handoff-check rooms and warded writers. It is not agent continuity, since no
+invocation writes it (Section [5.8](#58-control-plane-trust)). The cordoned
+self-check keeps the host caches it shares with every run, and the slot
+executor keeps its offline dependency cache (Section
+[5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+Verification and macOS Execution).
+
 ### The Verification State Algebra
 
 Every check's result is recorded honestly. A check either passed, with proof
@@ -6229,10 +6276,14 @@ requirement whose evidence depends on one (integration checks, Section [7](#7-re
 passes); the recipe digest, which for a project with no project image is the
 recipe's own (Section
 [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Golden Agent
-and Project Images); and the resolution digest. The re-gate binds the
-candidate head and the requirement-set digest, never the current target tip.
-The base a proof names is evidence of what ran, so a later advance of the
-target branch leaves the proof valid (revision 110). The handoff check's own
+and Project Images); the trusted build cache's digest, or that the run was
+cold (Trusted Build Caches, above); and the resolution digest. The re-gate
+binds the candidate head and the requirement-set digest, never the current
+target tip. The base a proof names is evidence of what ran, so a later
+advance of the target branch leaves the proof valid (revision 110). The
+cache a proof names is evidence of what ran in the same way: a seeded and a
+cold run prove the same thing, so a later cache build leaves the proof valid
+(revision 138). The handoff check's own
 proof names the tip and the prospective merge it verified (Section
 [7](#7-review-policy)); the daemon builds that merge locally and never pushes
 it, so the head the forge shows stays the candidate head. A handoff proof
@@ -6286,8 +6337,9 @@ Illustrative annex (non-binding):
     evaluation_set_digest commits to the complete canonical current
     CheckState set: resolutions, outcomes, proofs, waivers, advisories.
     CheckProof carries the base or prospective-merge identity wherever the
-    requirement's evidence depends on one, as evidence of what ran; the
-    digest does not shift when the target branch advances after the proof.
+    requirement's evidence depends on one, and the trusted cache digest or
+    a cold marker, as evidence of what ran; the digest does not shift when
+    the target branch advances or a new cache is built after the proof.
     waiver? is representable only when requirement = required and the check
     class is registered waiver-eligible; the real types enforce this
     structurally (the annex elides it for brevity).
@@ -8564,101 +8616,46 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 137 ("Cordoned Runs on Several Hosts"):
+Revision 138 ("Trusted Warm Build Caches"):
 
-1. **Cordoned runs execute on any eligible host, as its run account** (Section
-   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned Runs
-   and Execution Hosts). One daemon, on the daemon's host, starts them. The
-   run account is the owner's there and the standard account `agent` on an
-   extra host. Cordoned is the first runner class and the ward the second.
-   Writing, remediation, and their checks go first to the host that holds
-   the task's worktree, then to the least loaded; specification, research,
-   review, import, publication, and every warded launch stay on the daemon's
-   host.
-2. **An extra host holds no stored credential** (Section
-   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Execution
-   Hosts). The token travels with each launch to the run's supervisor on an
-   inherited pipe, never through a login shell. A host is trusted with each
-   run's token while it runs, the task's inputs, and its report of a run's
-   end and a verdict; the owner's unconfined sessions on the run account are
-   inside its trust, and no cordoned run is, though code a run plants for
-   those sessions runs with their reach. Nothing on the run account can
-   replace the program that starts runs. The operator names each host once;
-   the daemon authenticates a host before each launch; a host runs the
-   daemon's build, replacing revision 116's protocol-version rule. Revision
-   94's runner, pairing, and token volumes leave the plan body, and warded
-   launches stay on the daemon's host until a later revision. No execution
-   host runs a self-hosted Actions runner.
-3. **A cordoned candidate gets a self-check on a host** (Section
-   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
-   Verification). After import, on a fresh checkout of the imported commit,
-   under the writer's cordon with no credential and no agent. It proves the
-   recipe passed there for that commit, not a clean room; CI and the owner's
-   review are the independent check, and a project with no CI says so on its
-   pull request. Revision 135's class and its walls go. A failed required
-   command still blocks publication.
-4. **The Simulator and desktop control are standing project settings**
-   (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes),
-   Cordoned Runs), honored only on a host whose run account isn't the daemon
-   owner's and recorded as uncordoned. Desktop control covers capture and
-   input, needs the console approvals, runs only while the run account holds
-   the console, one run at a time per host, and, until a host proves that
-   runs without it can't capture or type (#3602), an approved host runs only
-   projects with it. A Simulator run exports only after its devices are shut
-   down and deleted. Revision 134's per-run grants go.
-5. **Hosts are fleet-managed and show trouble as states** (Section
-   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Execution
-   Hosts). Freeside asks for no step per run and none of its own per host; the
-   console steps macOS requires are fleet setup. No desktop session, no
-   reach, a failed proof, or another build makes a host ineligible with one
-   `advisory` item that clears itself (Section [4](#4-the-attention-model));
-   a lost host stays the owner's call.
-6. **One count per host and instance, with a default, and a pressure hold**
-   (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency),
-   Machine Capacity), covering writers and checks; the limits are five.
-7. **The open network stays on every host** (Section
-   [5.4](#54-credential-modes-egress-profiles-and-concurrency)); #3476 and
-   #3477 are held until extra hosts run.
-8. **A project may onboard with no project image** (Section
-   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Golden Agent
-   and Project Images): its recipe is bound by its own digest, it runs
-   cordoned only, and every candidate of it gets the self-check.
-9. **Each project's files pick tool versions** through native managers, on
-   a fixed `PATH` list the same on every host.
-   What Freeside itself runs on a host comes from paths no run can write.
-10. **The operator can steer a running writer** (Section
-    [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Writer
-    Outcome Authority), on a tracker started by fiat; ACP interactive
-    attachment stays in Phase 3.
-11. **The owner accepts the residuals** (Section [14](#14-risks)): a run
-    reads what the account holds beyond the fixed denials and the
-    environments of the account's processes, and writes shared caches and
-    startup files that run later outside the cordon; a Simulator or desktop
-    run reaches everything `agent` can, and a desktop run can type into any
-    app in the session; a run's browser has its own sandbox off; two
-    Simulator services outlive a Simulator run; the owner's unconfined
-    sessions, and code a run plants for them, reach the program that starts
-    runs; and a host supplies the self-check verdict.
+1. **A ward room may start from a trusted build cache** (Section
+   [6](#6-verification), Trusted Build Caches). The daemon builds a Go build
+   and lint cache only from a commit on the default branch, in a clean ward
+   room that starts cold, by the approved recipe. The cache is content-addressed and bound to
+   the toolchain and project image digests. A room receives it read-only and
+   copies it into its own writable cache, and nothing a writer, candidate, or
+   verifier writes reaches a stored cache. It covers verification,
+   handoff-check, and warded writer rooms; the cordoned self-check and the
+   slot executor keep their caches.
+2. **A seeded room is still a clean room, and an unusable cache decides no
+   verdict** (Section [6](#6-verification), Trusted Build Caches). A seeded
+   run executes every test it selects; no test result is reused. A cache
+   that is missing, mismatched, or refused means a cold run, never a failed,
+   skipped, or passed check.
+3. **The proof names the cache as evidence of what ran** (Section
+   [6](#6-verification), The Verification State Algebra): its digest, or that
+   the run was cold, the way it names the base. It is not a match key, so a
+   later cache build leaves a proof valid.
+4. **The cache is control-plane state, not continuity** (Section
+   [5.8](#58-control-plane-trust)). No invocation writes it, so the rule
+   against carrying state from one invocation to another still holds.
+5. **The owner accepts the residual** (Section [14](#14-risks)): building
+   the cache runs merged code, and a seeded run trusts Go's cache keys.
 
-Rejected: the plan's dial-out runner with pairing, more than a cordoned run
-needs and a host credential the owner's sessions could read; a command over
-SSH per launch, which passes the token through a login shell a run can
-rewrite; per-run grants for the Simulator and the desktop, recurring owner
-work; a broker for Simulator operations; a per-run Simulator device set as
-isolation, which nothing makes a run use; verification in the writer's
-worktree first, which needs new binding logic; ending a run lost
-automatically when its host is unreachable, which a network fault would turn
-into duplicate writers; killing a run under memory pressure; and capability
-labels and tool probes per host, since the fleet keeps hosts uniform.
+Rejected: one cache that every room shares and writes, as the cordoned
+self-check's host caches are, and writing a candidate's cache back, since
+either lets a candidate plant output a later run trusts; reusing test
+results, since a cached pass is not a run; making the cache digest a match
+key, since a seeded and a cold run prove the same thing and a key would void
+same-head verification reuse (#3445) each time a new cache is built; and
+building the cache by compiling and linting alone, so no repository code runs
+while it is written, which the approved-recipe rule replaces.
 
-Nothing in this revision is built yet: tracker #3619 builds it, and the first
-cordoned run on an extra host waits on #3623; #3600 and #3603 have added the
-denials of the owner's files the spike found readable.
+Nothing in this revision is built yet: #3414 builds it for verification
+rooms, then a later unit for warded writer rooms, on tracker #3418.
 
-(Owner decisions of 2026-11-24 on #3597, with that issue's recommended
-answers to its open decisions, measured by the #3596 spike
-([report](spikes/cordoned-shared-host.md));
-[decision note](../devlog/2026-11-25-0151-cordoned-runs-on-hosts.md).)
+(Owner's throughput assessment of 2026-11-18 and the rules set in #3409;
+[decision note](../devlog/2026-11-28-0909-trusted-build-caches.md).)
 
 ## 14. Risks
 
@@ -8677,6 +8674,7 @@ answers to its open decisions, measured by the #3596 spike
 | **Host-side macOS verification** | This row is the slot executor, which verifies the macOS-host commands of every candidate the self-check doesn't take, and of a cordoned candidate only by the operator's setting; a cordoned candidate's self-check has its own row below (revision 137). The executor holds no credential and runs no agent; a sandbox profile that denies all network but the slot's own reserved ports on the host's own addresses, plus per-uid packet-filter rules for off-host traffic, write confinement to the job directory, a digest-keyed offline dependency cache, and a home reset confine each job, each conformance-proven and probed live before the recipe runs (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), macOS Execution). Residual: candidate test code runs as a pooled uid on the operator's host, so a sandbox or kernel escape reaches the host, with the operator's state behind uid separation and `0700` modes. A job's listener on a reserved port is reachable from other uids on the host, and from off-host only past the packet filter, a layer the probe can't exercise; and a host process that binds a reserved port during a job is reachable from it. |
 | **Cordoned runs on a shared account** | A cordoned writer runs on a host as that host's run account, held by fixed denials, each conformance-proven on its host and probed before every unattended job. The run account is the owner's on the daemon's host, and on an extra host `agent`, which the owner's own unconfined sessions share. The denials: no reading the run account's credentials or the login keychain or using them through a key agent; no reading or writing any instance's daemon state or the enrolled tokens, directly or through the container runtime; nothing started outside the cordon through launchd, Launch Services, or a Simulator; no signal, attach, or connection to a daemon's socket or to the program that starts runs on a host; no write to anything the daemon, import, clean verification, or publication trusts but the owner's temporary directory and Clang module cache, including the programs Freeside runs on any host; and no read or write of another task's checkout (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned Runs). The token reaches the CLI alone and travels to an extra host with each launch, stored on none; no process the daemon starts carries a secret in its arguments or environment; export waits until no process of the run is alive; and import, review, and publication are unchanged. A writer run the operator marks for material the owner doesn't trust gets a warded run on the daemon's host. The harness's review of each action is a second check, not a boundary. The owner accepts the residual (revisions 134 and 137), the exposure hand-run sessions on the same account already carry. Residual: a missed rule or a sandbox bug exposes the run account; on the daemon's host the owner's credentials and Freeside's App key sit on the same account as the agent, behind the denials alone; the CLI process holds the provider token; the end-of-run proof rests on finding every process the run started, weaker than a VM's end; and the network is open on every host while the network rule is held (#3477), so anything a tool can read, it can send. What the spikes measured and no rule closes: a tool reads the environment of any other process on the account, so a secret another session keeps in its environment, such as another agent's token, is exposed, and on an extra host the owner's unconfined sessions read a run's environment and a run reads theirs; a run can write outside the denied places, including files that run code later outside the cordon, such as other projects' source and Git hooks, shell startup files, Git configuration, and the version-manager directories and tool and dependency caches that every run and the owner's sessions share (#3596); the denials are a fixed list, so a run reads whatever the account can read and the list doesn't name, such as the second Claude configuration directory and the fleet's signing key the spike found on the Mac mini, which #3600 and #3603 have since denied; cordoned runs that share the account aren't isolated from each other beyond the denial of each other's checkouts; the clipboard is open, and so are the screen and input on a host where the program that starts runs holds their approvals, which is why such a host runs only projects with the setting and the daemon's host runs no cordoned work while that program holds either (#3602); a run's headless browser runs with its own sandbox off, so the cordon is the only wall around a page's content, and it writes two preference files outside the run; and the nested sandboxes of SwiftPM, Xcode, the CLI, and the browser are off, because the cordon's can't nest. The Simulator and desktop control, each a standing project setting honored only on a host whose run account isn't the daemon owner's, record the run as uncordoned, and such a run reaches everything its run account can, other runs' worktrees and later runs' tokens included, because device processes and the commands it types run outside the rule file and the run-end proof. Measured by #3596: a desktop-control run can type into any app in the session, so it can run commands outside the cordon, and the owner's own keystrokes land in its window while it is frontmost; macOS charges the screen and input approvals to the program that starts runs, so they reach every run on an approved host, which runs only projects with the setting until its proof shows otherwise (#3602); two Simulator launchd services outlive each Simulator run's device shutdown; and the owner's unconfined sessions on `agent` reach the program that starts runs, and so does code a cordoned run plants for them, such as a shell startup file the fleet's automation sources (#3596 item 1), which then runs with the account's whole reach, other runs' checkouts, later runs' tokens, and the host's reports of run ends and verdicts included, so a host is trusted as far as those sessions are; the spike's stand-in also sat where they could replace it, and the fleet's install doesn't (#3623). |
 | **A cordoned candidate's self-check** | A candidate that only cordoned or uncordoned runs wrote, and every candidate of a project with no project image, is checked after import on a host: a fresh checkout of the imported commit, under the writer's cordon as the run account, with no credential and no agent, a fresh workspace per command, and a verdict bound to that commit (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned Verification). Its verdict proves that the recipe's commands passed on that host for that commit, not a clean room: a check uses the run's `PATH`, the tool and dependency caches every run and the owner's sessions share, and the host's network, so a writer, an earlier run, or an owner's session could plant what a check runs. A failed required command still blocks publication at the re-gate. The project's CI and the owner's review of the pull request are the independent check; a project with no CI gets the same self-check, and its pull request says no independent check ran (Section [5.5](#55-the-ci-trust-boundary)). A warded candidate, and any head a warded run or no Freeside run helped write, keeps the slot executor in a project with a project image. The owner accepts the residual (revision 137, replacing revision 135's cordoned verifier). Residual: a host supplies the verdict, so a compromised host, or code a run planted for an unconfined session there, can report a pass, with CI and the owner's review behind it; a check reads the environment of every process on the account and whatever the account can read beyond the denials, and can render it into an image text scanning can't inspect; and no check has run on an extra host yet, since #3596 used stand-ins. |
+| **Trusted build cache** | A ward room may start from a Go build and lint cache the daemon built (Section [6](#6-verification), Trusted Build Caches; revision 138). The daemon builds it only from a default-branch commit, in a clean ward room that starts cold, by the approved recipe, never from another cache. It is bound to the toolchain and image digests, reaches a room read-only as the source of the room's own copy, and is never written back from a writer, candidate, or verifier. A seeded run still executes every test it selects, its proof names the cache or that the run was cold, and a cache that can't be used means a cold run, never a verdict. Residual: building the cache runs the recipe's tests, so merged code runs in the room that writes it, and the cache is trusted as far as the owner's review of that code is; merged code that writes a bad entry under a valid key reaches every later room seeded from that cache. A seeded run also trusts Go's cache keys to reuse output only for identical inputs, so a toolchain defect there would let stale output stand in for a compile. |
 | **Workspace-handoff uncertainty** | Resolved by the workspace-handoff spike: the strong class is declared and conformance-gated (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes)); the same-VM fallback is refuted by execution, never implemented or declared. |
 | **Codex cloud review as a load-bearing dependency** | Realized 2026-07-31: the live-run trigger falsification (#427) showed no App-visible trigger path. The dependency is removed. Review is Freeside-invoked (Section [7](#7-review-policy)), and native review is best-effort extra evidence. |
 | Host capacity | Several accounts' limits can add up to more containers than one machine holds. Give every ward container a CPU cap and a declared memory size, and bound their memory by each instance's declared budget, with each launch reserving its declared size plus its VM's overhead, so a launch that doesn't fit waits under a visible hold instead of exhausting memory; waiting launches go oldest task first, and a size that can never fit fails at once (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Machine Capacity). Residual: the budget can't see load outside Freeside or another instance's containers, so the operator declares it with room for interactive use and keeps the budgets of every instance on one host within what the host holds. Cordoned runs reserve no VM, so one count per instance and per host bounds writers and self-checks together, with a built-in default the operator may override, and a host whose memory pressure isn't normal takes no new launch (revisions 134 and 137). Residual: the count can't see what each run's builds use, and instances that share a host add their counts. |
