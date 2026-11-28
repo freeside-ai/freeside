@@ -19,6 +19,7 @@ func TestFramesCarryOnlyTheirKindsFields(t *testing.T) {
 	good := []frame{
 		{Kind: kindHello, Hello: &helloBody{Build: "b"}},
 		{Kind: kindStarted, RunID: "run-1"},
+		{Kind: kindDeviceHold, RunID: "run-1"},
 		{Kind: kindExport, Export: &exportRequestBody{RunID: "run-1"}},
 		{Kind: kindCheck, Check: &checkBody{RunID: "run-1"}},
 		{Kind: kindRecoverCheck, RecoverCheck: &recoverCheckBody{RunID: "run-1"}},
@@ -39,6 +40,7 @@ func TestFramesCarryOnlyTheirKindsFields(t *testing.T) {
 	bad := []frame{
 		{Kind: "launch_now"},
 		{Kind: kindStarted},
+		{Kind: kindDeviceHold},
 		{Kind: kindStarted, RunID: "run-1", Export: &exportRequestBody{RunID: "run-1"}},
 		{Kind: kindExport, RunID: "run-1"},
 		{Kind: kindCancel, RunID: "run-1"},

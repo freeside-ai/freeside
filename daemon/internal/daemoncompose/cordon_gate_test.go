@@ -24,6 +24,9 @@ type fakeCordonLauncher struct {
 	mu       sync.Mutex
 	launchFn func(context.Context, cordon.LaunchRequest) (cordon.LaunchResult, error)
 	recover  cordon.RecoveryResult
+	// hold and holdErr are what DeviceHold answers.
+	hold     *cordon.DeviceHold
+	holdErr  error
 	err      error
 	requests []cordon.LaunchRequest
 	detached chan struct{}
@@ -66,6 +69,12 @@ func (f *fakeCordonLauncher) SendMessage(context.Context, string, int64, string,
 	return f.err
 }
 
+func (f *fakeCordonLauncher) DeviceHold(context.Context, string) (*cordon.DeviceHold, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.hold, f.holdErr
+}
+
 func (f *fakeCordonLauncher) Detach() { f.once.Do(func() { close(f.detached) }) }
 
 func (f *fakeCordonLauncher) launched() []cordon.LaunchRequest {
@@ -99,7 +108,8 @@ func newTestCordonGate(t *testing.T, backend *fakeCordonLauncher, unattended boo
 		probe: func(context.Context, domain.RunnerBackendClass) error {
 			return errors.New("the class is not declared")
 		},
-		settle: func(context.Context, domain.RunnerBackendClass) error { return nil },
+		settle:     func(context.Context, domain.RunnerBackendClass) error { return nil },
+		deviceHold: func(context.Context, string, *cordon.DeviceHold) error { return nil },
 		admission: func(_ context.Context, id domain.InvocationID) (domain.ExecutionAdmission, error) {
 			if id != testCordonInvocation {
 				return domain.ExecutionAdmission{}, fmt.Errorf("no admission for %s", id)

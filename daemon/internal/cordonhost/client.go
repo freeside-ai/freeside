@@ -242,7 +242,7 @@ func (cc *clientConn) await(ctx context.Context) (*replyBody, error) {
 				return nil, err
 			}
 		case kindHello, kindLaunch, kindCheck, kindCancel, kindRecorded, kindStarted, kindRequestCancellation,
-			kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob:
+			kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold:
 			return nil, fmt.Errorf("%w: the launcher sent a %s frame", ErrProtocol, f.Kind)
 		}
 	}
@@ -313,7 +313,7 @@ func expectEmpty(reply *replyBody, runID string) error {
 	if reply.Error != nil {
 		return decodeError(reply.Error, runID)
 	}
-	if reply.End != nil || reply.CheckEnd != nil || reply.Started != nil || reply.Export != nil {
+	if reply.End != nil || reply.CheckEnd != nil || reply.Started != nil || reply.Export != nil || reply.DeviceHold != nil {
 		return fmt.Errorf("%w: an answer where none belongs", ErrProtocol)
 	}
 	return nil
@@ -508,7 +508,7 @@ func (c *Client) seed(ctx context.Context, runID, repository, baseRef, baseSHA s
 // failure's transcript only with a failed end, within its bound.
 func checkEnd(reply *replyBody, recovery bool) (*endBody, error) {
 	end := reply.End
-	if end == nil || reply.CheckEnd != nil || reply.Started != nil {
+	if end == nil || reply.CheckEnd != nil || reply.Started != nil || reply.DeviceHold != nil {
 		return nil, fmt.Errorf("%w: a reply with no end", ErrProtocol)
 	}
 	if !slices.Contains(cordon.AllEndedBy, end.EndedBy) || end.ExitCode < -1 || end.ExitCode > 255 || !shortText(end.Reason) {
@@ -546,7 +546,7 @@ func checkEnd(reply *replyBody, recovery bool) (*endBody, error) {
 // alone, and output within the bound the request set.
 func checkResult(reply *replyBody, recovery bool, maxBytes int64) (cordon.CheckResult, error) {
 	end := reply.CheckEnd
-	if end == nil || reply.End != nil || reply.Started != nil || reply.Export != nil {
+	if end == nil || reply.End != nil || reply.Started != nil || reply.Export != nil || reply.DeviceHold != nil {
 		return cordon.CheckResult{}, fmt.Errorf("%w: a reply with no check end", ErrProtocol)
 	}
 	if !slices.Contains(cordon.AllEndedBy, end.EndedBy) || end.ExitCode < -1 || end.ExitCode > 255 || !shortText(end.Reason) {
@@ -629,7 +629,7 @@ func (c *Client) Export(ctx context.Context, req cordon.ExportRequest) (cordon.E
 		if reply.Error != nil {
 			return decodeError(reply.Error, req.RunID)
 		}
-		if reply.End != nil || reply.Started != nil || reply.Export == nil {
+		if reply.End != nil || reply.Started != nil || reply.DeviceHold != nil || reply.Export == nil {
 			return fmt.Errorf("%w: an export reply with no export", ErrProtocol)
 		}
 		return nil
@@ -677,10 +677,37 @@ func (c *Client) Started(ctx context.Context, runID string) (bool, error) {
 	if reply.Error != nil {
 		return false, decodeError(reply.Error, runID)
 	}
-	if reply.Started == nil || reply.End != nil || reply.CheckEnd != nil || reply.Export != nil {
+	if reply.Started == nil || reply.End != nil || reply.CheckEnd != nil || reply.Export != nil || reply.DeviceHold != nil {
 		return false, fmt.Errorf("%w: a Started reply with no answer", ErrProtocol)
 	}
 	return *reply.Started, nil
+}
+
+// DeviceHold returns what holds runID's end on the launcher, or nil when
+// nothing does. What the launcher says is checked, since a notice shows it.
+func (c *Client) DeviceHold(ctx context.Context, runID string) (*cordon.DeviceHold, error) {
+	if !cordon.ValidRunID(runID) {
+		return nil, fmt.Errorf("cordonhost: run id %q is not one plain path component", runID)
+	}
+	reply, err := c.call(ctx, frame{Kind: kindDeviceHold, RunID: runID})
+	if err != nil {
+		return nil, err
+	}
+	if reply.Error != nil {
+		return nil, decodeError(reply.Error, runID)
+	}
+	body := reply.DeviceHold
+	if body == nil || reply.End != nil || reply.CheckEnd != nil || reply.Started != nil || reply.Export != nil {
+		return nil, fmt.Errorf("%w: a device hold reply with no answer", ErrProtocol)
+	}
+	if body.Reason == "" && len(body.Devices) == 0 {
+		return nil, nil
+	}
+	hold := cordon.DeviceHold{Reason: body.Reason, Devices: body.Devices}
+	if !hold.Valid() {
+		return nil, fmt.Errorf("%w: a malformed device hold", ErrProtocol)
+	}
+	return &hold, nil
 }
 
 // RequestCancellation makes runID end canceled and never export.

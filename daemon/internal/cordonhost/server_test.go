@@ -59,6 +59,7 @@ type fakeServed struct {
 	recoverCheck func(context.Context, cordon.CheckRecoverRequest) (cordon.CheckResult, error)
 	export       func(context.Context, cordon.ExportRequest) (cordon.ExportResult, error)
 	full         func(context.Context) error
+	hold         func(context.Context, string) (*cordon.DeviceHold, error)
 
 	mu       sync.Mutex
 	launches int
@@ -84,7 +85,10 @@ func (f *fakeServed) RecoverCheck(ctx context.Context, req cordon.CheckRecoverRe
 	return f.recoverCheck(ctx, req)
 }
 
-func (f *fakeServed) Started(context.Context, string) (bool, error)     { return true, nil }
+func (f *fakeServed) Started(context.Context, string) (bool, error) { return true, nil }
+func (f *fakeServed) DeviceHold(ctx context.Context, runID string) (*cordon.DeviceHold, error) {
+	return f.hold(ctx, runID)
+}
 func (f *fakeServed) RequestCancellation(context.Context, string) error { return nil }
 func (f *fakeServed) Recover(ctx context.Context, req cordon.RecoverRequest) (cordon.RecoveryResult, error) {
 	return f.recover(ctx, req)
@@ -1062,5 +1066,47 @@ func TestRecoverCheckCarriesItsEndAndRefusals(t *testing.T) {
 	_, err = c.RecoverCheck(t.Context(), cordon.CheckRecoverRequest{RunID: "check-missing", MaxOutputBytes: 1 << 10})
 	if !errors.Is(err, cordon.ErrNoRun) {
 		t.Fatalf("RecoverCheck of a missing run = %v, want ErrNoRun", err)
+	}
+}
+
+// TestDeviceHoldCrossesOnlyWellFormed shows a hold returns as the launcher's
+// backend gave it, none as nil, and one that isn't a known reason and device
+// identifiers is refused rather than shown.
+func TestDeviceHoldCrossesOnlyWellFormed(t *testing.T) {
+	t.Parallel()
+	const device = "00000000-0000-0000-0000-00000000000A"
+	for _, tc := range []struct {
+		name string
+		hold *cordon.DeviceHold
+		ok   bool
+	}{
+		{"none", nil, true},
+		{"unreadable", &cordon.DeviceHold{Reason: cordon.HoldUnreadable}, true},
+		{"a running device", &cordon.DeviceHold{Reason: cordon.HoldRunningDevice, Devices: []string{device}}, true},
+		{"a device's name", &cordon.DeviceHold{Reason: cordon.HoldRunningDevice, Devices: []string{"call this number"}}, false},
+		{"an unknown reason", &cordon.DeviceHold{Reason: "call this number", Devices: []string{device}}, false},
+		{"devices without a reason", &cordon.DeviceHold{Devices: []string{device}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			backend := &fakeServed{digest: digestOf("config"), hold: func(_ context.Context, runID string) (*cordon.DeviceHold, error) {
+				if runID != "run-1" {
+					return nil, fmt.Errorf("asked about %s", runID)
+				}
+				return tc.hold, nil
+			}}
+			s := serve(t, "build", backend)
+			c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+			got, err := c.DeviceHold(t.Context(), "run-1")
+			if !tc.ok {
+				if !errors.Is(err, ErrProtocol) {
+					t.Fatalf("DeviceHold = %+v, %v; want ErrProtocol", got, err)
+				}
+				return
+			}
+			if err != nil || !reflect.DeepEqual(got, tc.hold) {
+				t.Fatalf("DeviceHold = %+v, %v; want %+v", got, err, tc.hold)
+			}
+		})
 	}
 }

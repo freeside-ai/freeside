@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
+	"time"
 	"unicode/utf8"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
@@ -35,6 +36,7 @@ type cordonLauncher interface {
 	ReleaseFinished(context.Context, []string) error
 	SendMessage(ctx context.Context, runID string, ordinal int64, commandID, text string) error
 	Detach()
+	DeviceHold(ctx context.Context, runID string) (*cordon.DeviceHold, error)
 }
 
 // cordonGate is the stage driver's cordon port over the composed backend.
@@ -63,6 +65,9 @@ type cordonGate struct {
 	// failed: the probe the launch runs again may have withdrawn the
 	// declaration.
 	settle func(context.Context, domain.RunnerBackendClass) error
+	// deviceHold shows what holds a run's end on host, or that nothing does
+	// (simulator_hold.go).
+	deviceHold func(ctx context.Context, runID string, hold *cordon.DeviceHold) error
 	// admission reads the attempt's durable admission.
 	admission func(context.Context, domain.InvocationID) (domain.ExecutionAdmission, error)
 	// readToken is wardstore.CredentialReader.Read.
@@ -107,6 +112,7 @@ func newCordonGate(
 		settle: func(ctx context.Context, class domain.RunnerBackendClass) error {
 			return proofs.Settle(ctx, host, class)
 		},
+		deviceHold: simulatorHoldNotice(cfg.store, host, func() time.Time { return time.Now().UTC() }),
 		admission: func(ctx context.Context, id domain.InvocationID) (domain.ExecutionAdmission, error) {
 			var admission domain.ExecutionAdmission
 			err := cfg.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -193,10 +199,15 @@ func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (sta
 		}
 	})
 	defer stop()
+	ended := func(error) {}
+	if class.NeedsSimulator() {
+		ended = g.watchDeviceHold(ctx, launch.RunID)
+	}
 	res, err := g.backend.Launch(launchCtx, cordon.LaunchRequest{
 		Class: class, RunID: launch.RunID, Repository: launch.Base.Repo, BaseRef: launch.Base.BaseRef, BaseSHA: launch.Base.BaseSHA,
 		Prompt: launch.Prompt, Args: launch.Args, Token: token, RequireProof: requireProof,
 	})
+	ended(err)
 	if err != nil {
 		if requireProof {
 			// The launch's own error is what the driver acts on; a
@@ -279,7 +290,14 @@ func (g *cordonGate) Recover(ctx context.Context, req stage.CordonExportRequest)
 	if g.detaching.Load() {
 		return stage.CordonRecovery{}, stage.ErrCordonDetached
 	}
+	// Recovery doesn't read the run's class, so it watches every run on a
+	// host that may have launched a Simulator one.
+	ended := func(error) {}
+	if g.host != domain.DaemonHostID {
+		ended = g.watchDeviceHold(ctx, req.RunID)
+	}
 	res, err := g.backend.Recover(ctx, cordon.RecoverRequest{RunID: req.RunID, Export: cordonExportRequest(req)})
+	ended(err)
 	if err != nil {
 		return stage.CordonRecovery{}, cordonPortError(err)
 	}

@@ -31,6 +31,7 @@ type served interface {
 	Launch(context.Context, cordon.LaunchRequest) (cordon.LaunchResult, error)
 	Check(context.Context, cordon.CheckRequest) (cordon.CheckResult, error)
 	Started(context.Context, string) (bool, error)
+	DeviceHold(context.Context, string) (*cordon.DeviceHold, error)
 	RequestCancellation(context.Context, string) error
 	Recover(context.Context, cordon.RecoverRequest) (cordon.RecoveryResult, error)
 	Export(context.Context, cordon.ExportRequest) (cordon.ExportResult, error)
@@ -392,7 +393,7 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 		runID = req.Check.RunID
 		staged, refusal = s.receiveCheck(c.conn, req.Check)
 	case kindHello, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation, kindRecover,
-		kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindReply:
+		kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold, kindReply:
 		// No seed follows these.
 	}
 	if refusal != nil {
@@ -423,6 +424,16 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 			return refuse(err), ""
 		}
 		return &replyBody{Started: &started}, ""
+	case kindDeviceHold:
+		hold, err := s.backend.DeviceHold(ctx, req.RunID)
+		if err != nil {
+			return refuse(err), ""
+		}
+		body := &deviceHoldBody{}
+		if hold != nil {
+			body.Reason, body.Devices = hold.Reason, hold.Devices
+		}
+		return &replyBody{DeviceHold: body}, ""
 	case kindRequestCancellation:
 		return refuse(s.backend.RequestCancellation(ctx, req.RunID)), ""
 	case kindReleaseFinished:
