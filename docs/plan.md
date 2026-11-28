@@ -1,6 +1,6 @@
 ---
 title: Freeside Project Plan
-revision: 139
+revision: 140
 status: active
 updated: 2026-11-28
 ---
@@ -8401,13 +8401,16 @@ working, until it closes.
   execution pause (Section [5.2](#52-the-daemon-and-its-supervisor)), and
   every container it starts on its own reserves memory (Section
   [5.4](#54-credential-modes-egress-profiles-and-concurrency), Machine
-  Capacity). Exit: a real Freeside issue goes from submission to a ready
-  pull request on the installed daemon, which recovers the run after
-  `kill -9`, with a card approved from the phone and no new pairing; a
-  deputy run completes after `execution pause`, `prod` executes again after
-  `execution resume`, and neither process opens the App authority beside the
-  other; and with the memory budget full, image upkeep and a scheduled proof
-  pass wait for memory.
+  Capacity). Exit: live runs show a real Freeside issue
+  going from submission to a ready pull request on the installed daemon,
+  the daemon recovering the run after `kill -9` and, on that recovered
+  install, a card approved from the phone with no new pairing; and a
+  deputy run completing after `execution pause` and `prod` executing again
+  after `execution resume`. Automated tests show that neither process
+  opens the App authority beside the other. Image upkeep and a scheduled
+  proof pass waiting for memory on a full budget are shown by a live run
+  until automated tests show both waits as the daemon composes them (revision
+  140).
 - **Stage 2: many projects, and the process-wide waits removed.** Every
   gate and loop resolves per project, and a task waits only for the five
   resource limits or its own project's state. Exit: tasks from two
@@ -8653,45 +8656,37 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 139 ("Delegated `prod` Lifecycle"):
+Revision 140 ("Stage 1's Live Run Shows the Outcome"):
 
-1. **The owner may delegate `prod`'s lifecycle commands to a proof session
-   for one run** (Section [10](#10-operations-and-onboarding),
-   Environments). The owner grants it in their own words in that run's
-   session; nothing else grants it, and it ends when the run's close-out is
-   recorded or the session ends.
-2. **The delegation covers a closed list** (Section
-   [10](#10-operations-and-onboarding), Environments): the `prod`
-   installer from a default-branch build, the installed app's `daemon
-   start|stop|status`, killing the `prod` daemon for launchd to restart,
-   `freesided execution pause`, `resume`, and `status`, a backup of
-   `prod`'s database, and a restart of the Apple `container` service. The
-   onboarding approval, merging real-work pull requests, exit dispositions,
-   and everything the list doesn't name stay the owner's.
-3. **A delegated session backs up first and hands back** (Section
-   [10](#10-operations-and-onboarding), Environments). It backs up
-   `prod`'s database before its first command that changes `prod`, keeps
-   the backup, and at close-out resumes a `prod` it paused and leaves the
-   daemon running.
-4. **The owner's harness enforces it, not the daemon** (Section
-   [10](#10-operations-and-onboarding), Environments). The repository
-   stores no grant, and nothing in the daemon checks one.
-5. **Revision 125's operator-only pause changes** (Sections
-   [5.2](#52-the-daemon-and-its-supervisor) and
-   [10](#10-operations-and-onboarding), Environments): in a delegated run the
-   session runs `execution pause` and `execution resume`.
+1. **Live runs show Stage 1's outcome**
+   (Section [11](#11-roadmap-build-order-and-coordination), One Daemon for
+   Every Project, in Three Stages): a real Freeside issue reaching a ready
+   pull request on the installed daemon, the run recovered after `kill -9`
+   and, on that recovered install, a card approved from the phone with no
+   new pairing; and a deputy run completing after `execution pause` and
+   `prod` executing again after `execution resume`. "Live runs" lets the
+   deputy evidence come from a later exit run; the phone approval stays
+   with the recovered install.
+2. **Automated tests show that neither process opens the App authority
+   beside the other** (same section), which a live run can show only as an
+   absence.
+3. **The memory waits stay with a live run until automated tests show
+   both as the daemon composes them** (same section): image upkeep's and a
+   scheduled proof pass's, on a full budget. The live form needs a writer, a
+   push, and a scheduled pass to meet on a full budget, which the 2026-11-26
+   attempt never reached.
 
-Rejected: an agent-owned production host, since a second agent-controlled
-App on a repository whose `main` needs no approving review could merge; a
-scoped client credential, since a daemon credential can't authorize launchd
-or operating-system actions; and keeping every `prod` command with the
-owner, which costs the owner's time while `prod` runs no real work to
-protect.
+Rejected: keeping every clause in the live run, since that attempt spent
+the owner's hour and reached none of #3208's six steps; and moving the
+crash or phone clauses to tests, since they are the tracker's stated
+outcome and the phone must keep the pairing it had before the crash.
 
-Revisit once Stage 1 of tracker #3201 lands and `prod` carries real work.
+#3785 adds the tests for both waits where the daemon composes them, and #3797
+those for a push reaching upkeep; until both merge, #3208 keeps its memory
+step.
 
-(Owner decision of 2026-11-28 on #3754;
-[decision note](../devlog/2026-11-28-1030-delegate-prod-lifecycle.md).)
+(Proposed in #3755; the owner accepts it by merging its pull request;
+[decision note](../devlog/2026-11-28-1153-proof-step-classification.md).)
 
 ## 14. Risks
 
