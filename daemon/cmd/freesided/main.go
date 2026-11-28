@@ -208,6 +208,9 @@ func main() {
 		case "execution-host":
 			runExecutionHostMain(os.Args[2:])
 			return
+		case "execution-host-count":
+			runExecutionHostCountMain(os.Args[2:])
+			return
 		case "routing":
 			runRoutingMain(os.Args[2:])
 			return

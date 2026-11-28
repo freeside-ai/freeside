@@ -3162,6 +3162,25 @@ run starts writing. Changing it afterwards holds that run's next writer
 attempt under `backend_not_conformant` with an `execution_failure` notice,
 until the setting is restored or the task is stopped.
 
+### Set A Host's Cordoned Count
+
+`freesided execution-host-count` sets or clears one execution host's
+override of how many cordoned launches it runs at once (#2166). A host with
+no override runs 4. It works with the daemon running or stopped: on a
+running daemon it goes through that daemon, which holds the store. It
+prints the host, its override (`null` after a clear), the count placement
+uses, whether anything `changed`, and `takes_effect`.
+
+```sh
+freesided execution-host-count set -db "$DB" -host daemon -count 2
+freesided execution-host-count clear -db "$DB" -host daemon
+```
+
+It refuses a host the store doesn't hold and a count below 1, and records
+nothing then. Placement reads the count when it admits, so a change applies
+at the next admission. Lowering it stops no launch already running: those
+keep their places until each one's export or outcome is recorded.
+
 ### Store Instance And Project Settings
 
 `freesided settings` stores the settings a run takes from configuration
