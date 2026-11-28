@@ -217,6 +217,46 @@ func checkRequest(runID string) cordon.CheckRequest {
 
 func digestOf(s string) domain.Digest { return domain.Digest(contentaddr.Sum([]byte(s))) }
 
+// TestHelloEndsWithItsContext: a launcher that accepts and never answers
+// holds the hello only until the caller's context ends.
+func TestHelloEndsWithItsContext(t *testing.T) {
+	t.Parallel()
+	socket := filepath.Join(shortDir(t), "silent.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	read := make(chan error, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			read <- err
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, err = readFrame(conn, true)
+		read <- err
+		// Silent: wait for the client to close its end.
+		_, _ = readFrame(conn, false)
+	}()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c := newTestClient(t, socket, "build-a", &countingSeeder{}, &collectingRecorder{})
+	hello := make(chan error, 1)
+	go func() {
+		_, err := c.Hello(ctx)
+		hello <- err
+	}()
+	if err := <-read; err != nil {
+		t.Fatalf("the launcher's read of the hello: %v", err)
+	}
+	cancel()
+	if err := <-hello; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Hello against a silent launcher = %v; want context.Canceled", err)
+	}
+}
+
 // TestBuildsRefuseEachOtherAtTheHello shows a client and a launcher of
 // different builds each refuse the other before a launch frame, and so the
 // token, crosses, and before the client seeds anything.

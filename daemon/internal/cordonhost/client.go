@@ -111,7 +111,16 @@ func (c *Client) dial(ctx context.Context) (*clientConn, error) {
 	c.conns[conn] = struct{}{}
 	c.mu.Unlock()
 	cc := &clientConn{c: c, conn: conn}
-	if err := cc.exchangeHellos(); err != nil {
+	// A launcher that accepts and never answers would hold the hello, and
+	// the caller with it, for good: a forward accepts for its host whether
+	// or not the launcher there answers. Ending ctx closes the connection.
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	err = cc.exchangeHellos()
+	if !stop() {
+		cc.close()
+		return nil, ctx.Err()
+	}
+	if err != nil {
 		cc.close()
 		return nil, c.lost(err)
 	}
