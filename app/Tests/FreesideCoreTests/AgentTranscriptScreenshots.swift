@@ -2,6 +2,8 @@
     import Foundation
     import SwiftUI
 
+    import FreesideAPI
+
     @testable import FreesideCore
     @testable import FreesideModel
 
@@ -37,6 +39,14 @@
             /// The same stream on a failed run: the CLI accepted the answer
             /// and the daemon then rejected it.
             case structuredFailed
+            /// A running cordoned writer the owner is steering (#3633): a
+            /// delivered message and one refused once the agent's turn
+            /// ended follow the records, and the composer holds a draft.
+            case steering
+            /// The cordoned writer as it shows until it serves live records
+            /// (#3709): the waiting notice, a delivered message under it,
+            /// and an empty composer.
+            case steeringWaiting
 
             var surface: String {
                 switch self {
@@ -49,6 +59,8 @@
                 case .running: "agent-transcript-running"
                 case .structured: "agent-transcript-structured"
                 case .structuredFailed: "agent-transcript-structured-failed"
+                case .steering: "agent-transcript-steering"
+                case .steeringWaiting: "agent-transcript-steering-waiting"
                 }
             }
         }
@@ -57,7 +69,7 @@
 
         /// The sheet in `state`, laid out in place of its scroll view.
         static func sheet(_ state: State) -> AnyView {
-            if state == .running { return runningSheet() }
+            if state == .running || state == .steering || state == .steeringWaiting { return runningSheet(state) }
             let structured = state == .structured || state == .structuredFailed
             let failed = state == .failed || state == .structuredFailed
             let bytes = Array((structured ? structuredTranscript() : transcript(state)).utf8)
@@ -76,18 +88,58 @@
 
         /// The running sheet, its clock fixed at four minutes and twelve
         /// seconds, as in the design frame.
-        private static func runningSheet() -> AnyView {
+        private static func runningSheet(_ state: State) -> AnyView {
             let bytes = Array(transcript(.running).utf8)
             let now = Date(timeIntervalSince1970: 1_795_000_000)
-            let running = AgentTranscriptSheet.Running(
+            var running = AgentTranscriptSheet.Running(
                 presentation: AgentTranscriptPresentation(bytes: bytes, streamEnded: false),
                 startedAt: now.addingTimeInterval(-(4 * 60 + 12)), now: now)
+            if state == .steeringWaiting {
+                running.presentation = nil
+                running.notice = "Waiting for the agent’s transcript"
+            }
+            let messages: [Components.Schemas.OperatorMessage]
+            switch state {
+            case .steering:
+                messages = [
+                    operatorMessage(1, steer, at: now.addingTimeInterval(-90), state: .delivered),
+                    operatorMessage(
+                        2, followUp, at: now.addingTimeInterval(-20), state: .refused, refusal: .input_closed),
+                ]
+            case .steeringWaiting:
+                messages = [operatorMessage(1, steer, at: now.addingTimeInterval(-90), state: .delivered)]
+            default:
+                messages = []
+            }
+            let composer =
+                state == .running
+                ? nil
+                : WriterMessageComposer(
+                    draft: .constant(state == .steering ? followUp : ""),
+                    canSend: state == .steering, showsRetry: false, canRetry: false, sending: false,
+                    notice: state == .steering
+                        ? "Not sent. The agent had finished its turn and stopped taking messages." : nil,
+                    send: {}, retry: {}, rendersInteractiveControls: false)
             return AnyView(
                 AgentTranscriptSheet(
                     digest: digest, bytes: [], mediaType: "application/jsonl", title: "Implementation · Attempt 1",
-                    outcome: .running, prompt: prompt, running: running,
-                    folds: AgentTranscriptFoldPreferences(defaults: nil, open: [:]),
+                    outcome: .running, prompt: prompt, running: running, operatorMessages: messages,
+                    composer: composer, folds: AgentTranscriptFoldPreferences(defaults: nil, open: [:]),
                     rendersScrollableContent: false))
+        }
+
+        /// The owner's messages to the writer, illustrative as the stream is.
+        private static let steer = "Keep the probe’s retry as it is; only move the bind."
+        private static let followUp = "Also run go vet on rig/ before you finish."
+
+        private static func operatorMessage(
+            _ ordinal: Int64, _ text: String, at recordedAt: Date, state: Components.Schemas.OperatorMessageState,
+            refusal: Components.Schemas.OperatorMessageRefusal? = nil
+        ) -> Components.Schemas.OperatorMessage {
+            .init(
+                command_id: "cmd-steer-\(ordinal)", sender: "device:mac", run_id: "run-steer",
+                invocation_id: "inv-steer-1", text: text, ordinal: ordinal, recorded_at: recordedAt, state: state,
+                settled_at: recordedAt.addingTimeInterval(1), refusal: refusal.map { .init(value1: $0) })
         }
 
         private static func openFolds(_ state: State, _ presentation: AgentTranscriptPresentation) -> Set<String> {
@@ -96,7 +148,7 @@
                 return nil
             }
             switch state {
-            case .finished, .failed, .raw, .running, .structured, .structuredFailed:
+            case .finished, .failed, .raw, .running, .structured, .structuredFailed, .steering, .steeringWaiting:
                 return []
             case .unreadable:
                 return ["unreadable"]
