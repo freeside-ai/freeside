@@ -3779,6 +3779,35 @@ mint a new one with `claude setup-token`; an unreachable provider or another
 provider error tells you to rerun. Both refuse enrollment and delete the
 new volume, as does a runtime failure that prevents the probe from running.
 
+**When the probe's export runs out of time.** The probe reads its answer by
+exporting its stopped container, within an eight-minute budget. Apple
+`container` 1.1.0 builds the whole archive before it writes, and on a
+heavily loaded host that took up to three and a half minutes, against about
+ten seconds on a quiet one; while it runs, `container ls` and `container
+inspect` can time out (#3718). An export that outlasts the budget fails the
+command with `the lineup probe's export ran out of its 8-minute budget`.
+Rerun the command once the host is less busy. If it fails again, restart
+the API server with `container system stop`, then `container system
+start`; the restart stops every container on the host, including a running
+daemon's, so do it while nothing else runs. The same probe runs in
+`probe-lineup` and in model discovery, and the same advice holds there.
+
+Teardown removes the probe's container and its `-egress` network and checks
+from a fresh listing that the container is gone. When it can't prove that,
+it leaves the network, which the runtime won't delete while the container
+uses it, and the error names both objects. The container's filesystem held
+the token and was never checked for it, so delete it rather than inspect it,
+then the network:
+
+```sh
+container delete --force freeside-lineup-probe-<id>
+container network delete freeside-lineup-probe-<id>-egress
+```
+
+An earlier failed attempt can have left the same pair behind. Find them with
+`container ls -a` and `container network ls`, and remove each pair with the
+same two commands.
+
 After a Claude enrollment succeeds, the command asks the enrollment's CLI
 which models and effort levels it can run: one more contained call in
 `-agent-image` that sends the control protocol's `initialize` request instead

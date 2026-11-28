@@ -26,7 +26,15 @@ const (
 	// scope is not the inference-only one subscription_contained assumes.
 	setupTokenPrefix = "sk-ant-oat" //nolint:gosec // G101: a public token-format prefix, not a credential
 
-	defaultClaudeAuthEnrollmentLeaseDuration = 15 * time.Minute
+	// defaultClaudeAuthEnrollmentLeaseDuration covers one enrollment as it
+	// runs, not the sum of every step's bound. The provider probe can take
+	// 16 minutes (its two 1-minute copies, lineupProbeTimeout,
+	// lineupProbeExportTimeout, and a 2-minute teardown), and its export is
+	// the one step measured taking minutes (#3718); the authoring and
+	// read-back helpers took seconds, against bounds of several seed
+	// timeouts. A lease that expires mid-enrollment fences the generation's
+	// append, so an enrollment that outlasts it fails closed.
+	defaultClaudeAuthEnrollmentLeaseDuration = 30 * time.Minute
 	defaultClaudeAuthEnrollmentTeardown      = 30 * time.Second
 	claudeCredentialVolumeSizeMB             = 2
 	claudeCredentialVolumeTarget             = "/credential-volume" //nolint:gosec // G101: a mount path

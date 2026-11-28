@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
@@ -233,15 +234,24 @@ func TestJudgeLineupProbeBoundsRefusalText(t *testing.T) {
 
 // lineupProbeFakeRuntime is the fake runtime with the probe container's
 // export replaced by the files its command would have written. Every other
-// container exports as the fake runtime does.
+// container exports as the fake runtime does. exportFailure, when set, is
+// what the probe container's export returns instead; it runs outside the
+// fake's lock, so it may block until its context ends.
 type lineupProbeFakeRuntime struct {
 	*fakeRuntime
-	files []tarFile
+	files         []tarFile
+	exportFailure func(context.Context) error
 }
 
 func (r *lineupProbeFakeRuntime) ExportRootFS(ctx context.Context, id string, dest io.Writer, limit int64) error {
 	if !strings.HasPrefix(id, "freeside-lineup-probe-") {
 		return r.fakeRuntime.ExportRootFS(ctx, id, dest, limit)
+	}
+	if r.exportFailure != nil {
+		r.mu.Lock()
+		r.record("export %s", id)
+		r.mu.Unlock()
+		return r.exportFailure(ctx)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -486,6 +496,181 @@ func TestProbeLineupImageRefusesAnExportStillHoldingTheCredential(t *testing.T) 
 			defer rt.mu.Unlock()
 			if len(rt.ctrs) != 0 || len(rt.nets) != 0 {
 				t.Fatalf("left %d containers and %d networks behind", len(rt.ctrs), len(rt.nets))
+			}
+		})
+	}
+}
+
+// TestLineupProbeCollectNamesAnExportThatRanOutOfBudget runs collect in a
+// synctest bubble against an export that never finishes, so the export
+// budget runs out in bubble time. The error names the stall and still
+// carries the teardown check's failure.
+func TestLineupProbeCollectNamesAnExportThatRanOutOfBudget(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		rt := newLineupProbeSequenceRuntime(t)
+		rt.exportFailure = func(ctx context.Context) error {
+			<-ctx.Done()
+			return errors.New("container export: signal: killed")
+		}
+		run := newLineupProbeSequenceRun(t, rt)
+		start := time.Now()
+		_, err := run.collect(t.Context(), lineupProbeOutputCap)
+		if !strings.Contains(fmt.Sprint(err), lineupProbeExportStalled) {
+			t.Fatalf("collect = %v, want the stall named", err)
+		}
+		var cf *ConformanceFailure
+		if !errors.As(err, &cf) || cf.Check != CheckTeardown {
+			t.Fatalf("collect = %v, want the teardown check's failure inside", err)
+		}
+		if waited := time.Since(start); waited != lineupProbeExportTimeout {
+			t.Fatalf("the export ran %v, want its %v budget", waited, lineupProbeExportTimeout)
+		}
+		if budget := fmt.Sprintf("its %d-minute budget", lineupProbeExportTimeout/time.Minute); !strings.Contains(lineupProbeExportStalled, budget) {
+			t.Fatalf("lineupProbeExportStalled = %q, want it to name %q", lineupProbeExportStalled, budget)
+		}
+	})
+}
+
+// TestProbeLineupImageRemovesEverythingAfterAFailedExport fails the probe
+// container's export at once. Teardown removes the container and the
+// network. When teardown can't prove the container gone, the error names
+// both objects and teardown leaves the network for the operator rather than
+// fail on it.
+func TestProbeLineupImageRemovesEverythingAfterAFailedExport(t *testing.T) {
+	t.Parallel()
+	failedExport := func(context.Context) error { return errors.New("container export: exit status 1") }
+	t.Run("removed", func(t *testing.T) {
+		t.Parallel()
+		rt := newLineupProbeSequenceRuntime(t)
+		rt.exportFailure = failedExport
+		_, err := probeLineupImageNoWait(t.Context(), rt, claudeWriterProbe(t), nil)
+		if err == nil || !strings.Contains(err.Error(), "export stopped container rootfs") {
+			t.Fatalf("ProbeLineupImage = %v, want the export failure", err)
+		}
+		if strings.Contains(err.Error(), lineupProbeExportStalled) {
+			t.Fatalf("ProbeLineupImage = %v, names a stall for an export that failed inside its budget", err)
+		}
+		if left := rt.leftovers(); left != "reaped" {
+			t.Fatalf("runtime after the probe: %s, want nothing left", left)
+		}
+	})
+	t.Run("removed on a retry", func(t *testing.T) {
+		t.Parallel()
+		rt := newLineupProbeSequenceRuntime(t)
+		// The first inspect after the export is teardown's, and times out
+		// as a stalled runtime's does; the retry's goes through.
+		exported, failed := false, false
+		rt.exportFailure = func(ctx context.Context) error {
+			rt.mu.Lock()
+			exported = true
+			rt.mu.Unlock()
+			return failedExport(ctx)
+		}
+		rt.onInspect = func(id string, rep InspectReport) (InspectReport, error) {
+			if exported && !failed && strings.HasPrefix(id, lineupProbeContainerPrefix) {
+				failed = true
+				return InspectReport{}, errors.New("container inspect: XPC timeout")
+			}
+			return rep, nil
+		}
+		if _, err := probeLineupImageNoWait(t.Context(), rt, claudeWriterProbe(t), nil); err == nil ||
+			strings.Contains(err.Error(), "behind") {
+			t.Fatalf("ProbeLineupImage = %v, want only the export failure", err)
+		}
+		if left := rt.leftovers(); !failed || left != "reaped" {
+			t.Fatalf("runtime after the probe: %s (inspect failed: %t), want nothing left", left, failed)
+		}
+	})
+	t.Run("removed despite a failed listing", func(t *testing.T) {
+		t.Parallel()
+		rt := newLineupProbeSequenceRuntime(t)
+		rt.exportFailure = failedExport
+		// The first listing after the delete fails; the retry's inspect then
+		// fails on the deleted container, and its listing proves it gone.
+		deleted, failed := false, false
+		rt.onDeleteContainer = func(id string) (bool, error) {
+			if strings.HasPrefix(id, lineupProbeContainerPrefix) {
+				deleted = true
+			}
+			return false, nil
+		}
+		rt.onListContainers = func(list []ContainerSummary) ([]ContainerSummary, error) {
+			if deleted && !failed {
+				failed = true
+				return nil, errors.New("container ls: XPC timeout")
+			}
+			return list, nil
+		}
+		_, err := probeLineupImageNoWait(t.Context(), rt, claudeWriterProbe(t), nil)
+		if err == nil || strings.Contains(err.Error(), "remove lineup probe container") ||
+			strings.Contains(err.Error(), "behind") {
+			t.Fatalf("ProbeLineupImage = %v, want only the export failure", err)
+		}
+		if left := rt.leftovers(); !failed || left != "reaped" {
+			t.Fatalf("runtime after the probe: %s (listing failed: %t), want nothing left", left, failed)
+		}
+	})
+	// Each case leaves teardown unable to prove the container gone: the
+	// runtime keeps it, whatever its delete reports, or deletes it and then
+	// can't list containers.
+	for _, tc := range []struct {
+		name        string
+		keep        bool
+		deleteErr   error
+		listFailure bool
+	}{
+		{name: "delete fails", keep: true, deleteErr: errors.New("container delete: exit status 1")},
+		{name: "delete reports success", keep: true},
+		{name: "listing fails", listFailure: true},
+	} {
+		t.Run("unproven, "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			rt := newLineupProbeSequenceRuntime(t)
+			rt.exportFailure = failedExport
+			var container string
+			rt.onDeleteContainer = func(id string) (bool, error) {
+				if strings.HasPrefix(id, lineupProbeContainerPrefix) {
+					container = id
+					return tc.keep, tc.deleteErr
+				}
+				return false, nil
+			}
+			if tc.listFailure {
+				rt.onListContainers = func(list []ContainerSummary) ([]ContainerSummary, error) {
+					if container != "" {
+						return nil, errors.New("container ls: signal: killed")
+					}
+					return list, nil
+				}
+			}
+			_, err := probeLineupImageNoWait(t.Context(), rt, claudeWriterProbe(t), nil)
+			network := container + "-egress"
+			for _, want := range []string{
+				"left container " + container + " and network " + network + " behind",
+				"was not checked for it",
+				"`container delete --force " + container + "`",
+				"`container network delete " + network + "`",
+			} {
+				if container == "" || !strings.Contains(fmt.Sprint(err), want) {
+					t.Fatalf("ProbeLineupImage = %v, want it to say %q", err, want)
+				}
+			}
+			rt.mu.Lock()
+			defer rt.mu.Unlock()
+			deletes := 0
+			for _, call := range rt.calls {
+				if strings.HasPrefix(call, "delete-network ") {
+					t.Fatalf("teardown deleted the network a kept container still uses: %q", call)
+				}
+				if call == "delete-container "+container {
+					deletes++
+				}
+			}
+			// A kept container is deleted on every attempt; a deleted one,
+			// once, since each retry's inspect finds it gone.
+			if want := map[bool]int{true: lineupProbeReapAttempts, false: 1}[tc.keep]; deletes != want {
+				t.Fatalf("teardown deleted the container %d times, want %d", deletes, want)
 			}
 		})
 	}
