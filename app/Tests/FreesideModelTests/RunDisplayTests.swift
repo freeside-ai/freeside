@@ -503,6 +503,54 @@ import Testing
         #expect(RunDisplay.admissionRows(facts).first { $0.label == "Effort" }?.value == "xhigh")
     }
 
+    /// The fold leaves out what the summary line states, and keeps every
+    /// other fact in `admissionRows` order (#3680).
+    @Test func admissionDetailsLeaveOutWhatTheSummaryLineStates() {
+        let writer = RunFixtures.writerAdmission("inv-1", at: RunFixtures.screenshotInstant)
+        let rows = RunDisplay.admissionDetailRows(writer)
+        #expect(
+            rows.map(\.label) == [
+                "Enrollment", "Selection", "Cost Owner", "Credential Mode", "Egress Profile", "Isolation Class",
+                "Operating Mode",
+            ])
+        #expect(rows.map(\.value) == Array(RunDisplay.admissionRows(writer).dropFirst(3).map(\.value)))
+        #expect(
+            RunDisplay.admissionDetailsSummary(rows)
+                == "enrollment · selection · cost owner · credential mode · 3 more")
+    }
+
+    /// A fact the summary line could not state stays in the fold as
+    /// unavailable (#979).
+    @Test func admissionDetailsKeepUnrecordedProfileFacts() {
+        let legacy = RunFixtures.legacyAdmission("inv-1", at: RunFixtures.screenshotInstant)
+        let rows = RunDisplay.admissionDetailRows(legacy)
+        #expect(rows.map(\.label) == RunDisplay.admissionRows(legacy).map(\.label))
+        #expect(rows.prefix(3).map(\.value) == Array(repeating: RunDisplay.unavailable, count: 3))
+    }
+
+    /// The summary line shows only the requested effort, so a clamp keeps
+    /// its Effort row, and so does an effort recorded only by its native name.
+    @Test func admissionDetailsKeepAnEffortTheSummaryLineDoesNotState() {
+        var facts = RunFixtures.writerAdmission("inv-1", at: RunFixtures.screenshotInstant)
+        facts.requested_effort = .init(value1: .max)
+        facts.native_effort = "xhigh"
+        #expect(
+            RunDisplay.admissionDetailRows(facts).first { $0.label == "Effort" }?.value == "Max (passed as xhigh)")
+        facts.requested_effort = nil
+        #expect(RunDisplay.admissionDetailRows(facts).first { $0.label == "Effort" }?.value == "xhigh")
+    }
+
+    @Test func aReviewsAdmissionDetailsSummaryCountsItsIndependenceRows() {
+        var review = RunFixtures.reviewerAdmission(
+            "review-1", at: RunFixtures.screenshotInstant, implementer: .differed, remediator: .unknown)
+        review.independence = [.init(writing_role: .implementer, lineage: .differed)]
+        let rows = RunDisplay.admissionDetailRows(review)
+        #expect(rows.last?.value == "Differed from implementer")
+        #expect(
+            RunDisplay.admissionDetailsSummary(rows)
+                == "enrollment · selection · cost owner · credential mode · 4 more")
+    }
+
     @Test func theLatestExecutionAdmissionSkipsReviewsAndOtherRoles() throws {
         let active = try #require(RunFixtures.defaultTimelines().first { $0.run_id == RunFixtures.activeRunID })
         #expect(

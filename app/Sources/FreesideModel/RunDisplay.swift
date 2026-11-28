@@ -338,6 +338,35 @@ package enum RunDisplay {
             + (facts.independence ?? []).map { row("Independence", independence($0)) }
     }
 
+    /// The admission's rows less the ones `admissionLine` already states, for
+    /// the run page's `Admission Details` fold. A fact the admission did not
+    /// record keeps its unavailable row, and a clamped effort keeps its row,
+    /// because the summary line shows only the requested effort.
+    package static func admissionDetailRows(
+        _ facts: Components.Schemas.InvocationAdmissionFacts
+    ) -> [AttentionDisplay.BindingRow] {
+        let effortStated =
+            facts.requested_effort.map { requested in
+                facts.native_effort.map { $0 == requested.value1.rawValue } ?? true
+            } ?? false
+        let stated: Set<String> = Set(
+            [
+                facts.harness == nil ? nil : "Harness",
+                facts.model == nil ? nil : "Model",
+                effortStated ? "Effort" : nil,
+            ].compactMap { $0 })
+        return admissionRows(facts).filter { !stated.contains($0.label) }
+    }
+
+    /// The first four rows' labels in lowercase, then how many more, as the
+    /// closed fold's summary: `enrollment · selection · cost owner ·
+    /// credential mode · 3 more`.
+    package static func admissionDetailsSummary(_ rows: [AttentionDisplay.BindingRow]) -> String {
+        let named = rows.prefix(4).map { $0.label.lowercased() }
+        let more = rows.count - named.count
+        return (named + (more > 0 ? ["\(more) more"] : [])).joined(separator: " · ")
+    }
+
     /// What ran an invocation, who pays for it, and how it was contained.
     package static func profileRows(
         _ facts: Components.Schemas.InvocationAdmissionFacts

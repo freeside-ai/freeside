@@ -37,6 +37,9 @@ struct RunTimelineView: View {
     /// Screenshot-only: select the time strip's segment starting here, so a
     /// baseline can capture its caption. Live use leaves it nil.
     var selectsStripSegmentAt: Date?
+    /// Screenshot-only: start every invocation's `Admission Details` fold
+    /// open, so a baseline can capture its rows. Live use leaves it false.
+    var expandsAdmissionDetails = false
     /// Supplies the screenshot composition without the scroll viewport or
     /// the loading tasks. It renders through `body`, as the task timeline's
     /// does, because the helpers below read locale, time zone, and the
@@ -50,6 +53,9 @@ struct RunTimelineView: View {
     @Environment(\.timeZone) private var timeZone
     @Environment(\.locale) private var locale
     @Environment(\.pinnedNow) private var pinnedNow
+    /// The invocations whose `Admission Details` fold is open, by invocation
+    /// id. Page-local by contract: a fold starts closed on every visit.
+    @State private var openAdmissions: Set<String> = []
 
     private func shortTime(_ date: Date) -> String {
         FreesideFormat.shortTime(date, now: pinnedNow ?? Date(), locale: locale, timeZone: timeZone)
@@ -130,7 +136,8 @@ struct RunTimelineView: View {
     func screenshotContent(_ timeline: Components.Schemas.RunTimeline) -> some View {
         RunTimelineView(
             coordinator: coordinator, snapshot: snapshot, expandsTechnicalDetails: expandsTechnicalDetails,
-            selectsStripSegmentAt: selectsStripSegmentAt, screenshotTimeline: timeline, topMargin: topMargin)
+            selectsStripSegmentAt: selectsStripSegmentAt, expandsAdmissionDetails: expandsAdmissionDetails,
+            screenshotTimeline: timeline, topMargin: topMargin)
     }
 
     private func composition(_ timeline: Components.Schemas.RunTimeline) -> some View {
@@ -475,7 +482,7 @@ struct RunTimelineView: View {
             reviewRounds: timeline.review?.value1.rounds ?? [],
             milestones: timeline.milestones)
         return VStack(alignment: .leading, spacing: 11) {
-            KeywordLabel(text: "Latest invocation observations")
+            KeywordLabel(text: "Invocations")
             ForEach(groups) { group in
                 // Spacing alone sets the groups and their rows apart: the
                 // page's one hairline belongs to its folds (R26).
@@ -495,12 +502,10 @@ struct RunTimelineView: View {
         let presentation = InvocationPresentation(invocation, asOf: timeline.as_of)
         let chip = StateChip(label: presentation.label, color: presentation.color, glyph: presentation.glyph)
         let admission = RunDisplay.admission(for: invocation.invocation_id, in: timeline)
+        let title = attemptContext(invocationID: invocation.invocation_id, in: timeline) ?? invocation.invocation_id
         let lines = VStack(alignment: .leading, spacing: 3) {
-            Text(
-                attemptContext(invocationID: invocation.invocation_id, in: timeline)
-                    ?? invocation.invocation_id
-            )
-            .font(FreesideFont.rowTitle)
+            Text(title)
+                .font(FreesideFont.rowTitle)
             if let line = admission.flatMap(RunDisplay.admissionLine) {
                 Text(line)
                     .font(FreesideFont.trailingSummary)
@@ -528,22 +533,12 @@ struct RunTimelineView: View {
                     chip
                 }
             }
-            // What ran the attempt, as its admission recorded it (#979).
-            if let admission {
-                FactGroup(spacing: 6) {
-                    ForEach(Array(RunDisplay.admissionRows(admission).enumerated()), id: \.offset) { _, row in
-                        FactRow(label: row.label, value: row.value)
-                    }
-                }
-                .padding(.leading, 19)
-            }
             if RunHistoryPresentation.transcriptOpens(
                 invocation, stages: snapshot.run.stages, reviewRounds: timeline.review?.value1.rounds ?? [])
             {
                 InvocationTranscriptLink(
                     coordinator: coordinator, runID: snapshot.run.id, invocationID: invocation.invocation_id,
-                    title: attemptContext(invocationID: invocation.invocation_id, in: timeline)
-                        ?? invocation.invocation_id,
+                    title: title,
                     outcome: RunHistoryPresentation.transcriptOutcome(invocation),
                     workingTime: RunTimeStrip.invocationDuration(
                         invocation.invocation_id, milestones: timeline.milestones,
@@ -555,7 +550,39 @@ struct RunTimelineView: View {
                 )
                 .padding(.leading, 19)
             }
+            // What ran the attempt, as its admission recorded it (#979),
+            // less what the summary line already states.
+            if let admission {
+                let rows = RunDisplay.admissionDetailRows(admission)
+                let summary = RunDisplay.admissionDetailsSummary(rows)
+                // Every row's fold shares the title, so its spoken label
+                // names the row it belongs to.
+                SentenceDisclosure(
+                    label: "Admission Details", summary: summary,
+                    spokenLabel: "Admission Details, \(title), \(summary)",
+                    isExpanded: admissionExpanded(invocation.invocation_id)
+                ) {
+                    FactGroup(spacing: 6) {
+                        ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                            FactRow(label: row.label, value: row.value)
+                        }
+                    }
+                }
+                .padding(.leading, 19)
+            }
         }
+    }
+
+    private func admissionExpanded(_ invocationID: String) -> Binding<Bool> {
+        Binding(
+            get: { expandsAdmissionDetails || openAdmissions.contains(invocationID) },
+            set: { isOpen in
+                if isOpen {
+                    openAdmissions.insert(invocationID)
+                } else {
+                    openAdmissions.remove(invocationID)
+                }
+            })
     }
 
     /// Labels from the timeline being rendered, not the coordinator's copy,

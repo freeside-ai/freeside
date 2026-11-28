@@ -3974,6 +3974,21 @@
                         RunTimelineView(coordinator: coordinator, snapshot: activeRun, expandsTechnicalDetails: true)
                             .screenshotContent(timeline)
                     )))
+            // Every invocation's Admission Details fold open (#3680).
+            for (name, width) in [
+                ("run-timeline-admission-details", CGFloat?.none), ("run-timeline-admission-details-390", 390),
+            ] {
+                surfaces.append(
+                    Surface(
+                        name: name,
+                        width: width,
+                        view: AnyView(
+                            RunTimelineView(
+                                coordinator: coordinator, snapshot: activeRun, expandsAdmissionDetails: true
+                            )
+                            .screenshotContent(timeline)
+                        )))
+            }
             // The run timeline's hold callout with each capacity hold's
             // recorded fact (#1599): the full pool, the machine's memory
             // reservations, and a stored identity_parallelism hold, which
