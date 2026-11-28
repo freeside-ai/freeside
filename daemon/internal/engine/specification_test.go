@@ -2797,6 +2797,14 @@ func assertSpecificationFailedWithoutImplementation(
 	}
 }
 
+// preJobRefusingDriver refuses every Start at the pre-job probe, so an
+// attempt is recorded and admitted but never launches.
+type preJobRefusingDriver struct{ exec.StageDriver }
+
+func (preJobRefusingDriver) Start(context.Context, domain.InvocationID, exec.StartSpec) error {
+	return exec.ErrPreJobRefused
+}
+
 func TestSpecificationClocksCancelActiveWorkAndConsolidateWaiting(t *testing.T) {
 	t.Parallel()
 	t.Run("stage active time", func(t *testing.T) {
@@ -2820,6 +2828,33 @@ func TestSpecificationClocksCancelActiveWorkAndConsolidateWaiting(t *testing.T) 
 		item, _ := f.item(t, domain.ItemID("execution-failure-"+string(id)))
 		if item.Status != domain.StatusOpen || !strings.Contains(item.Reason, "canceled") {
 			t.Fatalf("timeout item = %+v", item)
+		}
+	})
+
+	t.Run("stage active time before launch", func(t *testing.T) {
+		f := newSpecificationFixture(t, true, 2)
+		f.submit(t)
+		engine := f.newEngine(t, preJobRefusingDriver{f.newDriver(t)})
+		if _, err := engine.Reconcile(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		*f.now = f.now.Add(2 * time.Minute)
+		if _, err := engine.Reconcile(t.Context()); err != nil {
+			t.Fatalf("expired attempt held before its launch failed the pass: %v", err)
+		}
+		id := specificationInvocationID("specification-run", 1)
+		if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
+			entry, err := tx.GetOutbox(t.Context(), string(id))
+			if err == nil && entry.Dispatched() {
+				t.Error("the held intent was dispatched")
+			}
+			if err != nil {
+				return err
+			}
+			_, err = tx.GetExecutionAdmissionRecord(t.Context(), id)
+			return err
+		}); err != nil {
+			t.Fatal(err)
 		}
 	})
 

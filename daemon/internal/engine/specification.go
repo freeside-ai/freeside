@@ -2702,6 +2702,11 @@ func (e *Engine) cancelExpiredSpecification(ctx context.Context, attempt domain.
 		return nil
 	}
 	inspection, err := e.driver.Inspect(ctx, attempt.InvocationID)
+	if errors.Is(err, exec.ErrUnknownInvocation) {
+		// Nothing launched, so nothing is running to cancel. The collection
+		// that follows decides whether the launch is pending, stopped, or lost.
+		return nil
+	}
 	if err != nil {
 		return err
 	}
