@@ -5983,10 +5983,12 @@
             finished.task.wip = false
             finished.runs[0].run.lifecycle = .finished
             finished.runs[0].run.outcome = .published
+            // The completion names the PR's repository, so its chip links
+            // with no item held under the task (#3685).
             finished.runs[0].run.completion = .init(
                 value1: .init(
-                    pr_number: 2431, merge_commit_sha: "4be1d0a7",
-                    recorded_at: Date(timeIntervalSince1970: 1_786_500_000)))
+                    pr_number: 2431, pr_reference: .init(value1: .init(repo: "freeside-ai/freeside", number: 2431)),
+                    merge_commit_sha: "4be1d0a7", recorded_at: Date(timeIntervalSince1970: 1_786_500_000)))
 
             // The open page beside a second task for its issue, created a
             // day earlier, as the Wave 8 exit run found (#1922). The page's
