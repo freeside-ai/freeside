@@ -150,6 +150,39 @@ func TestNewClaudeDriverConfigCarriesTheImageBuildLimit(t *testing.T) {
 	}
 }
 
+// TestNewClaudeDriverConfigCarriesTheAgentBaseImage stores images with and
+// without agent_base and loads each through the store: a set key reaches
+// AgentBaseImage, and a value without it, as one stored before the key
+// existed, reads as unset and composes an empty field (#3705).
+func TestNewClaudeDriverConfigCarriesTheAgentBaseImage(t *testing.T) {
+	t.Parallel()
+	withBase := storedInstanceSections()
+	withBase[domain.InstanceSectionImages] = `{"exporter":"` + runSettingsImage("exporter") + `","review":"` +
+		runSettingsImage("review") + `","agent_base":"` + runSettingsImage("agent-claude") + `"}`
+	for name, tc := range map[string]struct {
+		instance map[domain.InstanceSettingsSection]string
+		want     domain.ImageRef
+	}{
+		"set":   {withBase, domain.ImageRef(runSettingsImage("agent-claude"))},
+		"unset": {storedInstanceSections(), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			st := seedRunSettings(t, tc.instance, storedProjectSections())
+			settings, err := daemoncompose.LoadRunSettings(context.Background(), st, runSettingsProject)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == "" && settings.Instance.Images.AgentBase != nil {
+				t.Fatalf("images.agent_base = %q, want unset", *settings.Instance.Images.AgentBase)
+			}
+			if got := daemoncompose.NewClaudeDriverConfig(settings, daemoncompose.RunLaunch{}).AgentBaseImage; got != tc.want {
+				t.Fatalf("AgentBaseImage = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestLoadRunSettingsRefusesWhatCurrentPolicyRefuses stores values that
 // domain validation accepts and the settings gate refuses; the loader
 // returns no settings.

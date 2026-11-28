@@ -75,6 +75,7 @@ func TestDeputyClaudeDriverConfigForTheFixture(t *testing.T) {
 		PublicationAuthorPrompt: "/prompts/author.md", ExpectedDigest: "judgment-digest",
 	}
 	everyOption.Rebuild = projectimage.BuildInputs{BaseBuildRef: "base:local", DNS: []string{"1.1.1.1"}}
+	everyOption.AgentBaseImage = deputyAgentBaseFixture
 	everyOption.HandBackLabel = "needs-rework"
 	// The project's writer class reaches admission (#3472).
 	everyOption.WriterClass = new(domain.BackendFreshVMReadOnlyVolumeHandoff)
