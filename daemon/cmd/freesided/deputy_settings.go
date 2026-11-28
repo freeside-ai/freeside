@@ -40,8 +40,9 @@ const (
 // agent_tree.second_writer, whose absence means one writer subscription;
 // writers.specifier_escalated, whose absence means no escalated line;
 // macos_verification, whose absence configures no macOS verification
-// executor; and retained_recipes, whose absence means the root approved no
-// recipe before approved_recipe.
+// executor; retained_recipes, whose absence means the root approved no
+// recipe before approved_recipe; and images.agent_base, whose absence names
+// no agent base for a no-image project's specifier.
 type deputySettings struct {
 	Version string `json:"version"`
 	// Listen is the leased listener paired clients reach the run at.
@@ -51,6 +52,9 @@ type deputySettings struct {
 		Agent    string `json:"agent"`
 		Exporter string `json:"exporter"`
 		Review   string `json:"review"`
+		// AgentBase is a pointer so an empty string is a value the check
+		// refuses rather than an absent key.
+		AgentBase *string `json:"agent_base,omitempty"`
 	} `json:"images"`
 	ApprovedRecipe domain.Digest `json:"approved_recipe"`
 	// RetainedRecipes are recipes the root approved before approved_recipe
@@ -321,6 +325,9 @@ func (s *loadedDeputySettings) validate() error {
 			return fmt.Errorf("%s is not a digest-pinned image reference", image.name)
 		}
 	}
+	if base := s.Images.AgentBase; base != nil && (domain.ImageRef(*base).Validate() != nil || imageDigestFromRef(*base) == "") {
+		return errors.New("images.agent_base is not a digest-pinned image reference")
+	}
 	if !contentaddr.Valid(string(s.ApprovedRecipe)) {
 		return errors.New("approved_recipe is not a sha256 digest")
 	}
@@ -523,6 +530,9 @@ func (s *loadedDeputySettings) runSettings(containerBin string) daemoncompose.Ru
 	}
 	if s.ManualSubmissionConfig != "" {
 		instance.ManualSubmissionConfig = new(s.ManualSubmissionConfig)
+	}
+	if s.Images.AgentBase != nil {
+		instance.Images.AgentBase = new(domain.ImageRef(*s.Images.AgentBase))
 	}
 	if s.MacosVerification != nil {
 		section := *s.MacosVerification

@@ -108,10 +108,17 @@ type HostToolsSettings struct {
 }
 
 // InstanceImageSettings are the digest-pinned images every project's runs
-// share. Each project names its own agent image.
+// share. Each project with an image names its own agent image.
+//
+// AgentBase is the images.agent_base key: the Freeside Claude agent base a
+// project with no project image runs its warded specifier on (#3705). It is
+// not the agent_base section, which names the repository upkeep builds the
+// base from. It is optional and left out when unset, so an images value
+// stored before the key existed still decodes and keeps its bytes.
 type InstanceImageSettings struct {
-	Exporter ImageRef `json:"exporter"`
-	Review   ImageRef `json:"review"`
+	Exporter  ImageRef  `json:"exporter"`
+	Review    ImageRef  `json:"review"`
+	AgentBase *ImageRef `json:"agent_base,omitempty"`
 }
 
 // PromptSettings are the prompt packages and the vendor instructions the
@@ -377,6 +384,9 @@ func (s InstanceSettings) ValidateSection(section InstanceSettingsSection) error
 		}
 		if s.Images.Review.Validate() != nil {
 			return errors.New("images.review is not a digest-pinned image reference")
+		}
+		if s.Images.AgentBase != nil && s.Images.AgentBase.Validate() != nil {
+			return errors.New("images.agent_base is not a digest-pinned image reference")
 		}
 		return nil
 	case InstanceSectionSeedRoot:

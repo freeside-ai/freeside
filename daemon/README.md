@@ -3184,6 +3184,16 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   no driver for it and serves driverless under a `project_image` host
   check, every gate holds its tasks under another project's driver, and a
   verification refuses before it builds a room (#3627).
+- **`images.agent_base` names a no-image project's specifier image.** The
+  `images` section takes an optional `agent_base` beside `exporter` and
+  `review`: the digest-pinned Freeside Claude agent base
+  (`images/agent-claude/`) that a project with no project image runs its
+  warded specifier on (#3705). No other run uses it, and nothing reads it
+  until that specifier runs (#3621). It is not the instance's `agent_base`
+  section, which names the repository upkeep builds the base from. A `set`
+  replaces the whole `images` value, so it repeats `exporter` and `review`;
+  a value without the key leaves it unset. `import` copies the file's
+  `images.agent_base` when it has one.
 - **Two switches start real work.** The instance's `execution` section
   and a project's `enabled` section each take `{"enabled": true}` or
   `{"enabled": false}`, and an unset section reads as off. With both on,
@@ -5657,7 +5667,7 @@ container volume, not a host path.
 | Group | Keys |
 | --- | --- |
 | top level | `listen`, `seed_root`, `approved_recipe`, the optional `retained_recipes`, `manual_submission_config`, `memory_budget_mib` (positive; Bound Container Memory) |
-| `images` | `agent`, `exporter`, `review`: digest-pinned references |
+| `images` | `agent`, `exporter`, `review`, and the optional `agent_base` (a no-image project's specifier image; Store Instance And Project Settings): digest-pinned references |
 | `repository` | `repo`, `repository_id`, `base_ref`, `base_sha`, `allowed_paths`, `checkout`, `project`, and the optional `hand_back_label` and `writer_class` |
 | `prompts` | `prompt_package`, `specification_prompt_package`, `remediation_prompt_package`, `vendor_instructions` |
 | `agent_tree` | `checkout` and `commit` (the policy tree adoption must reproduce), and the `auth adopt` inputs: `auth_identity`, `review_auth_identity`, `cost_owner`, `review_cost_owner`, `claude_account`, `terms_basis_date`, `pricing_revision`, `offer_not_after`, `auth_volume`, and the optional `review_harness` and `second_writer`. `pricing_revision` and `offer_not_after` are still required but ignored, because the tree carries no offers (#2599) |

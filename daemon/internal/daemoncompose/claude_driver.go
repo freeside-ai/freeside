@@ -51,13 +51,19 @@ import (
 // endpoint, or identity would put an unaudited value into the durable
 // admission record.
 type ClaudeDriverConfig struct {
-	Judgments     JudgmentConfig
-	AgentImage    domain.ImageRef
-	ExporterImage string
-	ContainerBin  string
-	SeedRoot      string
-	StateDir      string
-	RigTokenFile  string
+	Judgments  JudgmentConfig
+	AgentImage domain.ImageRef
+	// AgentBaseImage is the images.agent_base setting: the Freeside Claude
+	// agent base a project with no project image runs its warded specifier
+	// on (#3705). It is empty when the setting is unset. Nothing reads it
+	// until that specifier composes on it (#3621), so Validate has no rule
+	// for it.
+	AgentBaseImage domain.ImageRef
+	ExporterImage  string
+	ContainerBin   string
+	SeedRoot       string
+	StateDir       string
+	RigTokenFile   string
 	// WriterStopTimeout bounds how long the implementation writer container may
 	// run before it must reach observed "stopped" (ward's writer-termination
 	// handoff check). Zero keeps ward's built-in default (10m). Production sets

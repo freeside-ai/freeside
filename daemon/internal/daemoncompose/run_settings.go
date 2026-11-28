@@ -151,8 +151,12 @@ func NewClaudeDriverConfig(settings RunSettings, launch RunLaunch) ClaudeDriverC
 	if project.AgentImage != nil {
 		agentImage = *project.AgentImage
 	}
+	var agentBaseImage domain.ImageRef
+	if instance.Images.AgentBase != nil {
+		agentBaseImage = *instance.Images.AgentBase
+	}
 	return ClaudeDriverConfig{
-		AgentImage: agentImage, ExporterImage: string(instance.Images.Exporter),
+		AgentImage: agentImage, AgentBaseImage: agentBaseImage, ExporterImage: string(instance.Images.Exporter),
 		ContainerBin: instance.HostTools.Container, SeedRoot: instance.SeedRoot,
 		WriterStopTimeout: settings.WriterStopTimeout, WriterStallInterval: settings.WriterStallInterval,
 		Rebuild: RebuildInputs(instance.Build), ImageBuildLimit: instance.ImageBuildLimit(),
