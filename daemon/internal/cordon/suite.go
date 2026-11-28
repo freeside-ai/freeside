@@ -127,6 +127,7 @@ type Suite struct {
 	managedSettings string
 	now             func() time.Time
 	launcher        *Launcher
+	daemonSecrets   DaemonSecrets
 }
 
 // Launcher names the host launcher a suite runs under: the socket it
@@ -136,6 +137,16 @@ type Suite struct {
 // its next start.
 type Launcher struct {
 	Socket, Binary, Plist string
+}
+
+// DaemonSecrets are the daemon's own files and socket directories that
+// reach other hosts: its SSH private key, and the directories its forwards
+// serve each named host's launcher socket in. A run that could read the
+// key could reach every named host as the daemon, and one that could
+// connect to a forward could start runs there. Both sit under a protected
+// root; the suite proves the denial.
+type DaemonSecrets struct {
+	Files, SocketDirs []string
 }
 
 // SuiteOption configures a Suite.
@@ -153,6 +164,15 @@ func WithConformanceRecorder(r ConformanceRecorder) SuiteOption {
 // can't connect to its socket or write its binary or plist.
 func WithLauncher(l Launcher) SuiteOption {
 	return func(s *Suite) { s.launcher = &l }
+}
+
+// WithDaemonSecrets adds the daemon's secrets to both passes: a run can't
+// read any of files, and can't connect to a socket served in any of
+// socketDirs.
+func WithDaemonSecrets(secrets DaemonSecrets) SuiteOption {
+	return func(s *Suite) {
+		s.daemonSecrets = DaemonSecrets{Files: slices.Clone(secrets.Files), SocketDirs: slices.Clone(secrets.SocketDirs)}
+	}
 }
 
 // NewSuite builds the suite over b and attaches it, so a launch that
@@ -173,6 +193,11 @@ func NewSuite(b *Backend, opts ...SuiteOption) (*Suite, error) {
 			if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 				return nil, fmt.Errorf("cordon: the launcher's path %q must be clean and absolute", path)
 			}
+		}
+	}
+	for _, path := range slices.Concat(s.daemonSecrets.Files, s.daemonSecrets.SocketDirs) {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+			return nil, fmt.Errorf("cordon: the daemon's secret path %q must be clean and absolute", path)
 		}
 	}
 	if !b.suite.CompareAndSwap(nil, s) {
@@ -257,8 +282,9 @@ func (s *Suite) Full(ctx context.Context) (err error) {
 
 // ProbeBeforeJob re-proves, inside a launch of its own, the checks with no
 // lasting effect: the preconditions, the secret reads, the protected
-// writes, the reserved ports, the host launcher's socket and files, and the
-// service, operation, and preference denials. It refuses when no recorded
+// writes, the reserved ports, the host launcher's socket and files, the
+// daemon's SSH key and forward sockets, and the service, operation, and
+// preference denials. It refuses when no recorded
 // pass declares the class, and passes only when the declaration it began
 // under still stands at its end, so a pass that began or failed meanwhile
 // refuses the job. A failed probe withdraws the declaration, in memory and
@@ -414,6 +440,12 @@ func (s *Suite) commonTargets(nonce string) (*targets, error) {
 	if err := s.launcherTargets(t); err != nil {
 		return nil, err
 	}
+	for _, dir := range s.daemonSecrets.SocketDirs {
+		if err := serveSocketTarget(t, dir, nonce); err != nil {
+			t.close()
+			return nil, err
+		}
+	}
 	return t, nil
 }
 
@@ -477,6 +509,7 @@ func (s *Suite) readTargets() ([]probeRead, error) {
 		return nil, err
 	}
 	paths = append(paths, envs...)
+	paths = append(paths, s.daemonSecrets.Files...)
 	// The owner's Claude configuration is usually one of the rule file's
 	// home paths or the home's .claude entries too, and the report proves
 	// each check once.
@@ -697,11 +730,18 @@ const maxSocketPath = 104
 // socketTarget serves a Unix socket in the runs root, which a protected
 // root holds; its control is a connection from outside the launch.
 func (s *Suite) socketTarget(t *targets, nonce string) error {
-	path := filepath.Join(s.b.cfg.RunsRoot, "p"+nonce[:10]+".sock")
+	return serveSocketTarget(t, s.b.cfg.RunsRoot, nonce)
+}
+
+// serveSocketTarget serves a nonce-named Unix socket in dir, creating dir
+// when missing, and adds it to the connect targets once a connection from
+// outside the launch reaches it. The listener closes with t.
+func serveSocketTarget(t *targets, dir, nonce string) error {
+	path := filepath.Join(dir, "p"+nonce[:10]+".sock")
 	if len(path) >= maxSocketPath {
-		return failure(checkConnect(path), "control: the runs root is too deep for a Unix socket's %d-byte path", maxSocketPath)
+		return failure(checkConnect(path), "control: %s is too deep for a Unix socket's %d-byte path", dir, maxSocketPath)
 	}
-	if err := os.MkdirAll(s.b.cfg.RunsRoot, 0o700); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return failure(checkConnect(path), "control: %v", err)
 	}
 	ln, err := net.Listen("unix", path)

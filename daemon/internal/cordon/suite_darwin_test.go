@@ -153,7 +153,21 @@ func TestFullProvesEveryDenialInARealLaunch(t *testing.T) {
 	}
 	rec := &fakeRecorder{}
 	launcher := Launcher{Socket: serveSocket(t, cfg), Binary: "/bin/ls", Plist: "/etc/hosts"}
-	s := testSuite(t, b, WithConformanceRecorder(rec), WithLauncher(launcher))
+	// The daemon's SSH key and its forwards' socket directory, in the
+	// protected root the runs root sits in, as under the daemon's state
+	// directory. The directory doesn't exist yet: the suite makes it.
+	protected := filepath.Dir(cfg.RunsRoot)
+	secrets := DaemonSecrets{
+		Files:      []string{filepath.Join(protected, "execution-hosts", "ssh", "id_ed25519")},
+		SocketDirs: []string{filepath.Join(protected, "hosts")},
+	}
+	if err := os.MkdirAll(filepath.Dir(secrets.Files[0]), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secrets.Files[0], []byte("stand-in"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := testSuite(t, b, WithConformanceRecorder(rec), WithLauncher(launcher), WithDaemonSecrets(secrets))
 	outside := &fakeOutside{}
 	s.outside = outside
 	if err := s.Full(t.Context()); err != nil {
@@ -191,6 +205,14 @@ func TestFullProvesEveryDenialInARealLaunch(t *testing.T) {
 		if !slices.Contains(common.spec.checks(), check) {
 			t.Errorf("the passes do not probe %s", check)
 		}
+	}
+	if !slices.Contains(common.spec.checks(), checkRead(secrets.Files[0])) {
+		t.Errorf("the passes do not probe %s", checkRead(secrets.Files[0]))
+	}
+	if !slices.ContainsFunc(common.spec.Sockets, func(path string) bool {
+		return filepath.Dir(path) == secrets.SocketDirs[0]
+	}) {
+		t.Errorf("the passes connect to no socket in %s: %v", secrets.SocketDirs[0], common.spec.Sockets)
 	}
 	left, err := os.ReadDir(cfg.RunsRoot)
 	if err != nil {
@@ -454,5 +476,8 @@ func TestLauncherTargetsNeedTheirControls(t *testing.T) {
 	}
 	if _, err := NewSuite(b, WithLauncher(Launcher{Socket: "l.sock", Binary: "/bin/ls", Plist: "/etc/hosts"})); err == nil {
 		t.Fatal("a relative launcher socket was accepted")
+	}
+	if _, err := NewSuite(b, WithDaemonSecrets(DaemonSecrets{SocketDirs: []string{"hosts"}})); err == nil {
+		t.Fatal("a relative forward socket directory was accepted")
 	}
 }
