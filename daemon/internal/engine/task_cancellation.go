@@ -22,8 +22,14 @@ import (
 // a captured task fence. StopRun must stop and prove the absence of every
 // stage, review, verification, and advisory child of the supplied run. Neither
 // a terminal display state nor absence from a process-local map is proof.
+//
+// An error is a failure that may clear, so the Stop is retried. An unprovable
+// reason names a child that no attempt can ever prove stopped, and must hold
+// for as long as the state root does: a Stop whose only failures are reasons
+// settles. A failed read is always an error, never a reason. Only a nil error
+// with no reasons is proof.
 type TaskCancellationRuntime struct {
-	StopRun func(context.Context, domain.Run, []domain.ReviewRequestRecord) error
+	StopRun func(context.Context, domain.Run, []domain.ReviewRequestRecord) (unprovable []string, err error)
 	Timeout time.Duration
 	// Unprovable is optional. A non-empty reason says no attempt can ever
 	// prove a stop of the task, so one that has reached failed_to_stop is not
@@ -78,7 +84,24 @@ func taskStopFailureKey(failure error) string {
 type taskStopAttempt struct {
 	done     chan struct{}
 	deadline time.Time
-	err      error
+	// unprovable and err are the last inventory's outcome, and are read only
+	// once done is closed. The stop is proven only when both are empty.
+	unprovable []string
+	err        error
+}
+
+// record joins one child's outcome. Callers serialize it.
+func (a *taskStopAttempt) record(unprovable []string, err error) {
+	a.unprovable = append(a.unprovable, unprovable...)
+	a.err = errors.Join(a.err, err)
+}
+
+// reasons is the attempt's unprovable children in a stable order, since
+// children stop concurrently.
+func (a *taskStopAttempt) reasons() string {
+	reasons := slices.Clone(a.unprovable)
+	slices.Sort(reasons)
+	return strings.Join(slices.Compact(reasons), "; ")
 }
 
 type cancellationRun struct {
@@ -188,8 +211,9 @@ func workflowAdvancementFenced(err error) bool {
 // records failed_to_stop; it cannot authorize confirmation. A worker that
 // ignores cancellation remains registered until it actually returns, so later
 // passes cannot accumulate duplicate stop attempts. A failed stop is retried
-// with backoff, and one that can never be proven is settled after its first
-// failure instead of retried.
+// with backoff, and one that can never be proven, because the runtime's
+// Unprovable says so or because only unprovable children remain, is settled
+// instead of retried.
 func (e *Engine) ReconcileTaskCancellations(ctx context.Context) error {
 	e.cancellation.mu.Lock()
 	defer e.cancellation.mu.Unlock()
@@ -266,14 +290,14 @@ func (e *Engine) ReconcileTaskCancellations(ctx context.Context) error {
 				children.Go(func() {
 					err := e.stopTaskWork(stopCtx, c.Target.TaskID)
 					outcomes.Lock()
-					attempt.err = errors.Join(attempt.err, err)
+					attempt.record(nil, err)
 					outcomes.Unlock()
 				})
 				for _, owned := range runs {
 					children.Go(func() {
-						err := runtime.StopRun(stopCtx, owned.run, owned.reviews)
+						unprovable, err := runtime.StopRun(stopCtx, owned.run, owned.reviews)
 						outcomes.Lock()
-						attempt.err = errors.Join(attempt.err, err)
+						attempt.record(unprovable, err)
 						outcomes.Unlock()
 					})
 				}
@@ -281,9 +305,12 @@ func (e *Engine) ReconcileTaskCancellations(ctx context.Context) error {
 				// A call registered before Stop may have entered its concrete
 				// provider while the first inventory was read. Re-observe after
 				// every local launch path has joined and cannot create more work.
+				// A child the first inventory found unprovable may have launched
+				// since, so only this inventory's reasons count.
 				if attempt.err == nil {
+					attempt.unprovable = nil
 					for _, owned := range runs {
-						attempt.err = errors.Join(attempt.err, runtime.StopRun(stopCtx, owned.run, owned.reviews))
+						attempt.record(runtime.StopRun(stopCtx, owned.run, owned.reviews))
 					}
 				}
 			}()
@@ -291,12 +318,23 @@ func (e *Engine) ReconcileTaskCancellations(ctx context.Context) error {
 		select {
 		case <-attempt.done:
 			delete(e.cancellation.attempts, c.RequestID)
-			if err := e.acknowledgeTaskStop(ctx, retry, *c, attempt.err == nil); err != nil {
+			reasons := attempt.reasons()
+			if err := e.acknowledgeTaskStop(ctx, retry, *c, attempt.err == nil && reasons == ""); err != nil {
 				return err
 			}
 			// A refused acknowledgement settled the request above.
-			if attempt.err != nil && !retry.settled {
-				e.deferTaskStop(ctx, retry, *c, attempt.err)
+			switch {
+			case retry.settled:
+			case attempt.err != nil:
+				// Another attempt may still stop the clearable children.
+				failure := attempt.err
+				if reasons != "" {
+					failure = errors.Join(failure, errors.New(reasons))
+				}
+				e.deferTaskStop(ctx, retry, *c, failure)
+			case reasons != "":
+				e.settleTaskStop(retry, "task stop cannot be proven; not retrying",
+					"request", c.RequestID, "reason", reasons)
 			}
 		default:
 			// A refusal at the deadline settled the request, so later passes

@@ -40,6 +40,11 @@ credentials in a transcript or evidence bundle.
 
 1. **Queued work:** Stop before dispatch. Verify that no invocation starts,
    confirmation invents no task start, and another task remains admissible.
+   Then Stop a task whose warded invocation is held before its launch, such
+   as one refused at its pre-job probe, with its attempt already recorded. It
+   must reach `confirmed`, and the held invocation must not be held again. On a
+   class with no never-launched proof, such as the cordoned one, the same Stop
+   must reach `failed_to_stop` with one warning that names the reason.
 2. **Active work:** Stop during specification or implementation, then repeat
    with review and verification. Record request acceptance and first runtime
    cancellation observation. Discovery should occur within the configured

@@ -344,7 +344,8 @@ func ComposeClaudeWorkflow(
 	}
 	production.Cancellation = engine.TaskCancellationRuntime{
 		Timeout: 2 * time.Minute,
-		StopRun: func(stopCtx context.Context, run domain.Run, reviews []domain.ReviewRequestRecord) error {
+		StopRun: func(stopCtx context.Context, run domain.Run, reviews []domain.ReviewRequestRecord) ([]string, error) {
+			var unprovable []string
 			var joined error
 			// Still request exact known teardown for an uncovered legacy task,
 			// but never equate its missing private records with absence.
@@ -368,7 +369,13 @@ func ComposeClaudeWorkflow(
 			for _, stage := range run.Stages {
 				for _, attempt := range stage.Attempts {
 					stop("stage "+string(attempt.InvocationID), func() error {
-						return claudeWiring.driver.CancelAndConfirm(stopCtx, attempt.InvocationID)
+						reason, err := stopStageAttempt(stopCtx, st, claudeWiring.driver, attempt.InvocationID)
+						if reason != "" {
+							mu.Lock()
+							unprovable = append(unprovable, reason)
+							mu.Unlock()
+						}
+						return err
 					})
 				}
 			}
@@ -381,7 +388,7 @@ func ComposeClaudeWorkflow(
 			stop("judgments", func() error { return ownedJudgments.ConfirmRun(stopCtx, run.TaskID, run.ID) })
 			stop("publication", func() error { return claudeWiring.publisher.ReconcileCancelledRun(stopCtx, run.ID) })
 			children.Wait()
-			return joined
+			return unprovable, joined
 		},
 		Unprovable: func(ctx context.Context, task domain.TaskID) (string, error) {
 			return UnprovableTaskStop(ctx, st, coverage, task)

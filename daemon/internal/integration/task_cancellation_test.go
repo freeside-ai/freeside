@@ -64,27 +64,27 @@ func TestTaskCancellationStopsDurableFakeRuntimeAcrossRestart(t *testing.T) {
 				}
 				coordinator, err := engine.New(f.store, f.signet, driver, engine.WithTaskCancellationRuntime(engine.TaskCancellationRuntime{
 					Timeout: time.Second,
-					StopRun: func(ctx context.Context, owned domain.Run, reviews []domain.ReviewRequestRecord) error {
+					StopRun: func(ctx context.Context, owned domain.Run, reviews []domain.ReviewRequestRecord) ([]string, error) {
 						if len(reviews) != 0 {
-							return errors.New("fixture unexpectedly owns review work")
+							return nil, errors.New("fixture unexpectedly owns review work")
 						}
 						for _, stage := range owned.Stages {
 							for _, attempt := range stage.Attempts {
 								if err := driver.Cancel(ctx, attempt.InvocationID); err != nil {
-									return err
+									return nil, err
 								}
 								result, err := driver.Collect(ctx, attempt.InvocationID)
 								if err != nil {
-									return err
+									return nil, err
 								}
 								if result.Status != exec.StatusCanceled && result.Status != exec.StatusCompleted {
-									return errors.New("fake runtime did not settle")
+									return nil, errors.New("fake runtime did not settle")
 								}
 							}
 						}
 						// This fake owns no external resources: its durable committed
 						// terminal is its complete execution state, unlike ward.
-						return nil
+						return nil, nil
 					},
 				}))
 				if err != nil {
@@ -181,13 +181,13 @@ func TestTaskStopRetiresItsSpecificationFailureCard(t *testing.T) {
 				}
 				coordinator, err := engine.New(f.store, f.signet, f.driver, engine.WithTaskCancellationRuntime(engine.TaskCancellationRuntime{
 					Timeout: time.Second,
-					StopRun: func(ctx context.Context, owned domain.Run, _ []domain.ReviewRequestRecord) error {
+					StopRun: func(ctx context.Context, owned domain.Run, _ []domain.ReviewRequestRecord) ([]string, error) {
 						// The specification invocation is the task's only
 						// work, and the fake owns nothing beyond it.
 						if owned.ID != specificationRunID {
-							return nil
+							return nil, nil
 						}
-						return f.driver.Cancel(ctx, invocation)
+						return nil, f.driver.Cancel(ctx, invocation)
 					},
 				}))
 				if err != nil {
