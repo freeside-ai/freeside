@@ -1438,15 +1438,21 @@
             let noTreeModel = TaskSubmissionModel(coordinator: noTreeCoordinator)
             let filledSource =
                 "Add a /health endpoint returning the daemon version and uptime, with a test."
-            for (name, width, scheme, draftSource) in [
-                ("new-task-sheet", CGFloat(380), ColorScheme.light, ""),
-                ("new-task-sheet-filled-dark", CGFloat(380), ColorScheme.dark, filledSource),
-                ("new-task-sheet-phone", CGFloat(390), ColorScheme.light, ""),
-                ("new-task-sheet-phone-filled-dark", CGFloat(390), ColorScheme.dark, filledSource),
-                ("new-task-sheet-dark", CGFloat(380), ColorScheme.dark, ""),
-                ("new-task-sheet-filled", CGFloat(380), ColorScheme.light, filledSource),
-                ("new-task-sheet-phone-dark", CGFloat(390), ColorScheme.dark, ""),
-                ("new-task-sheet-phone-filled", CGFloat(390), ColorScheme.light, filledSource),
+            // The Mac foot at the sheet's narrowest 380pt and its default
+            // 560pt; the iPhone foot at the phone's width, drawn on this
+            // macOS host by passing its platform.
+            for (name, width, scheme, platform, draftSource) in [
+                ("new-task-sheet", CGFloat(380), ColorScheme.light, NewTaskSheet.Platform.mac, ""),
+                ("new-task-sheet-filled-dark", CGFloat(380), ColorScheme.dark, .mac, filledSource),
+                ("new-task-sheet-phone", CGFloat(390), ColorScheme.light, .phone, ""),
+                ("new-task-sheet-phone-filled-dark", CGFloat(390), ColorScheme.dark, .phone, filledSource),
+                ("new-task-sheet-dark", CGFloat(380), ColorScheme.dark, .mac, ""),
+                ("new-task-sheet-filled", CGFloat(380), ColorScheme.light, .mac, filledSource),
+                ("new-task-sheet-phone-dark", CGFloat(390), ColorScheme.dark, .phone, ""),
+                ("new-task-sheet-phone-filled", CGFloat(390), ColorScheme.light, .phone, filledSource),
+                ("new-task-sheet-560", CGFloat(560), ColorScheme.light, .mac, ""),
+                ("new-task-sheet-filled-560", CGFloat(560), ColorScheme.light, .mac, filledSource),
+                ("new-task-sheet-filled-560-dark", CGFloat(560), ColorScheme.dark, .mac, filledSource),
             ] {
                 surfaces.append(
                     Surface(
@@ -1459,7 +1465,8 @@
                                 model: newTaskModel,
                                 draftStore: screenshotDraft(source: draftSource),
                                 onSubmitted: { _ in },
-                                rendersInteractiveControls: false))))
+                                rendersInteractiveControls: false,
+                                platform: platform))))
             }
             // The agent choices: one writer and a reviewer chosen, so the
             // open composer draws the four role chips; a daemon with no
@@ -1482,25 +1489,41 @@
                 .remediator: UsageFixtures.selection(UsageFixtures.readingCollectorID, "claude-opus", "max"),
                 .reviewer: UsageFixtures.selection(UsageFixtures.unsupportedCollectorID, "gpt-mini", "harness_default"),
             ]
-            for (name, width, scheme, model, choices, open) in [
-                ("new-task-sheet-agents", CGFloat(380), ColorScheme.light, newTaskModel, writerAndReviewer, true),
-                ("new-task-sheet-agents-dark", CGFloat(380), ColorScheme.dark, newTaskModel, writerAndReviewer, true),
-                ("new-task-sheet-phone-agents", CGFloat(390), ColorScheme.light, newTaskModel, writerAndReviewer, true),
+            for (name, width, scheme, platform, model, choices, open) in [
+                ("new-task-sheet-agents", CGFloat(380), ColorScheme.light, .mac, newTaskModel, writerAndReviewer, true),
                 (
-                    "new-task-sheet-phone-agents-dark", CGFloat(390), ColorScheme.dark, newTaskModel, writerAndReviewer,
+                    "new-task-sheet-agents-dark", CGFloat(380), ColorScheme.dark, .mac, newTaskModel, writerAndReviewer,
                     true
                 ),
-                ("new-task-sheet-no-catalog", CGFloat(380), ColorScheme.light, noTreeModel, [:], false),
-                ("new-task-sheet-no-catalog-dark", CGFloat(380), ColorScheme.dark, noTreeModel, [:], false),
-                ("new-task-sheet-phone-no-catalog", CGFloat(390), ColorScheme.light, noTreeModel, [:], false),
-                ("new-task-sheet-phone-no-catalog-dark", CGFloat(390), ColorScheme.dark, noTreeModel, [:], false),
-                ("new-task-sheet-agent-missing", CGFloat(380), ColorScheme.light, newTaskModel, staleImplementer, true),
-                ("new-task-sheet-agents-mixed", CGFloat(560), ColorScheme.light, newTaskModel, mixed, false),
-                ("new-task-sheet-agents-mixed-dark", CGFloat(560), ColorScheme.dark, newTaskModel, mixed, false),
-                ("new-task-sheet-phone-agents-mixed", CGFloat(390), ColorScheme.light, newTaskModel, mixed, false),
+                (
+                    "new-task-sheet-phone-agents", CGFloat(390), ColorScheme.light, .phone, newTaskModel,
+                    writerAndReviewer, true
+                ),
+                (
+                    "new-task-sheet-phone-agents-dark", CGFloat(390), ColorScheme.dark, .phone, newTaskModel,
+                    writerAndReviewer,
+                    true
+                ),
+                ("new-task-sheet-no-catalog", CGFloat(380), ColorScheme.light, .mac, noTreeModel, [:], false),
+                ("new-task-sheet-no-catalog-dark", CGFloat(380), ColorScheme.dark, .mac, noTreeModel, [:], false),
+                ("new-task-sheet-phone-no-catalog", CGFloat(390), ColorScheme.light, .phone, noTreeModel, [:], false),
+                (
+                    "new-task-sheet-phone-no-catalog-dark", CGFloat(390), ColorScheme.dark, .phone, noTreeModel, [:],
+                    false
+                ),
+                (
+                    "new-task-sheet-agent-missing", CGFloat(380), ColorScheme.light, .mac, newTaskModel,
+                    staleImplementer, true
+                ),
+                ("new-task-sheet-agents-mixed", CGFloat(560), ColorScheme.light, .mac, newTaskModel, mixed, false),
+                ("new-task-sheet-agents-mixed-dark", CGFloat(560), ColorScheme.dark, .mac, newTaskModel, mixed, false),
+                (
+                    "new-task-sheet-phone-agents-mixed", CGFloat(390), ColorScheme.light, .phone, newTaskModel, mixed,
+                    false
+                ),
             ]
                 as [(
-                    String, CGFloat, ColorScheme, TaskSubmissionModel,
+                    String, CGFloat, ColorScheme, NewTaskSheet.Platform, TaskSubmissionModel,
                     [NewTaskSheet.Role: AgentChoiceDisplay.Selection], Bool
                 )]
             {
@@ -1511,7 +1534,7 @@
                             NewTaskSheet(
                                 projects: newTaskProjects, model: model,
                                 draftStore: screenshotDraft(source: filledSource, choices: choices, agentsOpen: open),
-                                onSubmitted: { _ in }, rendersInteractiveControls: false))))
+                                onSubmitted: { _ in }, rendersInteractiveControls: false, platform: platform))))
             }
             surfaces += rolePickerSurfaces()
             // A long draft grows the text area to its cap; the foot stays
@@ -1559,12 +1582,12 @@
                 })
             let imageRefusal = "Screen recording.png is 12.4 MiB; an image can be at most 10 MiB."
             let linksSentence = "design handoff: 2 symbolic links weren't attached, such as assets/logo.svg."
-            for (name, width, scheme, refusals) in [
-                ("new-task-sheet-attachments", CGFloat(380), ColorScheme.light, [imageRefusal]),
-                ("new-task-sheet-attachments-dark", CGFloat(380), ColorScheme.dark, [linksSentence]),
-                ("new-task-sheet-phone-attachments", CGFloat(390), ColorScheme.light, []),
-                ("new-task-sheet-phone-attachments-dark", CGFloat(390), ColorScheme.dark, [imageRefusal]),
-            ] as [(String, CGFloat, ColorScheme, [String])] {
+            for (name, width, scheme, platform, refusals) in [
+                ("new-task-sheet-attachments", CGFloat(380), ColorScheme.light, .mac, [imageRefusal]),
+                ("new-task-sheet-attachments-dark", CGFloat(380), ColorScheme.dark, .mac, [linksSentence]),
+                ("new-task-sheet-phone-attachments", CGFloat(390), ColorScheme.light, .phone, []),
+                ("new-task-sheet-phone-attachments-dark", CGFloat(390), ColorScheme.dark, .phone, [imageRefusal]),
+            ] as [(String, CGFloat, ColorScheme, NewTaskSheet.Platform, [String])] {
                 surfaces.append(
                     Surface(
                         name: name, width: width, colorScheme: scheme,
@@ -1572,18 +1595,18 @@
                             NewTaskSheet(
                                 projects: newTaskProjects, model: newTaskModel,
                                 draftStore: screenshotDraft(source: filledSource, attachments: composerAttachments),
-                                onSubmitted: { _ in }, rendersInteractiveControls: false,
+                                onSubmitted: { _ in }, rendersInteractiveControls: false, platform: platform,
                                 initialRefusals: refusals))))
             }
 
             // A draft restored after a relaunch (#2935): its text and agent
             // choices came back, its attachments didn't, and the composer
             // says so under the box.
-            for (name, width, scheme) in [
-                ("new-task-sheet-restored", CGFloat(380), ColorScheme.light),
-                ("new-task-sheet-restored-dark", CGFloat(380), ColorScheme.dark),
-                ("new-task-sheet-phone-restored", CGFloat(390), ColorScheme.light),
-                ("new-task-sheet-phone-restored-dark", CGFloat(390), ColorScheme.dark),
+            for (name, width, scheme, platform) in [
+                ("new-task-sheet-restored", CGFloat(380), ColorScheme.light, NewTaskSheet.Platform.mac),
+                ("new-task-sheet-restored-dark", CGFloat(380), ColorScheme.dark, .mac),
+                ("new-task-sheet-phone-restored", CGFloat(390), ColorScheme.light, .phone),
+                ("new-task-sheet-phone-restored-dark", CGFloat(390), ColorScheme.dark, .phone),
             ] {
                 surfaces.append(
                     Surface(
@@ -1593,7 +1616,7 @@
                                 projects: newTaskProjects, model: newTaskModel,
                                 draftStore: try restoredScreenshotDraft(
                                     source: filledSource, choices: writerAndReviewer),
-                                onSubmitted: { _ in }, rendersInteractiveControls: false))))
+                                onSubmitted: { _ in }, rendersInteractiveControls: false, platform: platform))))
             }
 
             let recoveryModel = try await TaskSubmissionRecoveryScreenshots.model(client: client)
