@@ -92,12 +92,23 @@ func (e *Engine) readmitStaleAdmission(
 	} else if !errors.Is(err, exec.ErrUnknownInvocation) {
 		return reserved, fmt.Errorf("inspect invocation %q before re-admission: %w", invocationID, err)
 	}
+	// A project that is not ready holds the re-admission before it is
+	// derived, as a new attempt's is, and again in the superseding write
+	// (#3212).
+	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
+		return requireProjectReady(ctx, e.readinessGate, tx, binding.run.ProjectID)
+	}); err != nil {
+		return reserved, err
+	}
 	fresh, _, _, err := e.admitAttempt(ctx, binding, stage, invocationID)
 	if err != nil {
 		return reserved, err
 	}
 	return reserved, e.store.Write(ctx, func(tx *store.WriteTx) error {
 		if err := requireTaskExecutionOpen(ctx, &tx.ReadTx, binding.run.ID); err != nil {
+			return err
+		}
+		if err := e.requireAdmissionProjectReady(ctx, &tx.ReadTx, fresh, binding.run.ProjectID); err != nil {
 			return err
 		}
 		if err := e.requireReviewConfigurationApproved(ctx, tx, fresh); err != nil {

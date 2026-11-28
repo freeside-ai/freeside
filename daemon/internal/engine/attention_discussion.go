@@ -85,7 +85,7 @@ func (e *Engine) reconcileAttentionDiscussions(ctx context.Context) (int, error)
 		if e.inference == nil || !e.inference.SupportsSite(inference.AttentionDiscussionSiteID) {
 			continue
 		}
-		held, err := e.attentionDiscussionHeld(ctx)
+		held, err := e.attentionDiscussionHeld(ctx, discussion.item.ProjectID)
 		if err != nil {
 			return accepted, err
 		}
@@ -155,20 +155,26 @@ func (e *Engine) answerAttentionDiscussion(ctx context.Context, discussion atten
 // attentionDiscussionHeld applies the same fail-closed operating-state rule
 // as invocation dispatch before starting a new external inference call, and
 // holds every call, in any operating mode, while an update drain or an
-// execution pause is in force (issue #3104). A completion authenticated above is retirement work, not new
-// work, and never reaches this gate.
-func (e *Engine) attentionDiscussionHeld(ctx context.Context) (bool, error) {
+// execution pause is in force (issue #3104). Unattended, it also holds a call
+// for a card of a project that is not ready, as dispatch holds that
+// project's launches (#3212). A completion authenticated above is retirement
+// work, not new work, and never reaches this gate.
+func (e *Engine) attentionDiscussionHeld(ctx context.Context, project domain.ProjectID) (bool, error) {
 	attended := e.admission != nil && e.admission.environment.OperatingMode == domain.ModeAttendedDev
 	err := e.store.Read(ctx, func(tx *store.ReadTx) error {
 		if err := tx.RequireNewWorkOpen(ctx); err != nil || attended {
 			return err
 		}
-		return tx.RequireUnattendedOperationOpen(ctx)
+		if err := tx.RequireUnattendedOperationOpen(ctx); err != nil {
+			return err
+		}
+		return requireProjectReady(ctx, e.readinessGate, tx, project)
 	})
 	switch {
 	case store.NewWorkClosed(err),
 		errors.Is(err, domain.ErrUnattendedOperationStopped),
-		errors.Is(err, domain.ErrBlockingSystemHealth):
+		errors.Is(err, domain.ErrBlockingSystemHealth),
+		errors.Is(err, domain.ErrProjectNotReady):
 		return true, nil
 	case err != nil:
 		return false, err

@@ -216,8 +216,8 @@ func (w *productionPublicationWorkflow) recordRetryableHold(
 	}
 	if errors.Is(err, domain.ErrProjectNotReady) {
 		// A re-entry cycle refused because the project is not ready waits
-		// behind the project_not_ready card, which is a blocking
-		// system_health item (#3205).
+		// on the readiness gate under blocking_system_health, the reason a
+		// project that is not ready holds its launches (#3205, #3212).
 		return w.store.Write(ctx, func(tx *store.WriteTx) error {
 			return recordRunHold(ctx, tx, task.RunID, invocationID,
 				domain.HoldBlockingSystemHealth, holdDetail{}, w.now().UTC())

@@ -33,13 +33,14 @@ var readinessRelays = map[string]string{
 // readinessExemptions write a task, a run, or a re-entry authority without
 // the gate, each with the reason. None starts new work for a project: each
 // continues or records work that already exists, and the work it leads to
-// is an admitted invocation, which the project_not_ready card holds through
-// the operating gate.
+// is an admitted invocation, which dispatch holds while the project is not
+// ready (requireAdmissionProjectReady).
 var readinessExemptions = map[string]string{
 	"fake_workflow.go:Engine.StartFakeRun":        fakeLane,
 	"fake_workflow.go:Engine.ensureFeedbackStage": fakeLane,
 
-	"invocation.go:Engine.recordAttempt":                               "records an attempt on an existing run",
+	"invocation.go:Engine.recordAttempt": "records an attempt on an existing run, and holds an unattended " +
+		"one through requireAdmissionProjectReady",
 	"operator_feedback.go:Engine.enqueueSpecificationRevisionCampaign": existingTask,
 	"operator_feedback.go:Engine.persistImplementationFeedback":        existingTask,
 	"operator_feedback_retry.go:Engine.enqueueOperatorFeedbackRetry":   existingTask,

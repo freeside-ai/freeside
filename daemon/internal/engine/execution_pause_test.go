@@ -295,7 +295,7 @@ func TestAttentionDiscussionWaitsOutAPause(t *testing.T) {
 				t.Fatalf("paused discussion reached the provider: %#v", requests)
 			}
 			setExecutionPause(t, f.store, "")
-			held, err := engine.attentionDiscussionHeld(t.Context())
+			held, err := engine.attentionDiscussionHeld(t.Context(), "project-widgets")
 			if err != nil || held {
 				t.Fatalf("held after the pause cleared = %t, %v; want false", held, err)
 			}

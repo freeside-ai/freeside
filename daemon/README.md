@@ -3235,12 +3235,14 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   prints `takes_effect`. The path, publish, recipe, and hand-back gates
   read the task's project's current record at each gate (#3209), so
   `allowed_paths`, `repository`, `approved_recipe`, and `hand_back_label`
-  apply at each task's next gate. The tip watch and readiness still follow
-  the repository and recipe the daemon started with, so until its next
-  start a `repository` edit holds new admissions with a repository
-  mismatch, and new work still starts on an image of the old recipe,
-  which the recipe gate then blocks at publication; so restart after an
-  `approved_recipe` edit too. `writer_class` and `cordoned_launches` apply
+  apply at each task's next gate. Readiness reads the current record too
+  (#3212): after a `repository` or `approved_recipe` edit the project
+  reads as not yet evaluated until its readiness loop observes it, within
+  a minute, and while the image chosen for the base tip was built from
+  another recipe `writer_image` fails and the project's launches hold at
+  dispatch. The tip watch still follows the repository the daemon started
+  with, so until its next start a `repository` edit holds new admissions
+  with a repository mismatch. `writer_class` and `cordoned_launches` apply
   at the next admission, which reads them from the store. Every other
   section, `agent_image` and `enabled` included, takes effect at the
   daemon's next start, so `freesided execution resume` restarts it on
@@ -3311,9 +3313,10 @@ Build With The Deputy). To start real work on `prod`, with
    about to restart, so read it again if it says `false`), and
    `freesided inspect health -db "$DB"` lists no blocking `system_health`
    item. A start that failed prints `"executes":false`, and its card names
-   the condition in the table below and the fix. A blocking
-   `project_not_ready` item means a readiness check failed; repair it, and
-   the next pass clears it.
+   the condition in the table below and the fix. An advisory
+   `project_not_ready` item means a readiness check failed for the project
+   it names, which holds only that project's work; repair it, and the next
+   pass clears it.
 6. **Submit work.** A paired client's `submit_task`, when
    `manual_submission_config` names the project (Configure Client Task
    Submission); `freesided submit -db "$DB" ...`, which goes through the
@@ -5080,7 +5083,9 @@ the review-configuration flag is not required.
 
 An unattended daemon composed for a project (the deputy, whose settings name
 the project) also keeps a project readiness record for it (#3205), keyed by
-the project and the settings revisions it composed from. It records five
+the project and the settings revisions it reads now, so a settings change
+reads as not yet evaluated until the next evaluation under it, with no
+restart. It records five
 checks: `repository_base` (the base ref resolves and its fetched commit
 belongs to the pinned repository ID), `publication_authority` (exactly one App
 resolves on the publication token), `writer_image` (the approved recipe's
@@ -5089,20 +5094,27 @@ another recipe; a base no image serves yet passes, since attempts hold on that
 under `image_upkeep_pending`), `trust_profile`, and `review_configuration`.
 Each reads `passed`, `failed`, or `unavailable`; a GitHub check that cannot
 reach GitHub reads `unavailable` and keeps an earlier pass under the same
-settings. Readiness is evaluated at start and on every doctor pass. The
-store-local checks rerun in the health refresh before each invocation
-dispatch, and a GitHub check that did not pass is retried there at most once a
-minute, so a repair made outside the daemon clears the item without waiting
-for the daily doctor pass. A record that is not wholly `passed` converges on
-one blocking `system_health` item for the project (diagnostic code
-`project_not_ready`) whose detail names each check that did not pass. Like
-every blocking `system_health` item, it holds all unattended admission (hold
-reason `blocking_system_health`). Clear it by repairing the named check; the
-next refresh or pass that sees every check pass resolves the item. A
-flag-composed unattended daemon names no project and keeps no readiness
-record. Each doctor pass concludes a `project_not_ready` item for any project
-the daemon does not evaluate, so one left by a composition for another project
-does not hold admission.
+settings. Each project's GitHub checks run in its own readiness loop, never
+on the start or dispatch path: once when the daemon starts, then each minute
+while the record under the project's current settings is missing or holds a
+GitHub check that did not pass, and once per doctor interval regardless. A
+repair made outside the daemon therefore clears the item within a minute,
+and one project's slow GitHub read delays no other project's observation or
+the doctor pass. The store-local checks rerun on every doctor pass and in the
+health refresh before each invocation dispatch; a refresh under settings no
+observation has recorded writes nothing, so the project reads as not yet
+evaluated until its loop observes it. A record that is not wholly `passed` converges on
+one advisory `system_health` item for the project (diagnostic code
+`project_not_ready`) whose detail names each check that did not pass. The
+item holds nothing itself, so it leaves the operating gate open for every
+other project (#3212); the readiness gate holds that project's own work, as
+below. Clear it by repairing the named check; the next refresh or pass that
+sees every check pass resolves the item. A blocking `project_not_ready` item
+an older daemon filed is concluded and filed again as advisory by the
+project's first observation. A flag-composed unattended daemon names no
+project and keeps no readiness record. Each doctor pass concludes a
+`project_not_ready` item for any project the daemon does not evaluate, so one
+left by a composition for another project does not linger.
 
 While the project is not ready, that daemon also takes no new work for it. A
 paired client's `submit_task` is refused with a 400, and a `freesided submit`
@@ -5117,10 +5129,14 @@ head moved while it ran holds its run under `blocking_system_health` until
 then. The image-repair task alone is still opened when `writer_image` is the
 only check that did not pass, since repairing the image is what clears it.
 Each of these checks reruns the store-local checks against the record, so a
-trust profile or review configuration changed since the last pass is caught. A
-`freesided submit` with no running daemon writes to the database directly and
-is not refused; the next daemon's blocking item holds the task at admission
-instead.
+trust profile or review configuration changed since the last pass is caught.
+At dispatch, each of the project's launches, new or recorded and not yet
+started, holds its run under `blocking_system_health` and records no
+admission, and a reply to one of its cards waits; another project's launches
+in the same pass still start. The first pass after the project is ready
+starts them and clears the hold. A `freesided submit` with no running daemon
+writes to the database directly and is not refused; the next daemon holds the
+task's launch at dispatch instead.
 
 Doctor also reports a `credential_integrity` finding, which is unhealthy when
 any enrollment's current generation carries a credential-integrity mark. On a

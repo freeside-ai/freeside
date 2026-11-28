@@ -17,10 +17,12 @@ import (
 // scenario, and driverless daemons, and a daemon composed for no project,
 // behave as they did before.
 //
-// The gate decides only whether new work starts: a new task or run from a
-// submission, label intake, and the three re-entry cycles. Work on an
-// existing run ends in an admitted invocation, which the project_not_ready
-// card already holds through the operating gate.
+// It decides whether new work starts: a new task or run from a submission,
+// label intake, and the three re-entry cycles. It also holds the project's
+// unattended admissions and attention discussions (#3212): work on an
+// existing run ends in an admitted invocation, which dispatch holds per
+// invocation while the gate refuses (requireAdmissionProjectReady), so a
+// project that is not ready holds only its own work.
 type ProjectReadinessGate func(ctx context.Context, tx *store.ReadTx, project domain.ProjectID) error
 
 // requireProjectReady runs gate for project in tx, passing when gate is
@@ -39,7 +41,7 @@ func requireProjectReady(
 // is writer_image passes. The image-repair task uses it: that task is
 // opened because the project's image cannot be built, which is exactly
 // what writer_image reports, so refusing it would refuse the repair. Its
-// run is still held at admission while the card stays open.
+// run is still held at admission, which runs the gate unwaived.
 func waiveWriterImage(gate ProjectReadinessGate) ProjectReadinessGate {
 	if gate == nil {
 		return nil
@@ -55,8 +57,9 @@ func waiveWriterImage(gate ProjectReadinessGate) ProjectReadinessGate {
 }
 
 // WithProjectReadinessGate installs the daemon's project readiness gate. The
-// engine applies it where its own workers start new work: the readiness
-// re-entry a moved head starts while a cycle runs.
+// engine applies it where its own workers start new work, such as the
+// readiness re-entry a moved head starts while a cycle runs, and at
+// unattended admission and attention discussions.
 func WithProjectReadinessGate(gate ProjectReadinessGate) Option {
 	return func(e *Engine) error {
 		if gate == nil {

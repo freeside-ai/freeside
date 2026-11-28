@@ -155,11 +155,13 @@ func (d Doctor) ConcludeImageUpkeepExcept(ctx context.Context, keep []domain.Pro
 const ProjectNotReadyCode = "project_not_ready"
 
 // ConvergeProjectReadiness converges one project's readiness card: one
-// Blocking system_health item, filed under the project itself rather than
+// Advisory system_health item, filed under the project itself rather than
 // d.ProjectID, while any check has not passed, naming the project and each
-// such check; concluded once every check passes. The item is blocking
-// because the operating gate (store.RequireUnattendedOperationOpen) then
-// holds every unattended admission, which is the hold readiness exists for.
+// such check; concluded once every check passes. The item is advisory
+// because the hold is the readiness gate's, per project and per launch: a
+// Blocking item would let the operating gate
+// (store.RequireUnattendedOperationOpen) hold every project's admissions
+// behind one project that is not ready (#3212).
 func (d Doctor) ConvergeProjectReadiness(ctx context.Context, readiness domain.ProjectReadiness) error {
 	if d.Store == nil || d.Attention == nil {
 		return fmt.Errorf("doctor project readiness: nil dependency")
@@ -171,21 +173,21 @@ func (d Doctor) ConvergeProjectReadiness(ctx context.Context, readiness domain.P
 	finding := DoctorFinding{
 		Code: ProjectNotReadyCode, Healthy: readiness.Ready(), Detail: projectReadinessDetail(readiness),
 	}
-	if err := d.converge(ctx, []DoctorFinding{finding}, domain.HealthPostureBlocking); err != nil {
+	if err := d.converge(ctx, []DoctorFinding{finding}, domain.HealthPostureAdvisory); err != nil {
 		return fmt.Errorf("doctor project readiness: %w", err)
 	}
 	return nil
 }
 
 // ConcludeProjectReadinessExcept concludes every open project readiness
-// card filed under a project other than keep, or every one when keep is
-// empty. A card is converged only by the daemon composed for its project,
-// so a daemon that no longer evaluates that project (its settings now name
+// card filed under a project not in keep, or every one when keep is empty.
+// A card is converged only by the daemon that evaluates its project, so a
+// daemon that no longer evaluates that project (its settings now name
 // another, or a composition that keeps no readiness record) would otherwise
-// hold all unattended admission behind it forever. A daemon serves one
-// project (#3212 revisits this when several share one), so a start that
-// evaluates keep, or none, owns every readiness card.
-func (d Doctor) ConcludeProjectReadinessExcept(ctx context.Context, keep domain.ProjectID) error {
+// leave it open forever, reporting a project not ready that nothing checks.
+// keep is every project this daemon evaluates, so a start owns every
+// readiness card.
+func (d Doctor) ConcludeProjectReadinessExcept(ctx context.Context, keep []domain.ProjectID) error {
 	if d.Attention == nil {
 		return fmt.Errorf("doctor project readiness: nil dependency")
 	}
@@ -197,7 +199,7 @@ func (d Doctor) ConcludeProjectReadinessExcept(ctx context.Context, keep domain.
 	for _, snapshot := range snapshots {
 		item := snapshot.Item
 		if item.Type != domain.AttentionSystemHealth || item.Status != domain.StatusOpen ||
-			item.ProjectID == keep || !strings.HasPrefix(string(item.ID), prefix) {
+			slices.Contains(keep, item.ProjectID) || !strings.HasPrefix(string(item.ID), prefix) {
 			continue
 		}
 		item.ItemVersion++
@@ -620,6 +622,26 @@ func (d Doctor) converge(ctx context.Context, findings []DoctorFinding, posture 
 			}
 			continue
 		}
+		// An item's posture is fixed when it is filed, so an open item
+		// filed with another posture (a readiness card from before it
+		// turned advisory, #3212) is concluded and the finding refiled.
+		kept := existingItems[:0:0]
+		for _, existing := range existingItems {
+			if existing.Posture == nil || *existing.Posture == posture {
+				kept = append(kept, existing)
+				continue
+			}
+			existing.ItemVersion++
+			existing, err := existing.ConcludeByDaemon(domain.ConcludedByDaemon, d.now(),
+				fmt.Sprintf("Resolved when doctor check %s was filed again as %s.", finding.Code, posture), nil)
+			if err != nil {
+				return fmt.Errorf("doctor: refile %s finding: %w", finding.Code, err)
+			}
+			if err := d.Attention.PutItem(ctx, existing); err != nil {
+				return fmt.Errorf("doctor: refile %s finding: %w", finding.Code, err)
+			}
+		}
+		existingItems = kept
 		if len(existingItems) > 1 {
 			for _, duplicate := range existingItems[1:] {
 				duplicate.ItemVersion++
