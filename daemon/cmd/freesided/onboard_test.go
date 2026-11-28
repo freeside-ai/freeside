@@ -17,6 +17,8 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 func TestParseOnboardConfigRefusesLoopbackRegistry(t *testing.T) {
@@ -420,6 +422,89 @@ func TestParseOnboardConfigRepositoryPosition(t *testing.T) {
 	})
 }
 
+// TestParseOnboardConfigNoImage: a no-image request needs the project whose
+// settings it writes and takes no flag that shapes a project image, and a
+// project is named only with it.
+func TestParseOnboardConfigNoImage(t *testing.T) {
+	t.Parallel()
+	base := []string{
+		"example/repo", "-db", "/tmp/freeside.db", "-state-dir", "/tmp/freeside-state",
+		"-registration-id", "11", "-repository-id", "44",
+		"-commit", "0123456789012345678901234567890123456789", "-base-ref", "main",
+		"-review-config-digest", "sha256:review",
+	}
+	noImage := []string{"-no-image", "-project", "project-x", "-source", "/tmp/source"}
+	cfg, err := parseOnboardConfig(append(slices.Clone(base), noImage...), io.Discard)
+	if err != nil || !cfg.NoImage || cfg.Project != "project-x" {
+		t.Fatalf("config = %+v, %v; want a no-image request for project-x", cfg, err)
+	}
+	refusals := map[string]struct {
+		args []string
+		want string
+	}{
+		"no project": {[]string{"-no-image", "-source", "/tmp/source"}, "-project is required"},
+		"no source":  {[]string{"-no-image", "-project", "project-x"}, "-source is required"},
+		// The binding names the recipe the commit holds, so a file can't stand in.
+		"recipe file": {append(slices.Clone(noImage), "-recipe", "/tmp/verify.json"), "drop -recipe"},
+		"project with an image": {
+			[]string{"-source", "/tmp/source", "-base-image", "example.invalid/agent@sha256:test", "-base-build-ref", "local/agent:test", "-project", "project-x"},
+			"-project names the project -no-image binds",
+		},
+		"neither image nor -no-image": {[]string{"-source", "/tmp/source"}, "-base-image is required"},
+	}
+	for _, name := range onboardImageFlags {
+		refusals["-"+name] = struct {
+			args []string
+			want string
+		}{append(slices.Clone(noImage), "-"+name, "1"), "-no-image builds no project image; drop -" + name}
+	}
+	for name, tc := range refusals {
+		t.Run(name, func(t *testing.T) {
+			_, err := parseOnboardConfig(append(slices.Clone(base), tc.args...), io.Discard)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestWriteRecipeBindingPassesTheSettingsGate: onboarding's binding write is
+// the settings write, so it records who set it and refuses what settings set
+// refuses.
+func TestWriteRecipeBindingPassesTheSettingsGate(t *testing.T) {
+	t.Parallel()
+	setBy := settingsTestSetBy(t)
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	binding := domain.RecipeBinding{
+		Repository: "example/repo", RepositoryID: 44, CommitSHA: strings.Repeat("c", 40),
+		RecipeDigest: domain.Digest("sha256:" + strings.Repeat("b", 64)),
+	}
+	write := func(binding domain.RecipeBinding) error {
+		return st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+			return writeRecipeBinding(t.Context(), tx, "project-x", binding)
+		})
+	}
+	if err := write(binding); err != nil {
+		t.Fatal(err)
+	}
+	var record domain.ProjectSettingsRecord
+	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+		var err error
+		record, err = tx.ProjectSettingsRecord(t.Context(), "project-x")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := record.RecipeBinding(); err != nil || got == nil || *got != binding ||
+		len(record.Sections) != 1 || record.Sections[0].SetBy != setBy {
+		t.Fatalf("record = %+v (%v), want the binding set by %s", record, err, setBy)
+	}
+	binding.Repository = "-example/repo"
+	if err := write(binding); !errors.Is(err, domain.ErrRecipeBindingInvalid) {
+		t.Fatalf("write of a bad repository = %v, want %v", err, domain.ErrRecipeBindingInvalid)
+	}
+}
+
 func TestOnboardStoreCanPassSubmitTopicKeyGate(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -658,8 +743,9 @@ func TestMovedTipCommandReviewsTheTip(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got := movedTipCommand(args, tip)
-			want := "freesided onboard example/repo -db /root/freeside.db -commit " + tip + " -resume -dns 1.1.1.1"
+			got := movedTipCommand(append(slices.Clone(args), "-no-image", "-project", "project-x"), tip)
+			want := "freesided onboard example/repo -db /root/freeside.db -commit " + tip +
+				" -resume -dns 1.1.1.1 -no-image -project project-x"
 			if got != want {
 				t.Fatalf("movedTipCommand = %q, want %q", got, want)
 			}

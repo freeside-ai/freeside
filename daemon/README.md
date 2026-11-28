@@ -3185,7 +3185,9 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   the reviewed commit and bound by its digest. A set that would leave both
   set is refused, and so is a binding with a warded `writer_class`, since
   the warded writer runs in the project image; to switch, clear one, then
-  set the other. The binding's `repository_id` must match the project's
+  set the other. `freesided onboard -no-image` writes the binding the owner
+  approved, through the same write as `set`. The binding's
+  `repository_id` must match the project's
   `projects` row, and a run also refuses a binding whose repository is not
   the `repository` section's or whose `recipe_digest` is not
   `approved_recipe`. An admission pins the binding by value, and every
@@ -4612,6 +4614,45 @@ admitted image's; and otherwise a `reason`, such as a changed manifest, a
 moved destination, a pending installation, or a commit the checkout can't
 read. Onboarding also prints one `onboard:` line per change to stderr. A
 first onboarding shows no changes.
+
+**A project with no project image onboards with `-no-image -project <id>`.**
+It reviews the repository and its recipe through the steps above, and builds
+nothing: it starts no container runtime, reads no base image, and moves no
+admitted-image pointer.
+
+- **Flags.** `-project` names the project whose settings it writes, and is
+  refused without `-no-image`. `-base-image` and `-base-build-ref` aren't
+  required, and every flag that shapes an image build or runs one
+  (`-base-image`, `-base-build-ref`, `-registry`, `-local-registry-port`,
+  `-image-name`, `-ref-tag`, `-dns`, `-build-proxy`, `-go-module-dir`,
+  `-swift-package-dir`, `-container`, `-temp-dir`) is refused.
+- **The recipe comes from the commit.** `-source` is required, `-recipe` is
+  refused, and the binding names the recipe `.freeside/verify.json` holds at
+  the reviewed commit. A moved tip's recipe is read the same way.
+- **What it refuses before any review or installation request.** A project
+  whose settings have an `agent_image`, since onboarding converts no image
+  project; one whose `repository` section names another repository or base
+  ref, or whose `projects` row names another repository; and one whose
+  `writer_class` is warded, since that writer runs in a project image.
+- **The review.** It prints `recipe_binding` (the project, repository,
+  commit, and recipe digest) where an image review prints `image_request`.
+  Its approval digest has its own form, so an approval of one kind never
+  applies to the other. A changed recipe shows as a change. It never carries
+  an approval forward: every review needs `-approve`.
+- **The approval.** `-approve <approval_digest>` records the profile and
+  the project's `recipe_binding` section in one write, before the profile
+  activates, with your account as `set_by`. A rerun after a failed
+  activation adds no second revision. At a moved tip the approval applies as
+  step 5 says, with the recipe binding in the image's place, and binds the
+  tip's commit.
+- **The other settings stay yours.** Onboarding writes only
+  `recipe_binding`. Set `repository`, `allowed_paths`, and `approved_recipe`
+  (to the bound recipe's digest) with `freesided settings set`, and the
+  instance's `images.agent_base`.
+
+The project doesn't run yet: the installed daemon serves driverless for it
+under the `project_image` host check until its verification room exists
+(#3627).
 
 **Watch an onboarding build on stderr; read its whole output on disk.** The
 build can take most of an hour. As each step starts (source
