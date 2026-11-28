@@ -16,6 +16,13 @@ import UniformTypeIdentifiers
 /// for no name. On the Mac, Return submits, Shift-Return starts a line, and
 /// Escape cancels; on iPhone, Cancel and Submit sit in the sheet's bar.
 ///
+/// The Mac foot has two rows (#3674): the project and Agents chips with
+/// Discard trailing them, then Attach with two quiet hints trailing it,
+/// a Return key cap with `Submit` and Shift and Return caps with
+/// `New line`, since no button on the Mac says how the draft sends. The
+/// hints never hide or truncate: where a row is too narrow they stack,
+/// then move under Attach. iPhone keeps one wrapping row of chips.
+///
 /// The Attach chip adds files and images (#2590): on the Mac through a
 /// file picker, a drop on the composer, or a paste into the text area; on
 /// iPhone through a menu of Photos, Files, and Paste. Each shows as a chip
@@ -66,6 +73,22 @@ struct NewTaskSheet: View {
     /// `TextEditor`, a `Menu`, or a navigation bar, so those render as static
     /// stand-ins that still show the draft and the chips.
     var rendersInteractiveControls = true
+    /// Which platform's foot draws. The running platform's, except in the
+    /// goldens, which draw the iPhone foot on their macOS host.
+    var platform = Platform.current
+
+    enum Platform {
+        case mac
+        case phone
+
+        static var current: Platform {
+            #if os(macOS)
+                .mac
+            #else
+                .phone
+            #endif
+        }
+    }
 
     /// The draft: text, project, agent choices, the Agents chip's state,
     /// and attachments. A chosen agent the newer catalog drops stays chosen
@@ -109,6 +132,7 @@ struct NewTaskSheet: View {
         draftStore: NewTaskDraftStore,
         onSubmitted: @escaping (String) -> Void,
         rendersInteractiveControls: Bool = true,
+        platform: Platform = .current,
         initialRefusals: [String] = []
     ) {
         self.projects = projects
@@ -117,6 +141,7 @@ struct NewTaskSheet: View {
         self.draftStore = draftStore
         self.onSubmitted = onSubmitted
         self.rendersInteractiveControls = rendersInteractiveControls
+        self.platform = platform
         _thumbnails = State(
             initialValue: draftStore.draft.attachments.items.reduce(into: [:]) { thumbnails, item in
                 if item.isImage { thumbnails[item.digest] = ComposerAttachmentIntake.thumbnail(item.bytes) }
@@ -778,30 +803,70 @@ struct NewTaskSheet: View {
     // MARK: Foot
 
     private var foot: some View {
-        HStack(alignment: .top, spacing: 6) {
-            WrappingHStack(horizontalSpacing: 6, verticalSpacing: 6) {
-                projectChip
-                agentsChip
-                attachChip
-            }
-            #if os(macOS)
-                // The goldens leave it out, as they leave out iPhone's bar.
-                if rendersInteractiveControls {
-                    Spacer(minLength: 0)
-                    Button("Discard") { discard() }
-                        .buttonStyle(.plain)
-                        .font(FreesideFont.cardBody)
-                        .foregroundStyle(Color.inkDim)
-                        .padding(.vertical, 4)
-                        .disabled(!Self.canDiscard(draftStore.draft, isFrozen: isFrozen))
-                        .help("Discard this draft")
+        Group {
+            switch platform {
+            case .mac:
+                macFoot
+            case .phone:
+                WrappingHStack(horizontalSpacing: 6, verticalSpacing: 6) {
+                    projectChip
+                    agentsChip
+                    attachChip
                 }
-            #endif
+            }
         }
         .padding(.top, 8)
         .padding(.horizontal, 10)
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The chips' row with Discard trailing it, over Attach's row with the
+    /// key hints trailing it, so Discard sits over the hints.
+    private var macFoot: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 6) {
+                WrappingHStack(horizontalSpacing: 6, verticalSpacing: 6) {
+                    projectChip
+                    agentsChip
+                }
+                #if os(macOS)
+                    // The goldens leave it out, as they leave out iPhone's bar.
+                    if rendersInteractiveControls {
+                        Spacer(minLength: 0)
+                        Button("Discard") { discard() }
+                            .buttonStyle(.plain)
+                            .font(FreesideFont.cardBody)
+                            .foregroundStyle(Color.inkDim)
+                            .padding(.vertical, 4)
+                            .disabled(!Self.canDiscard(draftStore.draft, isFrozen: isFrozen))
+                            .help("Discard this draft")
+                    }
+                #endif
+            }
+            // The first that fits: the hints in one row beside Attach, then
+            // stacked beside it, then under it.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    attachChip
+                    Spacer(minLength: 0)
+                    KeyHints(stacked: false)
+                }
+                HStack(alignment: .top, spacing: 6) {
+                    attachChip
+                    Spacer(minLength: 0)
+                    KeyHints(stacked: true)
+                }
+                VStack(alignment: .trailing, spacing: 6) {
+                    attachChip
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    ViewThatFits(in: .horizontal) {
+                        KeyHints(stacked: false)
+                        KeyHints(stacked: true)
+                    }
+                }
+            }
+        }
     }
 
     @ViewBuilder private var projectChip: some View {
@@ -934,5 +999,50 @@ struct NewTaskSheet: View {
             }
         }
         return true
+    }
+}
+
+/// How the Mac composer sends: a Return key cap with `Submit`, then Shift
+/// and Return caps with `New line`, in one row or stacked. Labels, not
+/// buttons, so VoiceOver skips them: the text area's Submit action says
+/// the same. Each keeps its size, so a hint never truncates.
+private struct KeyHints: View {
+    let stacked: Bool
+
+    var body: some View {
+        let layout =
+            stacked
+            ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 16))
+        layout {
+            hint(keys: ["return"], label: "Submit")
+            hint(keys: ["shift", "return"], label: "New line")
+        }
+        .fixedSize()
+        .accessibilityHidden(true)
+    }
+
+    private func hint(keys: [String], label: String) -> some View {
+        HStack(spacing: 5) {
+            ForEach(keys, id: \.self) { KeyCap(symbol: $0) }
+            Text(label)
+                .font(FreesideFont.monoValue)
+                .foregroundStyle(Color.inkDim)
+        }
+    }
+}
+
+/// A key on the keyboard, drawn as its outlined SF Symbol in a rounded
+/// cap with the chips' quiet outline, sized with the hint's text.
+private struct KeyCap: View {
+    let symbol: String
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(FreesideFont.monoValue)
+            .foregroundStyle(Color.inkDim)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.secondaryBorder, lineWidth: 1))
     }
 }
