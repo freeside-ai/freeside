@@ -5,6 +5,10 @@ operator checkpoints: the
 handover from `prod` that opens every run, five more on every run, a sixth
 when a seeded pass has a row that needs a device, and the hand back to
 `prod` that closes a run that paused it.
+When the owner delegates `prod`'s lifecycle commands for the run (SKILL.md,
+Lifecycle Delegation), you run the rows each list marks **Delegated**
+yourself and send the operator only the rest. Without a grant, send every
+row as written.
 SKILL.md says when each is used; this file fixes their shape so every run
 asks the same way. Replace every bracketed placeholder and delete rows the
 contract doesn't need, then run `scripts/check-checkpoint.py` on the
@@ -72,9 +76,14 @@ The tracker comment repeats this table with a Result column.
 
 Sent before Preflight's first `prelaunch` (SKILL.md, Hand Over From
 `prod`). `<prod-db>` is
-`"$HOME/Library/Application Support/Freeside/daemon/freeside.db"`, and
+`"$HOME/Library/Application Support/Freeside/daemon/freeside.db"`,
 `<freesided>` is the installed one,
-`"$HOME/Applications/Freeside.app/Contents/Resources/freesided"`.
+`"$HOME/Applications/Freeside.app/Contents/Resources/freesided"`, and
+`<FreesideMac>` is
+`"$HOME/Applications/Freeside.app/Contents/MacOS/FreesideMac"`.
+
+**Delegated:** rows 1 to 3. Under a delegation you run them yourself,
+taking the backup before row 2 when row 2 is needed, and send only row 4.
 
 ```markdown
 **Hand the App authority over from `prod`.** The run's first check takes
@@ -95,6 +104,12 @@ SKILL.md (Hand Over From `prod`) says which answers let the run go on.
 
 Sent after the fixture pass completes and before the real run's deputy
 starts.
+
+**Delegated:** rows 1 and 2, the `daemon status` read and the Mac client's
+install with the `prod` installer (SKILL.md, The Environment Checkpoint).
+Under a delegation you run them first, send rows 3 onward renumbered from
+1, and open the message with one line that reports rows 1 and 2's
+results. Row 3, the iPhone install, stays the operator's.
 
 ```markdown
 **Environment check before launch.** Please do each and reply with the
@@ -241,6 +256,11 @@ admission, which ends the park. On the refused run it holds at once.
 Sent once the last deputy pass has ended and released its lease, and only
 when the run paused `prod` or found it paused (SKILL.md, Close Out).
 `<prod-db>` and `<freesided>` are as in Hand Over From `prod`.
+
+**Delegated:** rows 1 and 2, when the run's own pause is what they lift.
+Under a delegation you run them yourself, with the same checks, and send
+only row 3; a pause the run found goes to the operator as this list, and a
+`freesided rig recover` the checks call for stays the operator's.
 
 ```markdown
 **Hand the App authority back to `prod`.** The run's last deputy has
