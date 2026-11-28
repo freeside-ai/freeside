@@ -35,9 +35,11 @@ const (
 	// execution. Only freesided execution pause and resume write it; it
 	// configures no run.
 	InstanceSectionExecutionPause InstanceSettingsSection = "execution_pause"
-	// InstanceSectionCordonedLaunches bounds how many cordoned launches run
-	// at once (#3471). The admitting transaction reads it on each
-	// admission, so a change applies to the next one without a restart.
+	// InstanceSectionCordonedLaunches is retired (#2166): it bounded how
+	// many cordoned launches ran at once across the instance (#3471), and
+	// each host's cordoned count (ExecutionHost.CordonedCount) replaced it.
+	// Nothing reads it. It stays a section so stored revisions still fold,
+	// and settings set refuses to write a value.
 	InstanceSectionCordonedLaunches InstanceSettingsSection = "cordoned_launches"
 	// InstanceSectionExecution is the operator's switch that lets the
 	// installed daemon compose its driver from the stored settings (#2083).
@@ -265,10 +267,10 @@ type ExecutionPauseSettings struct {
 	State ExecutionPauseState `json:"state"`
 }
 
-// CordonedLaunchSettings is the cordoned_launches section's value: the most
-// cordoned launches that may run at once. A cordoned launch has no VM, so it
-// reserves nothing against the memory budget; this count is what bounds it.
-// The section unset means no cordoned launch starts.
+// CordonedLaunchSettings is the retired cordoned_launches section's value:
+// the most cordoned launches that ran at once across the instance before each
+// host's cordoned count replaced it (#2166). It decodes and validates so a
+// stored revision still folds; nothing reads it.
 type CordonedLaunchSettings struct {
 	MaxConcurrent int `json:"max_concurrent"`
 }
@@ -716,14 +718,6 @@ func (r InstanceSettingsRecord) Settings() (InstanceSettings, error) {
 func (r InstanceSettingsRecord) ExecutionPause() (*ExecutionPauseSettings, error) {
 	settings, err := r.sectionAlone(InstanceSectionExecutionPause)
 	return settings.ExecutionPause, err
-}
-
-// CordonedLaunches is the cordoned launch cap the record holds, or nil when
-// none is set. Like ExecutionPause it reads only that section, so the cap's
-// gate works on a record that lacks the sections a run needs.
-func (r InstanceSettingsRecord) CordonedLaunches() (*CordonedLaunchSettings, error) {
-	settings, err := r.sectionAlone(InstanceSectionCordonedLaunches)
-	return settings.CordonedLaunches, err
 }
 
 // ExecutionEnabled reports whether the operator turned execution on. It

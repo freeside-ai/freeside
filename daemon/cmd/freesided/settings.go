@@ -26,15 +26,20 @@ import (
 const settingsRoute = "/settings"
 
 // settingsTakeEffect is when a section the installed daemon composes from at
-// start applies: every instance section but the cordoned launch cap and the
-// agent-base source, and the project's agent_image and enabled.
+// start applies: every instance section but the retired cordoned launch cap
+// and the agent-base source, and the project's agent_image and enabled.
 const settingsTakeEffect = "at the daemon's next start"
 
-// nextAdmissionTakeEffect is when a section the admitting transaction reads
-// applies: the cordoned launch cap (#3471) and the project's writer class,
-// Simulator, and desktop-control settings, which each admission resolves from
-// the project's current record (#3209, #3629).
+// nextAdmissionTakeEffect is when a value the admitting transaction reads
+// applies: the project's writer class, Simulator, and desktop-control
+// settings, which each admission resolves from the project's current record
+// (#3209, #3629), and a host's cordoned count (execution-host-count).
 const nextAdmissionTakeEffect = "at the next admission"
+
+// retiredTakeEffect is when a clear of the retired cordoned_launches section
+// applies: nothing reads it since each host's cordoned count replaced it
+// (#2166), so a clear only removes a stale value from the record.
+const retiredTakeEffect = "never: nothing reads this retired section"
 
 // nextGateTakeEffect is when a section the path, publish, recipe, and
 // hand-back gates read per task applies (#3209).
@@ -61,7 +66,7 @@ func settingsSetTakesEffect(project domain.ProjectID, section string) string {
 	if project == "" {
 		switch section {
 		case string(domain.InstanceSectionCordonedLaunches):
-			return nextAdmissionTakeEffect
+			return retiredTakeEffect
 		case string(domain.InstanceSectionAgentBase):
 			return nextUpkeepTakeEffect
 		}
@@ -262,6 +267,13 @@ func settingsSetWrite(project domain.ProjectID, name string, value json.RawMessa
 			return nil, errors.New("settings set does not write execution_pause; " +
 				"use freesided execution pause and freesided execution resume")
 		}
+		if section == domain.InstanceSectionCordonedLaunches && !cleared {
+			// Each host's cordoned count replaced the one cap (#2166), and
+			// admission reads none of this section, so a set would record a
+			// value that bounds nothing. A clear still removes a stale one.
+			return nil, errors.New("settings set no longer writes cordoned_launches, which nothing reads; " +
+				"set a host's cordoned count with freesided execution-host-count set -host <id> -count <n>")
+		}
 		if !cleared {
 			settings, _, err := domain.DecodeInstanceSection(section, value)
 			if err != nil {
@@ -447,8 +459,8 @@ func importRunSettings(
 	if err != nil {
 		return 0, 0, err
 	}
-	// An execution pause, a cordoned launch cap, the execution switch, or
-	// an image build limit, set or cleared, is not configuration the
+	// An execution pause, a retired cordoned launch cap, the execution
+	// switch, or an image build limit, set or cleared, is not configuration the
 	// deputy's file carries, so a store that only ever held them still
 	// takes an import. The file carries no switch either, so an import
 	// never turns execution on.

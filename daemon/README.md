@@ -3212,7 +3212,7 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
 - **The sections.** The instance scope holds `host_tools`, `images`,
   `seed_root`, `prompts`, `agent_tree`, `review`, `judgment`, `timeouts`,
   `manual_submission_config`, `build`, `macos_verification`,
-  `cordoned_launches` (`max_concurrent`), `image_builds`
+  `cordoned_launches` (`max_concurrent`, retired), `image_builds`
   (`max_concurrent`), `execution`, and `agent_base` (`repository_id`,
   `repository`; Keep Project Images Current); a project holds `repository`
   (`repo`, `repository_id`, `base_ref`), `allowed_paths`,
@@ -3294,10 +3294,10 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   never moves (Cordoned Launches, Uncordoned Classes). `writer_class`
   can't name an uncordoned class. The deputy's `settings.json` has no key
   for either, so `import` sets neither.
-- **`cordoned_launches` caps concurrent cordoned launches.** Its one
-  field, `max_concurrent`, is at least 1. With the section unset or
-  cleared, no cordoned launch starts (Bound Container Memory). The
-  deputy's `settings.json` has no key for it, so set it with `set`.
+- **`cordoned_launches` is retired.** Each host's cordoned count replaced
+  it (#2166; Bound Container Memory), and nothing reads it. A stored
+  revision still folds and shows, and `-clear` removes it, but `set`
+  refuses a value and names `freesided execution-host-count`.
 - **`image_builds` caps concurrent project-image builds.** Its one field,
   `max_concurrent`, is at least 1; unset or cleared, it reads as one
   (Keep Project Images Current, Build limit). The deputy's `settings.json`
@@ -3313,10 +3313,10 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   another recipe `writer_image` fails and the project's launches hold at
   dispatch. The tip watch still follows the repository the daemon started
   with, so until its next start a `repository` edit holds new admissions
-  with a repository mismatch. `writer_class`, `simulator`,
-  `desktop_control`, and `cordoned_launches` apply at the next admission,
-  which reads them from the store; a run whose first writer already ran
-  keeps its class (Cordoned Launches, Uncordoned Classes). Every other
+  with a repository mismatch. `writer_class`, `simulator`, and
+  `desktop_control` apply at the next admission, which reads them from the
+  store; a run whose first writer already ran keeps its class (Cordoned
+  Launches, Uncordoned Classes). Every other
   section, `agent_image` and `enabled` included, takes effect at the
   daemon's next start, so `freesided execution resume` restarts it on
   them.
@@ -3337,7 +3337,7 @@ launchd `PATH` need not resolve it, so the import stores an absolute path:
 `-container-bin`, or the lookup of `container` on the command's own
 `PATH`, which a running daemon receives, and it refuses a relative one. It refuses
 when the instance or the file's project already has a revision, other than
-an execution pause, a cordoned launch cap, or a switch, which the file
+an execution pause, a retired cordoned launch cap, or a switch, which the file
 doesn't carry;
 change sections with `set` after that. It prints both head revisions, the
 project, `takes_effect` (the instance sections', and each project
@@ -3404,8 +3404,8 @@ The config is `scripts/prod-onboard/config.example.json` filled in:
   the first two to `onboard` and writes the same values into `build`.
 - **`prod_onboard.instance_sections`** are the instance sections the
   settings file has no key for (Store Instance And Project Settings):
-  `cordoned_launches`, required, and optionally `image_builds` and
-  `agent_base`.
+  `image_builds` and `agent_base`, each optional. The retired
+  `cordoned_launches` is refused before the script changes anything.
 
 The script commits the agent tree `auth prepare` emits (Enroll An Agent
 Credential) on branch `prod-onboard/<project>` of `agent_tree.checkout`
@@ -3431,12 +3431,9 @@ By hand, the same steps are:
    -settings <absolute settings.json>` once, from a deputy settings file, or
    `freesided settings set` for each section (Store Instance And Project
    Settings). Both work on the running daemon.
-3. **Turn the switches on.** Set `cordoned_launches` first, since the
-   settings file has no key for it and no cordoned writer launches without
-   it (Store Instance And Project Settings).
+3. **Turn the switches on** (Store Instance And Project Settings).
 
    ```sh
-   freesided settings set -db "$DB" -section cordoned_launches -value '{"max_concurrent":1}'
    freesided settings set -db "$DB" -section execution -value '{"enabled":true}'
    freesided settings set -db "$DB" -project <project> -section enabled -value '{"enabled":true}'
    ```
