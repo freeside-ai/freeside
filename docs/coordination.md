@@ -245,10 +245,17 @@ the outcome hits a Decision notes trigger or the mandatory-note list.
      handoff and integration checks.
    An unknown or materially ambiguous relationship is `starts-after` until the
    planner resolves it.
+5. When the unit's plan lists host needs (Stages), fetch `origin` and run
+   `python3 -I scripts/read-host.py` before claiming. If the host lacks one,
+   don't claim or start. Ask the owner a host question instead: move the unit
+   to a host that has it, or accept a named stand-in that the PR then records.
+   Never substitute a stand-in on your own.
 
 Nothing else gates the start: a session doesn't compare its scope with other
 claims or open PRs, doesn't wait on another unit's reservation, and doesn't
-count open contract units (AGENTS.md, Coordination Gates).
+count open contract units (AGENTS.md, Coordination Gates). The host check in
+step 5 is not a coordination gate either. It decides only whether this host
+can run the unit's verification, and it compares nothing with other work.
 
 ## Stages
 
@@ -314,6 +321,14 @@ member, or a collaborator. The specifier then treats the issue as planned
 (`daemon/README.md`, on reading an issue through the research fetcher). A
 plan without the marker, such as one written before it existed, is read as
 ordinary issue text.
+
+A plan whose verification depends on facts about the host lists them in
+its Verification section, in the terms `python3 -I scripts/read-host.py`
+prints: the Apple `container` CLI and its version, an installed `prod` and
+its build, whether it serves and executes, the exit-root machine file, and
+the identities `prod`'s store records. A plan whose checks all run on
+stand-ins says so. The implementing session checks the list before claiming
+(Session Start, step 5).
 
 A reservation is active only while unreleased and less than 48 hours past its
 forge-issued `created_at`. Expiry ends the holder's planning-write authority.
