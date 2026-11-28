@@ -48,21 +48,18 @@ const (
 	// pause it had released was in force, so it took no lock.
 	ExecutionPaused ExecutionState = "execution_paused"
 	// ExecutionSettingsRefused: the installed daemon's execution switch was
-	// on, but a switch did not read or the enabled project's settings failed
-	// the loader (StoredExecution).
+	// on, but its own switch or the instance settings did not read, or no
+	// enabled project's settings passed the loader (StoredExecution).
 	ExecutionSettingsRefused ExecutionState = "settings_refused"
 	// ExecutionNoEnabledProject: the installed daemon's execution switch was
 	// on and no project was enabled.
 	ExecutionNoEnabledProject ExecutionState = "no_enabled_project"
-	// ExecutionSeveralProjectsEnabled: the installed daemon's execution
-	// switch was on and more than one project was enabled; it runs one.
-	ExecutionSeveralProjectsEnabled ExecutionState = "several_projects_enabled"
 	// ExecutionCompositionFailed: the installed daemon passed its start order
 	// and failed to compose the driver from the stored settings.
 	ExecutionCompositionFailed ExecutionState = "composition_failed"
-	// ExecutionHostCheckFailed: the installed daemon passed its start order,
-	// and a named start check failed (HostCheckError), before or while it
-	// composed the driver.
+	// ExecutionHostCheckFailed: a named start check failed (HostCheckError),
+	// before or while the installed daemon composed the driver, or no
+	// enabled project has a project image.
 	ExecutionHostCheckFailed ExecutionState = "host_check_failed"
 )
 
@@ -75,7 +72,6 @@ var AllExecutionStates = []ExecutionState{
 	ExecutionPaused,
 	ExecutionSettingsRefused,
 	ExecutionNoEnabledProject,
-	ExecutionSeveralProjectsEnabled,
 	ExecutionCompositionFailed,
 	ExecutionHostCheckFailed,
 }
@@ -83,7 +79,7 @@ var AllExecutionStates = []ExecutionState{
 func (s ExecutionState) valid() bool {
 	switch s {
 	case ExecutionConfigured, ExecutionNotConfigured, ExecutionAuthorityInUse, ExecutionRigLeasePresent,
-		ExecutionPaused, ExecutionSettingsRefused, ExecutionNoEnabledProject, ExecutionSeveralProjectsEnabled,
+		ExecutionPaused, ExecutionSettingsRefused, ExecutionNoEnabledProject,
 		ExecutionCompositionFailed, ExecutionHostCheckFailed:
 		return true
 	default:

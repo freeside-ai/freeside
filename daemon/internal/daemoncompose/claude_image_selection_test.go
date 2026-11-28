@@ -81,10 +81,18 @@ func selectorStore(t *testing.T, images ...domain.ProjectImage) *store.Store {
 	return st
 }
 
+// selectorTips is the start's tips when the fixture's repository is the only
+// one served, and selectorSeeds the images its pointer was seeded from.
+var selectorTips = map[int64]domain.BaseRevision{selectorRepositoryID: selectorRevision}
+
+func selectorSeeds(image domain.ProjectImage) map[int64]domain.ImageRef {
+	return map[int64]domain.ImageRef{selectorRepositoryID: image.ImageRef}
+}
+
 // selectorBaseInputs is a base holding the manifests selectorImage bakes for
 // manifest; a non-nil failure is returned instead.
 func selectorBaseInputs(manifest string, failure error) *baseInputsMemo {
-	return newBaseInputsMemo(func(_ context.Context, baseSHA string, _ domain.ProjectImageInputLayout) (domain.ProjectImageBaseInputs, error) {
+	return newBaseInputsMemo(func(_ context.Context, _ int64, baseSHA string, _ domain.ProjectImageInputLayout) (domain.ProjectImageBaseInputs, error) {
 		if failure != nil {
 			return domain.ProjectImageBaseInputs{}, failure
 		}
@@ -398,10 +406,10 @@ func TestStartClaudeConformance(t *testing.T) {
 				recordConformance(t, st, ward, r.image, r.outcome)
 			}
 			var proved []domain.ImageRef
-			start, overran, err := startClaudeConformance(t.Context(), st, ward, ClaudeDriverConfig{
+			start, overran, _, err := startClaudeConformance(t.Context(), st, ward, ClaudeDriverConfig{
 				Repo: selectorRepo, RepositoryID: selectorRepositoryID, RunConformance: tc.runConformance,
 				OperatingMode: domain.ModeUnattended,
-			}, selectorBase, selectorBaseInputs(tc.manifest, nil), tc.images[0].ImageRef,
+			}, selectorTips, selectorBaseInputs(tc.manifest, nil), selectorSeeds(tc.images[0]),
 				func(_ context.Context, image domain.ImageRef) error {
 					proved = append(proved, image)
 					ward.publish(image, true)
@@ -432,10 +440,10 @@ func TestStartClaudeConformance(t *testing.T) {
 		t.Parallel()
 		st := selectorStore(t, pointed)
 		failure := errors.New("fetch failed")
-		_, _, err := startClaudeConformance(t.Context(), st, newFakeWard(), ClaudeDriverConfig{
+		_, _, _, err := startClaudeConformance(t.Context(), st, newFakeWard(), ClaudeDriverConfig{
 			Repo: selectorRepo, RepositoryID: selectorRepositoryID, RunConformance: true,
 			OperatingMode: domain.ModeUnattended,
-		}, selectorBase, selectorBaseInputs("2", failure), pointed.ImageRef, refuseProof(t),
+		}, selectorTips, selectorBaseInputs("2", failure), selectorSeeds(pointed), refuseProof(t),
 			slog.New(slog.DiscardHandler))
 		if !errors.Is(err, failure) || !errors.Is(err, exec.ErrInputUnavailable) {
 			t.Fatalf("start = %v, want the read failure as input_unavailable", err)
@@ -453,8 +461,8 @@ func TestStartClaudeConformance(t *testing.T) {
 		ward := newFakeWard()
 		start := func(runConformance bool, prove func(context.Context, domain.ImageRef) error) (domain.ImageRef, error) {
 			cfg.RunConformance = runConformance
-			image, _, err := startClaudeConformance(t.Context(), st, ward, cfg, selectorBase,
-				selectorBaseInputs("2", errors.New("the start read the base")), "", prove, slog.New(slog.DiscardHandler))
+			image, _, _, err := startClaudeConformance(t.Context(), st, ward, cfg, selectorTips,
+				selectorBaseInputs("2", errors.New("the start read the base")), nil, prove, slog.New(slog.DiscardHandler))
 			return image, err
 		}
 		recordConformance(t, st, ward, pointed.ImageRef, domain.ConformancePassed)
@@ -490,15 +498,15 @@ func TestStartClaudeConformance(t *testing.T) {
 			Repo: selectorRepo, RepositoryID: selectorRepositoryID, OperatingMode: domain.ModeAttendedDev,
 			AgentImage: pointed.ImageRef,
 		}
-		start, _, err := startClaudeConformance(t.Context(), st, ward, cfg, selectorBase,
-			selectorBaseInputs("2", nil), pointed.ImageRef, refuseProof(t), slog.New(slog.DiscardHandler))
+		start, _, _, err := startClaudeConformance(t.Context(), st, ward, cfg, selectorTips,
+			selectorBaseInputs("2", nil), selectorSeeds(pointed), refuseProof(t), slog.New(slog.DiscardHandler))
 		if err != nil || start != pointed.ImageRef || len(ward.ProvenImages()) != 0 {
 			t.Fatalf("attended start = (%s, %v) with proofs %v, want the configured image and no proof",
 				start, err, ward.ProvenImages())
 		}
 		recordConformance(t, st, ward, pointed.ImageRef, domain.ConformancePassed)
-		if _, _, err := startClaudeConformance(t.Context(), st, ward, cfg, selectorBase,
-			selectorBaseInputs("2", nil), pointed.ImageRef, refuseProof(t), slog.New(slog.DiscardHandler)); err != nil {
+		if _, _, _, err := startClaudeConformance(t.Context(), st, ward, cfg, selectorTips,
+			selectorBaseInputs("2", nil), selectorSeeds(pointed), refuseProof(t), slog.New(slog.DiscardHandler)); err != nil {
 			t.Fatal(err)
 		}
 		if got := imageRefs(ward.ProvenImages()); !slices.Equal(got, []domain.ImageRef{pointed.ImageRef}) {
@@ -1480,7 +1488,7 @@ type countedBaseInputs struct {
 }
 
 func (c *countedBaseInputs) observe(
-	_ context.Context, baseSHA string, _ domain.ProjectImageInputLayout,
+	_ context.Context, _ int64, baseSHA string, _ domain.ProjectImageInputLayout,
 ) (domain.ProjectImageBaseInputs, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -1571,7 +1579,7 @@ func TestBaseInputsMemoIsBounded(t *testing.T) {
 	memo := newBaseInputsMemo(inputs.observe, slog.New(slog.DiscardHandler))
 	read := func(sha string) {
 		t.Helper()
-		got, err := memo.read(t.Context(), sha, layout)
+		got, err := memo.read(t.Context(), selectorRepositoryID, sha, layout)
 		if err != nil || got.CommitSHA != sha {
 			t.Fatalf("read %s = (%+v, %v), want its inputs", sha, got, err)
 		}
@@ -1582,14 +1590,14 @@ func TestBaseInputsMemoIsBounded(t *testing.T) {
 		read(commit(i))
 	}
 	read(commit(0))
-	if len(memo.bases) != baseInputsMemoBases || inputs.readsOf(commit(0)) != 1 {
+	if len(memo.bases[selectorRepositoryID]) != baseInputsMemoBases || inputs.readsOf(commit(0)) != 1 {
 		t.Fatalf("memo holds %d bases after %d first reads of the oldest, want %d bases and one read",
-			len(memo.bases), inputs.readsOf(commit(0)), baseInputsMemoBases)
+			len(memo.bases[selectorRepositoryID]), inputs.readsOf(commit(0)), baseInputsMemoBases)
 	}
 	read(commit(baseInputsMemoBases))
-	if len(memo.bases) != baseInputsMemoBases || len(memo.inputs) != baseInputsMemoBases {
+	if len(memo.bases[selectorRepositoryID]) != baseInputsMemoBases || len(memo.inputs) != baseInputsMemoBases {
 		t.Fatalf("memo holds %d bases and %d entries, want %d of each",
-			len(memo.bases), len(memo.inputs), baseInputsMemoBases)
+			len(memo.bases[selectorRepositoryID]), len(memo.inputs), baseInputsMemoBases)
 	}
 	read(commit(0))
 	if inputs.readsOf(commit(0)) != 2 || inputs.readsOf(commit(1)) != 1 {
@@ -1598,7 +1606,7 @@ func TestBaseInputsMemoIsBounded(t *testing.T) {
 
 	absent := strings.Repeat("f", 40)
 	for range 2 {
-		if _, err := memo.read(t.Context(), absent, layout); !errors.Is(err, exec.ErrInputUnavailable) {
+		if _, err := memo.read(t.Context(), selectorRepositoryID, absent, layout); !errors.Is(err, exec.ErrInputUnavailable) {
 			t.Fatalf("read of an absent base = %v, want ErrInputUnavailable", err)
 		}
 	}
@@ -1625,9 +1633,9 @@ func newStallingBaseInputs(manifests map[string]string) *stallingBaseInputs {
 }
 
 func (s *stallingBaseInputs) observe(
-	ctx context.Context, baseSHA string, layout domain.ProjectImageInputLayout,
+	ctx context.Context, repositoryID int64, baseSHA string, layout domain.ProjectImageInputLayout,
 ) (domain.ProjectImageBaseInputs, error) {
-	inputs, err := s.inputs.observe(ctx, baseSHA, layout)
+	inputs, err := s.inputs.observe(ctx, repositoryID, baseSHA, layout)
 	s.started <- struct{}{}
 	select {
 	case <-s.release:
@@ -1721,7 +1729,7 @@ func TestClaudeImageSelectorBacksOffAFailedFetch(t *testing.T) {
 		fetchErr = errors.New("fetch refused")
 	)
 	memo := closeAtCleanup(t, newBaseInputsMemo(func(
-		context.Context, string, domain.ProjectImageInputLayout,
+		context.Context, int64, string, domain.ProjectImageInputLayout,
 	) (domain.ProjectImageBaseInputs, error) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -1798,7 +1806,7 @@ func TestBaseInputsMemoDeadlineIsNotABaseOffItsBranch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		layout := domain.ProjectImageInputLayout{Toolchain: domain.ProjectToolchainNPM}
 		memo := newBaseInputsMemo(func(
-			ctx context.Context, _ string, _ domain.ProjectImageInputLayout,
+			ctx context.Context, _ int64, _ string, _ domain.ProjectImageInputLayout,
 		) (domain.ProjectImageBaseInputs, error) {
 			<-ctx.Done()
 			return domain.ProjectImageBaseInputs{}, fmt.Errorf("base is not on remote branch: %w: %w",
@@ -1806,11 +1814,11 @@ func TestBaseInputsMemoDeadlineIsNotABaseOffItsBranch(t *testing.T) {
 		}, slog.New(slog.DiscardHandler))
 		defer func() { _ = memo.Close(context.Background()) }()
 
-		if _, err := memo.lookup(selectorBase, layout); !errors.Is(err, engine.ErrBaseInputsPending) {
+		if _, err := memo.lookup(selectorRepositoryID, selectorBase, layout); !errors.Is(err, engine.ErrBaseInputsPending) {
 			t.Fatalf("lookup = %v, want pending", err)
 		}
 		memo.fetches.Wait()
-		_, err := memo.lookup(selectorBase, layout)
+		_, err := memo.lookup(selectorRepositoryID, selectorBase, layout)
 		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, publish.ErrRemoteMissingBase) {
 			t.Fatalf("lookup after the deadline = %v, want the deadline and not a base off its branch", err)
 		}
@@ -1830,7 +1838,7 @@ func TestClaudeImageSelectorReportsABaseOffItsBranch(t *testing.T) {
 	fetchErr := fmt.Errorf("base is not on remote branch: %w: %w",
 		publish.ErrRemoteMissingBase, errors.New("git: fatal: remote said something"))
 	memo := closeAtCleanup(t, newBaseInputsMemo(func(
-		context.Context, string, domain.ProjectImageInputLayout,
+		context.Context, int64, string, domain.ProjectImageInputLayout,
 	) (domain.ProjectImageBaseInputs, error) {
 		return domain.ProjectImageBaseInputs{}, fetchErr
 	}, slog.New(slog.DiscardHandler)))
@@ -1870,14 +1878,14 @@ func TestBaseInputsMemoFetchDeadline(t *testing.T) {
 		defer func() { _ = memo.Close(context.Background()) }()
 		start := time.Now()
 
-		if _, err := memo.lookup(selectorBase, layout); !errors.Is(err, engine.ErrBaseInputsPending) {
+		if _, err := memo.lookup(selectorRepositoryID, selectorBase, layout); !errors.Is(err, engine.ErrBaseInputsPending) {
 			t.Fatalf("lookup = %v, want pending", err)
 		}
 		memo.fetches.Wait()
 		if elapsed := time.Since(start); elapsed != baseFetchTimeout {
 			t.Fatalf("the fetch ended after %s, want its %s deadline", elapsed, baseFetchTimeout)
 		}
-		if _, err := memo.lookup(selectorBase, layout); !errors.Is(err, context.DeadlineExceeded) {
+		if _, err := memo.lookup(selectorRepositoryID, selectorBase, layout); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("lookup after the deadline = %v, want the deadline served", err)
 		}
 		if reads := stall.inputs.readsOf(selectorBase); reads != 1 {
@@ -1894,7 +1902,7 @@ func TestBaseInputsMemoCloseJoinsItsFetch(t *testing.T) {
 	layout := domain.ProjectImageInputLayout{Toolchain: domain.ProjectToolchainNPM}
 	stall := newStallingBaseInputs(map[string]string{selectorBase: "2"})
 	memo := newBaseInputsMemo(stall.observe, slog.New(slog.DiscardHandler))
-	if _, err := memo.lookup(selectorBase, layout); !errors.Is(err, engine.ErrBaseInputsPending) {
+	if _, err := memo.lookup(selectorRepositoryID, selectorBase, layout); !errors.Is(err, engine.ErrBaseInputsPending) {
 		t.Fatalf("lookup = %v, want pending", err)
 	}
 	<-stall.started
@@ -1915,7 +1923,7 @@ func TestBaseInputsMemoCloseJoinsItsFetch(t *testing.T) {
 	if stored != 0 || failed != 0 {
 		t.Fatalf("memo holds %d inputs and %d failures after Close, want a canceled fetch to store nothing", stored, failed)
 	}
-	if _, err := memo.lookup(selectorBase, layout); !errors.Is(err, engine.ErrBaseInputsPending) {
+	if _, err := memo.lookup(selectorRepositoryID, selectorBase, layout); !errors.Is(err, engine.ErrBaseInputsPending) {
 		t.Fatalf("lookup after Close = %v, want pending", err)
 	}
 	memo.fetches.Wait()
@@ -1924,7 +1932,7 @@ func TestBaseInputsMemoCloseJoinsItsFetch(t *testing.T) {
 	}
 
 	restarted := closeAtCleanup(t, newBaseInputsMemo(stall.observe, slog.New(slog.DiscardHandler)))
-	if _, err := restarted.lookup(selectorBase, layout); !errors.Is(err, engine.ErrBaseInputsPending) {
+	if _, err := restarted.lookup(selectorRepositoryID, selectorBase, layout); !errors.Is(err, engine.ErrBaseInputsPending) {
 		t.Fatalf("lookup after a restart = %v, want a new fetch pending", err)
 	}
 	<-stall.started

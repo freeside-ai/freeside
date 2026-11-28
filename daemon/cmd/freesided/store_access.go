@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -118,9 +119,9 @@ type (
 		backupFiles     *store.LocalBackupFiles
 		dbPath          string
 		approvedRecipes map[domain.Digest]bool
-		// repositoryID is the daemon's repository, whose adopted recipes
-		// (plan §5.7, Project-image upkeep) the daemon approves too.
-		repositoryID int64
+		// repositoryIDs are the repositories the daemon serves, whose adopted
+		// recipes (plan §5.7, Project-image upkeep) the daemon approves too.
+		repositoryIDs []int64
 		// credentialIntegrityProbe is the running daemon's live probe, nil
 		// when the daemon has no runtime to observe with. A command that
 		// opens the store itself never has one.
@@ -142,9 +143,12 @@ type (
 )
 
 // requireApproved refuses any of recipes the running daemon does not
-// approve. The daemon approves the operator's set and every recipe adopted
-// for its repository; the effect-proposal recipe is the store's own, so it
-// always passes.
+// approve. The daemon approves the operator's set, every stored project's
+// recipe, and every recipe adopted for a repository it serves, and no recipe
+// adopted for one it does not; the effect-proposal recipe is the store's own,
+// so it always passes. Passing only lets a command read or use the daemon's
+// store: which project's work a recipe verifies is decided per project
+// (engine.ProjectAuthority).
 func (d daemonStoreContext) requireApproved(ctx context.Context, recipes map[domain.Digest]bool) error {
 	var effective map[domain.Digest]bool
 	for digest := range recipes {
@@ -152,10 +156,19 @@ func (d daemonStoreContext) requireApproved(ctx context.Context, recipes map[dom
 			continue
 		}
 		if effective == nil {
+			effective = map[domain.Digest]bool{}
 			if err := d.store.Read(ctx, func(tx *store.ReadTx) error {
-				var err error
-				effective, err = tx.EffectiveApprovedRecipes(ctx, d.repositoryID)
-				return err
+				// Repository 0 has no adoptions, so it adds the operator's
+				// set and every stored project's recipe, also when the
+				// daemon serves no repository.
+				for _, repositoryID := range append([]int64{0}, d.repositoryIDs...) {
+					recipes, err := tx.EffectiveApprovedRecipes(ctx, repositoryID)
+					if err != nil {
+						return err
+					}
+					maps.Copy(effective, recipes)
+				}
+				return nil
 			}); err != nil {
 				return err
 			}

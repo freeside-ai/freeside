@@ -67,8 +67,9 @@ const (
 // A commit's tree cannot change, so an observation stays true for the
 // process's life. It keeps the baseInputsMemoBases most recently first-read
 // commits and forgets the oldest past that, so a long-running daemon whose
-// tip keeps advancing holds a bounded set. It is per composition, which
-// serves one repository, so a base commit and layout name a project's base.
+// tip keeps advancing holds a bounded set. The repository is part of the key
+// and has its own bound, so no repository reads another's base at the same
+// commit, and a busy repository never forgets a quiet one's bases.
 //
 // The engine's pass reads it with lookup, which never waits on the network:
 // a miss starts the fetch on a worker and answers engine.ErrBaseInputsPending.
@@ -76,10 +77,10 @@ const (
 // lock across a fetch.
 type baseInputsMemo struct {
 	mu      sync.Mutex
-	observe func(context.Context, string, domain.ProjectImageInputLayout) (domain.ProjectImageBaseInputs, error)
+	observe observeBaseInputs
 	inputs  map[baseInputsKey]domain.ProjectImageBaseInputs
-	// bases lists the commits inputs holds, oldest first.
-	bases []string
+	// bases lists the commits inputs holds for each repository, oldest first.
+	bases map[int64][]string
 	// failures holds each key whose last worker fetch failed, until its
 	// retry time. Recording a failure drops the expired ones, so it holds
 	// only the failures of the last baseFetchRetryBackoff. read keeps no
@@ -96,8 +97,36 @@ type baseInputsMemo struct {
 }
 
 type baseInputsKey struct {
-	baseSHA string
-	layout  domain.ProjectImageInputLayout
+	repositoryID int64
+	baseSHA      string
+	layout       domain.ProjectImageInputLayout
+}
+
+// observeBaseInputs reads what a repository's base commit holds for a layout.
+type observeBaseInputs func(
+	ctx context.Context, repositoryID int64, baseSHA string, layout domain.ProjectImageInputLayout,
+) (domain.ProjectImageBaseInputs, error)
+
+// servedBaseInputs observes a served repository's base through fetch, which
+// materializes repo's branch at a commit and reports the repository ID it
+// reached. A repository cfg does not serve is refused rather than fetched
+// under another's name.
+func servedBaseInputs(
+	cfg ClaudeDriverConfig,
+	fetch func(ctx context.Context, repo, branch, baseSHA, dir string) (int64, error),
+) observeBaseInputs {
+	return func(
+		ctx context.Context, repositoryID int64, baseSHA string, layout domain.ProjectImageInputLayout,
+	) (domain.ProjectImageBaseInputs, error) {
+		repository, ok := cfg.servedRepository(repositoryID)
+		if !ok {
+			return domain.ProjectImageBaseInputs{}, fmt.Errorf("repository %d is not served: %w",
+				repositoryID, exec.ErrInputUnavailable)
+		}
+		return ObserveCompositionBaseInputs(ctx, func(ctx context.Context, dir string) (int64, error) {
+			return fetch(ctx, repository.Repo, repository.BaseRef, baseSHA, dir)
+		}, repository.RepositoryID, baseSHA, layout)
+	}
 }
 
 // baseFetchFailure is a worker fetch's error and when the base may be
@@ -107,31 +136,28 @@ type baseFetchFailure struct {
 	retryAt time.Time
 }
 
-func newBaseInputsMemo(
-	observe func(context.Context, string, domain.ProjectImageInputLayout) (domain.ProjectImageBaseInputs, error),
-	logger *slog.Logger,
-) *baseInputsMemo {
+func newBaseInputsMemo(observe observeBaseInputs, logger *slog.Logger) *baseInputsMemo {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &baseInputsMemo{
 		observe: observe, inputs: map[baseInputsKey]domain.ProjectImageBaseInputs{},
-		failures: map[baseInputsKey]baseFetchFailure{},
-		now:      time.Now, timeout: baseFetchTimeout, logger: logger, ctx: ctx, cancel: cancel,
+		bases: map[int64][]string{}, failures: map[baseInputsKey]baseFetchFailure{},
+		now: time.Now, timeout: baseFetchTimeout, logger: logger, ctx: ctx, cancel: cancel,
 	}
 }
 
 // read returns what baseSHA holds for layout, fetching it under ctx and
 // waiting when it is not stored. A failed read is not kept.
 func (m *baseInputsMemo) read(
-	ctx context.Context, baseSHA string, layout domain.ProjectImageInputLayout,
+	ctx context.Context, repositoryID int64, baseSHA string, layout domain.ProjectImageInputLayout,
 ) (domain.ProjectImageBaseInputs, error) {
-	key := baseInputsKey{baseSHA: baseSHA, layout: layout}
+	key := baseInputsKey{repositoryID: repositoryID, baseSHA: baseSHA, layout: layout}
 	m.mu.Lock()
 	inputs, ok := m.inputs[key]
 	m.mu.Unlock()
 	if ok {
 		return inputs, nil
 	}
-	inputs, err := m.observe(ctx, baseSHA, layout)
+	inputs, err := m.observe(ctx, repositoryID, baseSHA, layout)
 	if err != nil {
 		return domain.ProjectImageBaseInputs{}, err
 	}
@@ -146,8 +172,10 @@ func (m *baseInputsMemo) read(
 // until that fetch's backoff ends. Otherwise it starts the fetch on a worker,
 // unless one for the key is running, and returns engine.ErrBaseInputsPending;
 // a later pass finds the result.
-func (m *baseInputsMemo) lookup(baseSHA string, layout domain.ProjectImageInputLayout) (domain.ProjectImageBaseInputs, error) {
-	key := baseInputsKey{baseSHA: baseSHA, layout: layout}
+func (m *baseInputsMemo) lookup(
+	repositoryID int64, baseSHA string, layout domain.ProjectImageInputLayout,
+) (domain.ProjectImageBaseInputs, error) {
+	key := baseInputsKey{repositoryID: repositoryID, baseSHA: baseSHA, layout: layout}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if inputs, ok := m.inputs[key]; ok {
@@ -174,7 +202,7 @@ func (m *baseInputsMemo) lookup(baseSHA string, layout domain.ProjectImageInputL
 func (m *baseInputsMemo) fetch(key baseInputsKey) {
 	ctx, cancel := context.WithTimeout(m.ctx, m.timeout)
 	defer cancel()
-	inputs, err := m.observe(ctx, key.baseSHA, key.layout)
+	inputs, err := m.observe(ctx, key.repositoryID, key.baseSHA, key.layout)
 	if m.ctx.Err() != nil {
 		return
 	}
@@ -196,25 +224,26 @@ func (m *baseInputsMemo) fetch(key baseInputsKey) {
 		retryAt := now.Add(baseFetchRetryBackoff)
 		m.failures[key] = baseFetchFailure{err: err, retryAt: retryAt}
 		m.logger.Warn("fetching a run's base for image selection failed",
-			"base", key.baseSHA, "layout", key.layout, "retry_at", retryAt, "error", err)
+			"repository_id", key.repositoryID, "base", key.baseSHA, "layout", key.layout, "retry_at", retryAt, "error", err)
 		return
 	}
 	delete(m.failures, key)
 	m.storeLocked(key, inputs)
 }
 
-// storeLocked stores an observation, forgetting the oldest base when a new
-// one passes baseInputsMemoBases. The caller holds m.mu.
+// storeLocked stores an observation, forgetting the repository's oldest base
+// when a new one passes baseInputsMemoBases. The caller holds m.mu.
 func (m *baseInputsMemo) storeLocked(key baseInputsKey, inputs domain.ProjectImageBaseInputs) {
-	if !slices.Contains(m.bases, key.baseSHA) {
-		if len(m.bases) == baseInputsMemoBases {
-			oldest := m.bases[0]
-			m.bases = m.bases[1:]
+	bases := m.bases[key.repositoryID]
+	if !slices.Contains(bases, key.baseSHA) {
+		if len(bases) == baseInputsMemoBases {
+			oldest := bases[0]
+			bases = bases[1:]
 			maps.DeleteFunc(m.inputs, func(k baseInputsKey, _ domain.ProjectImageBaseInputs) bool {
-				return k.baseSHA == oldest
+				return k.repositoryID == key.repositoryID && k.baseSHA == oldest
 			})
 		}
-		m.bases = append(m.bases, key.baseSHA)
+		m.bases[key.repositoryID] = append(bases, key.baseSHA)
 	}
 	m.inputs[key] = inputs
 }
@@ -954,7 +983,7 @@ func selectRecordedImage(
 	}
 	return SelectAmongRecordedImages(pointed, images, repo, runBase.BaseSHA, proved,
 		func(layout domain.ProjectImageInputLayout) (domain.ProjectImageBaseInputs, error) {
-			inputs, err := base.lookup(runBase.BaseSHA, layout)
+			inputs, err := base.lookup(repositoryID, runBase.BaseSHA, layout)
 			if errors.Is(err, publish.ErrRemoteMissingBase) {
 				return domain.ProjectImageBaseInputs{}, fmt.Errorf("base %s is no longer on %s: %w",
 					runBase.BaseSHA, runBase.BaseRef, engine.ErrRunBaseLeftBranch)

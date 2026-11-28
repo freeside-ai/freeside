@@ -97,7 +97,7 @@ type ScenarioParts struct {
 // ComposeScenario seeds the scenario's world and composes the production
 // engine over it through the builder the Claude branch uses
 // (ProductionEngine), with the scripted stage driver and review source, an
-// in-process forge on 127.0.0.1:0, and process-level verification. Each part
+// in-process forge per project on 127.0.0.1:0, and process-level verification. Each part
 // it leaves out is an explicit zero value with its reason. It runs
 // unattended because production publication holds every other mode's work
 // before publishing.
@@ -136,14 +136,6 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 		return nil, err
 	}
 
-	forge := fakeforge.New(fakeforge.Config{
-		Repo: scenarioRepo, Token: scenarioForgeToken,
-		Report: func(format string, args ...any) {
-			if parts.Logger != nil {
-				parts.Logger.Warn("scenario forge: " + fmt.Sprintf(format, args...))
-			}
-		},
-	})
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("listen for scenario forge: %w", err)
@@ -153,14 +145,33 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 			_ = listener.Close()
 		}
 	}()
-	// The transport runs git inside HeadsDir, so it must exist; a restart
-	// reinitializes the bare repository there in place.
-	headsDir := filepath.Join(world.Dir, "heads")
-	if err := os.MkdirAll(headsDir, 0o750); err != nil {
-		return nil, err
-	}
-	transport := &fakeforge.Transport{
-		BaseDir: world.BaseDir, BaseRef: scenarioBaseRef, Forge: forge, HeadsDir: headsDir,
+	var (
+		forges     = fakeforge.Forges{}
+		transports = fakeforge.Transports{}
+		tokens     = fakeforge.TokenSources{}
+		auditors   = fakeforge.Auditors{}
+	)
+	for _, project := range world.Projects {
+		token := scenarioForgeToken + "-" + string(project.ID)
+		forges[project.Repo] = fakeforge.New(fakeforge.Config{
+			Repo: project.Repo, Token: token,
+			Report: func(format string, args ...any) {
+				if parts.Logger != nil {
+					parts.Logger.Warn("scenario forge " + project.Repo + ": " + fmt.Sprintf(format, args...))
+				}
+			},
+		})
+		// The transport runs git inside HeadsDir, so it must exist; a restart
+		// reinitializes the bare repository there in place.
+		headsDir := filepath.Join(project.Dir, "heads")
+		if err := os.MkdirAll(headsDir, 0o750); err != nil {
+			return nil, err
+		}
+		transports[project.Repo] = &fakeforge.Transport{
+			BaseDir: project.BaseDir, BaseRef: scenarioBaseRef, Forge: forges[project.Repo], HeadsDir: headsDir,
+		}
+		tokens[project.Repo] = fakeforge.TokenSource{Secret: token, Repo: project.Repo, Now: now}
+		auditors[project.Repo] = fakeforge.Auditor{Result: project.Audit}
 	}
 	ledger, err := publish.NewStoreLedger(st)
 	if err != nil {
@@ -175,9 +186,9 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 		return nil, err
 	}
 	publisher := publish.NewPublisher(
-		fakeforge.TokenSource{Secret: scenarioForgeToken, Repo: scenarioRepo, Now: now},
+		tokens,
 		&http.Client{Timeout: 30 * time.Second}, "http://"+listener.Addr().String(),
-		fakeforge.Auditor{Result: world.Audit}, ledger, trust, authorizations,
+		auditors, ledger, trust, authorizations,
 	)
 
 	fakeStages, err := fake.NewStageDriverAt(filepath.Join(world.Dir, "stage-driver"))
@@ -187,7 +198,7 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 	driver := scenarioStageDriver{
 		StageDriver: fakeStages, scenario: sc, store: st, blobs: blobs,
 		imports: parts.Imports, exports: parts.Exports,
-		baseDir: world.BaseDir, workDir: filepath.Join(world.Dir, "deliveries"),
+		world: world, workDir: filepath.Join(world.Dir, "deliveries"),
 	}
 	fakeReviews, err := fake.NewReviewSourceAt(filepath.Join(world.Dir, "review-source"))
 	if err != nil {
@@ -206,7 +217,7 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 			OperatingMode: domain.ModeUnattended, CredentialMode: domain.CredentialSubscriptionContained,
 			EgressProfile:             domain.EgressProviderOnly,
 			EnforceableEgressProfiles: []domain.EgressProfile{domain.EgressProviderOnly},
-			ImageRef:                  world.Image.ImageRef,
+			ImageRef:                  world.Projects[0].Image.ImageRef,
 			PromptPackageDigest:       digests["implementation"],
 			ReviewConfigurationDigest: fake.DefaultReviewConfigurationDigest,
 			VendorInstructions: engine.VendorInstructionConfig{
@@ -219,17 +230,18 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 			AuthIdentityID: nil,
 			Agents:         &agents,
 		},
-		// The scenario composes no cordon, so its writers run warded on its
-		// fake stage driver.
-		ProjectAuthority: engine.FixedProjectAuthority(engine.ProjectAuthority{
-			Repo: scenarioRepo, RepositoryID: scenarioRepositoryID, BaseRef: scenarioBaseRef,
-			WriterClass: new(domain.BackendFreshVMReadOnlyVolumeHandoff),
-		}),
-		AdmissionNow: now,
-		Derive: func(context.Context, domain.InvocationID, engine.ProjectAuthority) (string, domain.BaseRevision, error) {
+		ProjectAuthority: world.authority,
+		AdmissionNow:     now,
+		Derive: func(
+			_ context.Context, _ domain.InvocationID, authority engine.ProjectAuthority,
+		) (string, domain.BaseRevision, error) {
+			project, err := world.project(authority.ProjectID)
+			if err != nil {
+				return "", domain.BaseRevision{}, err
+			}
 			return "scenario-workspace", domain.BaseRevision{
-				Repo: scenarioRepo, RepositoryID: scenarioRepositoryID,
-				BaseRef: scenarioBaseRef, BaseSHA: world.BaseSHA,
+				Repo: project.Repo, RepositoryID: project.RepositoryID,
+				BaseRef: scenarioBaseRef, BaseSHA: project.BaseSHA,
 			}, nil
 		},
 		DeliveryValidation: parts.ImplementationDeliveryValidation,
@@ -263,7 +275,8 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 		Publication: engine.ProductionPublicationConfig{
 			WorkDir:          filepath.Join(world.Dir, "publication"),
 			VerifyScratchDir: filepath.Join(world.Dir, "verify-scratch"),
-			Transport:        transport, Publisher: publisher, Artifacts: blobs,
+			Transport:        transports, Publisher: publisher, Artifacts: blobs,
+			// Another project's recipe is approved only by its own authority.
 			ApprovedRecipes:                map[domain.Digest]bool{verify.RecipeDigest(ScenarioRecipe): true},
 			RemediationPromptPackageDigest: digests["remediation"],
 			ReviewSource:                   reviews,
@@ -289,19 +302,27 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 			ImageUpkeepPending: nil,
 			Now:                now,
 			TransitionHook:     sc.PublicationTransitionHook,
-			NewRoom: func(domain.ProjectImage, ward.ContainerSize) (engine.ProductionVerificationRoom, error) {
+			NewRoom: func(image domain.ProjectImage, _ ward.ContainerSize) (engine.ProductionVerificationRoom, error) {
+				recipe, err := world.recipe(image)
+				if err != nil {
+					return nil, err
+				}
 				home, err := os.MkdirTemp(world.Dir, "verification-home-")
 				if err != nil {
 					return nil, err
 				}
-				return &scenarioRoom{ProcRoom: verify.ProcRoom{Home: home}}, nil
+				return &scenarioRoom{ProcRoom: verify.ProcRoom{Home: home}, recipe: recipe}, nil
 			},
 			// Verification runs as a host process (verify.ProcRoom), with no
 			// container to bind to task ownership, so NewRoom serves.
 			NewBoundRoom: nil,
 		},
-		// The scenario admits the one image it seeded, world.Image.ImageRef.
-		SelectImage: nil,
+		// Each repository's runs are admitted on the one image seeded for it.
+		SelectImage: func(
+			_ context.Context, _ domain.InvocationID, base domain.BaseRevision, _ *domain.ImageUpkeepRefusal,
+		) (domain.ImageRef, error) {
+			return world.image(base)
+		},
 		// No judgment runtime is composed; every judgment site takes its
 		// fail-safe.
 		Inference: nil,
@@ -325,7 +346,7 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 	sched.SetLogger(parts.Logger)
 	return &ScenarioComposition{
 		Workflow: workflow, Scheduler: sched, Listener: listener,
-		forge:  &http.Server{Handler: forge, ReadHeaderTimeout: 5 * time.Second},
+		forge:  &http.Server{Handler: forges, ReadHeaderTimeout: 5 * time.Second},
 		Agents: &agents, Catalog: catalog,
 	}, nil
 }

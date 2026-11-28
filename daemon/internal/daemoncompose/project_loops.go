@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 
@@ -60,6 +61,18 @@ type loopRepository struct {
 	Project      domain.ProjectID
 }
 
+// servedLoopRepositories are the repositories cfg's projects are on, in
+// serving order, as repositoryLoops takes them.
+func servedLoopRepositories(cfg ClaudeDriverConfig) []loopRepository {
+	var repositories []loopRepository
+	for _, project := range cfg.served() {
+		repositories = append(repositories, loopRepository{
+			Repo: project.Repo, RepositoryID: project.RepositoryID, BaseRef: project.BaseRef, Project: project.ProjectID,
+		})
+	}
+	return repositories
+}
+
 // boundManualProject is a manual-submission project and the repository its
 // projects binding names; RepositoryID is zero for a project with no
 // binding yet.
@@ -74,11 +87,12 @@ type boundManualProject struct {
 // A repository named twice must name the same branch. A label-intake or
 // manual project joins the entry for its repository, and one on a
 // repository the daemon does not serve joins none. A manual project with no
-// binding yet joins the first entry, as every configured project did when
-// the daemon served one repository; its later binding must name that
-// repository, or the store refuses its daemon-origin work.
+// binding yet joins the one entry when the daemon serves one repository, and
+// its later binding must name that repository, or the store refuses its
+// daemon-origin work. With several repositories nothing says which is its
+// own, so it joins none, which is logged.
 func repositoryLoops(
-	repositories []loopRepository, intake []IntakeInitiator, manual []boundManualProject,
+	repositories []loopRepository, intake []IntakeInitiator, manual []boundManualProject, logger *slog.Logger,
 ) ([]repositoryLoop, error) {
 	var loops []repositoryLoop
 	index := map[int64]int{}
@@ -110,8 +124,13 @@ func repositoryLoops(
 	})
 	for _, project := range manual {
 		at, ok := index[project.RepositoryID]
-		if project.RepositoryID == 0 && len(loops) != 0 {
+		switch {
+		case project.RepositoryID != 0:
+		case len(loops) == 1:
 			at, ok = 0, true
+		default:
+			logger.Warn("a manual-submission project has no repository binding and the daemon serves several repositories; "+
+				"it joins no repository's loops", "project", project.ID)
 		}
 		if !ok {
 			continue
@@ -131,20 +150,27 @@ func repositoryLoops(
 	return loops, nil
 }
 
-// servedLoops are the loop entries of the repositories cfg's daemon serves:
-// the configured one until #3213.
+// servedLoops are the loop entries of the repositories cfg's daemon serves.
 func servedLoops(
-	ctx context.Context, st *store.Store, cfg ClaudeStartupConfig,
+	ctx context.Context, st *store.Store, cfg ClaudeStartupConfig, wiring *ClaudeComposition,
 	manualProjects map[domain.ProjectID]engine.ManualInitiator,
 ) ([]repositoryLoop, error) {
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
 	bound, err := bindManualProjects(ctx, st, manualProjects)
 	if err != nil {
 		return nil, err
 	}
-	return repositoryLoops([]loopRepository{{
-		Repo: cfg.Claude.Repo, RepositoryID: cfg.Claude.RepositoryID, BaseRef: cfg.Claude.BaseRef,
-		Project: cfg.Claude.ProjectID,
-	}}, cfg.IntakeInitiators, bound)
+	// A project the start left out takes no repository's cards or tasks,
+	// even one with no binding to say which repository is its own.
+	leftOut := slices.Concat(cfg.LeftOut, wiring.leftOut)
+	bound = slices.DeleteFunc(bound, func(project boundManualProject) bool {
+		return slices.ContainsFunc(leftOut, func(out LeftOutProject) bool { return out.ProjectID == project.ID })
+	})
+	return repositoryLoops(servedLoopRepositories(*cfg.Claude), cfg.IntakeInitiators, bound,
+		logger.With("subsystem", "image_upkeep"))
 }
 
 // tipWatches are the served repositories' tip watches, one per repository

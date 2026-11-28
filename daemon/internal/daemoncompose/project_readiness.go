@@ -504,10 +504,9 @@ func (e *projectReadinessEvaluator) gate(ctx context.Context, tx *store.ReadTx) 
 }
 
 // projectReadinessSet is the evaluators of every project this daemon
-// evaluates, in project order. A start composes one project's until #3213
-// lifts the refusal of a second enabled project; each evaluator holds only
-// its own project's inputs and record, so one project's broken readiness
-// never refuses another's work.
+// evaluates: one per project a start serves, in serving order. Each evaluator
+// holds only its own project's inputs and record, so one project's broken
+// readiness never refuses another's work.
 type projectReadinessSet struct {
 	evaluators []*projectReadinessEvaluator
 }

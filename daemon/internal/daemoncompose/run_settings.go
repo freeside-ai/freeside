@@ -43,27 +43,49 @@ type RunSettings struct {
 // inputs), and the repository against the project's projects binding. On any
 // failure it returns no settings.
 func LoadRunSettings(ctx context.Context, st *store.Store, project domain.ProjectID) (RunSettings, error) {
-	var (
-		instanceRecord domain.InstanceSettingsRecord
-		projectRecord  domain.ProjectSettingsRecord
-		settings       RunSettings
-	)
+	var settings RunSettings
 	err := st.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		if instanceRecord, err = tx.InstanceSettingsRecord(ctx); err != nil {
+		instance, err := readInstanceRunSettings(ctx, tx)
+		if err != nil {
 			return err
 		}
-		if projectRecord, err = tx.ProjectSettingsRecord(ctx, project); err != nil {
-			return err
-		}
-		if settings, err = checkRunSettings(instanceRecord, projectRecord); err != nil {
-			return err
-		}
-		return tx.CheckProjectRepositoryBinding(ctx, project, settings.Project.Repository.RepositoryID)
+		settings, err = readProjectRunSettings(ctx, tx, instance, project)
+		return err
 	})
 	if err != nil {
 		return RunSettings{}, fmt.Errorf("load run settings: %w", err)
 	}
+	return settings, nil
+}
+
+// readInstanceRunSettings is the gate's instance half: run settings with no
+// project.
+func readInstanceRunSettings(ctx context.Context, tx *store.ReadTx) (RunSettings, error) {
+	record, err := tx.InstanceSettingsRecord(ctx)
+	if err != nil {
+		return RunSettings{}, err
+	}
+	return checkInstanceRecord(record)
+}
+
+// readProjectRunSettings is the gate's project half: instance with the
+// project's checked settings added.
+func readProjectRunSettings(
+	ctx context.Context, tx *store.ReadTx, instance RunSettings, project domain.ProjectID,
+) (RunSettings, error) {
+	record, err := tx.ProjectSettingsRecord(ctx, project)
+	if err != nil {
+		return RunSettings{}, err
+	}
+	checked, err := checkProjectRecord(record)
+	if err != nil {
+		return RunSettings{}, err
+	}
+	if err := tx.CheckProjectRepositoryBinding(ctx, project, checked.Repository.RepositoryID); err != nil {
+		return RunSettings{}, err
+	}
+	settings := instance
+	settings.ProjectID, settings.Project, settings.ProjectRevision = record.ProjectID, checked, record.Revision
 	return settings, nil
 }
 
@@ -77,25 +99,20 @@ func (s RunSettings) revisions() *domain.SettingsRevisions {
 	return &domain.SettingsRevisions{Instance: s.InstanceRevision, Project: s.ProjectRevision}
 }
 
-func checkRunSettings(instanceRecord domain.InstanceSettingsRecord, projectRecord domain.ProjectSettingsRecord) (RunSettings, error) {
-	instance, err := instanceRecord.Settings()
+func checkInstanceRecord(record domain.InstanceSettingsRecord) (RunSettings, error) {
+	instance, err := record.Settings()
 	if err != nil {
 		return RunSettings{}, err
 	}
 	if err := CheckInstanceSettings(instance); err != nil {
 		return RunSettings{}, fmt.Errorf("instance settings: %w", err)
 	}
-	project, err := checkProjectRecord(projectRecord)
-	if err != nil {
-		return RunSettings{}, err
-	}
 	stop, stall, err := instance.Timeouts.Durations()
 	if err != nil {
 		return RunSettings{}, fmt.Errorf("instance settings: %w", err)
 	}
 	return RunSettings{
-		Instance: instance, InstanceRevision: instanceRecord.Revision,
-		ProjectID: projectRecord.ProjectID, Project: project, ProjectRevision: projectRecord.Revision,
+		Instance: instance, InstanceRevision: record.Revision,
 		WriterStopTimeout: stop, WriterStallInterval: stall,
 	}, nil
 }
@@ -132,6 +149,9 @@ type RunLaunch struct {
 	ReviewWorkspaceSizeMB int64
 	RunConformance        bool
 	OperatingMode         domain.OperatingMode
+	// Served are the projects a stored start serves; a settings-file launch
+	// leaves it empty and serves the one project its settings name.
+	Served []ServedProject
 }
 
 // NewClaudeDriverConfig composes the Claude driver's configuration from run
@@ -145,8 +165,8 @@ func NewClaudeDriverConfig(settings RunSettings, launch RunLaunch) ClaudeDriverC
 		handBackLabel = *project.HandBackLabel
 	}
 	// A project with no image leaves AgentImage empty and carries its recipe
-	// binding; the installed daemon still refuses one before composing it, in
-	// storedDriverConfig, with a host check.
+	// binding; the installed daemon still leaves one out before composing it,
+	// in decideStoredExecution.
 	var agentImage domain.ImageRef
 	if project.AgentImage != nil {
 		agentImage = *project.AgentImage
@@ -190,6 +210,7 @@ func NewClaudeDriverConfig(settings RunSettings, launch RunLaunch) ClaudeDriverC
 		ProjectID:             settings.ProjectID,
 		ApprovedRecipe:        project.ApprovedRecipe,
 		WriterClass:           project.WriterClass,
+		Served:                launch.Served,
 	}
 }
 

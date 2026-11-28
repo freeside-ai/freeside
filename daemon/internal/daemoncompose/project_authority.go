@@ -21,10 +21,10 @@ import (
 //   - every section passes the settings gate (CheckProjectSettings);
 //   - the repository ID matches the project's binding
 //     (CheckProjectRepositoryBinding);
-//   - the project has a project image. A start composes no driver for a
-//     project with a recipe binding and no image (storedDriverConfig), so
-//     the gates refuse its tasks too, rather than admit one under another
-//     project's driver and reach a verification with no room to run in.
+//   - the project has a project image. A start leaves out a project with a
+//     recipe binding and no image (decideStoredExecution), so the gates
+//     refuse its tasks too, rather than admit one under another project's
+//     driver and reach a verification with no room to run in.
 //     #3627 lifts both once it builds that room; the binding then reaches
 //     admission through RecipeBinding.
 //

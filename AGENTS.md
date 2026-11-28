@@ -845,7 +845,10 @@ lists only the names resolved against it. All under `daemon/`:
   commands that write the records, each set through that gate),
   `internal/daemoncompose/stored_execution.go` (decides from the stored
   switches whether the installed daemon composes a driver, and which
-  recipes and admission floor its store opens under), and
+  recipes and admission floor its store opens under),
+  `internal/daemoncompose/served_projects.go` (chooses each served
+  project's repository, branch, and image, checks the record of that image,
+  and leaves out a project whose own checks fail), and
   `internal/daemoncompose/host_checks.go` (the start checks that stop that
   composition, including the review instructions kept apart from the
   credential snapshots).

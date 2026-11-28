@@ -136,11 +136,13 @@ func decodeControlPayload[T any](body json.RawMessage) (T, error) {
 // pairingControlSocket is the control socket a start opens: the pairing
 // control, and the facts its routes read from main's configuration.
 type pairingControlSocket struct {
-	pairing      *pairingControl
-	repositoryID int64
-	environment  environment
-	execution    executionMode
-	launch       *deputyLaunch
+	pairing *pairingControl
+	// repositoryIDs is the flag configuration's one repository, empty
+	// without a driver configured by flags.
+	repositoryIDs []int64
+	environment   environment
+	execution     executionMode
+	launch        *deputyLaunch
 }
 
 func (s pairingControlSocket) Serve() error { return s.pairing.Serve() }
@@ -153,12 +155,12 @@ func (s pairingControlSocket) Configure(
 }
 
 func (s pairingControlSocket) RegisterRoutes(in daemoncompose.ControlRouteInputs) {
-	repositoryID := s.repositoryID
-	if in.RepositoryID != 0 {
-		repositoryID = in.RepositoryID
+	repositoryIDs := s.repositoryIDs
+	if len(in.RepositoryIDs) != 0 {
+		repositoryIDs = in.RepositoryIDs
 	}
 	s.pairing.registerControlRoutes(
-		s.pairing.mux, in.Store, in.Blobs, in.LocalBackupFiles, in.ApprovedRecipes, repositoryID,
+		s.pairing.mux, in.Store, in.Blobs, in.LocalBackupFiles, in.ApprovedRecipes, repositoryIDs,
 		in.IntegrityProbe, in.Usage, s.environment, effectiveExecution(s.execution, in.Execution), in.Attention, s.launch, in.CommitWorkflowClosure, in.CommitTaskStop,
 		in.ReleaseVerificationMemory, in.UpdateDrain, in.CancelRootImplementations, in.Running,
 		in.ProjectReadinessGate)
@@ -184,7 +186,7 @@ func effectiveExecution(configured executionMode, state daemoncompose.ExecutionS
 
 func (p *pairingControl) registerControlRoutes(
 	mux *http.ServeMux, st *store.Store, blobs *signet.BlobStore, backupFiles *store.LocalBackupFiles,
-	approved map[domain.Digest]bool, repositoryID int64, integrityProbe daemoncompose.CredentialIntegrityProbe,
+	approved map[domain.Digest]bool, repositoryIDs []int64, integrityProbe daemoncompose.CredentialIntegrityProbe,
 	usage *usagecollect.Coordinator, env environment,
 	execution executionMode, attention *signet.Service, launch *deputyLaunch,
 	commitWorkflowClosure, commitTaskStop func(context.Context, domain.TaskID, func() error) error,
@@ -198,7 +200,7 @@ func (p *pairingControl) registerControlRoutes(
 	})
 	daemon := daemonStoreContext{
 		store: st, blobs: blobs, backupFiles: backupFiles, dbPath: p.dbPath, approvedRecipes: approved,
-		repositoryID: repositoryID, credentialIntegrityProbe: integrityProbe,
+		repositoryIDs: repositoryIDs, credentialIntegrityProbe: integrityProbe,
 		commitWorkflowClosure: commitWorkflowClosure, commitTaskStop: commitTaskStop, usageCollection: usage,
 		releaseVerificationMemory: releaseVerificationMemory, running: running,
 	}

@@ -13,5 +13,6 @@
 // Layout:
 //
 //   - forge.go      Forge, its pull requests, the token source and auditor
+//   - forges.go     Forges and Transports, for several repositories at once
 //   - transport.go  Transport, the checkout it seals, and its re-entry fetches
 package forge

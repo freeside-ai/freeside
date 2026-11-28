@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -137,6 +138,85 @@ func TestScenarioCleanRunPublishes(t *testing.T) {
 	if err := restarted.Close(); err != nil {
 		t.Fatalf("close restarted daemon: %v", err)
 	}
+}
+
+// TestScenarioTwoProjectsEachPublishTheirOwn plays the two-projects
+// scenario: one daemon runs both projects' tasks at once, each admitted on its
+// own repository's base, image, and paths, verified under its own recipe, and
+// published as its own repository's pull request. The publication hook stops
+// each run before its publication effect until the other is there too, so
+// neither task can have finished before the other had started.
+func TestScenarioTwoProjectsEachPublishTheirOwn(t *testing.T) {
+	t.Parallel()
+	two := daemoncompose.TwoProjectsScenario()
+	projects := two.Projects()
+	var arrived atomic.Int64
+	together := make(chan struct{})
+	two.PublicationTransitionHook = func(transition engine.DurableTransition, side engine.DurableTransitionSide) error {
+		if transition != engine.DurableTransitionPublicationEffect || side != engine.DurableTransitionBefore {
+			return nil
+		}
+		if arrived.Add(1) == int64(len(projects)) {
+			close(together)
+		}
+		select {
+		case <-together:
+			return nil
+		case <-t.Context().Done():
+			return t.Context().Err()
+		}
+	}
+	cfg := scenarioConfig(t, &two)
+	h := startDaemon(t, cfg)
+	recordScenarioDevice(t, h)
+	submitted := make([]submitResult, len(projects))
+	for i, project := range projects {
+		submitted[i] = submitScenarioProject(t, cfg, project)
+		approveScenarioSpecification(t, h, submitted[i].RunID)
+	}
+	for i, project := range projects {
+		run := submitted[i].RunID
+		assertScenarioPublished(t, h.Attention, submitted[i].TaskID, run)
+		if opened := scenarioPullRequest(t, h.Attention, submitted[i].TaskID, run); opened.Repo != project.Repo {
+			t.Errorf("%s published %+v, want a pull request in %s", project.ID, opened, project.Repo)
+		}
+		admission := scenarioAdmission(t, h.Store, run)
+		if base := admission.Base; base.Repo != project.Repo || base.RepositoryID != project.RepositoryID {
+			t.Errorf("%s was admitted on %+v, want %s", project.ID, base, project.Repo)
+		}
+		if err := h.Store.Read(t.Context(), func(tx *store.ReadTx) error {
+			image, found, err := tx.GetProjectImageByRef(t.Context(), admission.ImageRef)
+			if err != nil {
+				return err
+			}
+			if !found || image.Repository != project.Repo || image.CommitSHA != admission.Base.BaseSHA ||
+				image.RecipeDigest != verify.RecipeDigest(project.Recipe) {
+				t.Errorf("%s ran in %+v, want its own image at its own base and recipe", project.ID, image)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+}
+
+// scenarioPullRequest is the pull request the run opened.
+func scenarioPullRequest(t *testing.T, attention *signet.Service, task domain.TaskID, run domain.RunID) domain.PRReference {
+	t.Helper()
+	timeline, err := attention.GetTaskTimeline(t.Context(), task)
+	if err != nil {
+		t.Fatalf("task timeline: %v", err)
+	}
+	for _, event := range timeline.Events {
+		if event.Kind == domain.TaskEventPROpened && event.RunID != nil && *event.RunID == run && event.PRReference != nil {
+			return *event.PRReference
+		}
+	}
+	t.Fatalf("run %s opened no pull request; events: %+v", run, timeline.Events)
+	return domain.PRReference{}
 }
 
 // TestScenarioQuotaMoveMovesTheParkedTask plays the quota-move scenario: the
@@ -438,20 +518,34 @@ func submitAndApproveScenario(t *testing.T, h *daemon, cfg config) submitResult 
 	return submitted
 }
 
-// submitScenario submits the inputs the scenario wrote beside its repository
-// and records the device that approves its specification.
+// submitScenario submits the task of the scenario's own project and records
+// the device that approves its specification.
 func submitScenario(t *testing.T, h *daemon, cfg config) submitResult {
 	t.Helper()
-	inputs := filepath.Join(filepath.Dir(cfg.DBPath), "scenario")
+	submitted := submitScenarioProject(t, cfg, cfg.Scenario.Projects()[0])
+	recordScenarioDevice(t, h)
+	return submitted
+}
+
+// submitScenarioProject submits the inputs the scenario wrote beside the
+// project's repository.
+func submitScenarioProject(t *testing.T, cfg config, project daemoncompose.ScenarioProject) submitResult {
+	t.Helper()
+	inputs := project.Dir(filepath.Join(filepath.Dir(cfg.DBPath), "scenario"))
 	submitted, err := runSubmitCommand(t.Context(), submitCommandConfig{
 		DBPath: cfg.DBPath, TaskPath: filepath.Join(inputs, "task.md"),
 		PolicyPath: filepath.Join(inputs, "policy.json"), PublicationPath: filepath.Join(inputs, "publication.json"),
-		WorkUnitPath: filepath.Join(inputs, "work-unit.json"), ProjectID: daemoncompose.ScenarioProjectID,
+		WorkUnitPath: filepath.Join(inputs, "work-unit.json"), ProjectID: project.ID,
 	})
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
+	return submitted
+}
 
+// recordScenarioDevice records the device that approves specifications.
+func recordScenarioDevice(t *testing.T, h *daemon) {
+	t.Helper()
 	if err := h.Store.Write(t.Context(), func(tx *store.WriteTx) error {
 		return tx.PutDevice(t.Context(), domain.Device{
 			ID: "device-scenario", DisplayName: "Scenario approver",
@@ -460,7 +554,6 @@ func submitScenario(t *testing.T, h *daemon, cfg config) submitResult {
 	}); err != nil {
 		t.Fatalf("put device: %v", err)
 	}
-	return submitted
 }
 
 // approveScenarioSpecification approves the run's specification from the
@@ -469,7 +562,7 @@ func approveScenarioSpecification(t *testing.T, h *daemon, run domain.RunID) {
 	t.Helper()
 	approval := waitForScenarioItem(t, h.Attention, scenarioSpecApprovalItem(run))
 	if _, err := h.Attention.Submit(t.Context(), signet.ClientCommand{
-		CommandID: "approve-scenario", DeviceID: "device-scenario", ExpectedEntityVersion: approval.EntityVersion,
+		CommandID: "approve-scenario-" + string(run), DeviceID: "device-scenario", ExpectedEntityVersion: approval.EntityVersion,
 		Payload: signet.DecisionPayload{
 			ItemID: approval.Item.ID, Action: domain.ActionApprove,
 			ItemVersion: approval.Item.ItemVersion, ArtifactDigests: approval.Item.ArtifactDigests,

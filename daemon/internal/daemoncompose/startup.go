@@ -168,7 +168,10 @@ type ClaudeStartupConfig struct {
 	DBPath           string
 	ApprovedRecipes  map[domain.Digest]bool
 	IntakeInitiators []IntakeInitiator
-	DoctorInterval   time.Duration
+	// LeftOut are the enabled projects the settings left out before the
+	// driver's own start checks (decideStoredExecution).
+	LeftOut        []LeftOutProject
+	DoctorInterval time.Duration
 	// Now is the attention service clock; nil is the wall clock.
 	Now func() time.Time
 }
@@ -228,6 +231,9 @@ func ComposeClaudeWorkflow(
 		return nil, err
 	}
 	late.ClaudeWiring = claudeWiring
+	// Everything below reads the projects this start serves.
+	served := claudeWiring.served
+	cfg.Claude = &served
 	LogEffectiveReviewConfiguration(cfg.Logger, claudeWiring.ReviewConfigurationDigest)
 	// Reconcile below can resume credential-bearing sessions before every
 	// later startup step has succeeded. Register their awaited cleanup
@@ -394,7 +400,7 @@ func ComposeClaudeWorkflow(
 			return UnprovableTaskStop(ctx, st, coverage, task)
 		},
 	}
-	claudeWiring.loops, err = servedLoops(ctx, st, cfg, manualProjects)
+	claudeWiring.loops, err = servedLoops(ctx, st, cfg, claudeWiring, manualProjects)
 	if err != nil {
 		return nil, err
 	}
@@ -411,7 +417,7 @@ func ComposeClaudeWorkflow(
 	if claudeWiring.bindImageUpkeep != nil {
 		claudeWiring.bindImageUpkeep(upkeeps.pendingResolution)
 	}
-	claudeWiring.agentBaseBump = composeAgentBaseBump(st, attention, cfg, claudeWiring, upkeeps)
+	claudeWiring.agentBaseBumps = composeAgentBaseBumps(st, attention, cfg, claudeWiring, upkeeps)
 	production.Publication = engine.ProductionPublicationConfig{
 		WorkDir: filepath.Join(cfg.Claude.SeedRoot, "production-publication"),
 		// The state dir, not the seed root: the cordon denies writes under

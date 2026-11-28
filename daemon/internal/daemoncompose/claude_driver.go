@@ -124,6 +124,11 @@ type ClaudeDriverConfig struct {
 	// composed from flags. Admission resolves each writer attempt's class
 	// from it and the task's requirement; unset resolves to the cordon.
 	WriterClass *domain.RunnerBackendClass
+	// Served lists the projects a stored start serves, in ProjectID order;
+	// the project fields above then name the first of them (serving). Empty
+	// for a configuration from a settings file or flags, which serves the one
+	// project those fields name.
+	Served []ServedProject
 	// RunConformance executes the store-backed full ward suite against this
 	// exact runtime/image/configuration before the engine can admit work.
 	RunConformance bool
@@ -258,7 +263,7 @@ func (c ClaudeDriverConfig) Validate() error {
 	if c.ProjectID != "" && !contentaddr.Valid(string(c.ApprovedRecipe)) {
 		return fmt.Errorf("project %q: approved recipe %q is not a digest", c.ProjectID, c.ApprovedRecipe)
 	}
-	return nil
+	return c.validateServed()
 }
 
 // validateWriterImage checks that the configuration names one image source:
@@ -756,6 +761,12 @@ func isPermanentSeedCredentialError(err error) bool {
 // matching prior pass is restored. The daemon keeps the same conformance
 // closure for every scheduled doctor pass.
 type ClaudeComposition struct {
+	// served is the configuration with the projects this start serves, and
+	// leftOut the ones its start checks refused: a project leaves the list
+	// when its image record, repository binding, or base doesn't pass, so
+	// whatever runs per project reads this one, not the caller's.
+	served  ClaudeDriverConfig
+	leftOut []LeftOutProject
 	// work runs the daemon's own proof passes and probes under memory
 	// reservations.
 	work                            daemonWorkRunner
@@ -796,9 +807,9 @@ type ClaudeComposition struct {
 	// loops are the served repositories' loop entries, which image upkeep and
 	// the tip watches run over; ComposeClaudeWorkflow sets them.
 	loops []repositoryLoop
-	// agentBaseBump handles the agent_base_bump schedule, nil when no
+	// agentBaseBumps handles the agent_base_bump schedule, empty when no
 	// project takes its task; ComposeClaudeWorkflow sets it beside upkeep.
-	agentBaseBump  *agentBaseBump
+	agentBaseBumps agentBaseBumps
 	runConformance func(context.Context) error
 	// hostVerification is the macOS verification executor, nil when none
 	// is configured.
@@ -862,30 +873,6 @@ type ClaudeComposition struct {
 	// same read-only issue grant, never on the publication token; nil when
 	// no App transport is composed.
 	openIssues *publish.OpenIssueLister
-}
-
-// resolveProjectImage reads the configured agent image's project-image record
-// and the preparation command its launches run. Only the unattended path runs
-// a project image; the attended conversation-turn path carries no preparation
-// and stays unchanged. A project with no image has no record to read: its
-// launches carry no preparation, so the agent's own turn installs what it
-// needs (plan §5.7).
-func resolveProjectImage(
-	ctx context.Context, st *store.Store, cfg ClaudeDriverConfig,
-) (image domain.ProjectImage, preparation []string, err error) {
-	if cfg.OperatingMode != domain.ModeUnattended || cfg.noProjectImage() {
-		return domain.ProjectImage{}, nil, nil
-	}
-	var found bool
-	if err := st.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		image, found, err = tx.GetProjectImageByRef(ctx, cfg.AgentImage)
-		return err
-	}); err != nil {
-		return domain.ProjectImage{}, nil, fmt.Errorf("resolve project image: %w", err)
-	}
-	preparation, err = projectimage.ResolvePreparation(image, found, cfg.AgentImage, cfg.Repo, cfg.RepositoryID)
-	return image, preparation, err
 }
 
 // seedAdmittedImagePointer makes the configured agent image the pointer's
@@ -1023,10 +1010,11 @@ func composeClaudeDriver(
 	// Resolve the workspace-hydration command before any network-touching
 	// composition, so an image the record alone rules out fails at startup
 	// without a network round trip.
-	image, preparation, err := resolveProjectImage(ctx, st, cfg)
+	prepared, err := prepareServedProjects(ctx, st, cfg)
 	if err != nil {
 		return nil, err
 	}
+	cfg = prepared.cfg
 	if err := cfg.AuthorityLock.Covers(cfg.StateRoot); err != nil {
 		return nil, fmt.Errorf("open the App authority: %w", err)
 	}
@@ -1052,23 +1040,22 @@ func composeClaudeDriver(
 	// coverage, so the fetch's installation token needs no coordination. A
 	// miss in the engine's pass starts the fetch on the memo's worker, so
 	// the pass never waits on it.
-	baseInputs := newBaseInputsMemo(func(
-		ctx context.Context, baseSHA string, layout domain.ProjectImageInputLayout,
-	) (domain.ProjectImageBaseInputs, error) {
-		return ObserveCompositionBaseInputs(ctx,
-			func(ctx context.Context, dir string) (int64, error) {
-				checkout, err := transport.FetchBase(ctx, cfg.Repo, cfg.BaseRef, baseSHA, dir)
-				if err != nil {
-					return 0, err
-				}
-				return checkout.RepositoryID(), nil
-			}, cfg.RepositoryID, baseSHA, layout)
-	}, logger)
-	if cfg.OperatingMode == domain.ModeUnattended && !cfg.noProjectImage() {
-		if err := seedAdmittedImagePointer(ctx, st, image, utcNow(), logger); err != nil {
-			return nil, err
+	fetchTip := func(fetchCtx context.Context, repo, branch, tipSHA, dir string) (int64, error) {
+		checkout, err := transport.FetchBase(fetchCtx, repo, branch, tipSHA, dir)
+		if err != nil {
+			return 0, err
 		}
+		return checkout.RepositoryID(), nil
 	}
+	// Every start refreshes each served repository's stored tip before
+	// anything reads it: start selection, the start's conformance pass, and
+	// the first admissions.
+	started, err := startServedProjects(ctx, st, prepared, refTipObserver(reconciler), utcNow(), logger)
+	if err != nil {
+		return nil, err
+	}
+	cfg = started.cfg
+	baseInputs := newBaseInputsMemo(servedBaseInputs(cfg, fetchTip), logger)
 	adapters, adapterErr := wardstore.New(st)
 	if adapterErr != nil {
 		return nil, fmt.Errorf("compose ward store adapters: %w", adapterErr)
@@ -1227,19 +1214,10 @@ func composeClaudeDriver(
 			return nil, fmt.Errorf("compose %s review source: %w", cfg.ReviewProvider.HarnessClient, err)
 		}
 	}
-	if err := bindStartupProject(ctx, st, cfg); err != nil {
-		return nil, err
-	}
-	// Every start refreshes the stored tip before anything reads it: start
-	// selection, the start's conformance pass, and the first admissions.
-	tip, err := startupRepositoryTip(ctx, st, cfg, refTipObserver(reconciler), utcNow(), logger)
-	if err != nil {
-		return nil, err
-	}
 	proveImage := func(runCtx context.Context, image domain.ImageRef, wait bool) error {
 		return runClaudeConformance(runCtx, st, transport, backend, cfg, conformanceLeaser, work, image, wait)
 	}
-	startImage, startOverran, err := startClaudeConformance(ctx, st, backend, cfg, tip.BaseSHA, baseInputs, image.ImageRef,
+	startImage, startOverran, unreadable, err := startClaudeConformance(ctx, st, backend, cfg, started.tips, baseInputs, started.seeds(),
 		func(runCtx context.Context, image domain.ImageRef) error {
 			// The start never waits for memory: nothing frees any until the
 			// engine runs. A refusal fails the start, which the operator
@@ -1249,6 +1227,11 @@ func composeClaudeDriver(
 	if err != nil {
 		return nil, err
 	}
+	// The base of the repository the start image is picked on is the last
+	// thing a project can fail on, so from here cfg serves what it will for
+	// the daemon's life.
+	started = started.without(unreadable)
+	cfg = started.cfg
 	hostVerification, err := ComposeHostVerificationExecutor(
 		ctx, st, cfg.HostVerification, cfg.RunConformance, logger, proveHostVerification)
 	if err != nil {
@@ -1355,7 +1338,7 @@ func composeClaudeDriver(
 			})
 			return hosts, err
 		},
-		Preparation:    preparation,
+		Preparation:    started.preparation,
 		Now:            func() time.Time { return time.Now().UTC() },
 		Logger:         logger,
 		Cordons:        cordons,
@@ -1441,6 +1424,7 @@ func composeClaudeDriver(
 	}
 	observeRefTip := refTipObserver(reconciler)
 	composition := &ClaudeComposition{
+		served: cfg, leftOut: started.leftOut,
 		work:   work,
 		driver: driver, Backend: backend, authority: authority,
 		hostVerification:       hostVerification,
@@ -1453,13 +1437,7 @@ func composeClaudeDriver(
 		issueReadTokens:        issueReadTokens,
 		openIssues: publish.NewOpenIssueLister(
 			issueReadTokens, &http.Client{Timeout: 30 * time.Second}, DefaultGitHubAPIBase),
-		fetchTip: func(fetchCtx context.Context, repo, branch, tipSHA, dir string) (int64, error) {
-			checkout, err := transport.FetchBase(fetchCtx, repo, branch, tipSHA, dir)
-			if err != nil {
-				return 0, err
-			}
-			return checkout.RepositoryID(), nil
-		},
+		fetchTip:             fetchTip,
 		observeRepositoryTip: observeRefTip,
 		observePull: func(obsCtx context.Context, repo string, number int) (publish.PullObservation, error) {
 			return reconciler.ReconcilePull(obsCtx, repo, number)
@@ -1524,36 +1502,10 @@ func composeClaudeDriver(
 		janitor: janitor,
 	}
 	if cfg.OperatingMode == domain.ModeUnattended && cfg.ProjectID != "" {
-		composed := readinessRepository{repo: cfg.Repo, repositoryID: cfg.RepositoryID, baseRef: cfg.BaseRef}
-		github := projectReadinessGitHub{
-			observeTip: observeRefTip, fetchTip: composition.fetchTip, appBotIdentity: commitAuthors,
-			// The memo serves the composed repository, which image
-			// selection reads too. A repository a settings edit names since
-			// the start is fetched directly: readiness may wait on it.
-			baseInputs: func(
-				ctx context.Context, repository readinessRepository, baseSHA string, layout domain.ProjectImageInputLayout,
-			) (domain.ProjectImageBaseInputs, error) {
-				if repository == composed {
-					return baseInputs.read(ctx, baseSHA, layout)
-				}
-				ctx, cancel := context.WithTimeout(ctx, baseFetchTimeout)
-				defer cancel()
-				return ObserveCompositionBaseInputs(ctx, func(ctx context.Context, dir string) (int64, error) {
-					checkout, err := transport.FetchBase(ctx, repository.repo, repository.baseRef, baseSHA, dir)
-					if err != nil {
-						return 0, err
-					}
-					return checkout.RepositoryID(), nil
-				}, repository.repositoryID, baseSHA, layout)
-			},
-		}
-		// One evaluator per served project, each reading its own settings.
-		// A start serves one project until #3213.
-		composition.readiness = &projectReadinessSet{evaluators: []*projectReadinessEvaluator{{
-			store: st, project: cfg.ProjectID, composed: cfg.SettingsRevisions,
-			authority: projectAuthoritySource(cfg), agentImage: cfg.AgentImage,
-			reviewConfigurationDigest: reviewConfigurationDigest, github: github, now: utcNow,
-		}}}
+		composition.readiness = composeProjectReadiness(st, cfg, reviewConfigurationDigest, projectReadinessGitHub{
+			observeTip: observeRefTip, fetchTip: fetchTip, appBotIdentity: commitAuthors,
+			baseInputs: readinessBaseInputs(cfg, baseInputs, fetchTip),
+		}, utcNow)
 	}
 	return composition, nil
 }
@@ -1601,76 +1553,127 @@ type startupProofs interface {
 // startClaudeConformance restores ward's proofs and, with -run-conformance,
 // proves the start's image, which it returns. Ward restores the proof of
 // every image it could run whose configuration's newest row passed: in
-// unattended mode each recorded image and the pointed-to one, in attended
-// mode cfg.AgentImage. The start's image is, unattended, the image selection
-// picks at tipSHA among the restored proofs, or the pointed-to image when
-// none serves the tip, so attempts hold until upkeep acts; attended, it is
-// cfg.AgentImage. A project with no image restores and proves only its agent
-// base, and reads no pointer and no recorded image, even ones an earlier
-// onboarding left. seed is the image the start seeded the pointer from, used
-// when no pointer exists. A base the start cannot read fails the start, as
-// reading it always has; a base no image serves does not. An unattended
-// start that neither proves nor restores any proof fails with
-// errBackendConformanceUnavailable.
+// unattended mode each served repository's recorded images and pointed-to
+// one, in attended mode cfg.AgentImage. The start's image is, unattended,
+// the image selection picks for the first served repository at its tip among
+// the restored proofs, or that repository's pointed-to image when none
+// serves the tip, so attempts hold until upkeep acts; attended, it is
+// cfg.AgentImage. The other repositories' images are proved when an attempt
+// first selects one (conformanceFollower). A project with no image restores
+// and proves only its agent base, and reads no pointer and no recorded image,
+// even ones an earlier onboarding left. tips and seeds are, per repository,
+// the tip and the image the start seeded the pointer from, used when no
+// pointer exists. An unattended start that neither proves nor restores any
+// proof fails with errBackendConformanceUnavailable.
+//
+// A repository whose base the start cannot read is left out with every
+// project on it, and the next served repository picks the start's image; the
+// start fails on it only when no repository is left, as it always has with
+// one. A base no image serves leaves nothing out.
+//
+// A failed proof fails the start whichever project's image it ran: it can't
+// be told from the runner's own failure, and an earlier proof of the image
+// may still be published.
 //
 // A proof whose suite passed but whose adapter proof ran out its budget
 // (adapterProofOverran) does not fail the start: overran reports it, and
 // the caller has the follower retry the adapter proof after the start.
 func startClaudeConformance(
 	ctx context.Context, st *store.Store, backend startupProofs, cfg ClaudeDriverConfig,
-	tipSHA string, base *baseInputsMemo, seed domain.ImageRef,
+	tips map[int64]domain.BaseRevision, base *baseInputsMemo, seeds map[int64]domain.ImageRef,
 	prove func(context.Context, domain.ImageRef) error, logger *slog.Logger,
-) (startImage domain.ImageRef, overran bool, err error) {
+) (startImage domain.ImageRef, overran bool, leftOut []LeftOutProject, err error) {
 	startImage = cfg.wardImage()
 	if cfg.OperatingMode == domain.ModeUnattended && !cfg.noProjectImage() {
-		var (
+		type recordedImages struct {
 			pointed     domain.ProjectImage
-			images      []domain.ProjectImage
 			havePointer bool
-		)
+			images      []domain.ProjectImage
+		}
+		recorded := map[int64]recordedImages{}
+		var candidates []domain.ImageRef
 		if err := st.Read(ctx, func(tx *store.ReadTx) error {
-			var err error
-			_, pointed, havePointer, err = tx.GetAdmittedImagePointer(ctx, cfg.RepositoryID, domain.HarnessClientClaudeCode)
-			if err != nil {
-				return err
+			for _, repository := range cfg.servedRepositories() {
+				var (
+					read recordedImages
+					err  error
+				)
+				_, read.pointed, read.havePointer, err = tx.GetAdmittedImagePointer(
+					ctx, repository.RepositoryID, domain.HarnessClientClaudeCode)
+				if err != nil {
+					return err
+				}
+				if read.images, err = tx.ListProjectImages(ctx, repository.RepositoryID); err != nil {
+					return err
+				}
+				if read.havePointer {
+					candidates = append(candidates, read.pointed.ImageRef)
+				}
+				for _, image := range read.images {
+					candidates = append(candidates, image.ImageRef)
+				}
+				recorded[repository.RepositoryID] = read
 			}
-			images, err = tx.ListProjectImages(ctx, cfg.RepositoryID)
-			return err
+			return nil
 		}); err != nil {
-			return "", false, fmt.Errorf("read admitted images: %w", err)
-		}
-		candidates := make([]domain.ImageRef, 0, len(images)+1)
-		if havePointer {
-			candidates = append(candidates, pointed.ImageRef)
-		}
-		for _, image := range images {
-			candidates = append(candidates, image.ImageRef)
+			return "", false, nil, fmt.Errorf("read admitted images: %w", err)
 		}
 		restored, err := restoreRecordedProofs(ctx, st, backend, candidates)
 		if err != nil {
-			return "", false, fmt.Errorf("restore ward backend conformance: %w", err)
+			return "", false, nil, fmt.Errorf("restore ward backend conformance: %w", err)
 		}
-		startImage = seed
-		if havePointer {
-			startImage = pointed.ImageRef
-			selected, found, err := SelectAmongRecordedImages(pointed, images, cfg.Repo, tipSHA, restored,
-				func(layout domain.ProjectImageInputLayout) (domain.ProjectImageBaseInputs, error) {
-					return base.read(ctx, tipSHA, layout)
+		picked := false
+		leaveOut := func(repository ServedProject, reason func(ServedProject) LeftOutProject) {
+			for _, project := range cfg.served() {
+				if project.RepositoryID == repository.RepositoryID {
+					leftOut = append(leftOut, reason(project))
+				}
+			}
+		}
+		for _, repository := range cfg.servedRepositories() {
+			tipSHA, read := tips[repository.RepositoryID].BaseSHA, recorded[repository.RepositoryID]
+			// The pointer keeps the name its image was recorded under, so a
+			// repository renamed since would refuse every selection, and that
+			// refusal ends the pass for every project.
+			if read.havePointer && read.pointed.Repository != repository.Repo {
+				leaveOut(repository, func(project ServedProject) LeftOutProject {
+					return leftOutForPointer(project, read.pointed.Repository)
 				})
-			if err != nil {
-				return "", false, err
+				continue
 			}
-			if found {
-				startImage = selected.ImageRef
+			if picked {
+				continue
 			}
-			if !found {
-				logger.Warn("no admitted project image serves the observed tip; writer attempts hold until one does",
-					"tip_sha", tipSHA, "pointer_image_ref", pointed.ImageRef)
+			startImage = seeds[repository.RepositoryID]
+			if read.havePointer {
+				startImage = read.pointed.ImageRef
+				selected, found, err := SelectAmongRecordedImages(read.pointed, read.images, repository.Repo, tipSHA, restored,
+					func(layout domain.ProjectImageInputLayout) (domain.ProjectImageBaseInputs, error) {
+						return base.read(ctx, repository.RepositoryID, tipSHA, layout)
+					})
+				if errors.Is(err, exec.ErrInputUnavailable) && ctx.Err() == nil {
+					leaveOut(repository, func(project ServedProject) LeftOutProject { return leftOutForBase(project, err) })
+					continue
+				}
+				if err != nil {
+					return "", false, nil, err
+				}
+				if found {
+					startImage = selected.ImageRef
+				}
+				if !found {
+					logger.Warn("no admitted project image serves the observed tip; writer attempts hold until one does",
+						"repository", repository.Repo, "tip_sha", tipSHA, "pointer_image_ref", read.pointed.ImageRef)
+				}
 			}
+			picked = true
+		}
+		if !picked {
+			return "", false, nil, leftOutErrors(leftOut)
 		}
 		logger.Info("ward writer start image", "image", startImage, "restored", restored)
 	} else if _, err := restoreRecordedProofs(ctx, st, backend, []domain.ImageRef{startImage}); err != nil {
-		return "", false, fmt.Errorf("restore ward backend conformance: %w", err)
+		return "", false, nil, fmt.Errorf("restore ward backend conformance: %w", err)
 	}
 	if cfg.RunConformance {
 		proveErr := prove(ctx, startImage)
@@ -1680,12 +1683,12 @@ func startClaudeConformance(
 				"image", startImage, "error", proveErr)
 			overran = true
 		case proveErr != nil:
-			return "", false, fmt.Errorf("run ward conformance: %w", proveErr)
+			return "", false, nil, fmt.Errorf("run ward conformance: %w", proveErr)
 		}
 	} else if cfg.OperatingMode == domain.ModeUnattended && len(backend.ProvenImages()) == 0 {
-		return "", false, fmt.Errorf("restore production backend conformance: %w", errBackendConformanceUnavailable)
+		return "", false, nil, fmt.Errorf("restore production backend conformance: %w", errBackendConformanceUnavailable)
 	}
-	return startImage, overran, nil
+	return startImage, overran, leftOut, nil
 }
 
 // newRoutedReviewSource builds the routed review source on the provider the
@@ -1725,25 +1728,49 @@ func requireApprovedReviewConfiguration(
 		if err != nil {
 			return err
 		}
-		matched := false
-		for _, current := range profiles {
-			if current.Repo != cfg.Repo {
-				continue
-			}
-			if current.ReconstructionError != nil || current.Profile.RepositoryID != cfg.RepositoryID {
-				return errors.Join(current.ReconstructionError, domain.ErrRepositoryIdentityMismatch)
-			}
-			matched = true
-		}
-		if !matched {
-			return fmt.Errorf("target repository has no active trust profile: %w",
-				domain.ErrReviewConfigurationUnapproved)
+		if err := requireServedTrustProfile(cfg, profiles, domain.ErrReviewConfigurationUnapproved); err != nil {
+			return err
 		}
 		return tx.RequireReviewConfigurationApproved(ctx, digest)
 	}); err != nil {
 		return "", fmt.Errorf("require approved review configuration: %w", err)
 	}
 	return digest, nil
+}
+
+// requireServedTrustProfile requires an active trust profile that names the
+// repository for at least one served repository, and returns unapproved when
+// none has one. A served repository with no profile is left to its project's
+// readiness, whose trust-profile check holds it, so one unaudited repository
+// never stops another's work. Nor does one that names another repository ID
+// under a served name match: readiness holds its project too, and the start
+// fails with domain.ErrRepositoryIdentityMismatch only when no served
+// repository matches. A profile that doesn't decode still fails the start.
+func requireServedTrustProfile(
+	cfg ClaudeDriverConfig, profiles []store.CurrentTrustProfileInspection, unapproved error,
+) error {
+	matched, mismatched := false, false
+	for _, repository := range cfg.servedRepositories() {
+		for _, current := range profiles {
+			switch {
+			case current.Repo != repository.Repo:
+			case current.ReconstructionError != nil:
+				return errors.Join(current.ReconstructionError, domain.ErrRepositoryIdentityMismatch)
+			case current.Profile.RepositoryID != repository.RepositoryID:
+				mismatched = true
+			default:
+				matched = true
+			}
+		}
+	}
+	switch {
+	case matched:
+		return nil
+	case mismatched:
+		return domain.ErrRepositoryIdentityMismatch
+	default:
+		return fmt.Errorf("no served repository has an active trust profile: %w", unapproved)
+	}
 }
 
 // ClaudeReviewConfigurationDigest is the trust-profile digest of the routed
@@ -1779,19 +1806,8 @@ func requireApprovedShadowReviewConfiguration(
 		if err != nil {
 			return err
 		}
-		matched := false
-		for _, current := range profiles {
-			if current.Repo != cfg.Repo {
-				continue
-			}
-			if current.ReconstructionError != nil || current.Profile.RepositoryID != cfg.RepositoryID {
-				return errors.Join(current.ReconstructionError, domain.ErrRepositoryIdentityMismatch)
-			}
-			matched = true
-		}
-		if !matched {
-			return fmt.Errorf("target repository has no active trust profile: %w",
-				domain.ErrShadowReviewConfigUnapproved)
+		if err := requireServedTrustProfile(cfg, profiles, domain.ErrShadowReviewConfigUnapproved); err != nil {
+			return err
 		}
 		return tx.RequireShadowReviewConfigurationApproved(
 			ctx, domain.ShadowReviewClaudeLocal, digests.Approval,
@@ -2029,7 +2045,8 @@ func runClaudeConformance(
 }
 
 // runAdapterProofRetry reruns the adapter proof alone in image, whose ward
-// suite proof stands, at the tip the tip watch last stored. It skips the
+// suite proof stands, at the tip the tip watch last stored for the image's
+// own repository. It skips the
 // suite: the image's suite proof already passed and stays published, and
 // rerunning it would add the load that ran the adapter proof out of time.
 // Like a follower pass it runs as a restart blocker under its own proof-pass
@@ -2042,7 +2059,7 @@ func runAdapterProofRetry(
 	if err := recoverAdapterConformance(ctx, st, backend, cfg, leaser); err != nil {
 		return err
 	}
-	base, err := storedRepositoryTip(ctx, st, cfg.Repo, cfg.RepositoryID, cfg.BaseRef)
+	base, err := conformanceBase(ctx, st, cfg, image)
 	if err != nil {
 		return fmt.Errorf("adapter proof base: %w", err)
 	}
@@ -2142,18 +2159,19 @@ func claudeAdmissionDerivation(st *store.Store) engine.AdmissionDerivation {
 // fails the start with store.ErrImmutableConflict when the row is bound to
 // another repository ID, which the first admission would have refused. A
 // configuration composed from flags names no project and binds nothing.
-func bindStartupProject(ctx context.Context, st *store.Store, cfg ClaudeDriverConfig) error {
-	if cfg.ProjectID == "" {
+func bindStartupProject(ctx context.Context, st *store.Store, served ServedProject) error {
+	if served.ProjectID == "" {
 		return nil
 	}
-	project, err := domain.NewProject(cfg.ProjectID, cfg.Repo, cfg.RepositoryID)
+	project, err := domain.NewProject(served.ProjectID, served.Repo, served.RepositoryID)
 	if err != nil {
-		return fmt.Errorf("bind project %q to %s: %w", cfg.ProjectID, cfg.Repo, err)
+		return fmt.Errorf("bind project %q to %s: %w", served.ProjectID, served.Repo, err)
 	}
 	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.RegisterProject(ctx, project)
 	}); err != nil {
-		return fmt.Errorf("bind project %q to %s (repository %d): %w", cfg.ProjectID, cfg.Repo, cfg.RepositoryID, err)
+		return fmt.Errorf("bind project %q to %s (repository %d): %w",
+			served.ProjectID, served.Repo, served.RepositoryID, err)
 	}
 	return nil
 }
@@ -2167,28 +2185,28 @@ func bindStartupProject(ctx context.Context, st *store.Store, cfg ClaudeDriverCo
 // watch then corrects, and fails the start only when none is stored, since
 // the daemon then has no base to start at.
 func startupRepositoryTip(
-	ctx context.Context, st *store.Store, cfg ClaudeDriverConfig,
+	ctx context.Context, st *store.Store, served ServedProject,
 	observe func(ctx context.Context, repo, branch string) (string, error), now time.Time, logger *slog.Logger,
 ) (domain.BaseRevision, error) {
-	sha, err := observe(ctx, cfg.Repo, cfg.BaseRef)
+	sha, err := observe(ctx, served.Repo, served.BaseRef)
 	if err != nil {
-		stored, storedErr := storedRepositoryTip(ctx, st, cfg.Repo, cfg.RepositoryID, cfg.BaseRef)
+		stored, storedErr := storedRepositoryTip(ctx, st, served.Repo, served.RepositoryID, served.BaseRef)
 		if storedErr != nil {
 			return domain.BaseRevision{}, errors.Join(
-				fmt.Errorf("read the tip of %s@%s: %w", cfg.Repo, cfg.BaseRef, err), storedErr)
+				fmt.Errorf("read the tip of %s@%s: %w", served.Repo, served.BaseRef, err), storedErr)
 		}
 		logger.Warn("could not read the tip at start; starting at the stored tip until the tip watch reads it",
-			"repo", cfg.Repo, "branch", cfg.BaseRef, "tip_sha", stored.BaseSHA, "error", err)
+			"repo", served.Repo, "branch", served.BaseRef, "tip_sha", stored.BaseSHA, "error", err)
 		return stored, nil
 	}
-	watch := repositoryTipWatch{Repo: cfg.Repo, RepositoryID: cfg.RepositoryID, Branch: cfg.BaseRef}
+	watch := repositoryTipWatch{Repo: served.Repo, RepositoryID: served.RepositoryID, Branch: served.BaseRef}
 	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		_, err := recordRepositoryTip(ctx, tx, watch, sha, now)
 		return err
 	}); err != nil {
-		return domain.BaseRevision{}, fmt.Errorf("record the tip of %s@%s: %w", cfg.Repo, cfg.BaseRef, err)
+		return domain.BaseRevision{}, fmt.Errorf("record the tip of %s@%s: %w", served.Repo, served.BaseRef, err)
 	}
-	return domain.BaseRevision{Repo: cfg.Repo, RepositoryID: cfg.RepositoryID, BaseRef: cfg.BaseRef, BaseSHA: sha}, nil
+	return domain.BaseRevision{Repo: served.Repo, RepositoryID: served.RepositoryID, BaseRef: served.BaseRef, BaseSHA: sha}, nil
 }
 
 // instanceSettingsRevision is the composed instance settings revision an
@@ -2205,8 +2223,10 @@ func instanceSettingsRevision(revisions *domain.SettingsRevisions) int {
 // tip of the repository the image's record names (#3210), so one
 // repository's image is never proved on another's tree. An image with no
 // record, such as a configured agent image this daemon never built, seeds
-// at cfg's repository and branch. Another repository's tip is the one its
-// own tip watch stored, on the branch that watch reads; a missing tip is
+// at cfg's first repository and branch; an unattended start refuses a project
+// whose image has no record. A repository cfg does not serve seeds at the
+// tip its own tip watch last stored, on the branch that watch read; a
+// missing tip is
 // exec.ErrInputUnavailable, and one stored under another repository name is
 // domain.ErrRepositoryIdentityMismatch, as storedRepositoryTip reports.
 func conformanceBase(
@@ -2214,23 +2234,27 @@ func conformanceBase(
 ) (domain.BaseRevision, error) {
 	var (
 		recorded    domain.ProjectImage
+		served      = cfg.served()[0]
+		isServed    = true
 		isRecorded  bool
 		observation domain.RepositoryTipObservation
 		found       bool
 	)
 	if err := st.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
-		if recorded, isRecorded, err = tx.GetProjectImageByRef(ctx, image); err != nil || !isRecorded ||
-			recorded.RepositoryID == cfg.RepositoryID {
+		if recorded, isRecorded, err = tx.GetProjectImageByRef(ctx, image); err != nil || !isRecorded {
 			return err
+		}
+		if served, isServed = cfg.servedRepository(recorded.RepositoryID); isServed {
+			return nil
 		}
 		observation, found, err = tx.GetRepositoryTipObservation(ctx, recorded.RepositoryID)
 		return err
 	}); err != nil {
 		return domain.BaseRevision{}, fmt.Errorf("read the image's repository tip: %w", err)
 	}
-	if !isRecorded || recorded.RepositoryID == cfg.RepositoryID {
-		return storedRepositoryTip(ctx, st, cfg.Repo, cfg.RepositoryID, cfg.BaseRef)
+	if isServed {
+		return storedRepositoryTip(ctx, st, served.Repo, served.RepositoryID, served.BaseRef)
 	}
 	if !found {
 		return domain.BaseRevision{}, fmt.Errorf("no observed tip of %s, the repository image %s was built for: %w",

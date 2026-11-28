@@ -2,6 +2,7 @@ package daemoncompose
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -57,6 +58,26 @@ func agentBaseSourceSetting(st *store.Store) func(context.Context) (*domain.Agen
 			return nil, err
 		}
 		return source, nil
+	}
+}
+
+// agentBaseSourceFor is the agent_base setting as one served repository's
+// keeper reads it: nil, which keeps nothing, while the setting names another
+// repository cfg serves, whose keeper builds it. A setting that names no
+// served repository still reaches every keeper, which reports it as a fault
+// (engine.ImageUpkeep).
+func agentBaseSourceFor(
+	cfg ClaudeDriverConfig, repositoryID int64, source func(context.Context) (*domain.AgentBaseSettings, error),
+) func(context.Context) (*domain.AgentBaseSettings, error) {
+	return func(ctx context.Context) (*domain.AgentBaseSettings, error) {
+		settings, err := source(ctx)
+		if err != nil || settings == nil || settings.RepositoryID == repositoryID {
+			return settings, err
+		}
+		if _, served := cfg.servedRepository(settings.RepositoryID); served {
+			return nil, nil
+		}
+		return settings, nil
 	}
 }
 
@@ -142,7 +163,7 @@ type agentBaseBump struct {
 }
 
 // handle submits the occurrence's bump task, or nothing when the agent_base
-// setting does not name the daemon's repository, the project's writers run
+// setting does not name the bump's repository, the project's writers run
 // warded, upkeep has read no release pinned at the tip, or no newer release
 // exists. Only a cordoned writer can reach the
 // npm registry the task's measurements need.
@@ -152,7 +173,7 @@ func (b *agentBaseBump) handle(ctx context.Context, occurrence domain.ScheduleEv
 		return fmt.Errorf("read the agent_base setting: %w", err)
 	}
 	if source == nil || source.RepositoryID != b.repositoryID || source.Repository != b.repository {
-		b.logger.Info("agent base bump: the agent_base setting does not name this daemon's repository; opened no task")
+		b.logger.Info("agent base bump: the agent_base setting does not name this repository; opened no task")
 		return nil
 	}
 	var authority engine.ProjectAuthority
@@ -197,43 +218,52 @@ func (b *agentBaseBump) handle(ctx context.Context, occurrence domain.ScheduleEv
 	return nil
 }
 
-// composeAgentBaseBump composes the bump schedule's handler, or nil when the
-// daemon's configured repository has no upkeep or no project on it is
-// configured for manual submission to take the task (the project its
-// maintenance tasks go to, ImageRepairProject). Only that repository's
-// upkeep keeps the agent base, so its tip read is the one the bump compares.
-func composeAgentBaseBump(
-	st *store.Store, attention *signet.Service, cfg ClaudeStartupConfig, wiring *ClaudeComposition,
-	upkeeps imageUpkeeps,
-) *agentBaseBump {
-	var configured *repositoryUpkeep
-	for i := range upkeeps {
-		if upkeeps[i].loop.RepositoryID == cfg.Claude.RepositoryID {
-			configured = &upkeeps[i]
-			break
+// agentBaseBumps are the served repositories' bumps. A fire runs every one,
+// and at most the one on the repository the agent_base setting names opens a
+// task (agentBaseBump.handle).
+type agentBaseBumps []*agentBaseBump
+
+func (b agentBaseBumps) handle(ctx context.Context, occurrence domain.ScheduleEvent) error {
+	var failed []error
+	for _, bump := range b {
+		if err := bump.handle(ctx, occurrence); err != nil {
+			failed = append(failed, fmt.Errorf("repository %s: %w", bump.repository, err))
 		}
 	}
-	if configured == nil {
-		return nil
-	}
-	project, ok := ImageRepairProject(configured.loop.Manual)
-	if !ok {
-		return nil
-	}
+	return errors.Join(failed...)
+}
+
+// composeAgentBaseBumps composes the bump schedule's handlers: one for each
+// repository with upkeep and a project configured for manual submission to
+// take the task (the project its maintenance tasks go to,
+// ImageRepairProject). Each compares the tip read of its own repository's
+// upkeep, the one that keeps the agent base when the setting names it.
+func composeAgentBaseBumps(
+	st *store.Store, attention *signet.Service, cfg ClaudeStartupConfig, wiring *ClaudeComposition,
+	upkeeps imageUpkeeps,
+) agentBaseBumps {
 	logger := cfg.Logger
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	client := &http.Client{Timeout: time.Minute}
-	return &agentBaseBump{
-		store: st, attention: attention, project: project, authority: wiring.projectAuthority,
-		source: agentBaseSourceSetting(st), repository: cfg.Claude.Repo, repositoryID: cfg.Claude.RepositoryID,
-		pinned: harnessBuildRelease(agentbaseline.ClaudeCodeHarnessBuild), tipPinned: configured.upkeep.TipAgentBaseVersion,
-		latest: func(ctx context.Context) (string, error) {
-			return readLatestClaudeCode(ctx, client, claudeCodeLatestURL)
-		},
-		logger: logger.With("subsystem", "agent_base_bump"),
+	var bumps agentBaseBumps
+	for _, served := range upkeeps {
+		project, ok := ImageRepairProject(served.loop.Manual)
+		if !ok {
+			continue
+		}
+		bumps = append(bumps, &agentBaseBump{
+			store: st, attention: attention, project: project, authority: wiring.projectAuthority,
+			source: agentBaseSourceSetting(st), repository: served.loop.Repo, repositoryID: served.loop.RepositoryID,
+			pinned: harnessBuildRelease(agentbaseline.ClaudeCodeHarnessBuild), tipPinned: served.upkeep.TipAgentBaseVersion,
+			latest: func(ctx context.Context) (string, error) {
+				return readLatestClaudeCode(ctx, client, claudeCodeLatestURL)
+			},
+			logger: logger.With("subsystem", "agent_base_bump", "repository", served.loop.Repo),
+		})
 	}
+	return bumps
 }
 
 // harnessBuildRelease is the release a harness build pin names

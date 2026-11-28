@@ -1,7 +1,9 @@
 package daemoncompose
 
 import (
+	"bytes"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"strings"
 	"testing"
@@ -85,7 +87,9 @@ func TestRepositoryLoopsGroupProjectsByRepository(t *testing.T) {
 		{ID: "manual-unbound", Initiator: engine.ManualInitiator{PolicyKeys: npm}},
 		{ID: "manual-elsewhere", RepositoryID: 9, Initiator: engine.ManualInitiator{PolicyKeys: other}},
 	}
-	loops, err := repositoryLoops(repositories, intake, manual)
+	var logged bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logged, nil))
+	loops, err := repositoryLoops(repositories, intake, manual, logger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +98,7 @@ func TestRepositoryLoopsGroupProjectsByRepository(t *testing.T) {
 	}
 	a, b := loops[0], loops[1]
 	if a.RepositoryID != 1 || a.Repo != "owner/a" || a.BaseRef != "main" || a.cardProject() != "project-a" ||
-		!reflect.DeepEqual(a.Projects, []domain.ProjectID{"manual-a", "manual-unbound"}) ||
+		!reflect.DeepEqual(a.Projects, []domain.ProjectID{"manual-a"}) ||
 		!reflect.DeepEqual(a.Policy.Keys, npm) {
 		t.Fatalf("repository 1 loop = %+v", a)
 	}
@@ -107,16 +111,26 @@ func TestRepositoryLoopsGroupProjectsByRepository(t *testing.T) {
 		t.Fatalf("repository 2 loop = %+v", b)
 	}
 
+	// With two repositories served, nothing says which is the unbound
+	// project's, so it joins neither, logged; with one it joins that one.
+	if strings.Count(logged.String(), "manual-unbound") != 1 || strings.Contains(logged.String(), "manual-elsewhere") {
+		t.Fatalf("logged %q, want only the unbound project", logged.String())
+	}
+	one, err := repositoryLoops(repositories[:1], nil, manual, logger)
+	if err != nil || len(one) != 1 || !reflect.DeepEqual(one[0].Projects, []domain.ProjectID{"manual-a", "manual-unbound"}) {
+		t.Fatalf("one repository's loops = %+v, %v; want the unbound project on it", one, err)
+	}
+
 	_, err = repositoryLoops(repositories[:1], nil, append(manual,
-		boundManualProject{ID: "manual-a2", RepositoryID: 1, Initiator: engine.ManualInitiator{PolicyKeys: other}}))
+		boundManualProject{ID: "manual-a2", RepositoryID: 1, Initiator: engine.ManualInitiator{PolicyKeys: other}}), logger)
 	if err == nil || !strings.Contains(err.Error(), "owner/a") {
 		t.Fatalf("one repository's projects with two registry sets: err = %v, want a refusal naming it", err)
 	}
-	_, err = repositoryLoops(append(repositories, loopRepository{Repo: "owner/a", RepositoryID: 1, BaseRef: "dev"}), nil, nil)
+	_, err = repositoryLoops(append(repositories, loopRepository{Repo: "owner/a", RepositoryID: 1, BaseRef: "dev"}), nil, nil, logger)
 	if err == nil {
 		t.Fatal("one repository served on two branches composed")
 	}
-	if loops, err := repositoryLoops([]loopRepository{{Repo: "owner/c", RepositoryID: 3, BaseRef: "main"}}, nil, nil); err != nil ||
+	if loops, err := repositoryLoops([]loopRepository{{Repo: "owner/c", RepositoryID: 3, BaseRef: "main"}}, nil, nil, logger); err != nil ||
 		len(loops) != 1 || loops[0].cardProject() != SchedulerSystemProjectID {
 		t.Fatalf("a loop with no project: %+v, %v; want the system project's card", loops, err)
 	}

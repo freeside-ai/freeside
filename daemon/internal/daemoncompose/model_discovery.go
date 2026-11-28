@@ -111,6 +111,8 @@ func newModelCatalogRefresh(
 		Store: st, ReadSetupToken: ProductionSetupTokenReader(runtime, cfg.ExporterImage, authorize), Now: utcNow,
 	}
 	refresh := modelCatalogRefresh{
+		// The first served project's image stands for every project's: the
+		// probe runs the harness build, which is common to all of them.
 		store: st, readToken: reader.Read, discover: discover, image: string(cfg.wardImage()),
 		discoverCodex: discoverCodex, now: utcNow, logger: logger,
 	}

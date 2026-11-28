@@ -70,6 +70,7 @@ cat >"$out" <<'DAEMON'
 #!/usr/bin/env bash
 if [[ "${1:-}" == submit ]]; then
   printf '%s\n' "$@" >"$STUB_DIR/submit.args"
+  printf '%s\n' "$*" >>"$STUB_DIR/submits.log"
   if [[ "${FAKE_SUBMIT_MODE:-}" == fail ]]; then
     echo 'fake freesided: submission refused' >&2
     exit 1
@@ -92,6 +93,9 @@ if [[ "${FAKE_DAEMON_MODE:-}" == slow-stop ]]; then
   trap 'echo term >"$STUB_DIR/daemon.term"; sleep 2; exit 0' TERM
 else
   trap 'exit 0' TERM
+fi
+if [[ -n "${FAKE_DAEMON_PROJECT:-}" ]]; then
+  mkdir -p "$state/scenario/projects/$FAKE_DAEMON_PROJECT"
 fi
 printf '{"api_url":"http://127.0.0.1:43210","pairing_code":"ABCD","environment":"ephemeral","run_id":"r1"}\n' \
   >"$state/readiness.json"
@@ -329,6 +333,32 @@ assert_line "$CASE_DIR/submit.args" "$root/daemon/scenario/policy.json"
 assert_line "$CASE_DIR/submit.args" "$root/daemon/scenario/publication.json"
 assert_line "$CASE_DIR/submit.args" "$root/daemon/scenario/work-unit.json"
 assert_line "$CASE_DIR/submit.args" 'project-scenario'
+kill -TERM "$INSTANCE_PID"
+finish_instance
+assert_rc 143
+assert_stopped "$CASE_DIR/daemon.pid"
+assert_no_roots "$REPO"
+
+begin_case "a scenario of several projects submits each project's task"
+REPO=$CASE_DIR/repo
+make_repo "$REPO"
+FAKE_DAEMON_PROJECT=project-other start_instance "$REPO" --daemon-only --scenario two-projects
+submitted_both() { [[ "$(grep -c '^task=' "$CASE_DIR/stdout")" == 2 ]]; }
+for _ in $(seq 1 100); do
+  submitted_both && break
+  sleep 0.1
+done
+if submitted_both; then ok; else report_failure "did not print one task per project"; fi
+if [[ "$(head -n 1 "$CASE_DIR/submits.log")" == *" -project project-scenario" ]]; then ok; else
+  report_failure "did not submit the scenario's own project first"
+fi
+root=$(sed -n 's/^root=//p' "$CASE_DIR/stdout")
+db="$root/daemon/freeside.db"
+for project in "project-scenario" "project-other"; do
+  inputs="$root/daemon/scenario"
+  [[ "$project" == "project-scenario" ]] || inputs="$inputs/projects/$project"
+  assert_line "$CASE_DIR/submits.log" "submit -db $db -task $inputs/task.md -policy $inputs/policy.json -publication $inputs/publication.json -work-unit $inputs/work-unit.json -project $project"
+done
 kill -TERM "$INSTANCE_PID"
 finish_instance
 assert_rc 143

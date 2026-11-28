@@ -39,9 +39,10 @@ type scenarioStageDriver struct {
 	blobs    *signet.BlobStore
 	imports  ScenarioImportAuthority
 	exports  ScenarioExportLookup
-	// baseDir is the repository the delivery imports over; workDir holds
-	// each delivery's workspace, handoff, and checkout while it is built.
-	baseDir string
+	// world names the repository each project's delivery imports over;
+	// workDir holds each delivery's workspace, handoff, and checkout while
+	// it is built.
+	world   scenarioWorld
 	workDir string
 }
 
@@ -68,16 +69,28 @@ func (d scenarioStageDriver) Start(ctx context.Context, id domain.InvocationID, 
 		// The fake refuses a second start of the same id.
 		return d.StageDriver.Start(ctx, id, spec)
 	}
+	var run domain.Run
+	if err := d.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		run, err = tx.GetRun(ctx, spec.RunID)
+		return err
+	}); err != nil {
+		return fmt.Errorf("scenario %s: read run %s: %w", d.scenario.Name, spec.RunID, err)
+	}
+	project, err := d.world.project(run.ProjectID)
+	if err != nil {
+		return err
+	}
 	if engine.IsSpecificationInvocationIdentity(id, spec.RunID, spec.StageID) {
-		if err := specifyfake.Script(d.StageDriver, id, 0, 0, specificationOutput(d.scenario)); err != nil {
+		if err := specifyfake.Script(d.StageDriver, id, 0, 0, specificationOutput(project.ScenarioProject)); err != nil {
 			return err
 		}
 		return d.StageDriver.Start(ctx, id, spec)
 	}
-	if refused, err := d.refuseOnQuota(ctx, id, spec); err != nil || refused {
+	if refused, err := d.refuseOnQuota(ctx, id, spec, run); err != nil || refused {
 		return err
 	}
-	if err := d.deliver(ctx, id, spec); err != nil {
+	if err := d.deliver(ctx, id, spec, project); err != nil {
 		return fmt.Errorf("scenario %s: deliver %s: %w", d.scenario.Name, id, err)
 	}
 	d.Script(id, fake.StageScript{
@@ -91,19 +104,11 @@ func (d scenarioStageDriver) Start(ctx context.Context, id domain.InvocationID, 
 // when the scenario has one and the run is its campaign's first attempt. A
 // later attempt delivers.
 func (d scenarioStageDriver) refuseOnQuota(
-	ctx context.Context, id domain.InvocationID, spec exec.StartSpec,
+	ctx context.Context, id domain.InvocationID, spec exec.StartSpec, run domain.Run,
 ) (bool, error) {
 	refusal := d.scenario.QuotaRefusal
 	if refusal == nil {
 		return false, nil
-	}
-	var run domain.Run
-	if err := d.store.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		run, err = tx.GetRun(ctx, spec.RunID)
-		return err
-	}); err != nil {
-		return false, fmt.Errorf("scenario %s: read run %s: %w", d.scenario.Name, spec.RunID, err)
 	}
 	if run.AttemptNumber > 1 {
 		return false, nil
@@ -131,7 +136,9 @@ var scenarioCommitDate = time.Unix(1700000000, 0).UTC()
 // deliver records the implementation export for one invocation. A start
 // retried after a crash finds the export already recorded and records
 // nothing.
-func (d scenarioStageDriver) deliver(ctx context.Context, id domain.InvocationID, spec exec.StartSpec) error {
+func (d scenarioStageDriver) deliver(
+	ctx context.Context, id domain.InvocationID, spec exec.StartSpec, project scenarioProjectWorld,
+) error {
 	if _, recorded, err := d.exports.LookupExecutionExportRecord(ctx, id); err != nil || recorded {
 		return err
 	}
@@ -149,7 +156,7 @@ func (d scenarioStageDriver) deliver(ctx context.Context, id domain.InvocationID
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	workspace := filepath.Join(dir, "workspace")
-	if err := writeTree(workspace, d.scenario.workspace()); err != nil {
+	if err := writeTree(workspace, project.workspace()); err != nil {
 		return err
 	}
 	handoff := filepath.Join(dir, "handoff")
@@ -162,7 +169,7 @@ func (d scenarioStageDriver) deliver(ctx context.Context, id domain.InvocationID
 		return err
 	}
 	checkout := filepath.Join(dir, "checkout")
-	if _, err := scenarioGit(d.workDir, "clone", "-q", "--no-hardlinks", d.baseDir, checkout); err != nil {
+	if _, err := scenarioGit(d.workDir, "clone", "-q", "--no-hardlinks", project.BaseDir, checkout); err != nil {
 		return err
 	}
 	options, err := d.imports.ImportOptionsRecord(
@@ -219,8 +226,8 @@ func (d scenarioStageDriver) putExport(manifest export.Manifest, handoff string)
 	return digest, nil
 }
 
-func specificationOutput(sc Scenario) specify.Output {
-	specification := sc.Specification
+func specificationOutput(project ScenarioProject) specify.Output {
+	specification := project.Specification
 	return specify.Output{Specification: &specification}
 }
 
@@ -239,12 +246,12 @@ func (s scenarioReviewSource) RequestReview(ctx context.Context, id domain.Invoc
 }
 
 // scenarioRoom runs verification as host processes. Its recipe is the one
-// the scenario's project image records, as a real image room reads it from
-// the image.
+// its project image records, as a real image room reads it from the image.
 type scenarioRoom struct {
 	verify.ProcRoom
+	recipe []byte
 }
 
-func (scenarioRoom) ReadRecipe(context.Context) ([]byte, error) {
-	return bytes.Clone(ScenarioRecipe), nil
+func (r scenarioRoom) ReadRecipe(context.Context) ([]byte, error) {
+	return bytes.Clone(r.recipe), nil
 }
