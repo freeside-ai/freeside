@@ -227,9 +227,10 @@ func status(t *testing.T, readiness domain.ProjectReadiness, check domain.Projec
 }
 
 // TestProjectReadinessBreakAndRepair: a broken trust profile, seen by the
-// pre-dispatch refresh, opens one Blocking card naming trust_profile and
-// closes the operating gate; repairing it concludes the card and opens the
-// gate.
+// pre-dispatch refresh, opens one Advisory card naming the project and
+// trust_profile, and the readiness gate refuses the project while the
+// operating gate stays open (#3212); repairing it concludes the card and
+// the gate passes.
 func TestProjectReadinessBreakAndRepair(t *testing.T) {
 	t.Parallel()
 	f := newReadinessFixture(t)
@@ -247,21 +248,67 @@ func TestProjectReadinessBreakAndRepair(t *testing.T) {
 		t.Fatalf("broken profile: %d open cards, want 1", len(cards))
 	}
 	card := cards[0]
-	if card.ProjectID != readinessProject || card.Posture == nil || *card.Posture != domain.HealthPostureBlocking ||
+	if card.ProjectID != readinessProject || card.Posture == nil || *card.Posture != domain.HealthPostureAdvisory ||
 		!strings.Contains(card.Reason, string(readinessProject)) ||
 		!strings.Contains(card.Reason, string(domain.ProjectReadinessTrustProfile)) {
 		t.Fatalf("card = %+v", card)
 	}
-	if err := f.operatingGate(); !errors.Is(err, domain.ErrBlockingSystemHealth) {
-		t.Fatalf("operating gate with the card open = %v, want ErrBlockingSystemHealth", err)
+	if err := f.operatingGate(); err != nil {
+		t.Fatalf("operating gate with the card open = %v, want open", err)
+	}
+	if err := f.gateErr(e, readinessProject); !errors.Is(err, domain.ErrProjectNotReady) {
+		t.Fatalf("readiness gate with the card open = %v, want ErrProjectNotReady", err)
 	}
 	f.trust(readinessReviewDigest, selectorRepositoryID, "repaired/**")
 	f.refresh(e)
 	if cards := f.openCards(); len(cards) != 0 {
 		t.Fatalf("repaired profile left cards %+v", cards)
 	}
+	if err := f.gateErr(e, readinessProject); err != nil {
+		t.Fatalf("readiness gate after repair = %v", err)
+	}
+}
+
+// TestProjectReadinessRefilesABlockingCard: a readiness card filed Blocking
+// by a daemon from before the card turned advisory is concluded and filed
+// again Advisory, since a card's posture is fixed when it is filed; until
+// then the open Blocking card would hold every project's admissions.
+func TestProjectReadinessRefilesABlockingCard(t *testing.T) {
+	t.Parallel()
+	f := newReadinessFixture(t)
+	f.trust(readinessReviewDigest, selectorRepositoryID+1, "broken/**")
+	blocking := domain.HealthPostureBlocking
+	createdAt := f.now
+	old, err := domain.NewAttentionItem(domain.AttentionItemInput{
+		ID:        "system-health-doctor-" + operations.ProjectNotReadyCode + "-0",
+		ProjectID: readinessProject,
+		Subject:   domain.Subject{Type: domain.SubjectSystem, ID: "daemon"},
+		Type:      domain.AttentionSystemHealth, Priority: domain.PriorityHigh,
+		Reason:            "Doctor check project_not_ready is unhealthy: from an older daemon",
+		RequestedDecision: []domain.Action{domain.ActionRunDoctor, domain.ActionAcknowledge, domain.ActionStopUnattended},
+		HealthDiagnostic: &domain.HealthDiagnostic{
+			Code: operations.ProjectNotReadyCode, Impairs: domain.ImpairedCapabilityUnattendedAdmission,
+		},
+		ItemVersion: 1, InterruptionClass: domain.InterruptionExceptional,
+		CreatedAt: &createdAt, Posture: &blocking, Status: domain.StatusOpen,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.doctor().Attention.PutItem(t.Context(), old); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.operatingGate(); !errors.Is(err, domain.ErrBlockingSystemHealth) {
+		t.Fatalf("operating gate under the old card = %v, want ErrBlockingSystemHealth", err)
+	}
+	f.refresh(f.evaluator(nil))
+	cards := f.openCards()
+	if len(cards) != 1 || cards[0].ID == old.ID || cards[0].Posture == nil ||
+		*cards[0].Posture != domain.HealthPostureAdvisory {
+		t.Fatalf("open cards = %+v, want one Advisory card in place of %s", cards, old.ID)
+	}
 	if err := f.operatingGate(); err != nil {
-		t.Fatalf("operating gate after repair = %v", err)
+		t.Fatalf("operating gate after the refile = %v, want open", err)
 	}
 }
 
@@ -300,27 +347,25 @@ func TestProjectReadinessOpensOneCard(t *testing.T) {
 
 // TestProjectReadinessCardConcludedByAnotherComposition: a readiness card
 // is kept by a daemon evaluating its project and concluded by one that
-// evaluates another project or none, so a settings change cannot leave a
-// card holding unattended admission with nothing left to converge it.
+// evaluates other projects or none, so a settings change cannot leave a
+// card reporting a project not ready with nothing left to converge it.
 func TestProjectReadinessCardConcludedByAnotherComposition(t *testing.T) {
 	t.Parallel()
 	f := newReadinessFixture(t)
 	f.bot.err = errors.New("multiple GitHub Apps have authority")
 	f.evaluate(f.evaluator(nil))
-	if err := f.doctor().ConcludeProjectReadinessExcept(t.Context(), readinessProject); err != nil {
+	if err := f.doctor().ConcludeProjectReadinessExcept(t.Context(),
+		[]domain.ProjectID{"project-other", readinessProject}); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.openCards()) != 1 || f.operatingGate() == nil {
+	if len(f.openCards()) != 1 {
 		t.Fatal("the daemon evaluating the project concluded its card")
 	}
-	if err := f.doctor().ConcludeProjectReadinessExcept(t.Context(), "project-other"); err != nil {
+	if err := f.doctor().ConcludeProjectReadinessExcept(t.Context(), []domain.ProjectID{"project-other"}); err != nil {
 		t.Fatal(err)
 	}
 	if cards := f.openCards(); len(cards) != 0 {
 		t.Fatalf("open cards = %+v, want the other project's card concluded", cards)
-	}
-	if err := f.operatingGate(); err != nil {
-		t.Fatalf("operating gate = %v, want open", err)
 	}
 }
 

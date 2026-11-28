@@ -3311,9 +3311,10 @@ Build With The Deputy). To start real work on `prod`, with
    about to restart, so read it again if it says `false`), and
    `freesided inspect health -db "$DB"` lists no blocking `system_health`
    item. A start that failed prints `"executes":false`, and its card names
-   the condition in the table below and the fix. A blocking
-   `project_not_ready` item means a readiness check failed; repair it, and
-   the next pass clears it.
+   the condition in the table below and the fix. An advisory
+   `project_not_ready` item means a readiness check failed for the project
+   it names, which holds only that project's work; repair it, and the next
+   pass clears it.
 6. **Submit work.** A paired client's `submit_task`, when
    `manual_submission_config` names the project (Configure Client Task
    Submission); `freesided submit -db "$DB" ...`, which goes through the
@@ -5096,15 +5097,17 @@ store-local checks rerun in the health refresh before each invocation
 dispatch, and a GitHub check that did not pass is retried there at most once a
 minute, so a repair made outside the daemon clears the item without waiting
 for the daily doctor pass. A record that is not wholly `passed` converges on
-one blocking `system_health` item for the project (diagnostic code
-`project_not_ready`) whose detail names each check that did not pass. Like
-every blocking `system_health` item, it holds all unattended admission (hold
-reason `blocking_system_health`). Clear it by repairing the named check; the
-next refresh or pass that sees every check pass resolves the item. A
-flag-composed unattended daemon names no project and keeps no readiness
-record. Each doctor pass concludes a `project_not_ready` item for any project
-the daemon does not evaluate, so one left by a composition for another project
-does not hold admission.
+one advisory `system_health` item for the project (diagnostic code
+`project_not_ready`) whose detail names each check that did not pass. The
+item holds nothing itself, so it leaves the operating gate open for every
+other project (#3212); the readiness gate holds that project's own work, as
+below. Clear it by repairing the named check; the next refresh or pass that
+sees every check pass resolves the item. A blocking `project_not_ready` item
+an older daemon filed is concluded and filed again as advisory on the first
+pass that observes the project. A flag-composed unattended daemon names no
+project and keeps no readiness record. Each doctor pass concludes a
+`project_not_ready` item for any project the daemon does not evaluate, so one
+left by a composition for another project does not linger.
 
 While the project is not ready, that daemon also takes no new work for it. A
 paired client's `submit_task` is refused with a 400, and a `freesided submit`
@@ -5119,10 +5122,14 @@ head moved while it ran holds its run under `blocking_system_health` until
 then. The image-repair task alone is still opened when `writer_image` is the
 only check that did not pass, since repairing the image is what clears it.
 Each of these checks reruns the store-local checks against the record, so a
-trust profile or review configuration changed since the last pass is caught. A
-`freesided submit` with no running daemon writes to the database directly and
-is not refused; the next daemon's blocking item holds the task at admission
-instead.
+trust profile or review configuration changed since the last pass is caught.
+At dispatch, each of the project's launches, new or recorded and not yet
+started, holds its run under `blocking_system_health` and records no
+admission, and a reply to one of its cards waits; another project's launches
+in the same pass still start. The first pass after the project is ready
+starts them and clears the hold. A `freesided submit` with no running daemon
+writes to the database directly and is not refused; the next daemon holds the
+task's launch at dispatch instead.
 
 Doctor also reports a `credential_integrity` finding, which is unhealthy when
 any enrollment's current generation carries a credential-integrity mark. On a

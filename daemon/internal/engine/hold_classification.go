@@ -105,6 +105,14 @@ var holdClasses = []holdClass{
 		sentinel: store.ErrExecutionPauseInForce, action: holdActionInvocation,
 		reason: domain.HoldBlockingSystemHealth, clearsOnStart: true,
 	},
+	// A project that is not ready holds each of its own launches the same
+	// way, so another project's launches behind it in the pass still start
+	// (#3212). Its project_not_ready card is advisory, like the pause's, so
+	// this hold is what shows that the launch waits on readiness.
+	{
+		sentinel: domain.ErrProjectNotReady, action: holdActionInvocation,
+		reason: domain.HoldBlockingSystemHealth, clearsOnStart: true,
+	},
 	// Capacity, memory, cordoned-launch, image-upkeep, and quota-window holds
 	// are current scheduling state, not history, so starting the invocation
 	// clears them.

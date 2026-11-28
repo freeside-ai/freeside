@@ -818,8 +818,19 @@ func (e *Engine) dispatchAdmittedIntent(
 		// and finish (issue #3104). It comes after the quota park, so a parked
 		// attempt keeps the hold that names its window. recordAttempt checks
 		// again in the transaction that appends the attempt.
+		// A project that is not ready holds its new attempt before admission
+		// is derived, so it pays for no base fetch or image selection each
+		// pass, and before admission's own policy checks, whose refusals
+		// end the pass for every project (#3212). recordAttempt checks
+		// again in the same transaction.
 		if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
-			return tx.RequireNewWorkOpen(ctx)
+			if err := tx.RequireNewWorkOpen(ctx); err != nil {
+				return err
+			}
+			if e.admission == nil || e.admission.environment.OperatingMode == domain.ModeUnattended {
+				return requireProjectReady(ctx, e.readinessGate, tx, binding.run.ProjectID)
+			}
+			return nil
 		}); err != nil {
 			return false, false, fmt.Errorf("intent %q: %w", entry.IdempotencyKey, err)
 		}
@@ -1437,6 +1448,9 @@ func (e *Engine) recordAttempt(
 						if err := tx.RequireUnattendedAdmissible(ctx, stored); err != nil {
 							return fmt.Errorf("replayed invocation %q: %w", invocationID, err)
 						}
+						if err := e.requireAdmissionProjectReady(ctx, &tx.ReadTx, stored, run.ProjectID); err != nil {
+							return fmt.Errorf("replayed invocation %q: %w", invocationID, err)
+						}
 						if err := e.requireReviewConfigurationApproved(ctx, tx, stored); err != nil {
 							return fmt.Errorf("replayed invocation %q: %w", invocationID, err)
 						}
@@ -1483,6 +1497,9 @@ func (e *Engine) recordAttempt(
 			return err
 		}
 		if fresh != nil {
+			if err := e.requireAdmissionProjectReady(ctx, &tx.ReadTx, *fresh, run.ProjectID); err != nil {
+				return err
+			}
 			if err := e.requireReviewConfigurationApproved(ctx, tx, *fresh); err != nil {
 				return err
 			}
@@ -1554,6 +1571,20 @@ func (e *Engine) recordAttempt(
 			fmt.Errorf("record invocation %q on run %q: %w", invocationID, runID, err)
 	}
 	return added, effective, bound, nil
+}
+
+// requireAdmissionProjectReady holds an unattended admission of a project
+// that is not ready, in the admitting transaction (#3212): the readiness
+// gate's refusal holds that one invocation (holdClasses), so a project whose
+// readiness broke holds only its own launches. An attended admission is not
+// gated, as the operating gate never gated one.
+func (e *Engine) requireAdmissionProjectReady(
+	ctx context.Context, tx *store.ReadTx, admission domain.ExecutionAdmission, project domain.ProjectID,
+) error {
+	if admission.OperatingMode != domain.ModeUnattended {
+		return nil
+	}
+	return requireProjectReady(ctx, e.readinessGate, tx, project)
 }
 
 func (e *Engine) requireReviewConfigurationApproved(

@@ -644,6 +644,39 @@ func TestAttentionDiscussionRecoversAfterStoreRestart(t *testing.T) {
 	}
 }
 
+// TestAttentionDiscussionWaitsOnItsProjectsReadiness: unattended, a reply on
+// a card of a project that is not ready waits before any provider call,
+// while another project's cards are not held (#3212). Once the project is
+// ready the next pass replies.
+func TestAttentionDiscussionWaitsOnItsProjectsReadiness(t *testing.T) {
+	t.Parallel()
+	driver := inferencefake.New()
+	driver.Script(inference.AttentionDiscussionSiteID, inferencefake.Script{Response: inference.Response{
+		Output: []byte(`{"reply":"once ready"}`), ComputeUnits: 1,
+	}})
+	f := newAttentionDiscussionFixture(t, domain.AttentionExecutionFailure, driver)
+	f.submit(t)
+	engine := f.engine(t, true)
+	engine.admission = &admitter{environment: AdmissionEnvironment{OperatingMode: domain.ModeUnattended}}
+	gate := &projectGate{}
+	gate.refuse("project-discussion")
+	engine.readinessGate = gate.gate
+	if result, err := engine.Reconcile(t.Context()); err != nil || result.ResultsAccepted != 0 {
+		t.Fatalf("not-ready Reconcile = %#v, %v", result, err)
+	}
+	if requests := driver.Requests(); len(requests) != 0 {
+		t.Fatalf("a not-ready project's discussion reached the provider: %#v", requests)
+	}
+	held, err := engine.attentionDiscussionHeld(t.Context(), "project-other")
+	if err != nil || held {
+		t.Fatalf("another project's discussion held = %t, %v; want false", held, err)
+	}
+	gate.refuse()
+	if result, err := reconcileSettled(t, engine); err != nil || result.ResultsAccepted != 1 {
+		t.Fatalf("ready Reconcile = %#v, %v", result, err)
+	}
+}
+
 // TestAttentionDiscussionWaitsOutAnUpdateDrain: a drain holds a new reply in
 // either operating mode, before any provider call, and leaves the intent
 // pending; the lift lets the next pass reply.
@@ -673,7 +706,7 @@ func TestAttentionDiscussionWaitsOutAnUpdateDrain(t *testing.T) {
 			if _, err := drain.Cancel(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			held, err := engine.attentionDiscussionHeld(t.Context())
+			held, err := engine.attentionDiscussionHeld(t.Context(), "project-widgets")
 			if err != nil || held {
 				t.Fatalf("held after the lift = %t, %v; want false", held, err)
 			}

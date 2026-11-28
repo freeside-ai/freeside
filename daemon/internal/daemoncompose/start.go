@@ -1014,9 +1014,9 @@ func newDoctorPass(
 		// A readiness card this daemon does not evaluate was left by a
 		// composition for another project, or by one that kept a record
 		// when this one keeps none; nothing else would conclude it.
-		var evaluated domain.ProjectID
+		var evaluated []domain.ProjectID
 		if readiness != nil {
-			evaluated = readiness.evaluators[0].project
+			evaluated = readiness.projects()
 		}
 		err = errors.Join(err, doctor.ConcludeProjectReadinessExcept(runCtx, evaluated))
 		// A failed doctor check does not keep readiness from being
