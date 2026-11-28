@@ -1,0 +1,417 @@
+package daemoncompose
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
+	"github.com/freeside-ai/freeside/daemon/internal/cordonhost"
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/store"
+)
+
+// ExecutionHostsConfig is how the daemon reaches its named execution hosts
+// (plan §5.7 Execution Hosts).
+type ExecutionHostsConfig struct {
+	// LauncherSocket is the host launcher's socket on every named host,
+	// where the fleet repository installs it. Empty composes no named host:
+	// each one stays unreachable and the daemon's own host carries on.
+	LauncherSocket string
+	// Build is the daemon's build. A launcher on any other is refused at
+	// its hello, before anything else crosses.
+	Build string
+}
+
+const (
+	// executionHostsDir holds, under the state directory, the daemon's SSH
+	// key (ssh/) and each named host's known_hosts and scratch (<id>/).
+	executionHostsDir = "execution-hosts"
+	daemonKeyDir      = "ssh"
+	// forwardSocketsDir holds each forward's local socket, <id>.sock. It is
+	// a short name of its own because a Unix socket's path is limited to
+	// 104 bytes.
+	forwardSocketsDir = "hosts"
+	// hostObserveInterval is how often a host's hello is read between the
+	// forward's own state changes.
+	hostObserveInterval = 30 * time.Second
+	hostHelloTimeout    = 10 * time.Second
+)
+
+// daemonKeyPath is the daemon's SSH private key under stateDir.
+func daemonKeyPath(stateDir string) string {
+	return filepath.Join(stateDir, executionHostsDir, daemonKeyDir, cordonhost.DaemonKeyName)
+}
+
+// DaemonPublicKey makes the daemon's SSH key under stateDir if it has none
+// and returns its public half, the line the operator installs in each named
+// host's /etc/ssh/authorized_keys/<account>.
+func DaemonPublicKey(ctx context.Context, stateDir string) (string, error) {
+	return cordonhost.EnsureDaemonKey(ctx, cordonhost.SSHKeygen, filepath.Dir(daemonKeyPath(stateDir)))
+}
+
+// daemonSecrets are the daemon's files and socket directories that reach
+// named hosts, for the cordon suite to prove out of a launch's reach. It
+// creates the socket directory, so the probe never depends on a live
+// forward; the key is proved absent until a host is named.
+func daemonSecrets(stateDir string) (cordon.DaemonSecrets, error) {
+	sockets := filepath.Join(stateDir, forwardSocketsDir)
+	if err := os.MkdirAll(sockets, 0o700); err != nil {
+		return cordon.DaemonSecrets{}, fmt.Errorf("forward socket directory: %w", err)
+	}
+	return cordon.DaemonSecrets{Files: []string{daemonKeyPath(stateDir)}, SocketDirs: []string{sockets}}, nil
+}
+
+// namedHosts are the composed named hosts: each one's gate, which the
+// stage driver routes its starts to, and the forward and observer that
+// keep it reachable. Close detaches every gate, then stops every forward
+// and observer and waits for them.
+type namedHosts struct {
+	gates  map[domain.ExecutionHostID]*cordonGate
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+}
+
+// Close detaches the gates and stops the forwards and observers.
+func (n *namedHosts) Close(context.Context) error {
+	if n == nil {
+		return nil
+	}
+	for _, gate := range n.gates {
+		gate.Detach()
+	}
+	n.cancel()
+	n.wg.Wait()
+	return nil
+}
+
+// composeNamedHosts composes every named host the store records: a forward
+// from a local socket under the state directory to the host's launcher
+// socket, a launcher client over that socket, and a gate over the client
+// whose proofs are the host's. Each host's forward and observer start on
+// ctx; the observer joins the host's suite to proofs after its first good
+// hello, so startup never waits on the network.
+//
+// A host that can't be composed (no launcher socket configured, a path too
+// long, a key the daemon can't make) is logged, set unreachable, since an
+// earlier start may have cleared that, and left out; the daemon's own host
+// carries on. Only the store's read fails it.
+//
+// Tier A: it builds the forward that carries a launch's token to a host,
+// pinned to the host's recorded key, and the gate that sends it.
+func composeNamedHosts(
+	ctx context.Context, cfg ClaudeDriverConfig, proofs *cordonProofs, seeder cordon.Seeder,
+	gates cordonGateConfig, exportRoot string, logger *slog.Logger,
+) (*namedHosts, error) {
+	var hosts []domain.ExecutionHost
+	if err := gates.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		hosts, err = tx.ListExecutionHosts(ctx)
+		return err
+	}); err != nil {
+		return nil, fmt.Errorf("read the execution hosts: %w", err)
+	}
+	var named []domain.ExecutionHost
+	for _, host := range hosts {
+		if host.Reach != nil {
+			named = append(named, host)
+		}
+	}
+	if len(named) == 0 {
+		return nil, nil
+	}
+	refuse := func(host domain.ExecutionHost, err error) {
+		logger.Error("execution host not composed; it stays unreachable",
+			"host", string(host.ID), "name", host.Name, "error", err)
+		if _, err := applyHostConditions(ctx, gates.store, host.ID, time.Now().UTC(),
+			[]hostConditionWant{{domain.ExecutionHostUnreachable, true}}); err != nil {
+			logger.Error("execution host not composed: set it unreachable", "host", string(host.ID), "error", err)
+		}
+	}
+	if cfg.ExecutionHosts.LauncherSocket == "" {
+		for _, host := range named {
+			refuse(host, errors.New("no -execution-host-launcher-socket is configured"))
+		}
+		return nil, nil
+	}
+	if cfg.ExecutionHosts.Build == "" {
+		return nil, errors.New("compose the execution hosts: the daemon's build is required")
+	}
+	// The forward reads the private file; the public half is the
+	// operator's to install (freesided execution-host public-key).
+	if _, err := DaemonPublicKey(ctx, cfg.StateDir); err != nil {
+		for _, host := range named {
+			refuse(host, err)
+		}
+		return nil, nil
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	n := &namedHosts{gates: map[domain.ExecutionHostID]*cordonGate{}, cancel: cancel}
+	for _, host := range named {
+		h, err := composeNamedHost(cfg, host, proofs, seeder, gates, exportRoot, logger)
+		if err != nil {
+			refuse(host, err)
+			continue
+		}
+		n.gates[host.ID] = h.gate
+		n.wg.Add(2)
+		go func() {
+			defer n.wg.Done()
+			h.forward.Run(runCtx)
+		}()
+		go func() {
+			defer n.wg.Done()
+			h.observer.run(runCtx)
+		}()
+	}
+	return n, nil
+}
+
+// namedHost is one composed host before it runs.
+type namedHost struct {
+	gate     *cordonGate
+	forward  *cordonhost.Forward
+	observer *hostObserver
+}
+
+func composeNamedHost(
+	cfg ClaudeDriverConfig, host domain.ExecutionHost, proofs *cordonProofs, seeder cordon.Seeder,
+	gates cordonGateConfig, exportRoot string, logger *slog.Logger,
+) (namedHost, error) {
+	if host.RunAccount.Name == nil {
+		return namedHost{}, errors.New("a named host's record names no run account")
+	}
+	dir := filepath.Join(cfg.StateDir, executionHostsDir, string(host.ID))
+	scratch := filepath.Join(dir, "scratch")
+	if err := os.MkdirAll(scratch, 0o700); err != nil {
+		return namedHost{}, fmt.Errorf("host directory: %w", err)
+	}
+	knownHosts := filepath.Join(dir, "known_hosts")
+	// Written from the record on every start, so the pinned key is the only
+	// one ssh accepts, whatever an earlier start left.
+	if err := cordonhost.WriteKnownHosts(knownHosts, string(host.ID), host.Reach.HostKey); err != nil {
+		return namedHost{}, err
+	}
+	sockets := filepath.Join(cfg.StateDir, forwardSocketsDir)
+	if err := os.MkdirAll(sockets, 0o700); err != nil {
+		return namedHost{}, fmt.Errorf("forward socket directory: %w", err)
+	}
+	socket := filepath.Join(sockets, string(host.ID)+".sock")
+	client, err := cordonhost.NewClient(cordonhost.ClientConfig{
+		Socket: socket, Build: cfg.ExecutionHosts.Build, Seeder: seeder,
+		Recorder: proofs.Recorder(host.ID), ScratchRoot: scratch, ExportRoot: exportRoot,
+	})
+	if err != nil {
+		return namedHost{}, err
+	}
+	observer := newHostObserver(host.ID, client.Hello, gates.store, logger, func(ctx context.Context, digest func() domain.Digest) {
+		if err := proofs.Add(ctx, host.ID, client, digest); err != nil && ctx.Err() == nil {
+			logger.Error("execution host's conformance pass", "host", string(host.ID), "error", err)
+		}
+	})
+	forward, err := cordonhost.NewForward(cordonhost.ForwardConfig{
+		SSH: cordonhost.SSH, Address: host.Reach.Address, Account: *host.RunAccount.Name,
+		HostKeyAlias: string(host.ID), KnownHosts: knownHosts,
+		Identity:    daemonKeyPath(cfg.StateDir),
+		LocalSocket: socket, RemoteSocket: cfg.ExecutionHosts.LauncherSocket, Home: dir,
+	}, observer.forwardChanged, logger.With("host", string(host.ID)))
+	if err != nil {
+		return namedHost{}, err
+	}
+	return namedHost{
+		gate: newCordonGate(client, host.ID, proofs, gates), forward: forward, observer: observer,
+	}, nil
+}
+
+// cordonGates are every composed host's gate. Close detaches them all and
+// then stops the named hosts' forwards, so no session the driver cancels
+// afterwards reaches a launch.
+type cordonGates struct {
+	gates []*cordonGate
+	named *namedHosts
+}
+
+func (c cordonGates) detach() {
+	for _, gate := range c.gates {
+		gate.Detach()
+	}
+}
+
+// Close detaches every gate and stops the named hosts.
+func (c cordonGates) Close(ctx context.Context) error {
+	c.detach()
+	return c.named.Close(ctx)
+}
+
+// hostConditionStore is the part of the store a host observer uses.
+type hostConditionStore interface {
+	Read(context.Context, func(*store.ReadTx) error) error
+	Write(context.Context, func(*store.WriteTx) error) error
+}
+
+// hostObserver keeps a named host's reach conditions in line with its
+// launcher's hello, read after each forward state change and every
+// hostObserveInterval:
+//
+//   - A hello with host facts clears unreachable, and sets or clears
+//     no_desktop_session from the facts.
+//   - A hello that fails, the forward being down, the launcher being on
+//     another build (until #3112 gives that its own state), or its facts
+//     unreadable (which refuses every launch), sets unreachable and leaves
+//     no_desktop_session as it was.
+//
+// It reads the host before it writes and opens a Write only on a change,
+// because every Write moves the server revision. After the first good
+// hello it calls join once, with a reader of the newest hello's
+// configuration digest.
+type hostObserver struct {
+	host   domain.ExecutionHostID
+	hello  func(context.Context) (cordonhost.Hello, error)
+	store  hostConditionStore
+	now    func() time.Time
+	logger *slog.Logger
+	join   func(context.Context, func() domain.Digest)
+	joined bool
+	digest atomic.Pointer[domain.Digest]
+	wake   chan struct{}
+}
+
+func newHostObserver(
+	host domain.ExecutionHostID, hello func(context.Context) (cordonhost.Hello, error), st hostConditionStore,
+	logger *slog.Logger, join func(context.Context, func() domain.Digest),
+) *hostObserver {
+	return &hostObserver{
+		host: host, hello: hello, store: st, now: func() time.Time { return time.Now().UTC() },
+		logger: logger, join: join, wake: make(chan struct{}, 1),
+	}
+}
+
+// forwardChanged is the forward's state callback: either change is read
+// at once.
+func (o *hostObserver) forwardChanged(bool) {
+	select {
+	case o.wake <- struct{}{}:
+	default:
+	}
+}
+
+// configurationDigest is the newest hello's, empty before one.
+func (o *hostObserver) configurationDigest() domain.Digest {
+	if d := o.digest.Load(); d != nil {
+		return *d
+	}
+	return ""
+}
+
+func (o *hostObserver) run(ctx context.Context) {
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	timer := time.NewTimer(hostObserveInterval)
+	defer timer.Stop()
+	for {
+		reached, err := o.observe(ctx)
+		if errors.Is(err, store.ErrNotFound) {
+			o.logger.Warn("execution host was removed; no longer observing it", "host", string(o.host))
+			return
+		}
+		if err != nil && ctx.Err() == nil {
+			o.logger.Error("record execution host conditions", "host", string(o.host), "error", err)
+		}
+		if reached && !o.joined {
+			o.joined = true
+			wg.Go(func() { o.join(ctx, o.configurationDigest) })
+		}
+		timer.Reset(hostObserveInterval)
+		select {
+		case <-ctx.Done():
+			return
+		case <-o.wake:
+		case <-timer.C:
+		}
+	}
+}
+
+// observe reads the host's hello and records what it says, reporting
+// whether the host was reached with readable facts. A hello cut short by
+// ctx's end, or refused because shutdown detached the client before it
+// canceled ctx, records nothing, so a shutdown never marks a host
+// unreachable.
+func (o *hostObserver) observe(ctx context.Context) (bool, error) {
+	helloCtx, cancel := context.WithTimeout(ctx, hostHelloTimeout)
+	hello, err := o.hello(helloCtx)
+	cancel()
+	if ctx.Err() != nil || errors.Is(err, cordon.ErrDetached) {
+		return false, nil
+	}
+	reached := err == nil && hello.Facts != nil
+	if err == nil {
+		o.digest.Store(&hello.ConfigurationDigest)
+	}
+	want := []hostConditionWant{{domain.ExecutionHostUnreachable, !reached}}
+	if reached {
+		want = append(want, hostConditionWant{domain.ExecutionHostNoDesktopSession, !hello.Facts.DesktopSession})
+	}
+	changed, writeErr := applyHostConditions(ctx, o.store, o.host, o.now(), want)
+	if changed {
+		switch {
+		case reached:
+			o.logger.Info("execution host reached", "host", string(o.host), "desktop_session", hello.Facts.DesktopSession)
+		case err == nil:
+			o.logger.Warn("execution host unreachable: its launcher can't read its host facts", "host", string(o.host))
+		default:
+			o.logger.Warn("execution host unreachable", "host", string(o.host), "error", err)
+		}
+	}
+	return reached, writeErr
+}
+
+type hostConditionWant struct {
+	condition domain.ExecutionHostCondition
+	in        bool
+}
+
+// applyHostConditions brings the host's conditions to want, opening a
+// Write only when the host as read differs, and reports whether it wrote.
+func applyHostConditions(
+	ctx context.Context, st hostConditionStore, id domain.ExecutionHostID, now time.Time, want []hostConditionWant,
+) (bool, error) {
+	var host domain.ExecutionHost
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		host, err = tx.ExecutionHost(ctx, id)
+		return err
+	}); err != nil {
+		return false, err
+	}
+	var changes []hostConditionWant
+	for _, w := range want {
+		in := slices.ContainsFunc(host.Conditions, func(o domain.HostObservedCondition) bool { return o.Condition == w.condition })
+		if in != w.in {
+			changes = append(changes, w)
+		}
+	}
+	if len(changes) == 0 {
+		return false, nil
+	}
+	return true, st.Write(ctx, func(tx *store.WriteTx) error {
+		for _, c := range changes {
+			var err error
+			if c.in {
+				_, err = tx.SetExecutionHostCondition(ctx, id, c.condition, now)
+			} else {
+				_, err = tx.ClearExecutionHostCondition(ctx, id, c.condition)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}

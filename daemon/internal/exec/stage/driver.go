@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -61,12 +62,16 @@ type Config struct {
 	// Artifacts persists released evidence before the export directory is
 	// removed; a result may name only what it has stored.
 	Artifacts Artifacts
-	// Cordon is the port a cordoned start runs through
-	// (exec.StartSpec.RunnerClass). Nil refuses every cordoned start.
-	Cordon CordonGate
+	// Cordons holds the port a cordoned start (exec.StartSpec.RunnerClass)
+	// runs through on each execution host, keyed by the host the start
+	// names (exec.StartSpec.ExecutionHostID). A cordoned start naming a
+	// host with no gate is refused, so nil or empty refuses every cordoned
+	// start.
+	Cordons map[domain.ExecutionHostID]CordonGate
 	// CordonRunsRoot is the cordon's runs root. A cordoned run's released
-	// export must be exactly <CordonRunsRoot>/<runID>/export. It is
-	// required with Cordon, and may be set without one so a cordoned
+	// export must be exactly <CordonRunsRoot>/<runID>/export, on every
+	// host: a host's client receives its exports there. It is required
+	// with any cordon gate, and may be set without one so a cordoned
 	// intent's history stays readable after the cordon is unconfigured.
 	CordonRunsRoot string
 	// PreJob is the production backend's lightweight fail-closed probe. It
@@ -157,7 +162,7 @@ type Driver struct {
 	// success clears the entry.
 	seedCleanupWarned map[domain.InvocationID]string
 	gate              Gate
-	cordon            CordonGate
+	cordons           map[domain.ExecutionHostID]CordonGate
 	cordonRunsRoot    string
 	seeder            Seeder
 	exports           ExportRecorder
@@ -608,8 +613,10 @@ func New(cfg Config) (*Driver, error) {
 		return nil, newError("clean absolute export root is required")
 	case cfg.Gate == nil:
 		return nil, newError("nil gate")
-	case cfg.Cordon != nil && !cleanAbsoluteRoot(cfg.CordonRunsRoot):
+	case len(cfg.Cordons) > 0 && !cleanAbsoluteRoot(cfg.CordonRunsRoot):
 		return nil, newError("clean absolute cordon runs root is required with a cordon")
+	case cfg.Cordons[""] != nil || slices.Contains(slices.Collect(maps.Values(cfg.Cordons)), nil):
+		return nil, newError("every cordon gate needs a host and a gate")
 	case cfg.CordonRunsRoot != "" && !cleanAbsoluteRoot(cfg.CordonRunsRoot):
 		return nil, newError("cordon runs root must be a clean absolute path")
 	case cfg.Seeder == nil:
@@ -658,7 +665,7 @@ func New(cfg Config) (*Driver, error) {
 		errorPrefix: cfg.ErrorPrefix, displayName: cfg.DisplayName,
 		dir: cfg.Dir, seedRoot: cfg.SeedRoot, exportRoot: cfg.ExportRoot,
 		gate: cfg.Gate, seeder: cfg.Seeder,
-		cordon: cfg.Cordon, cordonRunsRoot: cfg.CordonRunsRoot,
+		cordons: maps.Clone(cfg.Cordons), cordonRunsRoot: cfg.CordonRunsRoot,
 		seedFS:  seedFS,
 		exports: cfg.Exports, importStarts: cfg.ImportStarts,
 		outcomes: cfg.Outcomes, authority: cfg.Authority,
@@ -766,13 +773,8 @@ func (d *Driver) StartWithInputs(
 	if err != nil {
 		return err
 	}
-	if err := requireStartHost(spec, cordoned); err != nil {
+	if err := d.requireStartHost(spec, cordoned); err != nil {
 		return err
-	}
-	if cordoned {
-		if _, err := d.cordonPort(); err != nil {
-			return err
-		}
 	}
 	// The pre-job hook binds the run's handoff namespace. Only a seeding
 	// intent that may exist lets anything create under those names without
@@ -791,8 +793,13 @@ func (d *Driver) StartWithInputs(
 	}()
 	preJob := d.preJob
 	if cordoned {
+		// requireStartHost found the host's gate.
+		port, err := d.cordonPort(spec)
+		if err != nil {
+			return err
+		}
 		preJob = func(ctx context.Context, id domain.InvocationID, _ domain.ImageRef) error {
-			return d.cordon.PreJob(ctx, id)
+			return port.PreJob(ctx, id)
 		}
 	}
 	if preJob != nil {

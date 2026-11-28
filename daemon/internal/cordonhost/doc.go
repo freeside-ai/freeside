@@ -1,6 +1,7 @@
 // Package cordonhost serves cordoned launches from a host launcher, a
 // freesided LaunchAgent in a run account's desktop session, to a client on
-// the same machine (docs/plan.md §5.7 Execution Hosts). The Client has
+// the same machine or, through a Forward, on the daemon's host (docs/plan.md
+// §5.7 Execution Hosts). The Client has
 // *cordon.Backend's operations and its suite's two passes, so the daemon's
 // gate can drive a launch behind the launcher as it drives one in process;
 // the Server runs each on a real backend.
@@ -98,6 +99,16 @@
 // when no answer comes within recordTimeout, which leaves the class
 // undeclared there.
 //
+// # Forward
+//
+// The daemon reaches a named host's launcher through a Forward: one
+// `ssh -N -L` under a fixed option set that pins the host's key through a
+// known-hosts file holding only that key, with the daemon's own key, which
+// EnsureDaemonKey makes and keeps under the daemon's state directory. The
+// forward carries bytes only: the client's hello still refuses another
+// build, and a forward that drops mid-launch is a disconnect, which leaves
+// the run running.
+//
 // # Install
 //
 // CheckInstall refuses to serve from an install the run account could
@@ -106,8 +117,10 @@
 //
 // Tier A: the launcher carries a launch's token and reports the end the
 // daemon's gate trusts, and the client admits the export the importer
-// reads. Nothing reaches a launcher over a network yet (#3625).
+// reads. The forward holds the daemon's SSH key and decides which host key
+// the daemon trusts.
 //
-// Rationale: devlog/2026-11-26-0409-cordon-host-launcher.md and
-// devlog/2026-11-26-0848-cordon-host-export.md.
+// Rationale: devlog/2026-11-26-0409-cordon-host-launcher.md,
+// devlog/2026-11-26-0848-cordon-host-export.md, and
+// devlog/2026-11-28-1006-named-host-forward.md.
 package cordonhost

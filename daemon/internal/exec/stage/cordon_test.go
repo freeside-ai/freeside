@@ -1,6 +1,7 @@
 package stage
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -171,8 +172,9 @@ func newCordonDriver(t *testing.T, cordon *fakeCordon, gate *stubGate, exports *
 		Dir:             filepath.Join(root, "driver"), SeedRoot: filepath.Join(root, "seeds"),
 		ExportRoot: filepath.Clean(os.TempDir()),
 		Gate:       gate, Seeder: stubSeeder{}, Exports: exports,
-		Cordon: cordon, CordonRunsRoot: cordon.runsRoot,
-		ImportStarts: exports, Outcomes: exports,
+		Cordons:        map[domain.ExecutionHostID]CordonGate{domain.DaemonHostID: cordon},
+		CordonRunsRoot: cordon.runsRoot,
+		ImportStarts:   exports, Outcomes: exports,
 		Authority: stubAuthority{},
 		Artifacts: newStubArtifacts(),
 		Now:       func() time.Time { return fixedNow },
@@ -274,7 +276,7 @@ func TestCordonedStartLaunchesExportsAndImports(t *testing.T) {
 	if result, err := d.Collect(ctx, testInvoke); err != nil || result.Status != exec.StatusCompleted {
 		t.Fatalf("Collect after release = %+v, %v; want completed", result, err)
 	}
-	d.cordon = nil
+	d.cordons = nil
 	if result, err := d.Collect(ctx, testInvoke); err != nil || result.Status != exec.StatusCompleted {
 		t.Fatalf("Collect with no cordon = %+v, %v; want completed", result, err)
 	}
@@ -387,24 +389,34 @@ func TestCordonedDetachLeavesTheIntentRunning(t *testing.T) {
 
 func TestCordonedLaunchErrors(t *testing.T) {
 	t.Parallel()
+	unreachable := errors.New("connect to the launcher: no such file or directory")
 	for _, tc := range []struct {
-		name    string
-		started bool
-		phase   phase
+		name       string
+		launchErr  error
+		started    bool
+		startedErr error
+		phase      phase
 	}{
 		// Refused before the run's directory: nothing ran, so it fails.
-		{"unstarted", false, phaseCommitted},
+		{"unstarted", nil, false, nil, phaseCommitted},
 		// A directory exists, so only recovery may end the run.
-		{"started", true, phaseRunning},
+		{"started", nil, true, nil, phaseRunning},
+		// A named host's forward is down, so neither the launch nor the
+		// question whether it started reaches the host: nothing is
+		// recorded, and recovery asks again once the forward is back.
+		{"host unreachable", unreachable, false, unreachable, phaseRunning},
+		// The forward dropped mid-launch: the run keeps running there.
+		{"forward dropped", fmt.Errorf("%w: connection closed mid-launch", ErrCordonDetached), false, nil, phaseRunning},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
+			launchErr := cmp.Or(tc.launchErr, error(errors.New("seed /agent/chosen/path failed")))
 			cordon := &fakeCordon{
 				launchFn: func(context.Context, CordonLaunch) (CordonEnd, error) {
-					return CordonEnd{}, errors.New("seed /agent/chosen/path failed")
+					return CordonEnd{}, launchErr
 				},
-				startedFn: func(string) (bool, error) { return tc.started, nil },
+				startedFn: func(string) (bool, error) { return tc.started, tc.startedErr },
 			}
 			exports := newStubExports()
 			d, base := newCordonDriver(t, cordon, &stubGate{}, exports)
@@ -417,6 +429,9 @@ func TestCordonedLaunchErrors(t *testing.T) {
 				t.Fatalf("intent = %q, %v; want %q", in.Phase, err, tc.phase)
 			}
 			if tc.phase != phaseCommitted {
+				if len(exports.outcomes) != 0 {
+					t.Fatalf("outcomes = %v, want none while recovery owns the run", exports.outcomes)
+				}
 				return
 			}
 			if in.Result.Status != exec.StatusFailed || strings.Contains(in.Result.Summary, "/agent/chosen/path") {
@@ -695,7 +710,7 @@ func TestCordonedStartRefusals(t *testing.T) {
 		{"unknown class", true, func(s *exec.StartSpec) {
 			s.RunnerClass = domain.BackendFreshVMReadOnlyVolumeHandoff
 		}, false},
-		{"no cordon composed", false, func(*exec.StartSpec) {}, false},
+		{"no cordon composed", false, func(*exec.StartSpec) {}, true},
 		{"cordoned under a ward profile", true, func(s *exec.StartSpec) {
 			s.EgressProfile = domain.EgressProviderOnly
 		}, false},
@@ -717,7 +732,7 @@ func TestCordonedStartRefusals(t *testing.T) {
 			cordon := &fakeCordon{}
 			d, base := newCordonDriver(t, cordon, &stubGate{}, newStubExports())
 			if !tc.cordon {
-				d.cordon = nil
+				d.cordons = nil
 			}
 			spec := cordonSpec(base)
 			tc.mutate(&spec)
@@ -792,5 +807,70 @@ func TestWardedStartNeverTouchesTheCordon(t *testing.T) {
 	}
 	if _, _, _, calls := cordon.snapshot(); calls != 0 {
 		t.Fatalf("a warded start made %d cordon calls", calls)
+	}
+}
+
+// TestCordonedStartsRouteByHost composes gates for the daemon's host and a
+// named host B: a start naming B launches, exports, recovers, and releases
+// through B's gate alone, and a start naming a host with no gate is
+// refused for its host before any gate is called.
+func TestCordonedStartsRouteByHost(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	const hostB, hostC domain.ExecutionHostID = "h0123456789abcdef", "hfedcba9876543210"
+	local, onB := &fakeCordon{}, &fakeCordon{}
+	exports := newStubExports()
+	d, base := newCordonDriver(t, local, &stubGate{}, exports)
+	onB.runsRoot = local.runsRoot
+	d.cordons[hostB] = onB
+	runID := testRunIDFor(testInvoke)
+	onB.exportFn = func(CordonExportRequest) (CordonExport, error) {
+		return cordonExport(t, onB.runsRoot, runID, base), nil
+	}
+	spec := cordonSpec(base)
+	spec.ExecutionHostID = hostB
+	if err := startCordoned(t, d, spec); err != nil {
+		t.Fatal(err)
+	}
+	awaitPipeline(t, d)
+	if result, err := d.Collect(ctx, testInvoke); err != nil || result.Status != exec.StatusCompleted {
+		t.Fatalf("Collect = %+v, %v; want completed", result, err)
+	}
+	reconcileClean(t, ctx, d)
+	if launches, _, releases, _ := onB.snapshot(); len(launches) != 1 || !slices.Contains(releases, runID) {
+		t.Fatalf("host B launches %d, releases %v; want one launch and %s released", len(launches), releases, runID)
+	}
+	if _, _, _, calls := local.snapshot(); calls != 0 {
+		t.Fatalf("a start on host B made %d calls to the daemon's host's gate", calls)
+	}
+
+	// A journaled run on B recovers through B's gate.
+	d2, base2 := newCordonDriver(t, &fakeCordon{}, &stubGate{}, newStubExports())
+	recoverer := &fakeCordon{runsRoot: d2.cordonRunsRoot}
+	d2.cordons[hostB] = recoverer
+	var recovered atomic.Bool
+	recoverer.recoverFn = func(CordonExportRequest) (CordonRecovery, error) {
+		recovered.Store(true)
+		return CordonRecovery{
+			Outcome: CordonRecoveryLost, End: CordonEnd{EndedBy: CordonEndedByLost, ExitCode: -1},
+			Reason: "no supervisor recorded its end",
+		}, nil
+	}
+	onSpec := cordonSpec(base2)
+	onSpec.ExecutionHostID = hostB
+	orphanWithSpec(t, d2, phaseRunning, nil, onSpec)
+	if err := reconcileHeld(t, ctx, d2); !errors.Is(err, ErrRecoveryRetryable) {
+		t.Fatalf("Reconcile held %v, want a retryable hold", err)
+	}
+	if _, err := inspectRecovered(t, ctx, d2, testInvoke); err != nil || !recovered.Load() {
+		t.Fatalf("Inspect = %v, recovered on B %t; want B's gate to recover it", err, recovered.Load())
+	}
+
+	// No gate on C.
+	d3, base3 := newCordonDriver(t, &fakeCordon{}, &stubGate{}, newStubExports())
+	onC := cordonSpec(base3)
+	onC.ExecutionHostID = hostC
+	if err := startCordoned(t, d3, onC); !errors.Is(err, exec.ErrStartHostUnsupported) {
+		t.Fatalf("start on host C = %v, want ErrStartHostUnsupported", err)
 	}
 }

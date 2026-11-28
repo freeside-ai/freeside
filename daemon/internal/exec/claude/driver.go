@@ -79,10 +79,11 @@ type Config struct {
 	// AdoptedRegistryHosts is stage.Config.AdoptedRegistryHosts.
 	AdoptedRegistryHosts func(context.Context, int64) ([]string, error)
 
-	// Cordon and CordonRunsRoot are stage.Config.Cordon and
+	// Cordons and CordonRunsRoot are stage.Config.Cordons and
 	// stage.Config.CordonRunsRoot: the port a cordoned admission launches
-	// through, nil when the daemon composes no cordon.
-	Cordon         stage.CordonGate
+	// through on each execution host, empty when the daemon composes no
+	// cordon.
+	Cordons        map[domain.ExecutionHostID]stage.CordonGate
 	CordonRunsRoot string
 }
 
@@ -121,7 +122,7 @@ func New(cfg Config) (*Driver, error) {
 
 		AdoptedRegistryHosts: cfg.AdoptedRegistryHosts,
 
-		Cordon:         cfg.Cordon,
+		Cordons:        cfg.Cordons,
 		CordonRunsRoot: cfg.CordonRunsRoot,
 	})
 }

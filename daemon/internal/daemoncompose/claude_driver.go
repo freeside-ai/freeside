@@ -130,6 +130,9 @@ type ClaudeDriverConfig struct {
 	// Cordon names the cordoned host launch backend; an empty AgentCLI
 	// configures none (composeConfiguredCordon).
 	Cordon CordonBackendConfig
+	// ExecutionHosts is how the daemon reaches its named execution hosts;
+	// an empty launcher socket composes none (composeNamedHosts).
+	ExecutionHosts ExecutionHostsConfig
 	// StateRoot and CredentialsDir locate the GitHub App authority and
 	// credential material the exact-base transport authenticates with.
 	StateRoot      string
@@ -1184,32 +1187,53 @@ func composeClaudeDriver(
 	if err != nil {
 		return nil, err
 	}
-	cordonBackend, err := composeConfiguredCordon(ctx, st, cfg, transportSeeder{transport: transport}, logger)
+	// One runner proves the cordon on every host: the daemon's, when a
+	// cordon is configured here, and each named host's launcher.
+	proofs := newCordonProofs(st, logger)
+	cordonBackend, err := composeConfiguredCordon(ctx, proofs, cfg, transportSeeder{transport: transport})
 	if err != nil {
 		return nil, err
 	}
-	// A canceled cordoned Launch cancels its run for good, so with a cordon
-	// the driver's lifetime ends only after the gate detaches, and the gate
-	// closes first in the session group, before the driver cancels its
-	// sessions. Without one the driver lives on ctx as before.
-	driverLifetime := ctx
-	var (
-		cordonPort   stage.CordonGate
-		cordonCloser SessionCloser
-	)
 	cordonRuns, err := cordonRunsRoot(cfg.StateDir)
 	if err != nil {
 		return nil, err
 	}
-	if cordonBackend != nil {
-		gate := newCordonGate(cordonBackend, st, wardstore.CredentialReader{
+	gateConfig := cordonGateConfig{
+		store: st,
+		readToken: wardstore.CredentialReader{
 			Store: st,
 			ReadSetupToken: ProductionSetupTokenReader(
 				runtime, cfg.ExporterImage, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile)),
 			Now: utcNow,
-		}.Read, cfg.OperatingMode == domain.ModeUnattended, filepath.Join(cfg.StateDir, cordonScanDir), logger)
-		driverLifetime = cordonDriverLifetime(ctx, gate.Detach)
-		cordonPort, cordonCloser = gate, gate
+		}.Read,
+		unattended: cfg.OperatingMode == domain.ModeUnattended,
+		scanRoot:   filepath.Join(cfg.StateDir, cordonScanDir), logger: logger,
+	}
+	named, err := composeNamedHosts(ctx, cfg, proofs, transportSeeder{transport: transport}, gateConfig, cordonRuns, logger)
+	if err != nil {
+		return nil, err
+	}
+	// A canceled cordoned Launch cancels its run for good, so with a cordon
+	// the driver's lifetime ends only after every gate detaches, and the
+	// gates close first in the session group, before the driver cancels
+	// its sessions. Without one the driver lives on ctx as before.
+	driverLifetime := ctx
+	cordons := map[domain.ExecutionHostID]stage.CordonGate{}
+	var gates []*cordonGate
+	if cordonBackend != nil {
+		gate := newCordonGate(cordonBackend.Backend, domain.DaemonHostID, proofs, gateConfig)
+		cordons[domain.DaemonHostID] = gate
+		gates = append(gates, gate)
+	}
+	if named != nil {
+		for id, gate := range named.gates {
+			cordons[id] = gate
+			gates = append(gates, gate)
+		}
+	}
+	cordonCloser := cordonGates{gates: gates, named: named}
+	if len(gates) > 0 {
+		driverLifetime = cordonDriverLifetime(ctx, cordonCloser.detach)
 	}
 
 	// The follower is composed after the driver, whose pre-job hook reports
@@ -1267,11 +1291,12 @@ func composeClaudeDriver(
 		Preparation:    preparation,
 		Now:            func() time.Time { return time.Now().UTC() },
 		Logger:         logger,
-		Cordon:         cordonPort,
+		Cordons:        cordons,
 		CordonRunsRoot: cordonRuns,
 	})
 	if driverErr != nil {
-		return nil, fmt.Errorf("compose claude driver: %w", driverErr)
+		// The named hosts' forwards and observers already run; stop them.
+		return nil, errors.Join(fmt.Errorf("compose claude driver: %w", driverErr), named.Close(ctx))
 	}
 
 	// Selection activates only when every writer role passes admission for the
@@ -1420,7 +1445,7 @@ func composeClaudeDriver(
 		// the store didn't take or a proof condition it couldn't write, so
 		// a failed pass never stops the daemon.
 		runConformance: func(runCtx context.Context) error {
-			return errors.Join(follower.runScheduled(runCtx), cordonBackend.RunScheduled(runCtx))
+			return errors.Join(follower.runScheduled(runCtx), proofs.RunScheduled(runCtx))
 		},
 		cordon: cordonBackend,
 		// The cordon detaches first, so no session the driver cancels

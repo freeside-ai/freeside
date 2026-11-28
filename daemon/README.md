@@ -7495,7 +7495,8 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   full pass and each failed probe it sets `proof_not_current` on the host
   exactly when the host's newest cordoned record isn't a pass, writing only
   when that changes; a recheck under way leaves it as it is until the pass
-  ends. Only the daemon's host is composed until #3625.
+  ends. A named host joins when the daemon composes it at start (Name An
+  Execution Host below).
 - **What the suite touches.** It reads the account's secret paths only to
   see whether they open, and prints nothing a probe read; the environment
   check names variables, never values. Its signal, launchd, and app
@@ -7667,7 +7668,8 @@ it serves a cordoned backend and its suite on a Unix socket to a client on
 the same machine, which has the backend's operations behind the stage
 driver's port, a check's among them: a check's output crosses in its
 end's one frame, so its bound is at most `cordonhost.MaxCheckOutputBytes`.
-Nothing reaches it over a network yet (#3625). A clean run's export
+The daemon reaches a named host's launcher over an SSH socket forward
+(Name An Execution Host below). A clean run's export
 returns over the connection, and the client receives it as untrusted input
 under `ClientConfig.ExportRoot`, which the composition sets to the stage
 driver's `CordonRunsRoot`. The protocol and its rules are in
@@ -7708,8 +7710,74 @@ launcher holds no forge credential: each launch's base arrives from the
 client as a tar of the daemon's own seed, `.git` included. A client that
 disconnects mid-launch leaves the run running; only its cancellation
 cancels it, and a restarted launcher recovers the run. The restart test
-kills the launcher directly, not through `launchctl`, so what launchd does
-to a stopped job's processes is #3625's live test to show.
+kills the launcher directly; the opt-in live test
+(`internal/cordonhost/forward_live_test.go`, which lists its
+`FREESIDE_EXECUTION_HOST_*` settings) restarts it with `launchctl
+kickstart -k` over a real forward and recovers a check that outlived it.
+
+#### Name An Execution Host
+
+The daemon runs cordoned launches on another Mac by reaching that host's
+launcher over an SSH socket forward (#3625). Naming a host takes three
+steps, and the host joins at the daemon's next start:
+
+1. **Print the daemon's public key.** `freesided execution-host public-key
+   -state-dir <state-dir>` makes the daemon's key on first use, at
+   `<state-dir>/execution-hosts/ssh/id_ed25519`, and prints its public
+   line. The fleet repository installs that line on each host. Run it as
+   the daemon's account, so the key it makes is the daemon's to read.
+2. **Name the host.** `freesided execution-host add -db <db> -name mini
+   -address mini.lan[:port] -account <account>` scans the host's ed25519
+   key and records the host with that key pinned, under a fresh id,
+   starting `unreachable`. Without `-host-key-fingerprint` the scan is
+   trust on first use: compare the printed `host_key_fingerprint` with
+   `ssh-keygen -l -f /etc/ssh/ssh_host_ed25519_key.pub` on the host, or
+   pass that fingerprint so a key that differs records nothing. The
+   account is the host's run account, which the daemon also reaches it
+   as.
+3. **Start the daemon with the launcher's socket.**
+   `-execution-host-launcher-socket <path>` is the launcher's socket path,
+   the same on every host. Without it no named host is composed, and each
+   stays `unreachable` while the daemon's own host carries on.
+
+`execution-host list` prints every host record; none holds a secret.
+`execution-host remove -name mini` refuses the daemon's own host and a
+host that holds a launch, since only that host's launcher can recover its
+run. A host removed and named again gets a new id, so it never reads the
+old one's conformance records as its own.
+
+For each named host the daemon runs `/usr/bin/ssh -N` under a fixed
+option set: no config file, agent, password, or remote command, and
+`StrictHostKeyChecking` against a known-hosts file holding only the pinned
+key under the host's id. It forwards `<state-dir>/hosts/<id>.sock` to the
+launcher's socket and restarts with backoff from one second to a minute.
+`internal/cordonhost/forward.go` gives each option's reason. The key and
+the socket directory sit under the state directory, a protected root, and
+the daemon's host's suite proves a cordoned run can neither read the key
+nor connect to a socket in `<state-dir>/hosts`.
+
+The daemon reads each host's hello every 30 seconds and whenever its
+forward goes up or down. It sets `unreachable` while the forward is down,
+the hello fails, or the launcher runs another build, which the client
+refuses before anything else crosses (#3112 gives that its own
+condition), and `no_desktop_session` when the hello reports no desktop
+session. The first hello adds the host to the conformance runner, which
+runs its full pass. Until placement lands (#2166), admission names only
+the daemon's host, so a named host is proved but runs no launch. A start
+naming a host with no composed gate is refused. A launch whose forward drops mid-run records no outcome: its run
+keeps going on the host, and recovery reaches it once the forward is back.
+
+The fleet repository installs, besides the launcher layout above:
+
+- **The daemon's public key** in the root-owned
+  `/etc/ssh/authorized_keys/<account>`, with sshd's `AuthorizedKeysFile`
+  naming that path, so the run account can't change which keys log in.
+  The forward runs no command and opens one stream-local forward, so the
+  key can carry `restrict,port-forwarding`.
+- **Remote Login** for the run account, with stream-local forwarding
+  allowed (`AllowStreamLocalForwarding` `local` or `yes`).
+
+Decision record: `devlog/2026-11-28-1006-named-host-forward.md`.
 
 ## External Review Replies
 

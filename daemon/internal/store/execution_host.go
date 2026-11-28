@@ -177,12 +177,28 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`,
 	return nil
 }
 
+// ErrExecutionHostHoldsLaunch refuses removing a host that holds a launch:
+// one admitted onto it, queued or dispatched, and with no recorded export
+// or outcome.
+// Its run may still be alive on the host, and only that host's launcher can
+// recover it.
+var ErrExecutionHostHoldsLaunch = errors.New("execution host holds a launch")
+
 // RemoveExecutionHost deletes the host and its conditions. It refuses the
-// daemon's host (domain.ErrDaemonHostRemoval) and a host that doesn't exist
-// (ErrNotFound).
+// daemon's host (domain.ErrDaemonHostRemoval), a host that holds a launch
+// (ErrExecutionHostHoldsLaunch), and a host that doesn't exist
+// (ErrNotFound). The host's conformance records stay as history; a host
+// named again gets a fresh id, so it never reads them as its own.
 func (tx *WriteTx) RemoveExecutionHost(ctx context.Context, id domain.ExecutionHostID) error {
 	if id == domain.DaemonHostID {
 		return fmt.Errorf("remove execution host %q: %w", id, domain.ErrDaemonHostRemoval)
+	}
+	held, err := tx.hostLaunches(ctx, id)
+	if err != nil {
+		return fmt.Errorf("remove execution host %q: %w", id, err)
+	}
+	if len(held) > 0 {
+		return fmt.Errorf("remove execution host %q: %w: %s", id, ErrExecutionHostHoldsLaunch, held[0])
 	}
 	if _, err := tx.tx.ExecContext(ctx, `DELETE FROM execution_host_conditions WHERE host_id = ?`, id); err != nil {
 		return fmt.Errorf("remove execution host %q: %w", id, err)
@@ -199,6 +215,47 @@ func (tx *WriteTx) RemoveExecutionHost(ctx context.Context, id domain.ExecutionH
 		return fmt.Errorf("remove execution host %q: %w", id, ErrNotFound)
 	}
 	return nil
+}
+
+// hostLaunchCandidatesSQL finds the admissions whose host column names the
+// host and whose dispatch is queued or under way. A pending one counts: a
+// running daemon still holds the host's gate and would dispatch it there.
+// A quarantined one never dispatches. The column only finds candidates;
+// the stored body decides.
+const hostLaunchCandidatesSQL = `
+SELECT admission.invocation_id
+FROM execution_admissions AS admission
+JOIN outbox AS dispatch
+    ON dispatch.idempotency_key = admission.invocation_id
+WHERE admission.execution_host_id = ?
+  AND dispatch.status IN ('pending', 'dispatching', 'dispatched')`
+
+// hostLaunches returns each launch the host holds: an admission whose stored
+// body names the host, queued or dispatched, with no export or outcome
+// recorded.
+func (tx *ReadTx) hostLaunches(ctx context.Context, id domain.ExecutionHostID) ([]domain.InvocationID, error) {
+	candidates, err := queryIDs[domain.InvocationID](ctx, tx, hostLaunchCandidatesSQL, id)
+	if err != nil {
+		return nil, fmt.Errorf("list the host's launches: %w", err)
+	}
+	var held []domain.InvocationID
+	for _, invocation := range candidates {
+		terminal, err := tx.executionTerminal(ctx, invocation)
+		if err != nil {
+			return nil, err
+		}
+		if terminal {
+			continue
+		}
+		admission, err := tx.GetExecutionAdmissionRecord(ctx, invocation)
+		if err != nil {
+			return nil, err
+		}
+		if admission.Host() == id {
+			held = append(held, invocation)
+		}
+	}
+	return held, nil
 }
 
 // SetExecutionHostCondition records that the host is in the condition since

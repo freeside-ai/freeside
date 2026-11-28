@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"log/slog"
 	osexec "os/exec"
 	"os/user"
 	"path/filepath"
@@ -16,7 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
-	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
 // CordonBackendConfig names the cordoned host launch backend. An empty
@@ -207,17 +205,16 @@ func resolveExisting(name, path string) (string, error) {
 // proveCordon runs the suite's full pass.
 func proveCordon(ctx context.Context, suite *cordon.Suite) error { return suite.Full(ctx) }
 
-// ComposedCordon is the cordoned launch backend with the runner that proves
-// it on each host.
+// ComposedCordon is the daemon's host's cordoned launch backend.
 type ComposedCordon struct {
 	Backend *cordon.Backend
-	proofs  *cordonProofs
 }
 
 // ComposeCordonBackend builds the backend from config, attaches its suite
-// with the runner's recorder for the daemon's host, and adds it to the
-// runner, which runs the full pass through prove (proveCordon outside
-// tests). There is no restore: every start proves the class again, because
+// with the runner's recorder for the daemon's host and opts, and adds it
+// to proofs, which runs the full pass through prove (proveCordon outside
+// tests). The runner is the composition's, which every named host's suite
+// joins too. There is no restore: every start proves the class again, because
 // the pass is cheap and a record from an earlier start says nothing about
 // this host's state now. A failed pass leaves the backend declaring nothing
 // and logs why; startup goes on, and unattended admission refuses the class.
@@ -228,15 +225,15 @@ type ComposedCordon struct {
 // declaration it allows is the one the suite's own recorded pass publishes,
 // recorded against the daemon's host.
 func ComposeCordonBackend(
-	ctx context.Context, st *store.Store, config cordon.Config, seeder cordon.Seeder, logger *slog.Logger,
-	prove func(context.Context, *cordon.Suite) error,
+	ctx context.Context, proofs *cordonProofs, config cordon.Config, seeder cordon.Seeder,
+	prove func(context.Context, *cordon.Suite) error, opts ...cordon.SuiteOption,
 ) (*ComposedCordon, error) {
 	backend, err := cordon.New(config, seeder)
 	if err != nil {
 		return nil, fmt.Errorf("configure the cordon: %w", err)
 	}
-	proofs := newCordonProofs(st, logger)
-	suite, err := cordon.NewSuite(backend, cordon.WithConformanceRecorder(proofs.Recorder(domain.DaemonHostID)))
+	suite, err := cordon.NewSuite(backend,
+		append([]cordon.SuiteOption{cordon.WithConformanceRecorder(proofs.Recorder(domain.DaemonHostID))}, opts...)...)
 	if err != nil {
 		return nil, fmt.Errorf("configure the cordon: %w", err)
 	}
@@ -244,7 +241,7 @@ func ComposeCordonBackend(
 		backend.ConfigurationDigest); err != nil {
 		return nil, fmt.Errorf("run the cordon's conformance pass: %w", err)
 	}
-	return &ComposedCordon{Backend: backend, proofs: proofs}, nil
+	return &ComposedCordon{Backend: backend}, nil
 }
 
 // provingSuite runs a suite's full pass through prove, the composition's
@@ -257,17 +254,6 @@ type provingSuite struct {
 func (s provingSuite) Full(ctx context.Context) error           { return s.prove(ctx, s.suite) }
 func (s provingSuite) ProbeBeforeJob(ctx context.Context) error { return s.suite.ProbeBeforeJob(ctx) }
 
-// RunScheduled runs the full pass again on every host, as the scheduled
-// doctor pass does after the ward's. It returns only a record the store
-// didn't take or a proof condition it couldn't write; a failed pass leaves
-// the class undeclared on its host without stopping the daemon.
-func (c *ComposedCordon) RunScheduled(ctx context.Context) error {
-	if c == nil {
-		return nil
-	}
-	return c.proofs.RunScheduled(ctx)
-}
-
 // ConfigurationDigest is the composed backend's, or empty when no cordon
 // is configured.
 func (c *ComposedCordon) ConfigurationDigest() domain.Digest {
@@ -277,11 +263,12 @@ func (c *ComposedCordon) ConfigurationDigest() domain.Digest {
 	return c.Backend.ConfigurationDigest()
 }
 
-// composeConfiguredCordon composes the cordon cfg.Cordon names, or none
-// when it names no agent CLI. Its reserved ports are the macOS
-// verification executor's, when one is configured.
+// composeConfiguredCordon composes the cordon cfg.Cordon names on proofs,
+// or none when it names no agent CLI. Its reserved ports are the macOS
+// verification executor's, when one is configured, and its suite proves
+// the daemon's SSH key and forward sockets out of a launch's reach.
 func composeConfiguredCordon(
-	ctx context.Context, st *store.Store, cfg ClaudeDriverConfig, seeder cordon.Seeder, logger *slog.Logger,
+	ctx context.Context, proofs *cordonProofs, cfg ClaudeDriverConfig, seeder cordon.Seeder,
 ) (*ComposedCordon, error) {
 	if cfg.Cordon.AgentCLI == "" {
 		return nil, nil
@@ -298,7 +285,11 @@ func composeConfiguredCordon(
 	if err != nil {
 		return nil, err
 	}
-	return ComposeCordonBackend(ctx, st, config, seeder, logger, proveCordon)
+	secrets, err := daemonSecrets(cfg.StateDir)
+	if err != nil {
+		return nil, fmt.Errorf("configure the cordon: %w", err)
+	}
+	return ComposeCordonBackend(ctx, proofs, config, seeder, proveCordon, cordon.WithDaemonSecrets(secrets))
 }
 
 // cordonDaemonDirs are the daemon's configured directories besides its

@@ -1,0 +1,395 @@
+package daemoncompose
+
+import (
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
+	"github.com/freeside-ai/freeside/daemon/internal/cordonhost"
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
+)
+
+const namedTestHost = domain.ExecutionHostID("h0123456789abcdef")
+
+// testHostKey is a well-formed ed25519 host key.
+const testHostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEEVEtRYIIStrP3D7aYA1z1p6xPGw+NBygKE7eBDO+Ow"
+
+// namedHostStore is a store holding one named host, newly named and so
+// unreachable.
+func namedHostStore(t *testing.T) *store.Store {
+	t.Helper()
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	account := "agent"
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+		return tx.AddExecutionHost(t.Context(), domain.ExecutionHost{
+			ID: namedTestHost, Name: "studio",
+			RunAccount: domain.HostRunAccount{Name: &account},
+			Reach:      &domain.HostReach{Address: "studio.lan", HostKey: testHostKey},
+			Conditions: []domain.HostObservedCondition{
+				{Condition: domain.ExecutionHostUnreachable, Since: time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)},
+			},
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+// countingStore counts the Writes an observer opens.
+type countingStore struct {
+	*store.Store
+	writes atomic.Int32
+}
+
+func (c *countingStore) Write(ctx context.Context, fn func(*store.WriteTx) error) error {
+	c.writes.Add(1)
+	return c.Store.Write(ctx, fn)
+}
+
+func hostConditions(t *testing.T, st *store.Store) []domain.ExecutionHostCondition {
+	t.Helper()
+	var host domain.ExecutionHost
+	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+		var err error
+		host, err = tx.ExecutionHost(t.Context(), namedTestHost)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var conditions []domain.ExecutionHostCondition
+	for _, c := range host.Conditions {
+		conditions = append(conditions, c.Condition)
+	}
+	slices.Sort(conditions)
+	return conditions
+}
+
+func testHello(desktop bool) cordonhost.Hello {
+	return cordonhost.Hello{
+		Build: "build", ConfigurationDigest: domain.Digest(contentaddr.Sum([]byte("config"))),
+		Account: cordonhost.Account{Name: "agent", UID: 501}, Facts: &cordon.HostFacts{DesktopSession: desktop},
+	}
+}
+
+// TestHostObserverRecordsTheHello walks the observer through each hello
+// outcome and shows the conditions it leaves and the Writes it opens: one
+// per change, none when nothing changed.
+func TestHostObserverRecordsTheHello(t *testing.T) {
+	t.Parallel()
+	st := &countingStore{Store: namedHostStore(t)}
+	var (
+		hello cordonhost.Hello
+		err   error
+	)
+	o := newHostObserver(namedTestHost, func(context.Context) (cordonhost.Hello, error) { return hello, err },
+		st, slog.New(slog.DiscardHandler), nil)
+	noFacts := testHello(true)
+	noFacts.Facts = nil
+	for _, step := range []struct {
+		name    string
+		hello   cordonhost.Hello
+		err     error
+		reached bool
+		want    []domain.ExecutionHostCondition
+		writes  int32
+	}{
+		{"reached with a desktop session", testHello(true), nil, true, nil, 1},
+		{"the same again", testHello(true), nil, true, nil, 0},
+		{"reached with none", testHello(false), nil, true, []domain.ExecutionHostCondition{domain.ExecutionHostNoDesktopSession}, 1},
+		{
+			"another build",
+			cordonhost.Hello{},
+			cordonhost.ErrBuildMismatch, false,
+			[]domain.ExecutionHostCondition{domain.ExecutionHostNoDesktopSession, domain.ExecutionHostUnreachable},
+			1,
+		},
+		{
+			"unreadable facts", noFacts, nil, false,
+			[]domain.ExecutionHostCondition{domain.ExecutionHostNoDesktopSession, domain.ExecutionHostUnreachable},
+			0,
+		},
+		{
+			"the forward is down",
+			cordonhost.Hello{},
+			errors.New("connect to the launcher: no such file"), false,
+			[]domain.ExecutionHostCondition{domain.ExecutionHostNoDesktopSession, domain.ExecutionHostUnreachable},
+			0,
+		},
+		{"back with a desktop session", testHello(true), nil, true, nil, 1},
+	} {
+		hello, err = step.hello, step.err
+		before := st.writes.Load()
+		reached, observeErr := o.observe(t.Context())
+		if observeErr != nil || reached != step.reached {
+			t.Fatalf("%s: observe = %t, %v; want %t", step.name, reached, observeErr, step.reached)
+		}
+		if got := hostConditions(t, st.Store); !slices.Equal(got, step.want) {
+			t.Fatalf("%s: conditions = %v, want %v", step.name, got, step.want)
+		}
+		if got := st.writes.Load() - before; got != step.writes {
+			t.Fatalf("%s: %d writes, want %d", step.name, got, step.writes)
+		}
+	}
+	if got, want := o.configurationDigest(), testHello(true).ConfigurationDigest; got != want {
+		t.Fatalf("digest = %q, want the newest hello's %q", got, want)
+	}
+
+	// A hello cut short by shutdown records nothing, whether ctx ended or
+	// shutdown detached the client first.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	hello, err = cordonhost.Hello{}, context.Canceled
+	before := st.writes.Load()
+	if reached, err := o.observe(ctx); reached || err != nil || st.writes.Load() != before {
+		t.Fatalf("observe at shutdown = %t, %v, %d writes; want nothing recorded", reached, err, st.writes.Load()-before)
+	}
+	hello, err = cordonhost.Hello{}, cordon.ErrDetached
+	if reached, err := o.observe(t.Context()); reached || err != nil || st.writes.Load() != before {
+		t.Fatalf("observe on a detached client = %t, %v, %d writes; want nothing recorded", reached, err, st.writes.Load()-before)
+	}
+}
+
+// TestHostObserverJoinsOnceAndStopsForARemovedHost runs the observer's
+// loop: it joins the host's suite once, after the first good hello, with
+// the newest hello's digest, reads again on each forward change, and stops
+// once the host is removed.
+func TestHostObserverJoinsOnceAndStopsForARemovedHost(t *testing.T) {
+	t.Parallel()
+	st := namedHostStore(t)
+	hellos := make(chan struct{})
+	var (
+		mu    sync.Mutex
+		calls int
+	)
+	second := testHello(true)
+	second.ConfigurationDigest = domain.Digest(contentaddr.Sum([]byte("changed")))
+	hello := func(context.Context) (cordonhost.Hello, error) {
+		defer func() { hellos <- struct{}{} }()
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		switch calls {
+		case 1:
+			return cordonhost.Hello{}, errors.New("connect to the launcher: refused")
+		case 2:
+			return testHello(true), nil
+		default:
+			return second, nil
+		}
+	}
+	joins := make(chan func() domain.Digest, 2)
+	o := newHostObserver(namedTestHost, hello, st, slog.New(slog.DiscardHandler),
+		func(_ context.Context, digest func() domain.Digest) { joins <- digest })
+	done := make(chan struct{})
+	go func() {
+		o.run(t.Context())
+		close(done)
+	}()
+	<-hellos // unreachable: no join
+	o.forwardChanged(true)
+	<-hellos // reached: joins
+	digest := <-joins
+	o.forwardChanged(true)
+	<-hellos // reached again: no second join
+	if got := digest(); got != second.ConfigurationDigest {
+		t.Fatalf("the joined digest reads %q, want the newest hello's %q", got, second.ConfigurationDigest)
+	}
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+		return tx.RemoveExecutionHost(t.Context(), namedTestHost)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	o.forwardChanged(false)
+	<-hellos
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the observer kept running for a removed host")
+	}
+	if len(joins) != 0 {
+		t.Fatal("the observer joined the host's suite twice")
+	}
+}
+
+// TestComposeNamedHostPinsTheRecordedKey composes one host's parts and
+// shows the known_hosts file holds only the recorded key under the host's
+// id, and the forward's socket sits in the daemon's socket directory.
+func TestComposeNamedHostPinsTheRecordedKey(t *testing.T) {
+	t.Parallel()
+	st := namedHostStore(t)
+	state := shortTempDir(t)
+	var host domain.ExecutionHost
+	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+		var err error
+		host, err = tx.ExecutionHost(t.Context(), namedTestHost)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := ClaudeDriverConfig{StateDir: state, ExecutionHosts: ExecutionHostsConfig{
+		LauncherSocket: "/Users/agent/Library/Application Support/Freeside/launcher/launcher.sock", Build: "build",
+	}}
+	proofs := newCordonProofs(st, nil)
+	gates := cordonGateConfig{store: st, logger: slog.New(slog.DiscardHandler), scanRoot: filepath.Join(state, "scan")}
+	h, err := composeNamedHost(cfg, host, proofs, refusingSeeder{}, gates, filepath.Join(state, "runs"), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.gate == nil || h.forward == nil || h.observer == nil {
+		t.Fatalf("composed %+v, want a gate, a forward, and an observer", h)
+	}
+	body, err := os.ReadFile(filepath.Join(state, executionHostsDir, string(namedTestHost), "known_hosts")) //nolint:gosec // G304: the test's state directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(body), string(namedTestHost)+" "+testHostKey+"\n"; got != want {
+		t.Fatalf("known_hosts = %q, want %q", got, want)
+	}
+	noAccount := host
+	noAccount.RunAccount = domain.HostRunAccount{}
+	if _, err := composeNamedHost(cfg, noAccount, proofs, refusingSeeder{}, gates, filepath.Join(state, "runs"), slog.New(slog.DiscardHandler)); err == nil {
+		t.Fatal("a host with no run account was composed")
+	}
+}
+
+// TestComposeNamedHostsWithoutALauncherSocketComposesNone shows a daemon
+// with no launcher socket configured composes no named host and fails
+// nothing, and sets unreachable on a host an earlier start reached.
+func TestComposeNamedHostsWithoutALauncherSocketComposesNone(t *testing.T) {
+	t.Parallel()
+	st := namedHostStore(t)
+	// An earlier start reached the host, so its record says reachable.
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+		_, err := tx.ClearExecutionHostCondition(t.Context(), namedTestHost, domain.ExecutionHostUnreachable)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	gates := cordonGateConfig{store: st, logger: slog.New(slog.DiscardHandler)}
+	named, err := composeNamedHosts(t.Context(), ClaudeDriverConfig{StateDir: t.TempDir()}, newCordonProofs(st, nil),
+		refusingSeeder{}, gates, t.TempDir(), slog.New(slog.DiscardHandler))
+	if err != nil || named != nil {
+		t.Fatalf("composeNamedHosts = %v, %v; want none", named, err)
+	}
+	if got := hostConditions(t, st); !slices.Equal(got, []domain.ExecutionHostCondition{domain.ExecutionHostUnreachable}) {
+		t.Fatalf("conditions = %v, want unreachable", got)
+	}
+}
+
+// fakeLauncherSocket serves a socket whose launcher says hello as build
+// and records every byte a client sends it.
+func fakeLauncherSocket(t *testing.T, build string) (string, func() []byte) {
+	t.Helper()
+	socket := filepath.Join(shortTempDir(t), "l.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	var (
+		mu       sync.Mutex
+		received []byte
+		wg       sync.WaitGroup
+	)
+	wg.Go(func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			hello, err := json.Marshal(map[string]any{"kind": "hello", "hello": map[string]any{
+				"build": build, "configuration_digest": contentaddr.Sum([]byte("config")),
+				"account": map[string]any{"name": "agent", "uid": 501},
+			}})
+			if err != nil {
+				panic(err)
+			}
+			frame := binary.BigEndian.AppendUint32(nil, uint32(len(hello))) //nolint:gosec // G115: a small fixture
+			_, _ = conn.Write(append(frame, hello...))
+			body, _ := io.ReadAll(conn)
+			mu.Lock()
+			received = append(received, body...)
+			mu.Unlock()
+			_ = conn.Close()
+		}
+	})
+	return socket, func() []byte {
+		_ = ln.Close()
+		wg.Wait()
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(received)
+	}
+}
+
+// TestCordonGateSendsNoTokenToAnUnreachableOrOtherBuildHost runs a
+// named host's gate over a real launcher client. A launcher on another
+// build is refused at its hello: the client sent its own hello and nothing
+// else, no launch and no token. A forward that is down sends nothing, and
+// its error is not a detach, so the driver asks whether the run started
+// before it decides anything.
+func TestCordonGateSendsNoTokenToAnUnreachableOrOtherBuildHost(t *testing.T) {
+	t.Parallel()
+	socket, received := fakeLauncherSocket(t, "other-build")
+	newClient := func(socket string) *cordonhost.Client {
+		c, err := cordonhost.NewClient(cordonhost.ClientConfig{
+			Socket: socket, Build: "build", Seeder: refusingSeeder{}, Recorder: StoreConformanceRecorder{},
+			ScratchRoot: t.TempDir(), ExportRoot: t.TempDir(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	gate, reads := newTestCordonGate(t, newFakeCordonLauncher(), false)
+	gate.backend = newClient(socket)
+	_, err := gate.Launch(t.Context(), testGateLaunch())
+	if !errors.Is(err, cordonhost.ErrBuildMismatch) {
+		t.Fatalf("Launch on another build = %v, want ErrBuildMismatch", err)
+	}
+	body := received()
+	if strings.Contains(string(body), authAddTestToken) || strings.Contains(string(body), `"launch"`) {
+		t.Fatalf("the client sent a launch or its token to another build: %q", body)
+	}
+	if !strings.Contains(string(body), `"hello"`) {
+		t.Fatalf("the client sent %q, want its own hello", body)
+	}
+	if len(*reads) > 1 {
+		t.Fatalf("token reads = %v", *reads)
+	}
+
+	gate, _ = newTestCordonGate(t, newFakeCordonLauncher(), false)
+	gate.backend = newClient(filepath.Join(shortTempDir(t), "down.sock"))
+	_, err = gate.Launch(t.Context(), testGateLaunch())
+	if err == nil || errors.Is(err, cordon.ErrDetached) {
+		t.Fatalf("Launch over a down forward = %v, want a plain connect error", err)
+	}
+}
+
+// shortTempDir is a temporary directory short enough to hold a Unix
+// socket, whose path is limited to 104 bytes.
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "eh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
