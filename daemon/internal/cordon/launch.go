@@ -161,11 +161,16 @@ type layout struct {
 	// dir is the launch's directory; export is the export's output, beside
 	// run/ and ctl/: outside RUN_ROOT, so no launch can write it.
 	dir, export string
+	// simulator is the run's device records' directory, outside dir so they
+	// outlive it, and baseline the record taken before its program starts
+	// (simdevices.go). Only a Simulator launch has them.
+	simulator, baseline string
 }
 
 func layoutFor(runsRoot, runID string) layout {
 	dir := filepath.Join(runsRoot, runID)
 	runRoot, ctl := filepath.Join(dir, "run"), filepath.Join(dir, "ctl")
+	simulator := simulatorRecords(runsRoot, runID)
 	return layout{
 		runRoot: runRoot, worktree: filepath.Join(runRoot, "worktree"),
 		config: filepath.Join(runRoot, "config"), tmp: filepath.Join(runRoot, "tmp"),
@@ -178,6 +183,7 @@ func layoutFor(runsRoot, runID string) layout {
 		prompt: filepath.Join(ctl, "prompt"), supervisorStderr: filepath.Join(ctl, "supervisor.stderr"),
 		messages: filepath.Join(ctl, "messages"), inputClosed: filepath.Join(ctl, "input-closed.json"),
 		dir: dir, export: filepath.Join(dir, "export"),
+		simulator: simulator, baseline: filepath.Join(simulator, "baseline.json"),
 	}
 }
 

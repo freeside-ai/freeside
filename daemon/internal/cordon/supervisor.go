@@ -15,6 +15,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/freeside-ai/freeside/daemon/internal/atomicfile"
 )
 
 // A launch's supervisor is `freesided cordon supervise <runs-root>
@@ -68,7 +70,7 @@ func RunSupervisor(args []string) int {
 	// SIGTERM is how RequestCancellation reaches the supervisor.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stop()
-	s := superviseEnv{l: layoutFor(args[0], args[1]), runID: args[1], start: startExec, secret: secret}
+	s := superviseEnv{l: layoutFor(args[0], args[1]), runID: args[1], start: startExec, secret: secret, simulator: newSimulatorHost}
 	host, err := newHostProcesses()
 	if err == nil {
 		s.host = host
@@ -101,8 +103,9 @@ func inheritedSecret() *os.File {
 }
 
 // superviseEnv is what a supervisor runs with: its run, the host's
-// processes, the process starter, its own identity for the claim, and the
-// token's pipe when the daemon handed one. Tests run the body in process
+// processes, the process starter, its own identity for the claim, the
+// token's pipe when the daemon handed one, and the Simulator under an
+// environment. Tests run the body in process
 // with their own.
 type superviseEnv struct {
 	l      layout
@@ -111,6 +114,8 @@ type superviseEnv struct {
 	start  func(processSpec) (process, error)
 	self   hostProcess
 	secret *os.File
+
+	simulator func(env []string) simulatorHost
 }
 
 // supervise runs the launch and writes why it failed, if it did, to
@@ -196,6 +201,13 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 		}
 		return supervisorDone, nil
 	}
+	if req.Simulator != nil {
+		// Recorded before the program starts, so whoever ends the run knows
+		// which devices it can't have created.
+		if err := s.recordBaseline(ctx, *req.Simulator); err != nil {
+			return s.failWithoutProgram(ctx, target, lim, err)
+		}
+	}
 	spec := processSpec{argv: req.Program.Argv, dir: req.Program.Dir, env: req.Program.Env, secret: s.secret}
 	var input *inputFeed
 	if writer {
@@ -258,6 +270,34 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 		return supervisorFailed, err
 	}
 	return supervisorDone, nil
+}
+
+// recordBaseline takes the run's device baseline and records it, synced,
+// in its own directory.
+func (s *superviseEnv) recordBaseline(ctx context.Context, req simulatorRequest) error {
+	base, err := takeBaseline(ctx, s.simulator(req.Env), s.runID)
+	if err != nil {
+		return err
+	}
+	if err := makeSyncedDir(filepath.Dir(s.l.simulator)); err != nil {
+		return err
+	}
+	if err := makeSyncedDir(s.l.simulator); err != nil {
+		return err
+	}
+	return writeRecordUpTo(s.l.baseline, base, maxSimulatorRecordBytes)
+}
+
+// makeSyncedDir creates dir if it is missing and syncs its parent, so a
+// record synced into it is found after a crash.
+func makeSyncedDir(dir string) error {
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("cordon: create %s: %w", dir, err)
+	}
+	if err := atomicfile.SyncDir(filepath.Dir(dir)); err != nil {
+		return fmt.Errorf("cordon: sync %s: %w", filepath.Dir(dir), err)
+	}
+	return nil
 }
 
 // endWithoutProgram runs the proof for a launch whose program never

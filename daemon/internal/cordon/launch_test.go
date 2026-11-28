@@ -190,6 +190,8 @@ type fakeLauncher struct {
 	obeyTerm bool
 	// agentStartErr, when set, fails the agent's start.
 	agentStartErr error
+	// simulator, when set, makes every launch a Simulator one over it.
+	simulator *fakeSimulator
 }
 
 func (l *fakeLauncher) start(spec processSpec) (process, error) {
@@ -236,11 +238,15 @@ func (l *fakeLauncher) startSupervisor(b *Backend) func(supervisorSpec) (supervi
 		ctx, cancel := context.WithCancel(context.Background())
 		l.host.setSupervisor(fakeSupervisorPID, cancel)
 		done := make(chan int, 1)
+		if l.simulator != nil {
+			makeSimulator(b.cfg, layoutFor(runsRoot, runID), runID)
+		}
 		go func() {
 			defer func() { _ = spec.stderr.Close() }()
 			env := superviseEnv{
 				l: layoutFor(runsRoot, runID), runID: runID, start: l.start, secret: spec.secret,
-				self: hostProcess{pid: fakeSupervisorPID, start: fakeSupervisorPID, settled: true},
+				self:      hostProcess{pid: fakeSupervisorPID, start: fakeSupervisorPID, settled: true},
+				simulator: func([]string) simulatorHost { return l.simulator },
 			}
 			var err error
 			status := supervisorUnproven
@@ -252,6 +258,18 @@ func (l *fakeLauncher) startSupervisor(b *Backend) func(supervisorSpec) (supervi
 			done <- status
 		}()
 		return fakeSupervisor(done), nil
+	}
+}
+
+// makeSimulator rewrites a launch's request as a Simulator launch's.
+func makeSimulator(cfg Config, l layout, runID string) {
+	var req supervisorRequest
+	if err := readRecord(l.request, &req); err != nil {
+		panic(err)
+	}
+	req.Simulator = &simulatorRequest{Prefix: simulatorPrefix(runID), Env: simctlEnv(cfg)}
+	if err := errors.Join(os.Remove(l.request), writeRecord(l.request, req)); err != nil {
+		panic(err)
 	}
 }
 
