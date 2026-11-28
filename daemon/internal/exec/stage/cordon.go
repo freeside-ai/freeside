@@ -26,15 +26,17 @@ import (
 // The driver trusts the port as it trusts Gate, and checks what the
 // provider returns against the intent before the port sees it.
 
-// runnerClassOf reports whether spec runs cordoned. Empty is the ward's
-// class and exactly cordoned_host_process is the cordon's. Any other value
-// is refused: a journaled spec's class isn't validated on its own, so the
-// driver never reads an unknown one as either.
+// runnerClassOf reports whether spec runs under the cordon. Empty is the
+// ward's class; cordoned_host_process and each uncordoned class are the
+// cordon's, which carries the class to the backend, and the backend refuses
+// a class it has no rule file for. Any other value is refused: a journaled
+// spec's class isn't validated on its own, so the driver never reads an
+// unknown one as either.
 func runnerClassOf(spec exec.StartSpec) (cordoned bool, err error) {
 	if spec.RunnerClass == "" {
 		return false, nil
 	}
-	if spec.RunnerClass == domain.BackendCordonedHostProcess {
+	if spec.RunnerClass.RunsUnderCordon() {
 		return true, nil
 	}
 	return false, fmt.Errorf("%w: runner class %q has no stage port", ErrUnsupportedStart, spec.RunnerClass)

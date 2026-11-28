@@ -215,6 +215,8 @@ func (cc *clientConn) keep(ctx context.Context, body *recordBody) error {
 	if err != nil {
 		return fmt.Errorf("the launcher's record: %w", err)
 	}
+	// A launcher runs only the cordoned suite until #3630 and #3631 add the
+	// uncordoned ones, so a record of any other class is refused.
 	if record.Backend != domain.BackendCordonedHostProcess {
 		return fmt.Errorf("the launcher's record is for %s, not the cordon", record.Backend)
 	}

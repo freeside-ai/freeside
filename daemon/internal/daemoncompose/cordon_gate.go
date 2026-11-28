@@ -211,6 +211,9 @@ func (g *cordonGate) launchCredential(ctx context.Context, id domain.InvocationI
 	if err != nil {
 		return ward.SetupToken{}, false, fmt.Errorf("read the admission of %s: %w", id, err)
 	}
+	// Only the cordoned class: an uncordoned class has no rule file until
+	// #3630 and #3631 add one, so it is refused here, before its token is
+	// read, as the backend refuses it.
 	if admission.Backend != string(domain.BackendCordonedHostProcess) {
 		return ward.SetupToken{}, false, fmt.Errorf("admission %s names backend %q, not the cordon", id, admission.Backend)
 	}
