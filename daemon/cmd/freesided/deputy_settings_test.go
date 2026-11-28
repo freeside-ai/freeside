@@ -137,6 +137,12 @@ func TestLoadDeputySettingsRefusesNamingTheField(t *testing.T) {
 		"tag-only image": {func(s map[string]any) {
 			s["images"].(map[string]any)["review"] = "registry.local/review:latest"
 		}, "images.review is not a digest-pinned image reference"},
+		"tag-only agent base": {func(s map[string]any) {
+			s["images"].(map[string]any)["agent_base"] = "registry.local/agent-claude:latest"
+		}, "images.agent_base is not a digest-pinned image reference"},
+		"empty agent base": {func(s map[string]any) {
+			s["images"].(map[string]any)["agent_base"] = ""
+		}, "images.agent_base is not a digest-pinned image reference"},
 		"relative path": {func(s map[string]any) {
 			s["prod"].(map[string]any)["app_state_dir"] = "prod/daemon"
 		}, "prod.app_state_dir must be an absolute path"},

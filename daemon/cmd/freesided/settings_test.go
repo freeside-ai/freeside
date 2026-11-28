@@ -210,6 +210,45 @@ func TestSettingsSetCordonedLaunchesAppliesAtTheNextAdmission(t *testing.T) {
 	}
 }
 
+// TestSettingsSetImagesAgentBaseRoundTrips sets images with the optional
+// agent_base and reads it back through show; a tag-only or empty agent base
+// is refused, naming the key, and records nothing (#3705).
+func TestSettingsSetImagesAgentBaseRoundTrips(t *testing.T) {
+	t.Parallel()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	seedTemplateStore(t, dbPath)
+	image := func(name string) string { return "registry.local/" + name + "@sha256:" + strings.Repeat("a", 64) }
+	images := func(agentBase string) string {
+		return `{"exporter":"` + image("exporter") + `","review":"` + image("review") + `","agent_base":` + agentBase + `}`
+	}
+	if _, err := runSettings(t, t.Context(), "set", "-db", dbPath, "-section", "images",
+		"-value", images(`"`+image("agent-claude")+`"`)); err != nil {
+		t.Fatal(err)
+	}
+	for _, agentBase := range []string{`"registry.local/agent-claude:latest"`, `""`} {
+		if _, err := runSettings(t, t.Context(), "set", "-db", dbPath, "-section", "images",
+			"-value", images(agentBase)); err == nil || !strings.Contains(err.Error(), "images.agent_base") {
+			t.Errorf("agent_base %s: error %v, want it to name images.agent_base", agentBase, err)
+		}
+	}
+	out, err := runSettings(t, t.Context(), "show", "-db", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var instance domain.InstanceSettingsRecord
+	if err := json.Unmarshal([]byte(out), &instance); err != nil {
+		t.Fatal(err)
+	}
+	if instance.Revision != 1 || len(instance.Sections) != 1 {
+		t.Fatalf("instance record %+v, want only the one images revision", instance)
+	}
+	var shown domain.InstanceImageSettings
+	if err := json.Unmarshal(instance.Sections[0].Value, &shown); err != nil ||
+		shown.AgentBase == nil || string(*shown.AgentBase) != image("agent-claude") {
+		t.Fatalf("images value %s (%v), want agent_base %s", instance.Sections[0].Value, err, image("agent-claude"))
+	}
+}
+
 // TestSettingsSetImageBuildsAppliesAtTheNextStart: the daemon reads the
 // image build limit only at start, so a set says so.
 func TestSettingsSetImageBuildsAppliesAtTheNextStart(t *testing.T) {
@@ -323,6 +362,16 @@ func TestSettingsImportYieldsTheFileSettings(t *testing.T) {
 			}
 			if got.Instance.Execution != nil || got.Project.Enabled != nil {
 				t.Fatalf("import set a switch: execution %+v, enabled %+v", got.Instance.Execution, got.Project.Enabled)
+			}
+			// images.agent_base is imported when the file has it and left
+			// unset when it doesn't (#3705).
+			fileBase := fixture(t)["images"].(map[string]any)["agent_base"]
+			var gotBase any
+			if agentBase := got.Instance.Images.AgentBase; agentBase != nil {
+				gotBase = string(*agentBase)
+			}
+			if gotBase != fileBase {
+				t.Fatalf("images.agent_base = %v, want %v (nil is unset)", gotBase, fileBase)
 			}
 			got.InstanceRevision, got.ProjectRevision = 0, 0
 			if !reflect.DeepEqual(got, want) {

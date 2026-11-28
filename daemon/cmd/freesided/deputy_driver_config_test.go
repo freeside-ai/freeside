@@ -25,10 +25,14 @@ func deputySettingsFixtureWithEveryOption(t *testing.T) map[string]any {
 	settings["manual_submission_config"] = "/config/manual.json"
 	settings["build"] = map[string]any{"proxy": "", "base_build_ref": "base:local", "dns": []string{"1.1.1.1"}}
 	settings["macos_verification"] = macosVerificationFixture()
+	settings["images"].(map[string]any)["agent_base"] = deputyAgentBaseFixture
 	settings["repository"].(map[string]any)["hand_back_label"] = "needs-rework"
 	settings["repository"].(map[string]any)["writer_class"] = "fresh_vm_read_only_volume_handoff"
 	return settings
 }
+
+// deputyAgentBaseFixture is the every-option fixture's images.agent_base.
+const deputyAgentBaseFixture = "registry.local/agent-claude@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 // TestDeputyClaudeDriverConfigForTheFixture pins the configuration the
 // deputy composes from its settings file, so composing it through the
