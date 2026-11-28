@@ -4607,3 +4607,35 @@ Revisit once Stage 1 of tracker #3201 lands and `prod` carries real work.
 
 (Owner decision of 2026-11-28 on #3754;
 [decision note](../../devlog/2026-11-28-1030-delegate-prod-lifecycle.md).)
+
+## Revision 140 ("Stage 1's Live Run Shows the Outcome"):
+
+1. **Live runs show Stage 1's outcome**
+   (Section [11](../plan.md#11-roadmap-build-order-and-coordination), One Daemon for
+   Every Project, in Three Stages): a real Freeside issue reaching a ready
+   pull request on the installed daemon, the run recovered after `kill -9`
+   and, on that recovered install, a card approved from the phone with no
+   new pairing; and a deputy run completing after `execution pause` and
+   `prod` executing again after `execution resume`. "Live runs" lets the
+   deputy evidence come from a later exit run; the phone approval stays
+   with the recovered install.
+2. **Automated tests show that neither process opens the App authority
+   beside the other** (same section), which a live run can show only as an
+   absence.
+3. **The memory waits stay with a live run until automated tests show
+   both as the daemon composes them** (same section): image upkeep's and a
+   scheduled proof pass's, on a full budget. The live form needs a writer, a
+   push, and a scheduled pass to meet on a full budget, which the 2026-11-26
+   attempt never reached.
+
+Rejected: keeping every clause in the live run, since that attempt spent
+the owner's hour and reached none of #3208's six steps; and moving the
+crash or phone clauses to tests, since they are the tracker's stated
+outcome and the phone must keep the pairing it had before the crash.
+
+#3785 adds the tests for both waits where the daemon composes them, and #3797
+those for a push reaching upkeep; until both merge, #3208 keeps its memory
+step.
+
+(Proposed in #3755; the owner accepts it by merging its pull request;
+[decision note](../../devlog/2026-11-28-1153-proof-step-classification.md).)
