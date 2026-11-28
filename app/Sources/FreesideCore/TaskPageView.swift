@@ -2673,9 +2673,9 @@ enum TaskTimelinePresentation {
             }, uniquingKeysWith: { first, _ in first })
     }
 
-    /// The pull request the task opened, by the history's newest record of it.
-    static func pullRequest(_ timeline: Components.Schemas.TaskTimeline) -> Int? {
-        events(timeline).first { $0.kind == .pr_opened }?.pr_number
+    /// The history's newest record of the task opening a pull request.
+    static func pullRequestOpened(_ timeline: Components.Schemas.TaskTimeline) -> Components.Schemas.TaskEvent? {
+        events(timeline).first { $0.kind == .pr_opened }
     }
 
     /// One of the task's documents in the document row, in the order it draws.
@@ -2689,7 +2689,8 @@ enum TaskTimelinePresentation {
         /// its approval recorded; the version only when a held approval
         /// names that digest.
         case specification(digest: String, version: Int?)
-        /// The task's PR, linked only when a held item names its repository.
+        /// The task's PR, linked only when a reference with its number
+        /// names its repository.
         case pullRequest(number: Int, url: URL?)
         /// A loaded history that records no PR.
         case noPullRequest
@@ -2743,10 +2744,11 @@ enum TaskTimelinePresentation {
     /// issue-sourced task or Prompt for a typed one, the approved
     /// Specification, and the Pull Request.
     /// The PR is the current run's (its completion, else the history's
-    /// `pr_opened`). The task names no repository, so the PR's link comes
-    /// from an item held under the task whose `pr_reference` has its number;
-    /// with none it is plain text. Before the history loads, a part the
-    /// history decides is left out rather than guessed.
+    /// newest `pr_opened`). Its link comes from the first `pr_reference`
+    /// with its number: the completion's, else that event's, else one on
+    /// an item held under the task. With none it is plain text, never a
+    /// link guessed from the issue's repository. Before the history loads,
+    /// a part the history decides is left out rather than guessed.
     @MainActor static func documentLinks(
         _ task: Components.Schemas.Task, timeline: Components.Schemas.TaskTimeline?,
         completion: Components.Schemas.WorkUnitCompletionFacts?, items: [Components.Schemas.AttentionItem]
@@ -2769,8 +2771,12 @@ enum TaskTimelinePresentation {
             }.flatMap(DecisionDetailView.specificationVersion(in:))
             links.append(.specification(digest: digest, version: version))
         }
-        if let number = completion?.pr_number ?? timeline.flatMap(pullRequest) {
-            let reference = items.lazy.compactMap { $0.pr_reference?.value1 }.first { $0.number == number }
+        let opened = timeline.flatMap(pullRequestOpened)
+        if let number = completion?.pr_number ?? opened?.pr_number {
+            let references =
+                [completion?.pr_reference?.value1, opened?.pr_reference?.value1].compactMap { $0 }
+                + items.compactMap { $0.pr_reference?.value1 }
+            let reference = references.first { $0.number == number }
             links.append(.pullRequest(number: number, url: reference.flatMap(DecisionModel.pullRequestURL(for:))))
         } else if timeline != nil {
             links.append(.noPullRequest)

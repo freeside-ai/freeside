@@ -23,8 +23,12 @@ import Testing
             page.task, timeline: history, completion: completion, items: page.items.map(\.item))
     }
 
-    private func completion(pr number: Int) -> Components.Schemas.WorkUnitCompletionFacts {
-        .init(pr_number: number, merge_commit_sha: "4be1d0a7", recorded_at: Date(timeIntervalSince1970: 0))
+    private func completion(
+        pr number: Int, reference: Components.Schemas.PRReference? = nil
+    ) -> Components.Schemas.WorkUnitCompletionFacts {
+        .init(
+            pr_number: number, pr_reference: reference.map { .init(value1: $0) }, merge_commit_sha: "4be1d0a7",
+            recorded_at: Date(timeIntervalSince1970: 0))
     }
 
     private func issueURL(_ number: Int) -> URL? { URL(string: "https://github.com/\(repo)/issues/\(number)") }
@@ -97,6 +101,51 @@ import Testing
         page.items = [readyItem(pr: 99)]
         #expect(
             links(page, history: page.history, completion: completion(pr: 2431)).last
+                == .pullRequest(number: 2431, url: nil))
+    }
+
+    /// The PR's link is the first reference with the chip's number: the
+    /// completion's, else the newest `pr_opened` event's, else a held
+    /// item's. A reference to another number doesn't count, so the next
+    /// source decides.
+    @Test func thePullRequestLinksFromTheFirstReferenceWithItsNumber() throws {
+        let page = TaskStageFixtures.page(.review)
+        let base = try #require(page.history)
+        func link(
+            completion completionRepo: (String, Int)?, opened openedRepo: (String, Int)?, held heldRepo: String?
+        ) -> TaskTimelinePresentation.DocumentLink? {
+            var page = page
+            var history = base
+            history.events.insert(
+                .init(
+                    kind: .pr_opened, recorded_at: Date(), run_id: page.task.run_ids.last, pr_number: 2431,
+                    pr_reference: openedRepo.map { .init(value1: .init(repo: $0.0, number: $0.1)) }),
+                at: 0)
+            page.items = []
+            if let heldRepo {
+                var item = readyItem(pr: 2431)
+                item.item.pr_reference = .init(value1: .init(repo: heldRepo, number: 2431))
+                page.items = [item]
+            }
+            let facts = completionRepo.map { completion(pr: 2431, reference: .init(repo: $0.0, number: $0.1)) }
+            return links(page, history: history, completion: facts).last
+        }
+        func linked(_ repo: String) -> TaskTimelinePresentation.DocumentLink {
+            .pullRequest(number: 2431, url: URL(string: "https://github.com/\(repo)/pull/2431"))
+        }
+
+        // A finished task holds no item, so each reference links alone.
+        #expect(link(completion: ("o/completion", 2431), opened: nil, held: nil) == linked("o/completion"))
+        #expect(link(completion: nil, opened: ("o/opened", 2431), held: nil) == linked("o/opened"))
+        #expect(
+            link(completion: ("o/completion", 2431), opened: ("o/opened", 2431), held: "o/held")
+                == linked("o/completion"))
+        #expect(link(completion: nil, opened: ("o/opened", 2431), held: "o/held") == linked("o/opened"))
+        #expect(link(completion: nil, opened: nil, held: "o/held") == linked("o/held"))
+        #expect(link(completion: ("o/completion", 9), opened: ("o/opened", 2431), held: "o/held") == linked("o/opened"))
+        #expect(link(completion: ("o/completion", 9), opened: ("o/opened", 9), held: "o/held") == linked("o/held"))
+        #expect(
+            link(completion: ("o/completion", 9), opened: ("o/opened", 9), held: nil)
                 == .pullRequest(number: 2431, url: nil))
     }
 
