@@ -1,3 +1,4 @@
+import FreesideAPI
 import FreesideModel
 import SwiftUI
 
@@ -13,6 +14,11 @@ import SwiftUI
 ///
 /// A running writer's sheet (#1926) shows the records the daemon has served
 /// so far, which `RunningTranscriptSheet` reads and hands in as `running`.
+///
+/// The operator's messages to the writer (#3633) show after the agent's
+/// records, marked as the operator's input, because the stream carries no
+/// times to place them among the records. The view stays inert: the composer
+/// that sends a message is a separate control its owner hands in.
 struct AgentTranscriptSheet: View {
     enum Outcome: Equatable {
         /// The run's work folds behind `Worked for` above the final message.
@@ -56,6 +62,10 @@ struct AgentTranscriptSheet: View {
     var prompt: String? = nil
     /// Set only with the running outcome.
     var running: Running? = nil
+    /// What operators sent this writer, in ordinal order.
+    var operatorMessages: [Components.Schemas.OperatorMessage] = []
+    /// Offered only on a running cordoned writer's sheet.
+    var composer: WriterMessageComposer? = nil
     var folds: AgentTranscriptFoldPreferences = .shared
     /// The screenshot composition lays the content out in place of the
     /// scroll view, whose height ImageRenderer cannot settle, and clips it
@@ -79,6 +89,7 @@ struct AgentTranscriptSheet: View {
     init(
         digest: String, bytes: [UInt8], mediaType: String, title: String, outcome: Outcome,
         workingTime: TimeInterval? = nil, prompt: String? = nil, running: Running? = nil,
+        operatorMessages: [Components.Schemas.OperatorMessage] = [], composer: WriterMessageComposer? = nil,
         folds: AgentTranscriptFoldPreferences = .shared,
         presentation: AgentTranscriptPresentation? = nil, showsRaw: Bool = false,
         rendersScrollableContent: Bool = true, screenshotHeight: CGFloat? = nil
@@ -91,6 +102,8 @@ struct AgentTranscriptSheet: View {
         self.workingTime = workingTime
         self.prompt = prompt
         self.running = running
+        self.operatorMessages = operatorMessages
+        self.composer = composer
         self.folds = folds
         self.rendersScrollableContent = rendersScrollableContent
         self.screenshotHeight = screenshotHeight
@@ -133,14 +146,12 @@ struct AgentTranscriptSheet: View {
             .padding(.bottom, 8)
             Group {
                 if let notice = running?.notice {
-                    Text(notice)
-                        .font(FreesideFont.cardBody)
-                        .foregroundStyle(Color.inkDim)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, isCompact ? 16 : 20)
-                        .padding(.top, 12)
+                    noticed(notice)
                 } else if let presentation = running.map(\.presentation) ?? presentation {
                     scrolled(presentation)
+                } else if !operatorMessages.isEmpty {
+                    // A message sent before the first read lands shows at once.
+                    noticed("Reading the transcript…")
                 } else {
                     ProgressView("Reading the transcript…")
                         .font(FreesideFont.cardBody)
@@ -148,6 +159,12 @@ struct AgentTranscriptSheet: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if let composer {
+                composer
+                    .padding(.horizontal, isCompact ? 16 : 20)
+                    .padding(.vertical, 12)
+                    .overlay(alignment: .top) { Hairline() }
+            }
             if !isCompact {
                 FreesideSheetActionRow.done { dismiss() }
             }
@@ -176,6 +193,34 @@ struct AgentTranscriptSheet: View {
             .foregroundStyle(Color.accentText)
     }
 
+    /// The notice that stands in for the records, and under it the
+    /// operator's messages, which a cordoned writer's sheet shows while it
+    /// serves no records (#3709). A withheld transcript withholds none.
+    @ViewBuilder
+    private func noticed(_ notice: String) -> some View {
+        let content = VStack(alignment: .leading, spacing: 13) {
+            Text(notice)
+                .font(FreesideFont.cardBody)
+                .foregroundStyle(Color.inkDim)
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(operatorMessages, id: \.command_id) { message in
+                OperatorMessageBubble(message: message)
+            }
+        }
+        .font(FreesideFont.factLabel)
+        .textSelection(.enabled)
+        .padding(.horizontal, isCompact ? 16 : 20)
+        .padding(.top, 12)
+        .padding(.bottom, operatorMessages.isEmpty ? 0 : 24)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        if rendersScrollableContent, !operatorMessages.isEmpty {
+            ScrollView { content }
+                .defaultScrollAnchor(.bottom, for: .initialOffset)
+        } else {
+            content
+        }
+    }
+
     @ViewBuilder
     private func scrolled(_ presentation: AgentTranscriptPresentation) -> some View {
         let content = Group {
@@ -184,7 +229,7 @@ struct AgentTranscriptSheet: View {
             } else {
                 ConversationContent(
                     presentation: presentation, outcome: outcome, workingTime: workingTime, prompt: prompt,
-                    running: running, lazy: rendersScrollableContent,
+                    running: running, operatorMessages: operatorMessages, lazy: rendersScrollableContent,
                     fold: { key in
                         Binding(
                             get: { folds.isOpen(key, transcript: digest) },
@@ -212,6 +257,9 @@ struct AgentTranscriptSheet: View {
                 isAtEnd = atEnd
             }
             .onChange(of: presentation) {
+                if isAtEnd { scrollPosition.scrollTo(edge: .bottom) }
+            }
+            .onChange(of: operatorMessages) {
                 if isAtEnd { scrollPosition.scrollTo(edge: .bottom) }
             }
         } else if rendersScrollableContent {
@@ -281,6 +329,7 @@ private struct ConversationContent: View {
     let workingTime: TimeInterval?
     let prompt: String?
     let running: AgentTranscriptSheet.Running?
+    let operatorMessages: [Components.Schemas.OperatorMessage]
     let lazy: Bool
     /// The open state of the fold with this key, remembered per transcript.
     let fold: (String) -> Binding<Bool>
@@ -310,10 +359,12 @@ private struct ConversationContent: View {
                     if presentation.result?.message != nil || presentation.result?.answer != nil { Hairline() }
                 }
                 ending
+                messages
             case .failed:
                 // Rule 9: nothing folds, and the run's end is said.
                 entries
                 ending
+                messages
                 VStack(alignment: .leading, spacing: 2) {
                     Text(AgentTranscriptSheetText.failed(workingTime, locale: locale))
                         .font(FreesideFont.cardBody(strong: true, code: false))
@@ -336,6 +387,7 @@ private struct ConversationContent: View {
                 if let call = presentation.underWay {
                     CallRow(call: call, fold: fold)
                 }
+                messages
             }
             if unreadableCount > 0 {
                 unreadable
@@ -359,6 +411,14 @@ private struct ConversationContent: View {
         }
         if let answer = presentation.result?.answer {
             AnswerBlock(text: answer)
+        }
+    }
+
+    /// The operator's messages, after the agent's records: the stream
+    /// carries no times to place them among the records.
+    private var messages: some View {
+        ForEach(operatorMessages, id: \.command_id) { message in
+            OperatorMessageBubble(message: message)
         }
     }
 
@@ -424,6 +484,17 @@ private struct ConversationContent: View {
         let duration = Duration.seconds(max(0, time).rounded(.down))
             .formatted(.units(allowed: [.hours, .minutes, .seconds], width: .narrow).locale(locale))
         return "Working for \(duration)"
+    }
+
+    /// An operator's message as typed: no Markdown is read into it, so it
+    /// holds no link, image, or styling, as the prompt holds none.
+    nonisolated static func operatorMessage(_ text: String) -> AttributedString {
+        AttributedString(text)
+    }
+
+    /// Who sent a message and where it stands, under its bubble.
+    nonisolated static func operatorMessageCaption(_ message: Components.Schemas.OperatorMessage) -> String {
+        "You · \(WriterMessageModel.stateLabel(message))"
     }
 
     /// The agent's inline Markdown with every link's action removed and
@@ -513,6 +584,37 @@ private struct PromptBubble: View {
             // the selectable Text through the wrappers (#2993).
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Prompt: \(text)")
+    }
+}
+
+/// A message the operator sent the writer, on the operator's trailing side
+/// on its own wash, so it never reads as the agent's output or the prompt,
+/// with who sent it and where it stands under it. Its text is the
+/// operator's own, drawn verbatim and inert as the prompt is.
+private struct OperatorMessageBubble: View {
+    let message: Components.Schemas.OperatorMessage
+
+    var body: some View {
+        let state = WriterMessageModel.stateLabel(message)
+        VStack(alignment: .trailing, spacing: 4) {
+            Text(AgentTranscriptSheetText.operatorMessage(message.text))
+                .font(FreesideFont.cardBody)
+                .foregroundStyle(Color.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(Color.accentWashSoft, in: RoundedRectangle(cornerRadius: 10))
+            Text(verbatim: AgentTranscriptSheetText.operatorMessageCaption(message))
+                .font(FreesideFont.trailingSummary)
+                .foregroundStyle(message.state == .refused ? Color.waxText : Color.inkDim)
+                .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.trailing)
+        }
+        .padding(.leading, 48)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        // Its own element, as the prompt's is (#2993).
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: "Your message, \(state): \(message.text)"))
     }
 }
 

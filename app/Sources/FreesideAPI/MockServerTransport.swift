@@ -338,6 +338,8 @@ public struct MockServerTransport: ClientTransport {
                 transcript.transcript = nil
                 transcript.availability = .unavailable
             }
+            // Whatever the availability, as the daemon serves them.
+            transcript.operator_messages = await server.operatorMessages(runID: runID, invocationID: invocationID)
             return try Self.json(status: .ok, body: transcript)
         case "listSchedules":
             return try Self.json(status: .ok, body: await server.listSchedules())
