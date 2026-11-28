@@ -19,10 +19,10 @@ import (
 // -driver, composes its driver from the stored settings (#2083): the launch
 // inputs its environment tier fixes, which the settings records do not
 // hold. Start reads the records, opens the store under the policy they
-// name, and composes the driver when execution is on, exactly one project
-// is enabled, that project's settings load, and prod's gated order lets it.
-// Any of those that fails serves driverless with a card, never an exit:
-// prod runs under KeepAlive.
+// name, and composes the driver when execution is on, an enabled project can
+// run, and prod's gated order lets it. An enabled project that can't run is
+// left out with its own card (LeftOutProject). Anything else that fails
+// serves driverless with a card, never an exit: prod runs under KeepAlive.
 type StoredExecution struct {
 	// Launch is the launch half of the driver configuration; Start fills in
 	// the judgment digest from the stored judgment section.
@@ -54,14 +54,14 @@ func (e *StoredCompositionError) Error() string {
 func (e *StoredCompositionError) Unwrap() error { return e.Err }
 
 // storedSwitches is what the policy-free read finds: the switches and the
-// recipes the store's policy approves. A switch that does not read stops the
-// start at a card rather than an exit: executionRefused is the instance's,
-// projectRefused the first project's.
+// recipes the store's policy approves. A switch that does not read is a card
+// rather than an exit: executionRefused is the instance's and stops the
+// start, and refused is the projects', each left out.
 type storedSwitches struct {
 	executionOn      bool
 	executionRefused error
 	enabled          []domain.ProjectID
-	projectRefused   error
+	refused          []LeftOutProject
 	recipes          map[domain.Digest]bool
 }
 
@@ -91,29 +91,34 @@ func readStoredSwitches(ctx context.Context, dbPath string, opts store.Options, 
 			if err != nil {
 				return err
 			}
-			on, err := record.Enabled()
-			if err != nil && switches.projectRefused == nil {
-				switches.projectRefused = err
-			}
-			if on {
-				switches.enabled = append(switches.enabled, project)
-			}
-			// Every project's recipe, enabled or not, so evidence a project
-			// recorded stays readable after the operator turns it off.
-			// Disabling a project is not revoking its recipe.
-			recipe, ok, err := record.ApprovedRecipe()
-			if err != nil {
-				logger.Warn("project's approved recipe does not read; the store will not approve it",
-					"project", string(project), "error", err)
-				continue
-			}
-			if ok {
-				switches.recipes[recipe] = true
-			}
+			switches.add(record, logger)
 		}
 		return nil
 	})
 	return switches, errors.Join(err, st.Close())
+}
+
+// add reads one project's switch and approved recipe. Its recipe joins
+// whether or not it is enabled, so evidence a project recorded stays readable
+// after the operator turns it off: disabling a project is not revoking its
+// recipe.
+func (s *storedSwitches) add(record domain.ProjectSettingsRecord, logger *slog.Logger) {
+	project := record.ProjectID
+	on, err := record.Enabled()
+	switch {
+	case err != nil:
+		s.refused = append(s.refused, leftOutForSettings(project, err))
+	case on:
+		s.enabled = append(s.enabled, project)
+	}
+	recipe, ok, err := record.ApprovedRecipe()
+	switch {
+	case err != nil:
+		logger.Warn("project's approved recipe does not read; the store will not approve it",
+			"project", string(project), "error", err)
+	case ok:
+		s.recipes[recipe] = true
+	}
 }
 
 // storedStoreOptions is the policy a store-composed prod opens its store
@@ -136,52 +141,115 @@ func storedStoreOptions(opts store.Options, recipes map[domain.Digest]bool) stor
 	return opts
 }
 
+// storedDecision is what the stored half of the start order decided. state
+// is the driverless state it stops at, with the detail its card names, or ""
+// when the gated order may run and the driver serves projects, which then is
+// not empty. leftOut are the enabled projects it can't serve.
+type storedDecision struct {
+	state    ExecutionState
+	detail   string
+	projects []RunSettings
+	leftOut  []LeftOutProject
+}
+
 // decideStoredExecution is the stored half of the start order, before prod's
 // gated order: the first of these that applies stops the start at a
-// driverless state with the detail its card names. It returns "" with the
-// loaded settings when the gated order may run.
+// driverless state with the detail its card names. A project that can't run
+// stops only itself, and the start when no enabled project can run.
 func decideStoredExecution(
 	ctx context.Context, st *store.Store, switches storedSwitches, failure error,
-) (ExecutionState, string, RunSettings, error) {
+) (storedDecision, error) {
+	stop := func(state ExecutionState, detail string) (storedDecision, error) {
+		return storedDecision{state: state, detail: detail}, nil
+	}
 	switch {
 	case failure != nil:
 		if named := namedCompositionFailure(failure); named != nil {
-			return ExecutionHostCheckFailed, named.Error(), RunSettings{}, nil
+			return stop(ExecutionHostCheckFailed, named.Error())
 		}
-		return ExecutionCompositionFailed, failure.Error(), RunSettings{}, nil
+		return stop(ExecutionCompositionFailed, failure.Error())
 	case switches.executionRefused != nil:
-		return ExecutionSettingsRefused, switches.executionRefused.Error(), RunSettings{}, nil
+		return stop(ExecutionSettingsRefused, switches.executionRefused.Error())
 	case !switches.executionOn:
-		return ExecutionNotConfigured, "", RunSettings{}, nil
-	case switches.projectRefused != nil:
-		return ExecutionSettingsRefused, switches.projectRefused.Error(), RunSettings{}, nil
-	case len(switches.enabled) == 0:
-		return ExecutionNoEnabledProject, "", RunSettings{}, nil
-	case len(switches.enabled) > 1:
-		names := make([]string, len(switches.enabled))
-		for i, project := range switches.enabled {
-			names[i] = string(project)
-		}
-		return ExecutionSeveralProjectsEnabled, strings.Join(names, ", "), RunSettings{}, nil
+		return stop(ExecutionNotConfigured, "")
+	case len(switches.enabled) == 0 && len(switches.refused) == 0:
+		return stop(ExecutionNoEnabledProject, "")
 	}
-	settings, err := LoadRunSettings(ctx, st, switches.enabled[0])
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return "", "", RunSettings{}, err
+	projects, leftOut, err := loadEnabledProjects(ctx, st, switches.enabled)
+	// A read the context cut short says nothing about a project's settings,
+	// whether it failed the load or only left a project out.
+	if ctx.Err() != nil {
+		return storedDecision{}, ctx.Err()
 	}
 	if err != nil {
-		return ExecutionSettingsRefused, err.Error(), RunSettings{}, nil
+		return stop(ExecutionSettingsRefused, err.Error())
 	}
-	return "", "", settings, nil
+	leftOut = append(slices.Clone(switches.refused), leftOut...)
+	if len(projects) == 0 {
+		state, details := ExecutionHostCheckFailed, make([]string, 0, len(leftOut))
+		for _, project := range leftOut {
+			var named *HostCheckError
+			if !errors.As(project.Err, &named) {
+				state = ExecutionSettingsRefused
+			}
+			details = append(details, project.Err.Error())
+		}
+		return storedDecision{state: state, detail: strings.Join(details, "; "), leftOut: leftOut}, nil
+	}
+	return storedDecision{projects: projects, leftOut: leftOut}, nil
 }
 
-// storedManualProjects reads the client-task policy file the loaded settings
-// name, or none when the section is unset. A file that does not read is a
+// loadEnabledProjects loads every enabled project's run settings in one read
+// through the gate LoadRunSettings applies to one, in ProjectID order, and
+// leaves out each project the daemon can't serve: one whose settings the
+// gate refuses, one with no project image, and one on a repository an
+// earlier project is already on under another name or branch, since a
+// repository's loops and base reads follow one branch. An error is the
+// instance settings' or the store's, and stops every project.
+func loadEnabledProjects(
+	ctx context.Context, st *store.Store, enabled []domain.ProjectID,
+) (projects []RunSettings, leftOut []LeftOutProject, _ error) {
+	err := st.Read(ctx, func(tx *store.ReadTx) error {
+		instance, err := readInstanceRunSettings(ctx, tx)
+		if err != nil || len(enabled) == 0 {
+			return err
+		}
+		repositories := map[int64]ServedProject{}
+		for _, project := range slices.Sorted(slices.Values(enabled)) {
+			settings, err := readProjectRunSettings(ctx, tx, instance, project)
+			if err != nil {
+				leftOut = append(leftOut, leftOutForSettings(project, fmt.Errorf("load run settings: %w", err)))
+				continue
+			}
+			if settings.Project.AgentImage == nil {
+				leftOut = append(leftOut, leftOutForNoImage(project))
+				continue
+			}
+			served := settings.servedProject()
+			if first, ok := repositories[served.RepositoryID]; ok && !sameRepositoryCheckout(first, served) {
+				leftOut = append(leftOut, leftOutForRepository(served, first))
+				continue
+			} else if !ok {
+				repositories[served.RepositoryID] = served
+			}
+			projects = append(projects, settings)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("load run settings: %w", err)
+	}
+	return projects, leftOut, nil
+}
+
+// storedManualProjects reads the client-task policy file the loaded instance
+// settings name, or none when the section is unset. A file that does not read is a
 // named composition failure, so the daemon serves driverless with a card
 // rather than composing a driver whose clients it would refuse.
 func storedManualProjects(
-	settings RunSettings, read func(string) (map[domain.ProjectID]engine.ManualInitiator, error),
+	instance domain.InstanceSettings, read func(string) (map[domain.ProjectID]engine.ManualInitiator, error),
 ) (map[domain.ProjectID]engine.ManualInitiator, error) {
-	path := settings.Instance.ManualSubmissionConfig
+	path := instance.ManualSubmissionConfig
 	if path == nil {
 		return nil, nil
 	}
@@ -209,30 +277,22 @@ func ManualInitiatorLookup(
 	}
 }
 
-// ErrNoProjectImage refuses to compose a driver for a project with no
-// project image (#3620): its settings bind a recipe_binding, whose
-// candidates no room can verify until #3627 gives it one. The composition
-// itself is ready (ClaudeDriverConfig.RecipeBinding).
+// ErrNoProjectImage leaves out a project with no project image (#3620): its
+// settings bind a recipe_binding, whose candidates no room can verify until
+// #3627 gives it one. The composition itself is ready
+// (ClaudeDriverConfig.RecipeBinding).
 var ErrNoProjectImage = errors.New("the project has no project image, and the daemon can't run a project without one yet")
 
-// storedDriverConfig composes the driver configuration from the loaded
-// settings and the launch, binding the digest of the stored judgment
-// configuration as the deputy's preflight does for its manifest. A project
-// with no project image composes no driver: it fails the project_image host
-// check, so the daemon serves driverless and its card names the missing
-// image.
-func storedDriverConfig(settings RunSettings, launch RunLaunch) (ClaudeDriverConfig, error) {
-	if settings.Project.AgentImage == nil {
-		return ClaudeDriverConfig{}, &HostCheckError{
-			Check: "project_image",
-			Evidence: fmt.Sprintf("project %q binds its recipe with recipe_binding and has no agent_image, "+
-				"so nothing can verify its candidates until #3627 lands", settings.ProjectID),
-			Fix: "enable a project that has an image, or set this project's with freesided settings set " +
-				"-section agent_image after clearing recipe_binding",
-			Err: ErrNoProjectImage,
-		}
+// storedDriverConfig composes the driver configuration that serves projects,
+// which is not empty and shares one instance's settings, under the launch. It
+// binds the digest of the stored judgment configuration as the deputy's
+// preflight does for its manifest.
+func storedDriverConfig(projects []RunSettings, launch RunLaunch) (ClaudeDriverConfig, error) {
+	launch.Served = make([]ServedProject, 0, len(projects))
+	for _, project := range projects {
+		launch.Served = append(launch.Served, project.servedProject())
 	}
-	cfg := NewClaudeDriverConfig(settings, launch)
+	cfg := NewClaudeDriverConfig(projects[0], launch)
 	if cfg.Judgments == (JudgmentConfig{}) {
 		return cfg, nil
 	}

@@ -301,14 +301,18 @@ func TestStartClaudeConformanceServesEveryRepository(t *testing.T) {
 	failure := errors.New("fetch failed")
 	for name, tc := range map[string]struct {
 		failing   []int64
+		renamed   []int64
 		wantStart int
 		leftOut   []domain.ProjectID
-		wantErr   bool
+		wantErr   []error
 	}{
 		"both readable":     {},
 		"first unreadable":  {failing: []int64{1}, wantStart: 1, leftOut: []domain.ProjectID{"project-a"}},
 		"second unreadable": {failing: []int64{2}},
-		"none readable":     {failing: []int64{1, 2}, wantErr: true},
+		"none readable":     {failing: []int64{1, 2}, wantErr: []error{failure, exec.ErrInputUnavailable}},
+		"first renamed":     {renamed: []int64{1}, wantStart: 1, leftOut: []domain.ProjectID{"project-a"}},
+		"second renamed":    {renamed: []int64{2}, leftOut: []domain.ProjectID{"project-b"}},
+		"both renamed":      {renamed: []int64{1, 2}, wantErr: []error{domain.ErrRepositoryIdentityMismatch}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -321,6 +325,14 @@ func TestStartClaudeConformanceServesEveryRepository(t *testing.T) {
 			started, err := startServedProjects(ctx, st, prepared, servedTipReader(nil), servedNow, logger)
 			if err != nil {
 				t.Fatal(err)
+			}
+			// A repository renamed after its pointer was seeded keeps the old
+			// name on the pointer.
+			started.cfg.Served = slices.Clone(started.cfg.Served)
+			for i := range started.cfg.Served {
+				if slices.Contains(tc.renamed, started.cfg.Served[i].RepositoryID) {
+					started.cfg.Served[i].Repo += "-renamed"
+				}
 			}
 			ward := newFakeWard()
 			for _, project := range cfg.Served {
@@ -344,10 +356,12 @@ func TestStartClaudeConformanceServesEveryRepository(t *testing.T) {
 			}, logger)
 			start, _, leftOut, err := startClaudeConformance(ctx, st, ward, started.cfg, started.tips, memo, started.seeds(),
 				refuseProof(t), logger)
-			if tc.wantErr {
-				if !errors.Is(err, failure) || !errors.Is(err, exec.ErrInputUnavailable) {
-					t.Fatalf("start = %v, want the read failure as input_unavailable", err)
+			for _, want := range tc.wantErr {
+				if !errors.Is(err, want) {
+					t.Fatalf("start = %v, want %v", err, want)
 				}
+			}
+			if tc.wantErr != nil {
 				return
 			}
 			if err != nil || start != cfg.Served[tc.wantStart].AgentImage || !slices.Equal(leftOutIDs(leftOut), tc.leftOut) {
@@ -485,8 +499,9 @@ func TestReadinessIsComposedPerServedProject(t *testing.T) {
 }
 
 // A served repository with no trust profile is left to its readiness, so the
-// start needs a profile for one served repository, and refuses one recorded
-// for a served name under another repository ID.
+// start needs a profile for one served repository. One recorded for a
+// served name under another repository ID is no match, and stops only its own
+// project.
 func TestStartNeedsATrustProfileForOneServedRepository(t *testing.T) {
 	t.Parallel()
 	cfg := twoServedProjects()
@@ -497,12 +512,19 @@ func TestStartNeedsATrustProfileForOneServedRepository(t *testing.T) {
 		profiles []store.CurrentTrustProfileInspection
 		want     error
 	}{
-		"both":           {profiles: []store.CurrentTrustProfileInspection{profile("owner/a", 1), profile("owner/b", 2)}},
-		"first":          {profiles: []store.CurrentTrustProfileInspection{profile("owner/a", 1)}},
-		"second":         {profiles: []store.CurrentTrustProfileInspection{profile("owner/b", 2)}},
-		"unserved only":  {profiles: []store.CurrentTrustProfileInspection{profile("owner/c", 3)}, want: domain.ErrReviewConfigurationUnapproved},
-		"another ID":     {profiles: []store.CurrentTrustProfileInspection{profile("owner/a", 1), profile("owner/b", 3)}, want: domain.ErrRepositoryIdentityMismatch},
-		"none":           {want: domain.ErrReviewConfigurationUnapproved},
+		"both":          {profiles: []store.CurrentTrustProfileInspection{profile("owner/a", 1), profile("owner/b", 2)}},
+		"first":         {profiles: []store.CurrentTrustProfileInspection{profile("owner/a", 1)}},
+		"second":        {profiles: []store.CurrentTrustProfileInspection{profile("owner/b", 2)}},
+		"unserved only": {profiles: []store.CurrentTrustProfileInspection{profile("owner/c", 3)}, want: domain.ErrReviewConfigurationUnapproved},
+		"another ID":    {profiles: []store.CurrentTrustProfileInspection{profile("owner/a", 1), profile("owner/b", 3)}},
+		"first's other": {profiles: []store.CurrentTrustProfileInspection{profile("owner/a", 3), profile("owner/b", 2)}},
+		"none":          {want: domain.ErrReviewConfigurationUnapproved},
+		"undecodable": {
+			profiles: []store.CurrentTrustProfileInspection{
+				profile("owner/a", 1), {Repo: "owner/b", ReconstructionError: errors.New("bad row")},
+			},
+			want: domain.ErrRepositoryIdentityMismatch,
+		},
 		"the other's ID": {profiles: []store.CurrentTrustProfileInspection{profile("owner/a", 2)}, want: domain.ErrRepositoryIdentityMismatch},
 	} {
 		if err := requireServedTrustProfile(cfg, tc.profiles, domain.ErrReviewConfigurationUnapproved); !errors.Is(err, tc.want) {

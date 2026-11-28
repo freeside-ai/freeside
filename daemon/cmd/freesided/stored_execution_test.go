@@ -137,12 +137,12 @@ func TestInstalledDaemonServesDriverlessWhenItsSettingsStopIt(t *testing.T) {
 			f.importRunSettings(t)
 			f.set(t, "", "execution", `{"enabled":true}`)
 		}, wantCode: "no_enabled_project", wantText: []string{"-section enabled"}},
-		{name: "two projects enabled", seed: func(t *testing.T, f storedProdFixture) {
+		{name: "two projects and neither usable", seed: func(t *testing.T, f storedProdFixture) {
 			f.importRunSettings(t)
 			f.set(t, "", "execution", `{"enabled":true}`)
-			f.set(t, "project-widgets", "enabled", `{"enabled":true}`)
 			f.set(t, "project-gadgets", "enabled", `{"enabled":true}`)
-		}, wantCode: "several_projects_enabled", wantText: []string{"project-gadgets, project-widgets"}},
+			f.set(t, "project-sprockets", "enabled", `{"enabled":true}`)
+		}, wantCode: "settings_refused", wantText: []string{`project "project-gadgets"`, `project "project-sprockets"`}},
 		{name: "settings the loader refuses", seed: func(t *testing.T, f storedProdFixture) {
 			f.set(t, "", "execution", `{"enabled":true}`)
 			f.set(t, "project-widgets", "enabled", `{"enabled":true}`)

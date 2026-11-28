@@ -13,14 +13,18 @@ import (
 // store, in the order Start runs them. Start and freesided check-database
 // both call it, so the check runs the code a start runs rather than a copy
 // of it. execution says whether a driver runs and, when none does, why, and
-// detail is what that reason's card names (executionStateDiagnostic). A
+// detail is what that reason's card names (executionStateDiagnostic);
+// leftOut are the enabled projects a running driver does not serve. A
 // failure names its step.
 func ConvergeStoredState(
-	ctx context.Context, st *store.Store, execution ExecutionState, detail string, now func() time.Time,
-	logger *slog.Logger,
+	ctx context.Context, st *store.Store, execution ExecutionState, detail string, leftOut []LeftOutProject,
+	now func() time.Time, logger *slog.Logger,
 ) error {
 	if err := convergeExecutionConfiguration(ctx, st, execution, detail, now); err != nil {
 		return &StoredStateError{Step: "report execution configuration", Err: err}
+	}
+	if err := convergeLeftOutProjects(ctx, st, execution, leftOut, now); err != nil {
+		return &StoredStateError{Step: "report projects left out", Err: err}
 	}
 	if err := concludeInvocationStallNotices(ctx, st); err != nil {
 		return &StoredStateError{Step: "conclude stale invocation stall notices", Err: err}

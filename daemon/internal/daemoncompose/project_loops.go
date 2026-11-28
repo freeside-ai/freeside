@@ -165,8 +165,9 @@ func servedLoops(
 	}
 	// A project the start left out takes no repository's cards or tasks,
 	// even one with no binding to say which repository is its own.
+	leftOut := slices.Concat(cfg.LeftOut, wiring.leftOut)
 	bound = slices.DeleteFunc(bound, func(project boundManualProject) bool {
-		return slices.ContainsFunc(wiring.leftOut, func(out LeftOutProject) bool { return out.ProjectID == project.ID })
+		return slices.ContainsFunc(leftOut, func(out LeftOutProject) bool { return out.ProjectID == project.ID })
 	})
 	return repositoryLoops(servedLoopRepositories(*cfg.Claude), cfg.IntakeInitiators, bound,
 		logger.With("subsystem", "image_upkeep"))

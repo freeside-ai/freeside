@@ -332,23 +332,21 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 	// the lock, which the deputy the pause was for is to take.
 	var (
 		gated ExecutionState
-		// gatedDetail is what the card for gated names, for the stored states.
-		gatedDetail string
 		// retryStateDir is the App authority state directory when prod started
 		// app_authority_in_use, empty in every other state.
 		retryStateDir string
-		stored        RunSettings
+		stored        storedDecision
 	)
 	if cfg.StoredExecution != nil {
-		gated, gatedDetail, stored, err = decideStoredExecution(parent, st, switches,
-			cfg.StoredExecution.CompositionFailure)
+		stored, err = decideStoredExecution(parent, st, switches, cfg.StoredExecution.CompositionFailure)
 		if err != nil {
 			return nil, err
 		}
+		gated = stored.state
 	}
 	// Every store-composed prod serves the pause, so execution resume
 	// restarts one whose settings stopped it; only one whose settings chose a
-	// project runs the gated order.
+	// project to serve runs the gated order.
 	storedProceeds := cfg.StoredExecution != nil && gated == ""
 	pausable := cfg.AppAuthority.Prod != nil && (cfg.Claude != nil || cfg.StoredExecution != nil)
 	if cfg.AppAuthority.Prod != nil && (cfg.Claude != nil || storedProceeds) {
@@ -388,10 +386,10 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 			return &StoredCompositionError{Err: err}
 		}
 		var claude ClaudeDriverConfig
-		if claude, err = storedDriverConfig(stored, cfg.StoredExecution.Launch); err != nil {
+		if claude, err = storedDriverConfig(stored.projects, cfg.StoredExecution.Launch); err != nil {
 			return nil, composeErr(err)
 		}
-		projects, err := storedManualProjects(stored, cfg.StoredExecution.ReadManualSubmission)
+		projects, err := storedManualProjects(stored.projects[0].Instance, cfg.StoredExecution.ReadManualSubmission)
 		if err != nil {
 			return nil, composeErr(err)
 		}
@@ -448,7 +446,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		doctorConvergenceLock sync.Mutex
 		doctorAvailable       atomic.Bool
 		late                  = &StartupBindings{}
-		claudeStartup         = cfg.claudeStartup()
+		claudeStartup         = cfg.claudeStartup(stored.leftOut)
 	)
 	build := cfg.Build
 	if build == "" {
@@ -530,10 +528,17 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 	case workflow != nil:
 		execution = ExecutionConfigured
 	case gated != "":
-		execution, executionDetail = gated, gatedDetail
-		logger.Warn("serving without execution", "reason", string(gated), "detail", gatedDetail)
+		execution, executionDetail = gated, stored.detail
+		logger.Warn("serving without execution", "reason", string(gated), "detail", stored.detail)
 	}
-	if err := ConvergeStoredState(parent, st, execution, executionDetail, cfg.Now, logger); err != nil {
+	leftOut := slices.Clone(stored.leftOut)
+	if claudeWiring != nil {
+		leftOut = append(leftOut, claudeWiring.leftOut...)
+	}
+	for _, project := range leftOut {
+		logger.Warn("an enabled project is left out of this start", "project", project.ProjectID, "cause", project.Cause)
+	}
+	if err := ConvergeStoredState(parent, st, execution, executionDetail, leftOut, cfg.Now, logger); err != nil {
 		return nil, err
 	}
 	if cfg.ListenWait != nil {
@@ -574,15 +579,17 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		Store: st, Attention: attention, Workflow: workflow, Driver: driver, Usage: usage,
 	}
 	// A stored configuration's commands approve the recipes adopted for the
-	// repositories the composed driver serves or, driverless, for the one
-	// its settings chose.
+	// repositories the composed driver serves or, driverless, for those its
+	// settings chose.
 	var servedIDs []int64
 	switch {
 	case cfg.StoredExecution == nil:
 	case claudeWiring != nil:
 		servedIDs = claudeWiring.served.servedRepositoryIDs()
-	case stored.Project.Repository.RepositoryID != 0:
-		servedIDs = []int64{stored.Project.Repository.RepositoryID}
+	default:
+		for _, project := range stored.projects {
+			servedIDs = append(servedIDs, project.Project.Repository.RepositoryID)
+		}
 	}
 	pairing.Configure(d.Readiness().APIURL, attention.MintPairingCode)
 	routes := ControlRouteInputs{
@@ -719,12 +726,13 @@ func closeStartupSessions(success bool, closer SessionCloser, stop func()) error
 	return closer.Close(context.Background())
 }
 
-// claudeStartup is the configuration the Claude composition reads.
-func (cfg StartOptions) claudeStartup() ClaudeStartupConfig {
+// claudeStartup is the configuration the Claude composition reads. leftOut
+// are the enabled projects the settings left out.
+func (cfg StartOptions) claudeStartup(leftOut []LeftOutProject) ClaudeStartupConfig {
 	return ClaudeStartupConfig{
 		Claude: cfg.Claude, Logger: cfg.Logger, StateDir: cfg.StateDir, DBPath: cfg.DBPath,
 		ApprovedRecipes: cfg.ApprovedRecipes, IntakeInitiators: cfg.IntakeInitiators,
-		DoctorInterval: cfg.DoctorInterval, Now: cfg.Now,
+		LeftOut: leftOut, DoctorInterval: cfg.DoctorInterval, Now: cfg.Now,
 	}
 }
 

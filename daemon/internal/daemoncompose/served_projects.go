@@ -32,6 +32,18 @@ type ServedProject struct {
 	SettingsRevisions *domain.SettingsRevisions
 }
 
+// servedProject is the project these settings describe.
+func (s RunSettings) servedProject() ServedProject {
+	project := ServedProject{
+		ProjectID: s.ProjectID, Repo: s.Project.Repository.Repo, RepositoryID: s.Project.Repository.RepositoryID,
+		BaseRef: s.Project.Repository.BaseRef, SettingsRevisions: s.revisions(),
+	}
+	if s.Project.AgentImage != nil {
+		project.AgentImage = *s.Project.AgentImage
+	}
+	return project
+}
+
 // served lists the projects this configuration serves, never empty. A
 // stored start lists them in Served; a configuration from a settings file or
 // flags serves the one project its own fields name.
@@ -159,12 +171,58 @@ func leftOutErrors(projects []LeftOutProject) error {
 	return errors.Join(errs...)
 }
 
+func leftOutForSettings(project domain.ProjectID, err error) LeftOutProject {
+	out := LeftOutProject{
+		ProjectID: project, Err: err, Cause: err.Error(),
+		Fix: fmt.Sprintf("fix the section with freesided settings set -project %s", project),
+	}
+	if errors.Is(err, store.ErrProjectRepositoryMismatch) {
+		out.Fix = fmt.Sprintf("set the repository it was onboarded with, using freesided settings set -project %s "+
+			"-section repository", project)
+	}
+	return out
+}
+
+func leftOutForNoImage(project domain.ProjectID) LeftOutProject {
+	named := &HostCheckError{
+		Check: "project_image",
+		Evidence: fmt.Sprintf("project %q binds its recipe with recipe_binding and has no agent_image, "+
+			"so nothing can verify its candidates until #3627 lands", project),
+		Fix: "enable a project that has an image, or set this project's with freesided settings set " +
+			"-section agent_image after clearing recipe_binding",
+		Err: ErrNoProjectImage,
+	}
+	return LeftOutProject{ProjectID: project, Err: named, Cause: named.Evidence, Fix: named.Fix}
+}
+
+func leftOutForRepository(project, first ServedProject) LeftOutProject {
+	cause := fmt.Sprintf("project %s already serves repository %d as %s at %s, and this project names it %s at %s",
+		first.ProjectID, first.RepositoryID, first.Repo, first.BaseRef, project.Repo, project.BaseRef)
+	return LeftOutProject{
+		ProjectID: project.ProjectID, Err: errors.New(cause), Cause: cause,
+		Fix: fmt.Sprintf("give both projects one repository name and branch with freesided settings set -project %s "+
+			"-section repository, or turn one of them off", project.ProjectID),
+	}
+}
+
 func leftOutForImage(project ServedProject, err error) LeftOutProject {
 	return LeftOutProject{
 		ProjectID: project.ProjectID, Err: err,
 		Cause: fmt.Sprintf("its project image can't run: %v", err),
 		Fix: fmt.Sprintf("build and record the image for %s, then set it with freesided settings set -project %s "+
 			"-section agent_image", project.Repo, project.ProjectID),
+	}
+}
+
+func leftOutForPointer(project ServedProject, recorded string) LeftOutProject {
+	err := fmt.Errorf("admitted image repository %q disagrees with configured %q: %w",
+		recorded, project.Repo, domain.ErrRepositoryIdentityMismatch)
+	return LeftOutProject{
+		ProjectID: project.ProjectID, Err: err,
+		Cause: fmt.Sprintf("the image admitted for repository %d was recorded for %s, and this project names it %s",
+			project.RepositoryID, recorded, project.Repo),
+		Fix: fmt.Sprintf("set the repository name it was recorded under, using freesided settings set -project %s "+
+			"-section repository, with an agent_image recorded for that name", project.ProjectID),
 	}
 }
 

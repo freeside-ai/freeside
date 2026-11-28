@@ -1571,6 +1571,10 @@ type startupProofs interface {
 // start fails on it only when no repository is left, as it always has with
 // one. A base no image serves leaves nothing out.
 //
+// A failed proof fails the start whichever project's image it ran: it can't
+// be told from the runner's own failure, and an earlier proof of the image
+// may still be published.
+//
 // A proof whose suite passed but whose adapter proof ran out its budget
 // (adapterProofOverran) does not fail the start: overran reports it, and
 // the caller has the follower retry the adapter proof after the start.
@@ -1619,8 +1623,27 @@ func startClaudeConformance(
 			return "", false, nil, fmt.Errorf("restore ward backend conformance: %w", err)
 		}
 		picked := false
+		leaveOut := func(repository ServedProject, reason func(ServedProject) LeftOutProject) {
+			for _, project := range cfg.served() {
+				if project.RepositoryID == repository.RepositoryID {
+					leftOut = append(leftOut, reason(project))
+				}
+			}
+		}
 		for _, repository := range cfg.servedRepositories() {
 			tipSHA, read := tips[repository.RepositoryID].BaseSHA, recorded[repository.RepositoryID]
+			// The pointer keeps the name its image was recorded under, so a
+			// repository renamed since would refuse every selection, and that
+			// refusal ends the pass for every project.
+			if read.havePointer && read.pointed.Repository != repository.Repo {
+				leaveOut(repository, func(project ServedProject) LeftOutProject {
+					return leftOutForPointer(project, read.pointed.Repository)
+				})
+				continue
+			}
+			if picked {
+				continue
+			}
 			startImage = seeds[repository.RepositoryID]
 			if read.havePointer {
 				startImage = read.pointed.ImageRef
@@ -1629,11 +1652,7 @@ func startClaudeConformance(
 						return base.read(ctx, repository.RepositoryID, tipSHA, layout)
 					})
 				if errors.Is(err, exec.ErrInputUnavailable) && ctx.Err() == nil {
-					for _, project := range cfg.served() {
-						if project.RepositoryID == repository.RepositoryID {
-							leftOut = append(leftOut, leftOutForBase(project, err))
-						}
-					}
+					leaveOut(repository, func(project ServedProject) LeftOutProject { return leftOutForBase(project, err) })
 					continue
 				}
 				if err != nil {
@@ -1648,7 +1667,6 @@ func startClaudeConformance(
 				}
 			}
 			picked = true
-			break
 		}
 		if !picked {
 			return "", false, nil, leftOutErrors(leftOut)
@@ -1724,27 +1742,35 @@ func requireApprovedReviewConfiguration(
 // repository for at least one served repository, and returns unapproved when
 // none has one. A served repository with no profile is left to its project's
 // readiness, whose trust-profile check holds it, so one unaudited repository
-// never stops another's work. A profile that doesn't decode, or that names
-// another repository ID under a served name, still fails the start.
+// never stops another's work. Nor does one that names another repository ID
+// under a served name match: readiness holds its project too, and the start
+// fails with domain.ErrRepositoryIdentityMismatch only when no served
+// repository matches. A profile that doesn't decode still fails the start.
 func requireServedTrustProfile(
 	cfg ClaudeDriverConfig, profiles []store.CurrentTrustProfileInspection, unapproved error,
 ) error {
-	matched := false
+	matched, mismatched := false, false
 	for _, repository := range cfg.servedRepositories() {
 		for _, current := range profiles {
-			if current.Repo != repository.Repo {
-				continue
-			}
-			if current.ReconstructionError != nil || current.Profile.RepositoryID != repository.RepositoryID {
+			switch {
+			case current.Repo != repository.Repo:
+			case current.ReconstructionError != nil:
 				return errors.Join(current.ReconstructionError, domain.ErrRepositoryIdentityMismatch)
+			case current.Profile.RepositoryID != repository.RepositoryID:
+				mismatched = true
+			default:
+				matched = true
 			}
-			matched = true
 		}
 	}
-	if !matched {
+	switch {
+	case matched:
+		return nil
+	case mismatched:
+		return domain.ErrRepositoryIdentityMismatch
+	default:
 		return fmt.Errorf("no served repository has an active trust profile: %w", unapproved)
 	}
-	return nil
 }
 
 // ClaudeReviewConfigurationDigest is the trust-profile digest of the routed

@@ -2,6 +2,7 @@ package daemoncompose
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -79,16 +80,85 @@ func TestExecutionStateReasonsNameTheirRemedy(t *testing.T) {
 		ExecutionAuthorityInUse: {
 			"restarts with execution on its own", "rig lease", "freesided rig recover", "freesided execution resume",
 		},
-		ExecutionRigLeasePresent:        {"freesided execution resume", "freesided rig recover"},
-		ExecutionSettingsRefused:        {"DETAIL", "freesided settings set", "freesided execution resume"},
-		ExecutionNoEnabledProject:       {"-section enabled", "freesided execution resume"},
-		ExecutionSeveralProjectsEnabled: {"DETAIL", "freesided settings set", "freesided execution resume"},
-		ExecutionCompositionFailed:      {"DETAIL", "freesided execution resume"},
+		ExecutionRigLeasePresent:   {"freesided execution resume", "freesided rig recover"},
+		ExecutionSettingsRefused:   {"DETAIL", "freesided settings set", "freesided execution resume"},
+		ExecutionNoEnabledProject:  {"-section enabled", "freesided execution resume"},
+		ExecutionCompositionFailed: {"DETAIL", "freesided execution resume"},
 	} {
 		_, reason := executionStateDiagnostic(state, "DETAIL")
 		for _, want := range wants {
 			if !strings.Contains(reason, want) {
 				t.Errorf("%s reason %q lacks %q", state, reason, want)
+			}
+		}
+	}
+}
+
+// TestLeftOutProjectCardsConverge pins a left-out project's card across
+// starts: an advisory card under its own project that names the cause, the
+// fix, and the pause and resume that restart the daemon; kept while the
+// reason holds, replaced when it changes, kept by a start that is driverless
+// for another reason, and concluded by one that serves the project or runs
+// no project.
+func TestLeftOutProjectCardsConverge(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	gadgets := LeftOutProject{ProjectID: "project-gadgets", Cause: "its image is missing", Fix: "build it"}
+	changed := LeftOutProject{ProjectID: "project-gadgets", Cause: "its base is unreadable", Fix: "repair it"}
+	widgets := LeftOutProject{ProjectID: "project-widgets", Cause: "its repository is taken", Fix: "rename it"}
+	var lastGadgets domain.ItemID
+	for i, step := range []struct {
+		state ExecutionState
+		out   []LeftOutProject
+		want  []LeftOutProject
+		kept  bool // the gadgets card is the last step's
+	}{
+		{state: ExecutionConfigured, out: []LeftOutProject{widgets, gadgets}, want: []LeftOutProject{gadgets, widgets}},
+		{state: ExecutionConfigured, out: []LeftOutProject{gadgets, widgets}, want: []LeftOutProject{gadgets, widgets}, kept: true},
+		{state: ExecutionPaused, want: []LeftOutProject{gadgets, widgets}, kept: true},
+		{state: ExecutionSettingsRefused, out: []LeftOutProject{changed}, want: []LeftOutProject{gadgets, widgets}, kept: true},
+		{state: ExecutionConfigured, out: []LeftOutProject{changed}, want: []LeftOutProject{changed}},
+		{state: ExecutionConfigured},
+		{state: ExecutionConfigured, out: []LeftOutProject{gadgets}, want: []LeftOutProject{gadgets}},
+		{state: ExecutionNoEnabledProject, out: []LeftOutProject{gadgets}},
+	} {
+		if err := convergeLeftOutProjects(ctx, st, step.state, step.out, nil); err != nil {
+			t.Fatal(err)
+		}
+		var open []domain.AttentionItem
+		if err := st.Read(ctx, func(tx *store.ReadTx) error {
+			var err error
+			open, err = tx.ListOpenAttentionItems(ctx, domain.AttentionSystemHealth)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		slices.SortFunc(open, func(a, b domain.AttentionItem) int {
+			return strings.Compare(string(a.ProjectID), string(b.ProjectID))
+		})
+		if len(open) != len(step.want) {
+			t.Fatalf("step %d: %d open cards, want %d", i, len(open), len(step.want))
+		}
+		for j, item := range open {
+			want := step.want[j]
+			if item.ProjectID != want.ProjectID || item.HealthDiagnostic == nil ||
+				item.HealthDiagnostic.Code != "project_left_out" || item.Posture == nil ||
+				*item.Posture != domain.HealthPostureAdvisory {
+				t.Errorf("step %d: card %+v, want an advisory project_left_out under %s", i, item, want.ProjectID)
+			}
+			for _, text := range []string{
+				string(want.ProjectID), want.Cause, want.Fix, "freesided execution pause", "freesided execution resume",
+			} {
+				if !strings.Contains(item.Reason, text) {
+					t.Errorf("step %d: card %q lacks %q", i, item.Reason, text)
+				}
+			}
+			if item.ProjectID == gadgets.ProjectID {
+				if step.kept && item.ID != lastGadgets {
+					t.Errorf("step %d: card %s replaced %s under an unchanged reason", i, item.ID, lastGadgets)
+				}
+				lastGadgets = item.ID
 			}
 		}
 	}

@@ -227,11 +227,13 @@ func TestImageUpkeepsServeEachRepository(t *testing.T) {
 	}
 
 	// With one repository served, an unbound project joins it only when the
-	// start did not leave that project out.
+	// start did not leave that project out, whichever half of it did.
 	one := claude.serving(claude.Served[:1])
-	wiring.leftOut = []LeftOutProject{{ProjectID: "a-left-out"}, {ProjectID: "project-b"}}
-	upkeeps, err = compose(ClaudeStartupConfig{Claude: &one},
-		map[domain.ProjectID]engine.ManualInitiator{"project-a": {}, "a-left-out": {}})
+	wiring.leftOut = []LeftOutProject{{ProjectID: "b-left-out"}}
+	startup := StartOptions{}.claudeStartup([]LeftOutProject{{ProjectID: "a-left-out"}})
+	startup.Claude = &one
+	upkeeps, err = compose(startup,
+		map[domain.ProjectID]engine.ManualInitiator{"project-a": {}, "a-left-out": {}, "b-left-out": {}})
 	if err != nil || len(upkeeps) != 1 || !slices.Equal(upkeeps[0].upkeep.Projects, []domain.ProjectID{"project-a"}) {
 		t.Fatalf("upkeeps = %+v, %v; want project-a alone on its repository", upkeeps, err)
 	}

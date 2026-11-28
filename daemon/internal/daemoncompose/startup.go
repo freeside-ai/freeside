@@ -168,7 +168,10 @@ type ClaudeStartupConfig struct {
 	DBPath           string
 	ApprovedRecipes  map[domain.Digest]bool
 	IntakeInitiators []IntakeInitiator
-	DoctorInterval   time.Duration
+	// LeftOut are the enabled projects the settings left out before the
+	// driver's own start checks (decideStoredExecution).
+	LeftOut        []LeftOutProject
+	DoctorInterval time.Duration
 	// Now is the attention service clock; nil is the wall clock.
 	Now func() time.Time
 }
