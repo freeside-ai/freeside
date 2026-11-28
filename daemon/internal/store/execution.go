@@ -257,6 +257,9 @@ func (tx *WriteTx) requireAdmissionGates(
 	if err := tx.RequireUnattendedAdmissible(ctx, admission); err != nil {
 		return domain.Run{}, err
 	}
+	if err := tx.RequireUncordonedHost(ctx, admission); err != nil {
+		return domain.Run{}, err
+	}
 	if err := tx.RequireBackendConformant(ctx, admission); err != nil {
 		return domain.Run{}, err
 	}

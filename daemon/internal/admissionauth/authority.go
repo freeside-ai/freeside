@@ -228,6 +228,11 @@ func (a Authority) admission(
 			if err := tx.AuthenticateBackendConformant(ctx, admission); err != nil {
 				return err
 			}
+			// An uncordoned launch starts only on a host whose run account
+			// is still not the daemon owner's.
+			if err := tx.RequireUncordonedHost(ctx, admission); err != nil {
+				return err
+			}
 		}
 		policy, err := tx.GetResolvedPolicy(ctx, admission.RunID)
 		if err != nil {
