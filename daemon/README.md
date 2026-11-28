@@ -3164,7 +3164,8 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   `repository`; Keep Project Images Current); a project holds `repository`
   (`repo`, `repository_id`, `base_ref`), `allowed_paths`,
   `approved_recipe`, `agent_image`, `recipe_binding`, `hand_back_label`,
-  `writer_class`, and `enabled`. A value takes the fields its `settings.json` key
+  `writer_class`, `simulator`, `desktop_control`, and `enabled`. A value
+  takes the fields its `settings.json` key
   has, less the launch-only ones `import` lists below; `agent_image` is
   the file's `images.agent`, and `host_tools.container` is new, because
   `settings.json` doesn't hold it.
@@ -3214,8 +3215,9 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
 - **Only an optional section clears.** `-clear` records a revision that
   clears `judgment`, `manual_submission_config`, `macos_verification`,
   `cordoned_launches`, `image_builds`, `execution`, or a project's
-  `agent_image`, `recipe_binding`, `hand_back_label`, `writer_class`, or
-  `enabled`; clearing any other section is refused. A cleared switch reads
+  `agent_image`, `recipe_binding`, `hand_back_label`, `writer_class`,
+  `simulator`, `desktop_control`, or `enabled`; clearing any other section
+  is refused. A cleared switch reads
   as off, and a project left with neither `agent_image` nor
   `recipe_binding` fails the loader, which names both.
 - **`writer_class` picks the class a project's writers run on.** It is
@@ -3223,6 +3225,16 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   `fresh_vm_read_only_volume_handoff` (warded); any other class is refused.
   A task can also require warded (Require A Task's Writers Run Warded).
   Each writer admission resolves its class from both (#3472).
+- **`simulator` and `desktop_control` move a cordoned writer off the
+  cordon's class.** Each takes `{"enabled": true}` or `{"enabled": false}`,
+  and an unset section reads as off. A writer that resolves to
+  `cordoned_host_process` runs instead on
+  `uncordoned_simulator_host_process` with `simulator` on,
+  `uncordoned_desktop_host_process` with `desktop_control` on, or
+  `uncordoned_simulator_desktop_host_process` with both; a warded writer
+  never moves (Cordoned Launches, Uncordoned Classes). `writer_class`
+  can't name an uncordoned class. The deputy's `settings.json` has no key
+  for either, so `import` sets neither.
 - **`cordoned_launches` caps concurrent cordoned launches.** Its one
   field, `max_concurrent`, is at least 1. With the section unset or
   cleared, no cordoned launch starts (Bound Container Memory). The
@@ -3242,8 +3254,10 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   another recipe `writer_image` fails and the project's launches hold at
   dispatch. The tip watch still follows the repository the daemon started
   with, so until its next start a `repository` edit holds new admissions
-  with a repository mismatch. `writer_class` and `cordoned_launches` apply
-  at the next admission, which reads them from the store. Every other
+  with a repository mismatch. `writer_class`, `simulator`,
+  `desktop_control`, and `cordoned_launches` apply at the next admission,
+  which reads them from the store; a run whose first writer already ran
+  keeps its class (Cordoned Launches, Uncordoned Classes). Every other
   section, `agent_image` and `enabled` included, takes effect at the
   daemon's next start, so `freesided execution resume` restarts it on
   them.
@@ -7573,6 +7587,43 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   without them. Set a task warded before its first writer when it carries
   files; a run already writing on the cordon keeps its class, so its
   feedback turns can't take files.
+- **Uncordoned Classes.** A project with the `simulator` or
+  `desktop_control` setting on (Store Instance And Project Settings) admits
+  a writer that resolves to the cordon on its uncordoned class instead:
+  `uncordoned_simulator_host_process`, `uncordoned_desktop_host_process`,
+  or `uncordoned_simulator_desktop_host_process` (`domain.UncordonedClass`,
+  #3629). Each runs under the cordon's rules where they share a path: the
+  host's network, no memory reservation, the cordoned launch cap, and a run
+  that pins its first writer's class, so a setting changed mid-run holds
+  the next writer as a `writer_class` change does. The Simulator classes
+  declare `supports_cordoned_launch_denial_outside_simulator` in place of
+  the cordon's full launch denial; the desktop class's ceiling is the
+  cordon's four capabilities.
+- **An uncordoned launch never runs on the daemon owner's account.**
+  Admission places it on a host (`engine.placeUncordoned`): it closes the
+  daemon owner's host with the setting's own conditions (`no_simulator`,
+  `no_desktop_control`), any host in a condition that closes every launch,
+  any host in a `no_simulator` or `no_desktop_control` the class needs, and
+  under `unattended` any host where this daemon yields no configuration
+  for the class or has no passed proof of it (`proof_not_current`), then
+  takes the open host with the lowest id. The admission records that host,
+  and under `unattended` the host's configuration digest and its proof's
+  capabilities. The store refuses an uncordoned admission on a host with no
+  record or the daemon owner's account
+  (`domain.ErrUncordonedOnDaemonOwnerHost`), and the start authority
+  re-checks the account and the host's own proof before the driver starts.
+- **A launch no host can take holds.** With every host closed, the writer
+  holds its own invocation under `cordoned_launch_cap`, whose fact names
+  each host and what closes it, with none ahead, and records nothing. It
+  joins no cordoned launch order, so it holds back no cordoned launch, and
+  a pass after a host opens admits it.
+- **No uncordoned launch runs yet.** The uncordoned classes have no rule
+  file until #3630 and #3631 add them, so the composed daemon yields no
+  uncordoned configuration (every `unattended` uncordoned launch holds on
+  `proof_not_current`), the cordon gate refuses an uncordoned admission
+  before it reads its token, the backend refuses the class
+  (`cordon.ErrUncordonedClass`) before any process starts, and the stage
+  driver refuses an uncordoned start on the daemon's host.
 - **Only the operator's host instructions reach a cordoned writer.** The
   Claude provider passes them with `--append-system-prompt`, refused over
   256 KiB; the repository's `CLAUDE.md` files the ward composes from the
@@ -7672,7 +7723,11 @@ The daemon reaches a named host's launcher over an SSH socket forward
 (Name An Execution Host below). A clean run's export
 returns over the connection, and the client receives it as untrusted input
 under `ClientConfig.ExportRoot`, which the composition sets to the stage
-driver's `CordonRunsRoot`. The protocol and its rules are in
+driver's `CordonRunsRoot`. A launch's frame names its runner class in
+`runner_class`, omitted for `cordoned_host_process`, so a cordoned
+launch's frame is unchanged; a launcher that predates the field refuses a
+frame that carries it, and the backend refuses an uncordoned class. The
+protocol and its rules are in
 `internal/cordonhost`'s doc comments; the decision records are
 `devlog/2026-11-26-0409-cordon-host-launcher.md` and
 `devlog/2026-11-26-0848-cordon-host-export.md`.
