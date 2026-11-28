@@ -380,7 +380,7 @@ func TestEveryEndingHoldsWhileADeviceRuns(t *testing.T) {
 					}
 				})
 				launcher.obeyTerm = true
-				done := launchInBackground(t, b, request(id))
+				done := launchInBackground(t, b, simulatorLaunch(id))
 				synctest.Wait()
 				if row.end != nil {
 					row.end(t, b)
@@ -433,7 +433,7 @@ func TestCancellationDoesNotEndAHold(t *testing.T) {
 			f.change(func(f *fakeSimulator) { f.boot(madeTwo, "phone", 710) })
 			p.exit(0)
 		})
-		done := launchInBackground(t, b, request(id))
+		done := launchInBackground(t, b, simulatorLaunch(id))
 		synctest.Wait()
 		if err := b.RequestCancellation(t.Context(), id); err != nil {
 			t.Fatal(err)
@@ -461,7 +461,7 @@ func TestHoldFollowsWhatHoldsIt(t *testing.T) {
 			f.change(failReads)
 			p.exit(0)
 		})
-		done := launchInBackground(t, b, request(id))
+		done := launchInBackground(t, b, simulatorLaunch(id))
 		for _, step := range []struct {
 			change func(f *fakeSimulator)
 			want   DeviceHold
@@ -544,7 +544,7 @@ func TestRecoverEndsASimulatorRun(t *testing.T) {
 				l := layoutFor(cfg.RunsRoot, id)
 				f, host := ownedHost(id), newFakeHost()
 				first, _ := simulatorRun(t, cfg, host, f, agentWriting(0, writingAChange(t)))
-				if _, err := first.Launch(t.Context(), request(id)); err != nil {
+				if _, err := first.Launch(t.Context(), simulatorLaunch(id)); err != nil {
 					t.Fatal(err)
 				}
 				removeAll(t, l.ended)
@@ -555,7 +555,8 @@ func TestRecoverEndsASimulatorRun(t *testing.T) {
 					f.boot(madeOne, simulatorPrefix(id)+"phone", 700)
 					f.boot(madeTwo, "phone", 710)
 				})
-				b, launcher := simulatorRun(t, cfg, host, f, nil)
+				launcher := &fakeLauncher{host: host, simulator: f}
+				b := fakeBackend(t, cfg, launcher)
 				done := make(chan RecoveryResult, 1)
 				go func() {
 					res, err := b.Recover(t.Context(), RecoverRequest{RunID: id, Export: exportRequest(id)})
@@ -618,12 +619,12 @@ func TestRecoverNeverEndsAHeldRunWithoutItsBaseline(t *testing.T) {
 				l := layoutFor(cfg.RunsRoot, id)
 				f, host := ownedHost(id), newFakeHost()
 				first, _ := simulatorRun(t, cfg, host, f, agentWriting(0, writingAChange(t)))
-				if _, err := first.Launch(t.Context(), request(id)); err != nil {
+				if _, err := first.Launch(t.Context(), simulatorLaunch(id)); err != nil {
 					t.Fatal(err)
 				}
 				removeAll(t, l.ended)
 				row.damage(t, l)
-				b, _ := simulatorRun(t, cfg, host, f, nil)
+				b := fakeBackend(t, cfg, &fakeLauncher{host: host, simulator: f})
 				res, err := b.Recover(t.Context(), RecoverRequest{RunID: id, Export: exportRequest(id)})
 				if err == nil || exists(t, l.ended) || exists(t, l.exportRecord) {
 					t.Fatalf("Recover = %+v, %v; want an error and no end", res, err)
@@ -643,13 +644,13 @@ func TestDetachLeavesAHeldRecovery(t *testing.T) {
 		l := layoutFor(cfg.RunsRoot, id)
 		f, host := ownedHost(id), newFakeHost()
 		first, _ := simulatorRun(t, cfg, host, f, agentWriting(0, writingAChange(t)))
-		if _, err := first.Launch(t.Context(), request(id)); err != nil {
+		if _, err := first.Launch(t.Context(), simulatorLaunch(id)); err != nil {
 			t.Fatal(err)
 		}
 		removeAll(t, l.ended)
 		removeAll(t, l.simulatorEnd)
 		f.change(func(f *fakeSimulator) { f.boot(madeTwo, "phone", 710) })
-		b, _ := simulatorRun(t, cfg, host, f, nil)
+		b := fakeBackend(t, cfg, &fakeLauncher{host: host, simulator: f})
 		done := make(chan error, 1)
 		go func() {
 			_, err := b.Recover(t.Context(), RecoverRequest{RunID: id, Export: exportRequest(id)})
@@ -660,7 +661,7 @@ func TestDetachLeavesAHeldRecovery(t *testing.T) {
 		if err := <-done; !errors.Is(err, ErrDetached) || exists(t, l.ended) {
 			t.Fatalf("Recover after Detach = %v, want ErrDetached and no end", err)
 		}
-		again, _ := simulatorRun(t, cfg, host, f, nil)
+		again := fakeBackend(t, cfg, &fakeLauncher{host: host, simulator: f})
 		if _, err := again.Recover(canceled(t), RecoverRequest{RunID: id, Export: exportRequest(id)}); err == nil {
 			t.Fatal("Recover under a canceled context ended a held run")
 		}

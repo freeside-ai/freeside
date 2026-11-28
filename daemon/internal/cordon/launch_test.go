@@ -238,9 +238,6 @@ func (l *fakeLauncher) startSupervisor(b *Backend) func(supervisorSpec) (supervi
 		ctx, cancel := context.WithCancel(context.Background())
 		l.host.setSupervisor(fakeSupervisorPID, cancel)
 		done := make(chan int, 1)
-		if l.simulator != nil {
-			makeSimulator(b.cfg, layoutFor(runsRoot, runID), runID)
-		}
 		go func() {
 			defer func() { _ = spec.stderr.Close() }()
 			env := superviseEnv{
@@ -258,18 +255,6 @@ func (l *fakeLauncher) startSupervisor(b *Backend) func(supervisorSpec) (supervi
 			done <- status
 		}()
 		return fakeSupervisor(done), nil
-	}
-}
-
-// makeSimulator rewrites a launch's request as a Simulator launch's.
-func makeSimulator(cfg Config, l layout, runID string) {
-	var req supervisorRequest
-	if err := readRecord(l.request, &req); err != nil {
-		panic(err)
-	}
-	req.Simulator = &simulatorRequest{Prefix: simulatorPrefix(runID), Env: simctlEnv(cfg)}
-	if err := errors.Join(os.Remove(l.request), writeRecord(l.request, req)); err != nil {
-		panic(err)
 	}
 }
 
@@ -688,40 +673,49 @@ func TestLaunchRetriesAFailedCancellation(t *testing.T) {
 	}
 }
 
-// TestLaunchRefusesAnUncordonedOrMissingClass: an uncordoned class has no
-// rule file yet and a launch without a class names none, so neither starts a
-// process, seeds, or creates its directory, even with a proof required.
-func TestLaunchRefusesAnUncordonedOrMissingClass(t *testing.T) {
+// TestLaunchRefusesAClassItsRulesArentFor: a backend launches only the class
+// its rule file was rendered for, so the cordoned backend starts no Simulator
+// or desktop run, the Simulator backend no cordoned one, and neither one a
+// launch that names no class. A refusal starts no process, seeds nothing, and
+// creates no directory, even with a proof required.
+func TestLaunchRefusesAClassItsRulesArentFor(t *testing.T) {
 	t.Parallel()
-	cfg := testConfig(t)
-	synctest.Test(t, func(t *testing.T) {
-		l := &fakeLauncher{host: newFakeHost()}
-		seeder := &fakeSeeder{}
-		b, err := New(cfg, seeder)
-		if err != nil {
-			t.Fatal(err)
-		}
-		useFakes(b, l)
-		uncordoned := request("run-uncordoned")
-		uncordoned.Class = domain.BackendUncordonedSimulatorHostProcess
-		uncordoned.RequireProof = true
-		if _, err := b.Launch(t.Context(), uncordoned); !errors.Is(err, ErrUncordonedClass) {
-			t.Errorf("uncordoned Launch = %v, want ErrUncordonedClass", err)
-		}
-		missing := request("run-noclass")
-		missing.Class = ""
-		if _, err := b.Launch(t.Context(), missing); err == nil {
-			t.Error("Launch without a class succeeded")
-		}
-		if len(l.specs) != 0 || seeder.calls != 0 {
-			t.Fatalf("started %d processes and seeded %d times", len(l.specs), seeder.calls)
-		}
-		for _, id := range []string{"run-uncordoned", "run-noclass"} {
-			if _, err := os.Stat(filepath.Join(cfg.RunsRoot, id)); !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("the launch directory %s exists: %v", id, err)
+	cordoned, simulator := domain.BackendCordonedHostProcess, domain.BackendUncordonedSimulatorHostProcess
+	for _, tc := range []struct {
+		backend, class domain.RunnerBackendClass
+		want           error // beyond a refusal
+	}{
+		{cordoned, simulator, ErrUncordonedClass},
+		{cordoned, domain.BackendUncordonedDesktopHostProcess, ErrUncordonedClass},
+		{simulator, domain.BackendUncordonedDesktopHostProcess, ErrUncordonedClass},
+		{simulator, domain.BackendUncordonedSimulatorDesktopHostProcess, ErrUncordonedClass},
+		{simulator, cordoned, nil},
+		{simulator, "", nil},
+		{cordoned, "", nil},
+	} {
+		t.Run(fmt.Sprintf("%s on %s", tc.class, tc.backend), func(t *testing.T) {
+			t.Parallel()
+			cfg := testConfig(t)
+			l, seeder := &fakeLauncher{host: newFakeHost()}, &fakeSeeder{}
+			b, err := NewForClass(cfg, tc.backend, seeder)
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-	})
+			useFakes(b, l)
+			req := request("run-refused")
+			req.Class, req.RequireProof = tc.class, true
+			_, err = b.Launch(t.Context(), req)
+			if err == nil || errors.Is(err, ErrConformance) || (tc.want != nil && !errors.Is(err, tc.want)) {
+				t.Errorf("Launch = %v, want a class refusal", err)
+			}
+			if len(l.specs) != 0 || seeder.calls != 0 {
+				t.Fatalf("started %d processes and seeded %d times", len(l.specs), seeder.calls)
+			}
+			if _, err := os.Stat(filepath.Join(cfg.RunsRoot, "run-refused")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the launch directory exists: %v", err)
+			}
+		})
+	}
 }
 
 func TestLaunchRefusesBeforeStartingWhenNoProofIsPossible(t *testing.T) {

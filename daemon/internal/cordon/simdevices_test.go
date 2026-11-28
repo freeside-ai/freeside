@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
+
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
 // Device identifiers the tests use: two the owner's, and some a run makes.
@@ -244,7 +246,19 @@ func failReads(f *fakeSimulator) { f.readErr = errors.New("simctl failed") }
 func simulatorRun(t *testing.T, cfg Config, host *fakeHost, f *fakeSimulator, script agentScript) (*Backend, *fakeLauncher) {
 	t.Helper()
 	l := &fakeLauncher{host: host, script: script, simulator: f}
-	return fakeBackend(t, cfg, l), l
+	b, err := NewForClass(cfg, domain.BackendUncordonedSimulatorHostProcess, &fakeSeeder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	useFakes(b, l)
+	return b, l
+}
+
+// simulatorLaunch is request for the Simulator class.
+func simulatorLaunch(id string) LaunchRequest {
+	req := request(id)
+	req.Class = domain.BackendUncordonedSimulatorHostProcess
+	return req
 }
 
 // TestBaselineIsRecordedBeforeTheProgramStarts covers the two orders: the
@@ -273,11 +287,46 @@ func TestBaselineIsRecordedBeforeTheProgramStarts(t *testing.T) {
 					started, recorded = true, exists(t, l.baseline)
 					p.exit(0)
 				})
-				_, err := b.Launch(t.Context(), request(id))
+				_, err := b.Launch(t.Context(), simulatorLaunch(id))
 				if started != row.starts || recorded != row.starts || (err == nil) != row.starts || exists(t, l.ended) != row.starts {
 					t.Fatalf("started %v over a record %v, launch error %v; want started %v", started, recorded, err, row.starts)
 				}
 			})
 		})
 	}
+}
+
+// TestSimulatorLaunchGivesItsAgentTheRunsPrefix: the variable carries the
+// prefix the supervisor deletes by, each run's is its own, and only the agent
+// gets it. TestLaunchEnvironmentIsTheFixedList pins a cordoned agent's whole
+// environment, which has no such variable.
+func TestSimulatorLaunchGivesItsAgentTheRunsPrefix(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	synctest.Test(t, func(t *testing.T) {
+		prefixes := map[string]string{}
+		for _, id := range []string{"run-1", "run-2"} {
+			b, l := simulatorRun(t, cfg, newFakeHost(), ownedHost("another-run"), func(_ processSpec, p *fakeProcess) { p.exit(0) })
+			if _, err := b.Launch(t.Context(), simulatorLaunch(id)); err != nil {
+				t.Fatal(err)
+			}
+			var req supervisorRequest
+			if err := readRecord(layoutFor(cfg.RunsRoot, id).request, &req); err != nil {
+				t.Fatal(err)
+			}
+			if req.Simulator == nil || req.Simulator.Prefix != simulatorPrefix(id) {
+				t.Fatalf("request's Simulator part = %+v, want prefix %s", req.Simulator, simulatorPrefix(id))
+			}
+			entry := SimulatorPrefixVariable + "=" + req.Simulator.Prefix
+			for i, spec := range l.specs {
+				if got, want := slices.Contains(spec.env, entry), i == 1; got != want {
+					t.Errorf("process %d carries %s: %v, want %v", i, entry, got, want)
+				}
+			}
+			prefixes[req.Simulator.Prefix] = id
+		}
+		if len(prefixes) != 2 {
+			t.Fatalf("prefixes = %v, want one per run", prefixes)
+		}
+	})
 }

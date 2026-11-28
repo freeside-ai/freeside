@@ -95,7 +95,7 @@ func newTestCordonGate(t *testing.T, backend *fakeCordonLauncher, unattended boo
 	t.Helper()
 	var reads []tokenRead
 	gate := &cordonGate{
-		backend: backend,
+		backend: backend, host: domain.DaemonHostID,
 		probe: func(context.Context, domain.RunnerBackendClass) error {
 			return errors.New("the class is not declared")
 		},
@@ -222,10 +222,6 @@ func TestCordonGateRefusesAnUnboundAdmission(t *testing.T) {
 		edit func(*domain.ExecutionAdmission)
 	}{
 		{"warded backend", func(a *domain.ExecutionAdmission) { a.Backend = "" }},
-		// No rule file yet (#3630, #3631), so its token is never read.
-		{"uncordoned backend", func(a *domain.ExecutionAdmission) {
-			a.Backend = string(domain.BackendUncordonedSimulatorHostProcess)
-		}},
 		{"no binding", func(a *domain.ExecutionAdmission) { a.AgentBinding = nil }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -244,6 +240,37 @@ func TestCordonGateRefusesAnUnboundAdmission(t *testing.T) {
 				t.Fatalf("token reads %d, launches %d; want neither", len(*reads), len(backend.launched()))
 			}
 		})
+	}
+}
+
+// TestCordonGateLaunchesAClassOnlyWhereItMayRun: the Simulator class runs on
+// a named host alone, and a class with no rule file nowhere; a refused class's
+// token is never read.
+func TestCordonGateLaunchesAClassOnlyWhereItMayRun(t *testing.T) {
+	t.Parallel()
+	for _, host := range []domain.ExecutionHostID{domain.DaemonHostID, "mini"} {
+		for _, class := range domain.AllRunnerBackendClasses {
+			want := class == domain.BackendCordonedHostProcess ||
+				(class == domain.BackendUncordonedSimulatorHostProcess && host == "mini")
+			t.Run(fmt.Sprintf("%s on %s", class, host), func(t *testing.T) {
+				t.Parallel()
+				backend := newFakeCordonLauncher()
+				gate, reads := newTestCordonGate(t, backend, true)
+				gate.host = host
+				gate.admission = func(context.Context, domain.InvocationID) (domain.ExecutionAdmission, error) {
+					admission := testCordonAdmission()
+					admission.Backend = string(class)
+					return admission, nil
+				}
+				_, err := gate.Launch(context.Background(), testGateLaunch())
+				if (err == nil) != want || (len(*reads) == 1) != want {
+					t.Fatalf("Launch = %v after %d token reads; want launched %v", err, len(*reads), want)
+				}
+				if launched := backend.launched(); (len(launched) == 1) != want || (want && launched[0].Class != class) {
+					t.Fatalf("launched %+v, want %s launched %v", launched, class, want)
+				}
+			})
+		}
 	}
 }
 
