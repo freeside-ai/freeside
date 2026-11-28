@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
 // The live suite reaches a real execution host over a real forward (#3625).
@@ -132,7 +133,7 @@ func TestLiveForwardReachesTheHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("the launcher's hello: %+v", hello)
-	if err := c.Full(ctx); err != nil {
+	if err := c.Suite(domain.BackendCordonedHostProcess).Full(ctx); err != nil {
 		t.Fatalf("the full pass over the forward: %v", err)
 	}
 	recorder.mu.Lock()

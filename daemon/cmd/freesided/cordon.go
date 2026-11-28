@@ -18,6 +18,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/cordonhost"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
 // runCordonMain answers the cordon's hidden verbs. probe is the
@@ -115,12 +116,7 @@ func serveCordon(controlRoot, socket, plist string, backendConfig daemoncompose.
 		return err
 	}
 	resolvedSocket = filepath.Join(resolvedSocket, filepath.Base(socket))
-	backend, err := cordon.New(cfg, cordonhost.NoForgeSeeder{})
-	if err != nil {
-		return err
-	}
-	suite, err := cordon.NewSuite(backend, cordon.WithConformanceRecorder(cordonhost.ConnectionRecorder()),
-		cordon.WithLauncher(cordon.Launcher{Socket: resolvedSocket, Binary: binary, Plist: resolvedPlist}))
+	classes, err := servedClasses(cfg, cordon.Launcher{Socket: resolvedSocket, Binary: binary, Plist: resolvedPlist})
 	if err != nil {
 		return err
 	}
@@ -133,7 +129,7 @@ func serveCordon(controlRoot, socket, plist string, backendConfig daemoncompose.
 		return fmt.Errorf("the run account's uid %q: %w", me.Uid, err)
 	}
 	server, err := cordonhost.NewServer(cordonhost.ServerConfig{
-		Build: buildVersion(), Backend: backend, Suite: suite, Account: cordonhost.Account{Name: me.Username, UID: uid},
+		Build: buildVersion(), Classes: classes, Account: cordonhost.Account{Name: me.Username, UID: uid},
 		SeedRoot: filepath.Join(controlRoot, "seeds"), Logger: logger,
 	})
 	if err != nil {
@@ -151,8 +147,27 @@ func serveCordon(controlRoot, socket, plist string, backendConfig daemoncompose.
 		// launcher to recover.
 		server.Close()
 	}()
-	logger.Info("cordon launcher serving", "socket", socket, "build", buildVersion(), "digest", backend.ConfigurationDigest())
+	logger.Info("cordon launcher serving", "socket", socket, "build", buildVersion(), "digest", classes[0].Backend.ConfigurationDigest())
 	return server.Serve(ln)
+}
+
+// servedClasses builds a backend and its suite for every class a launcher
+// launches, the cordoned one first. They share cfg, so one runs root.
+func servedClasses(cfg cordon.Config, launcher cordon.Launcher) ([]cordonhost.ServedClass, error) {
+	var classes []cordonhost.ServedClass
+	for _, class := range []domain.RunnerBackendClass{domain.BackendCordonedHostProcess, domain.BackendUncordonedSimulatorHostProcess} {
+		backend, err := cordon.NewForClass(cfg, class, cordonhost.NoForgeSeeder{})
+		if err != nil {
+			return nil, fmt.Errorf("the %s class: %w", class, err)
+		}
+		suite, err := cordon.NewSuite(backend, cordon.WithConformanceRecorder(cordonhost.ConnectionRecorder()),
+			cordon.WithLauncher(launcher))
+		if err != nil {
+			return nil, fmt.Errorf("the %s class: %w", class, err)
+		}
+		classes = append(classes, cordonhost.ServedClass{Backend: backend, Suite: suite})
+	}
+	return classes, nil
 }
 
 // listenCordonSocket serves on path, first removing a socket an earlier

@@ -101,21 +101,30 @@ type frame struct {
 	Export       *exportRequestBody `json:"export,omitempty"`
 	RunID        string             `json:"run_id,omitempty"`
 	RunIDs       []string           `json:"run_ids,omitempty"`
-	Record       *recordBody        `json:"record,omitempty"`
-	Recorded     *recordedBody      `json:"recorded,omitempty"`
-	Reply        *replyBody         `json:"reply,omitempty"`
+	// RunnerClass is the class whose suite a full pass or a pre-job probe
+	// runs.
+	RunnerClass domain.RunnerBackendClass `json:"runner_class,omitempty"`
+	Record      *recordBody               `json:"record,omitempty"`
+	Recorded    *recordedBody             `json:"recorded,omitempty"`
+	Reply       *replyBody                `json:"reply,omitempty"`
 }
 
 // helloBody is each side's first frame. The client's carries its build;
 // the launcher's adds what a daemon needs to know about the host before it
-// sends anything: the configuration digest its records are bound to, the
-// run account, and the facts its backend's approval check reads (nil when
-// they can't be read, which refuses every launch).
+// sends anything: each class it launches, with the configuration digest that
+// class's records are bound to, the run account, and the facts its backends'
+// approval check reads (nil when they can't be read, which refuses every
+// launch).
 type helloBody struct {
-	Build               string        `json:"build"`
-	ConfigurationDigest domain.Digest `json:"configuration_digest,omitempty"`
-	Account             *Account      `json:"account,omitempty"`
-	Facts               *factsBody    `json:"facts,omitempty"`
+	Build          string              `json:"build"`
+	Configurations []configurationBody `json:"configurations,omitempty"`
+	Account        *Account            `json:"account,omitempty"`
+	Facts          *factsBody          `json:"facts,omitempty"`
+}
+
+type configurationBody struct {
+	RunnerClass domain.RunnerBackendClass `json:"runner_class"`
+	Digest      domain.Digest             `json:"digest"`
 }
 
 // Account is the run account a launcher serves as.
@@ -262,7 +271,9 @@ func fieldsOf(k kind) []string {
 		return []string{"recorded"}
 	case kindReply:
 		return []string{"reply"}
-	case kindCancel, kindFull, kindProbeBeforeJob:
+	case kindFull, kindProbeBeforeJob:
+		return []string{"runner_class"}
+	case kindCancel:
 		return nil
 	}
 	return nil
@@ -282,6 +293,7 @@ func (f frame) present() []string {
 		{"export", f.Export != nil},
 		{"run_id", f.RunID != ""},
 		{"run_ids", f.RunIDs != nil},
+		{"runner_class", f.RunnerClass != ""},
 		{"record", f.Record != nil},
 		{"recorded", f.Recorded != nil},
 		{"reply", f.Reply != nil},

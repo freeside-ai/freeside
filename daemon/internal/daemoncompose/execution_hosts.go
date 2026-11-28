@@ -212,7 +212,7 @@ func composeNamedHost(
 		return namedHost{}, err
 	}
 	observer := newHostObserver(host.ID, client.Hello, gates.store, logger, func(ctx context.Context, digest func() domain.Digest) {
-		if err := proofs.Add(ctx, host.ID, client, digest); err != nil && ctx.Err() == nil {
+		if err := proofs.Add(ctx, host.ID, client.Suite(domain.BackendCordonedHostProcess), digest); err != nil && ctx.Err() == nil {
 			logger.Error("execution host's conformance pass", "host", string(host.ID), "error", err)
 		}
 	})
@@ -352,7 +352,8 @@ func (o *hostObserver) observe(ctx context.Context) (bool, error) {
 	}
 	reached := err == nil && hello.Facts != nil
 	if err == nil {
-		o.digest.Store(&hello.ConfigurationDigest)
+		digest := hello.ConfigurationDigest(domain.BackendCordonedHostProcess)
+		o.digest.Store(&digest)
 	}
 	want := []hostConditionWant{{domain.ExecutionHostUnreachable, !reached}}
 	if reached {

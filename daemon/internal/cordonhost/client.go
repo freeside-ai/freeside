@@ -40,17 +40,37 @@ type ClientConfig struct {
 
 // Hello is what a launcher says of itself before any request.
 type Hello struct {
-	Build               string
-	ConfigurationDigest domain.Digest
-	Account             Account
+	Build string
+	// Configurations are the classes the launcher launches, the cordoned one
+	// first, each with its configuration digest.
+	Configurations []ClassConfiguration
+	Account        Account
 	// Facts is nil when the launcher could not read them, which refuses
 	// every launch on it.
 	Facts *cordon.HostFacts
 }
 
+// ClassConfiguration is one class a launcher launches and the digest of the
+// configuration it launches it under.
+type ClassConfiguration struct {
+	Class  domain.RunnerBackendClass
+	Digest domain.Digest
+}
+
+// ConfigurationDigest is class's digest, empty when the launcher doesn't
+// launch it.
+func (h Hello) ConfigurationDigest(class domain.RunnerBackendClass) domain.Digest {
+	for _, c := range h.Configurations {
+		if c.Class == class {
+			return c.Digest
+		}
+	}
+	return ""
+}
+
 // Client is the backend seam over a launcher: it has *cordon.Backend's
-// operations and its suite's two passes, and each runs on the launcher
-// over a connection of its own.
+// operations, and its suites' two passes (Suite), and each runs on the
+// launcher over a connection of its own.
 //
 // Tier A: it sends a launch's token, once, after the hello, and receives
 // the run's end report, which it checks before the gate reads it, and a
@@ -77,6 +97,9 @@ type clientConn struct {
 	c     *Client
 	conn  net.Conn
 	hello Hello
+	// class is the one class whose records this operation keeps: the class
+	// of its launch, check, or pass. Empty keeps none.
+	class domain.RunnerBackendClass
 	// writeMu keeps a launch's cancel frame out of the middle of its seed
 	// stream and of a record's answer.
 	writeMu sync.Mutex
@@ -148,16 +171,34 @@ func (cc *clientConn) exchangeHellos() error {
 	if h.Build != cc.c.cfg.Build {
 		return fmt.Errorf("%w: the launcher is %q, the client %q", ErrBuildMismatch, boundText(h.Build), cc.c.cfg.Build)
 	}
-	if !contentaddr.Valid(string(h.ConfigurationDigest)) || h.Account == nil || h.Account.Name == "" || !shortText(h.Account.Name) {
+	if !validConfigurations(h.Configurations) || h.Account == nil || h.Account.Name == "" || !shortText(h.Account.Name) {
 		return fmt.Errorf("%w: a malformed launcher hello", ErrProtocol)
 	}
-	cc.hello = Hello{Build: h.Build, ConfigurationDigest: h.ConfigurationDigest, Account: *h.Account}
+	cc.hello = Hello{Build: h.Build, Account: *h.Account}
+	for _, c := range h.Configurations {
+		cc.hello.Configurations = append(cc.hello.Configurations, ClassConfiguration{Class: c.RunnerClass, Digest: c.Digest})
+	}
 	if h.Facts != nil {
 		cc.hello.Facts = &cordon.HostFacts{
 			ScreenRecording: h.Facts.ScreenRecording, Accessibility: h.Facts.Accessibility, DesktopSession: h.Facts.DesktopSession,
 		}
 	}
 	return nil
+}
+
+// validConfigurations accepts a hello's list of classes: the cordoned one
+// first, each under the cordon, named once, and with a digest.
+func validConfigurations(list []configurationBody) bool {
+	if len(list) == 0 || list[0].RunnerClass != domain.BackendCordonedHostProcess {
+		return false
+	}
+	for i, c := range list {
+		if !c.RunnerClass.RunsUnderCordon() || !contentaddr.Valid(string(c.Digest)) ||
+			slices.ContainsFunc(list[:i], func(o configurationBody) bool { return o.RunnerClass == c.RunnerClass }) {
+			return false
+		}
+	}
+	return true
 }
 
 func (cc *clientConn) close() {
@@ -205,8 +246,9 @@ func (cc *clientConn) await(ctx context.Context) (*replyBody, error) {
 }
 
 // keep validates a record the launcher's suite wrote and hands it to the
-// client's recorder. It must be the cordon's, bound to the digest this
-// connection's hello named.
+// client's recorder. It must be for the class the operation asked for,
+// bound to the digest this connection's hello named for that class, so a
+// pass of one class never proves another.
 func (cc *clientConn) keep(ctx context.Context, body *recordBody) error {
 	record, err := domain.NewBackendConformance(domain.BackendConformanceInput{
 		Backend: body.Backend, Outcome: body.Outcome, ConfigurationDigest: body.ConfigurationDigest,
@@ -215,14 +257,11 @@ func (cc *clientConn) keep(ctx context.Context, body *recordBody) error {
 	if err != nil {
 		return fmt.Errorf("the launcher's record: %w", err)
 	}
-	// A launcher runs only the cordoned suite until #3630 and #3631 add the
-	// uncordoned ones, so a record of any other class is refused.
-	if record.Backend != domain.BackendCordonedHostProcess {
-		return fmt.Errorf("the launcher's record is for %s, not the cordon", record.Backend)
+	if cc.class == "" || record.Backend != cc.class {
+		return fmt.Errorf("the launcher's record is for %s, but the operation is for %q", record.Backend, cc.class)
 	}
-	if record.ConfigurationDigest != cc.hello.ConfigurationDigest {
-		return fmt.Errorf("the launcher's record is bound to %s, not the %s its hello named",
-			record.ConfigurationDigest, cc.hello.ConfigurationDigest)
+	if digest := cc.hello.ConfigurationDigest(cc.class); digest == "" || record.ConfigurationDigest != digest {
+		return fmt.Errorf("the launcher's record is bound to %s, not the %q its hello named", record.ConfigurationDigest, digest)
 	}
 	return cc.c.cfg.Recorder.RecordBackendConformance(context.WithoutCancel(ctx), record)
 }
@@ -241,6 +280,7 @@ func (c *Client) callThen(ctx context.Context, req frame, then func(io.Reader, *
 		return nil, err
 	}
 	defer cc.close()
+	cc.class = req.RunnerClass
 	stop := context.AfterFunc(ctx, func() { _ = cc.conn.Close() })
 	defer stop()
 	if err := cc.write(req); err != nil {
@@ -307,7 +347,7 @@ func (c *Client) Launch(ctx context.Context, req cordon.LaunchRequest) (cordon.L
 	if wireClass == domain.BackendCordonedHostProcess {
 		wireClass = ""
 	}
-	reply, err := c.start(ctx, req.RunID, req.Repository, req.BaseRef, req.BaseSHA, func(cc *clientConn, seed string) error {
+	reply, err := c.start(ctx, req.Class, req.RunID, req.Repository, req.BaseRef, req.BaseSHA, func(cc *clientConn, seed string) error {
 		// The token's one crossing, cleared once written.
 		token := req.Token.Reveal()
 		defer clear(token)
@@ -345,7 +385,9 @@ func (c *Client) Check(ctx context.Context, req cordon.CheckRequest) (cordon.Che
 	if err := checkOutputBound(req.MaxOutputBytes); err != nil {
 		return cordon.CheckResult{}, err
 	}
-	reply, err := c.start(ctx, req.RunID, req.Repository, req.BaseRef, req.BaseSHA, func(cc *clientConn, seed string) error {
+	// A check runs as the cordoned class on every host.
+	class := domain.BackendCordonedHostProcess
+	reply, err := c.start(ctx, class, req.RunID, req.Repository, req.BaseRef, req.BaseSHA, func(cc *clientConn, seed string) error {
 		return cc.send(frame{Kind: kindCheck, Check: &checkBody{
 			RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
 			Argv: req.Argv, MaxOutputBytes: req.MaxOutputBytes, RequireProof: req.RequireProof,
@@ -364,13 +406,15 @@ func (c *Client) Check(ctx context.Context, req cordon.CheckRequest) (cordon.Che
 // frame ctx's end sends; a connection that closes before the reply leaves
 // the run running.
 func (c *Client) start(
-	ctx context.Context, runID, repository, baseRef, baseSHA string, send func(*clientConn, string) error,
+	ctx context.Context, class domain.RunnerBackendClass, runID, repository, baseRef, baseSHA string,
+	send func(*clientConn, string) error,
 ) (*replyBody, error) {
 	cc, err := c.dial(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer cc.close()
+	cc.class = class
 	seed, err := c.seed(ctx, runID, repository, baseRef, baseSHA)
 	if err != nil {
 		return nil, err
@@ -736,19 +780,27 @@ func (c *Client) ReleaseFinished(ctx context.Context, runIDs []string) error {
 	return errors.Join(errs...)
 }
 
-// Full runs the launcher's whole conformance suite; its records reach the
-// client's recorder on the way.
-func (c *Client) Full(ctx context.Context) error {
-	reply, err := c.call(ctx, frame{Kind: kindFull})
-	if err != nil {
-		return err
-	}
-	return expectEmpty(reply, "")
+// ClassSuite is the launcher's suite for one class.
+type ClassSuite struct {
+	client *Client
+	class  domain.RunnerBackendClass
 }
 
-// ProbeBeforeJob runs the launcher's pre-job probe.
-func (c *Client) ProbeBeforeJob(ctx context.Context) error {
-	reply, err := c.call(ctx, frame{Kind: kindProbeBeforeJob})
+// Suite is the launcher's suite for class. The launcher refuses a class it
+// doesn't hold.
+func (c *Client) Suite(class domain.RunnerBackendClass) ClassSuite {
+	return ClassSuite{client: c, class: class}
+}
+
+// Full runs the class's whole conformance suite; its records reach the
+// client's recorder on the way.
+func (s ClassSuite) Full(ctx context.Context) error { return s.run(ctx, kindFull) }
+
+// ProbeBeforeJob runs the class's pre-job probe.
+func (s ClassSuite) ProbeBeforeJob(ctx context.Context) error { return s.run(ctx, kindProbeBeforeJob) }
+
+func (s ClassSuite) run(ctx context.Context, k kind) error {
+	reply, err := s.client.call(ctx, frame{Kind: k, RunnerClass: s.class})
 	if err != nil {
 		return err
 	}

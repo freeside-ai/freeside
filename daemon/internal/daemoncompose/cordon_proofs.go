@@ -27,7 +27,7 @@ type cordonSuite interface {
 
 var (
 	_ cordonSuite = (*cordon.Suite)(nil)
-	_ cordonSuite = (*cordonhost.Client)(nil)
+	_ cordonSuite = cordonhost.ClassSuite{}
 )
 
 // cordonProofs runs the cordoned suite on each execution host it holds and

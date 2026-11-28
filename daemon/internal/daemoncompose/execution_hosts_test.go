@@ -80,9 +80,17 @@ func hostConditions(t *testing.T, st *store.Store) []domain.ExecutionHostConditi
 	return conditions
 }
 
+// testConfigurations is a launcher's classes, with the cordoned class's
+// digest taken from seed.
+func testConfigurations(seed string) []cordonhost.ClassConfiguration {
+	return []cordonhost.ClassConfiguration{
+		{Class: domain.BackendCordonedHostProcess, Digest: domain.Digest(contentaddr.Sum([]byte(seed)))},
+	}
+}
+
 func testHello(desktop bool) cordonhost.Hello {
 	return cordonhost.Hello{
-		Build: "build", ConfigurationDigest: domain.Digest(contentaddr.Sum([]byte("config"))),
+		Build: "build", Configurations: testConfigurations("config"),
 		Account: cordonhost.Account{Name: "agent", UID: 501}, Facts: &cordon.HostFacts{DesktopSession: desktop},
 	}
 }
@@ -146,7 +154,7 @@ func TestHostObserverRecordsTheHello(t *testing.T) {
 			t.Fatalf("%s: %d writes, want %d", step.name, got, step.writes)
 		}
 	}
-	if got, want := o.configurationDigest(), testHello(true).ConfigurationDigest; got != want {
+	if got, want := o.configurationDigest(), testHello(true).ConfigurationDigest(domain.BackendCordonedHostProcess); got != want {
 		t.Fatalf("digest = %q, want the newest hello's %q", got, want)
 	}
 
@@ -178,7 +186,7 @@ func TestHostObserverJoinsOnceAndStopsForARemovedHost(t *testing.T) {
 		calls int
 	)
 	second := testHello(true)
-	second.ConfigurationDigest = domain.Digest(contentaddr.Sum([]byte("changed")))
+	second.Configurations = testConfigurations("changed")
 	hello := func(context.Context) (cordonhost.Hello, error) {
 		defer func() { hellos <- struct{}{} }()
 		mu.Lock()
@@ -207,8 +215,8 @@ func TestHostObserverJoinsOnceAndStopsForARemovedHost(t *testing.T) {
 	digest := <-joins
 	o.forwardChanged(true)
 	<-hellos // reached again: no second join
-	if got := digest(); got != second.ConfigurationDigest {
-		t.Fatalf("the joined digest reads %q, want the newest hello's %q", got, second.ConfigurationDigest)
+	if got := digest(); got != second.ConfigurationDigest(domain.BackendCordonedHostProcess) {
+		t.Fatalf("the joined digest reads %q, want the newest hello's %q", got, second.ConfigurationDigest(domain.BackendCordonedHostProcess))
 	}
 	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
 		return tx.RemoveExecutionHost(t.Context(), namedTestHost)

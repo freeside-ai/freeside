@@ -24,6 +24,7 @@ func TestFramesCarryOnlyTheirKindsFields(t *testing.T) {
 		{Kind: kindRecoverCheck, RecoverCheck: &recoverCheckBody{RunID: "run-1"}},
 		{Kind: kindReleaseFinished, RunIDs: []string{"run-1"}},
 		{Kind: kindCancel},
+		{Kind: kindFull, RunnerClass: domain.BackendCordonedHostProcess},
 		{Kind: kindReply, Reply: &replyBody{}},
 	}
 	for _, f := range good {
@@ -42,6 +43,7 @@ func TestFramesCarryOnlyTheirKindsFields(t *testing.T) {
 		{Kind: kindExport, RunID: "run-1"},
 		{Kind: kindCancel, RunID: "run-1"},
 		{Kind: kindCheck, RunID: "run-1"},
+		{Kind: kindFull},
 		{Kind: kindRecoverCheck, Check: &checkBody{RunID: "run-1"}},
 		{Kind: kindReply, Reply: &replyBody{}, Hello: &helloBody{Build: "b"}},
 	}
