@@ -91,6 +91,33 @@ func TestConformanceAdmitsOnlyOnItsHost(t *testing.T) {
 	}
 }
 
+// TestConformanceGatesAnAdmissionOnItsRecordedHost is #2166's acceptance 8
+// gate half: an admission that records host B is gated against B's proof, so
+// the daemon's host's pass admits nothing there and B's own pass does.
+func TestConformanceGatesAnAdmissionOnItsRecordedHost(t *testing.T) {
+	t.Parallel()
+	s, _ := openUnattendedNoConformance(t)
+	addHostB(t, s)
+	onB := unattendedAdmissionFixture(t, func(in *domain.ExecutionAdmissionInput) { in.ExecutionHostID = hostB })
+	caps := conformantCapabilities(t)
+
+	recordConformanceOn(t, s, domain.DaemonHostID, conformanceAt(t, domain.ConformancePassed, caps, admissionEpoch))
+	if err := requireConformance(t, s, onB.admission); !errors.Is(err, store.ErrBackendNotConformant) {
+		t.Fatalf("mint on host B with only the daemon's pass = %v, want %v", err, store.ErrBackendNotConformant)
+	}
+	if err := authenticateConformance(t, s, onB.admission); !errors.Is(err, store.ErrBackendNotConformant) {
+		t.Fatalf("authenticate on host B with only the daemon's pass = %v, want %v", err, store.ErrBackendNotConformant)
+	}
+
+	recordConformanceOn(t, s, hostB, conformanceAt(t, domain.ConformancePassed, caps, admissionEpoch.Add(time.Minute)))
+	if err := requireConformance(t, s, onB.admission); err != nil {
+		t.Fatalf("mint on host B's own pass = %v, want nil", err)
+	}
+	if err := authenticateConformance(t, s, onB.admission); err != nil {
+		t.Fatalf("authenticate on host B's own pass = %v, want nil", err)
+	}
+}
+
 // TestRecheckSupersedesOnlyItsHost is acceptance 2's record half: a recheck
 // marker on host B becomes B's declaration and leaves the daemon's host's
 // declaration, and the host each read stamps, as they were.

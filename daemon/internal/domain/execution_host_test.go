@@ -118,3 +118,18 @@ func TestExecutionHostConditionClosesEveryLaunch(t *testing.T) {
 		t.Error(`"".ClosesEveryLaunch() = true, want false`)
 	}
 }
+
+// TestExecutionHostCordonedCount: a host with no override runs the default
+// count, and an override replaces it for that host.
+func TestExecutionHostCordonedCount(t *testing.T) {
+	t.Parallel()
+	host := domain.ExecutionHost{ID: domain.DaemonHostID}
+	if got := host.CordonedCount(); got != 4 {
+		t.Fatalf("no override: count %d, want the default 4", got)
+	}
+	override := 2
+	host.CordonedCountOverride = &override
+	if got := host.CordonedCount(); got != 2 {
+		t.Fatalf("override 2: count %d, want 2", got)
+	}
+}

@@ -186,28 +186,46 @@ func TestProjectSectionTakesEffect(t *testing.T) {
 	}
 }
 
-// TestSettingsSetCordonedLaunchesAppliesAtTheNextAdmission: a set of the
-// cordoned launch cap reports that it applies at the next admission, not
-// the daemon's next start, and a cap below one is refused.
-func TestSettingsSetCordonedLaunchesAppliesAtTheNextAdmission(t *testing.T) {
+// TestSettingsSetRefusesTheRetiredCordonedLaunches: a set of the retired
+// cordoned launch cap is refused with a message naming the host count
+// command, and records nothing; a clear still removes a stale value and says
+// nothing reads it (#2166).
+func TestSettingsSetRefusesTheRetiredCordonedLaunches(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
 	seedTemplateStore(t, dbPath)
-	out, err := runSettings(t, t.Context(), "set", "-db", dbPath, "-section", "cordoned_launches",
-		"-value", `{"max_concurrent":2}`)
+	if _, err := runSettings(t, t.Context(), "set", "-db", dbPath, "-section", "cordoned_launches",
+		"-value", `{"max_concurrent":2}`); err == nil || !strings.Contains(err.Error(), "execution-host-count") {
+		t.Fatalf("set of cordoned_launches: error %v, want a refusal naming execution-host-count", err)
+	}
+	st, err := store.Open(t.Context(), dbPath, store.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var set settingsSetResult
-	if err := json.Unmarshal([]byte(out), &set); err != nil {
+	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+		revisions, err := tx.InstanceSettingsRevisions(t.Context())
+		for _, revision := range revisions {
+			if revision.Section == domain.InstanceSectionCordonedLaunches {
+				t.Errorf("a refused set recorded revision %d", revision.Revision)
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runSettings(t, t.Context(), "set", "-db", dbPath, "-section", "cordoned_launches", "-clear")
+	if err != nil {
+		t.Fatalf("clear of cordoned_launches: %v", err)
+	}
+	var cleared settingsSetResult
+	if err := json.Unmarshal([]byte(out), &cleared); err != nil {
 		t.Fatalf("decode %q: %v", out, err)
 	}
-	if set.TakesEffect != nextAdmissionTakeEffect {
-		t.Fatalf("takes effect %q, want %q", set.TakesEffect, nextAdmissionTakeEffect)
-	}
-	if _, err := runSettings(t, t.Context(), "set", "-db", dbPath, "-section", "cordoned_launches",
-		"-value", `{"max_concurrent":0}`); err == nil || !strings.Contains(err.Error(), "max_concurrent") {
-		t.Fatalf("cap of zero: error %v, want it to name max_concurrent", err)
+	if cleared.TakesEffect != retiredTakeEffect {
+		t.Fatalf("clear takes effect %q, want %q", cleared.TakesEffect, retiredTakeEffect)
 	}
 }
 

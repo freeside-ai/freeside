@@ -15,7 +15,7 @@ import (
 
 // unattendedAdmissionFixture is the encrypted-backup unattended admission the
 // §5.7 operating-state tests start from.
-func unattendedAdmissionFixture(t *testing.T) admissionFixture {
+func unattendedAdmissionFixture(t *testing.T, mutate ...func(*domain.ExecutionAdmissionInput)) admissionFixture {
 	t.Helper()
 	activeProfile := testTrustProfile(t, "owner/repo", 424242).ProfileDigest
 	return newAdmissionFixture(t, func(in *domain.ExecutionAdmissionInput) {
@@ -23,6 +23,9 @@ func unattendedAdmissionFixture(t *testing.T) admissionFixture {
 		in.BackendConfigurationDigest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 		in.Capabilities = conformantCapabilities(t)
 		in.TrustProfileDigest = &activeProfile
+		for _, m := range mutate {
+			m(in)
+		}
 	})
 }
 

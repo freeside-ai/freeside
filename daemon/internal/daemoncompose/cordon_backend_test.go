@@ -212,6 +212,10 @@ func TestRunningConfigurationDigestReadsTheAdmissionsClass(t *testing.T) {
 	if got := withCordon(domain.DaemonHostID, domain.BackendCordonedHostProcess, image); got != backend.ConfigurationDigest() || got == "" {
 		t.Fatalf("cordoned digest = %q, want the cordon's %q", got, backend.ConfigurationDigest())
 	}
+	// Only the daemon's host is composed, so another host yields nothing.
+	if got := withCordon("mac-studio", domain.BackendCordonedHostProcess, image); got != "" {
+		t.Fatalf("cordoned digest on a host with no cordon = %q, want none", got)
+	}
 	for _, class := range []domain.RunnerBackendClass{
 		domain.BackendFreshVMReadOnlyVolumeHandoff, domain.BackendCredentialFreeHostVerification,
 	} {

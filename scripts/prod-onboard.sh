@@ -55,8 +55,7 @@
 #      approval forward completes with no stop.
 #   8. Pin the approval's image and recipe, render the final settings, and
 #      run `freesided settings import` once.
-#   9. `freesided settings set` each prod_onboard.instance_sections entry
-#      (cordoned_launches is required: without it no cordoned writer starts),
+#   9. `freesided settings set` each prod_onboard.instance_sections entry,
 #      then the instance's execution and the project's enabled switches.
 #  10. Stop once with approval=FreesideMac daemon start --timeout 30 when
 #      prod is stopped, or `freesided execution resume` when it runs driverless.
@@ -168,10 +167,12 @@ jq -e '(.prod_onboard.onboard_args // []) | type == "array" and all(type == "str
     . != "-base-build-ref" and . != "-dns")' "$config" >/dev/null ||
   refuse 'prod_onboard.onboard_args must be an array of strings without a flag the script sets or -approve'
 # Only sections the settings file has no key for; the script sets the
-# execution switch itself, and a pause is the operator's.
-jq -e '.prod_onboard.instance_sections | type == "object" and has("cordoned_launches") and
-  (keys | all(. == "cordoned_launches" or . == "image_builds" or . == "agent_base"))' "$config" >/dev/null ||
-  refuse 'prod_onboard.instance_sections must be an object with cordoned_launches, and only cordoned_launches, image_builds, or agent_base'
+# execution switch itself, and a pause is the operator's. The retired
+# cordoned_launches is refused here, because `settings set` would refuse it
+# only after the import.
+jq -e '.prod_onboard.instance_sections | type == "object" and
+  (keys | all(. == "image_builds" or . == "agent_base"))' "$config" >/dev/null ||
+  refuse 'prod_onboard.instance_sections must be an object with only image_builds or agent_base; cordoned_launches is retired (set a count per host with freesided execution-host-count)'
 jq -e '(.prod_onboard.dns // []) | type == "array" and all(type == "string")' "$config" >/dev/null ||
   refuse 'prod_onboard.dns must be an array of strings'
 

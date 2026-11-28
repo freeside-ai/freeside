@@ -331,7 +331,7 @@ func (tx *ReadTx) queryLaunchReservations(ctx context.Context, query string) ([]
 }
 
 // LaunchWaitResource names the order a launch waits in (#3471): memory
-// under the instance's budget, or a place under the cordoned launch cap.
+// under the instance's budget, or a place under a host's cordoned count.
 // Each gate counts only its own resource's waits, so a cap waiter never
 // holds back a warded launch and a memory waiter never holds back a
 // cordoned one. A wait for the daemon's own work is always a memory wait.

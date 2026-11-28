@@ -65,8 +65,8 @@ func currentLaunchBound(ctx context.Context, st *store.Store, startup ward.Launc
 // resolves, which is the size the stage driver will declare. It is nil with
 // no budget, for an admission that names no identity, which takes no pool
 // slot and starts no ward writer (store.RequireExecutionMemory), and for a
-// cordoned or uncordoned admission, which starts no VM: the cordoned launch cap bounds it
-// instead (store.RequireCordonedLaunchCap; #3471). Whether it
+// cordoned or uncordoned admission, which starts no VM: its host's cordoned
+// count bounds it instead (store placement; #3471, #2166). Whether it
 // fits is the gate's to decide, so a replayed admission that already holds
 // its reservation passes under a budget lowered below it.
 func (e *Engine) executionMemory(
@@ -178,8 +178,9 @@ func noticeLaunchMemoryRefusal(
 
 // recordLaunchOrder keeps a launch's place in a launch order in step with
 // why it was refused. A launch refused for memory joins the memory order, and
-// one the cordoned launch cap refused, but not an uncordoned launch no host
-// can take (errUncordonedHostsClosed), joins the cordoned launch order
+// one cordoned placement refused, but not an uncordoned launch
+// (errUncordonedHostsClosed, store.ErrUncordonedUnplaced), joins the cordoned
+// launch order
 // (store.LaunchWaitResource), or refreshes its wait so the gate keeps
 // counting it (store.LaunchWaitRefresh); one refused for anything else, such
 // as a pool slot taken since it joined, leaves it, so it holds back no launch
@@ -203,9 +204,10 @@ func recordLaunchOrder(
 		return nil
 	}
 	resource, join := store.LaunchWaitMemory, errors.Is(refusal, domain.ErrMachineCapacity)
-	// An uncordoned launch no host can take holds under the cap's reason but
-	// waits on a host, so it takes no place in the cap's order.
-	if errors.Is(refusal, domain.ErrCordonedLaunchCap) && !errors.Is(refusal, errUncordonedHostsClosed) {
+	// An uncordoned launch, whether no host can take it or the store found no
+	// room, holds under the cap's reason but takes no place in its order.
+	if errors.Is(refusal, domain.ErrCordonedLaunchCap) &&
+		!errors.Is(refusal, errUncordonedHostsClosed) && !errors.Is(refusal, store.ErrUncordonedUnplaced) {
 		resource, join = store.LaunchWaitCordonedLaunch, true
 	}
 	var (

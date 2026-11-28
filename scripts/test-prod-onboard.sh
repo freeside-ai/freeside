@@ -314,7 +314,7 @@ assert_rc 3
 assert_contains "FreesideMac daemon start --timeout 30"
 assert_eq "$(jq -r '.images.agent' "$FAKE/imported")" "$FAKE_IMAGE" 'imported images.agent'
 assert_eq "$(jq -r '.approved_recipe' "$FAKE/imported")" "$FAKE_RECIPE" 'imported approved_recipe'
-assert_eq "$(calls '^settings set .* -section cordoned_launches -value \{"max_concurrent":1\}$')" 1 'cordoned_launches set'
+assert_eq "$(calls '^settings set .* -section image_builds -value \{"max_concurrent":1\}$')" 1 'image_builds set'
 assert_eq "$(calls '^settings set .* -section execution -value \{"enabled":true\}$')" 1 'execution switch'
 assert_eq "$(calls '^settings set .* -project fixture -section enabled -value \{"enabled":true\}$')" 1 'project switch'
 onboard_run
@@ -331,6 +331,17 @@ assert_eq "$(calls '^settings import')" 1 'imports'
 assert_eq "$(calls '^settings set')" 3 'settings sets'
 assert_eq "$(calls '^auth prepare')" 2 'auth prepare runs'
 assert_lifecycle_untouched
+
+begin_case 'an empty instance_sections sets no section'
+edit_config '.prod_onboard.instance_sections = {}'
+onboard_run
+assert_rc 3
+assert_contains 'committed'
+(cd "$CASE_DIR" && PATH="$STUB_BIN:$PATH" bash -c "$(approval)")
+onboard_run
+assert_rc 3
+assert_eq "$(calls '^settings set .* -section image_builds')" 0 'image_builds set'
+assert_eq "$(calls '^settings set .* -section execution -value \{"enabled":true\}$')" 1 'execution switch'
 
 begin_case 'a running daemon stops the run before any stopped-only step'
 touch "$FAKE/running"
@@ -380,7 +391,7 @@ touch "$FAKE/running"
 onboard_run
 assert_rc 3
 assert_eq "$(calls '^settings import')" 1 'imports after the rerun'
-assert_eq "$(calls '^settings set .* -section cordoned_launches')" 2 'cordoned_launches attempts' 
+assert_eq "$(calls '^settings set .* -section image_builds')" 2 'image_builds attempts'
 assert_eq "$STDOUT" "approval=$FAKE_FREESIDED execution resume -db $CASE_DIR/state/freeside.db" 'resume approval'
 assert_lifecycle_untouched
 
@@ -482,11 +493,11 @@ onboard_run
 assert_refused
 assert_contains 'onboard_args'
 
-begin_case 'instance_sections without cordoned_launches is refused'
-edit_config '.prod_onboard.instance_sections = {image_builds: {max_concurrent: 1}}'
+begin_case 'instance_sections with the retired cordoned_launches is refused'
+edit_config '.prod_onboard.instance_sections = {cordoned_launches: {max_concurrent: 1}}'
 onboard_run
 assert_refused
-assert_contains 'cordoned_launches'
+assert_contains 'execution-host-count'
 
 begin_case 'a container_bin not named container is refused'
 edit_config '.prod_onboard.container_bin = "/opt/tools/podman"'

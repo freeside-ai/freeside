@@ -19,7 +19,7 @@
       "-image-name", "<project image name>"
     ],
     "instance_sections": {
-      "cordoned_launches": {"max_concurrent": 1}
+      "image_builds": {"max_concurrent": 1}
     }
   },
   "settings": {

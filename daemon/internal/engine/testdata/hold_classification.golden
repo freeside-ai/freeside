@@ -99,7 +99,7 @@
     "refusal_hold_reason": false
   },
   {
-    "case": "cordoned launch cap reached, unset, or an older cordoned launch waits",
+    "case": "no eligible host has a free cordoned place, or an older cordoned launch waits",
     "hold_reason": "cordoned_launch_cap",
     "admission_refusal": null,
     "invocation_dispatch_hold": true,

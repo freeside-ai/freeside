@@ -2,6 +2,8 @@ package engine
 
 import (
 	"errors"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,13 +13,21 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// composeCordon gives the fixture's admitter a cordon declaring caps, as
-// WithCordonedWriters does.
+// composeCordon gives the fixture's admitter a cordon declaring caps on the
+// daemon's host, as WithCordonedWriters does.
 func (f inputFilesFixture) composeCordon(caps ...exec.Capability) {
 	cordon := execfake.RunnerBackend{
 		BackendName: string(domain.BackendCordonedHostProcess), Caps: exec.NewCapabilitySet(caps...),
 	}
-	f.engine.admission.cordon, f.engine.admission.cordonConfigurationDigest = cordon, cordon.ConfigurationDigest()
+	f.engine.admission.cordons = daemonCordon(cordon)
+}
+
+// daemonCordon is the admitter's cordons with cordon alone, on the daemon's
+// host.
+func daemonCordon(cordon exec.ConfigurationBoundBackend) map[domain.ExecutionHostID]hostCordon {
+	return map[domain.ExecutionHostID]hostCordon{
+		domain.DaemonHostID: {backend: cordon, configurationDigest: cordon.ConfigurationDigest()},
+	}
 }
 
 // setProjectWriterClass stands in for the project's writer_class setting.
@@ -35,14 +45,6 @@ func (f inputFilesFixture) requireTaskWarded(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// record stores admission as the engine does, under a cordoned launch cap
-// the store requires of a cordoned one.
-func (f inputFilesFixture) record(t *testing.T, admission domain.ExecutionAdmission) {
-	t.Helper()
-	recordCordonedCap(t, f.store, 1, agentTestAt)
-	f.agentAdmissionFixture.record(t, admission)
 }
 
 // recordFirstWriter stores admission as the run's first writer admission
@@ -243,6 +245,72 @@ func TestCordonedWriterHoldsWithoutAProvenCordon(t *testing.T) {
 	}
 }
 
+// boundCordon is a cordon whose configuration digest is digest, so two
+// hosts' cordons declaring the same capabilities bind different proofs.
+type boundCordon struct {
+	execfake.RunnerBackend
+	digest domain.Digest
+}
+
+func (c boundCordon) ConfigurationDigest() domain.Digest { return c.digest }
+
+// A cordoned writer is offered on every host whose cordon clears the class's
+// floor, in host id order, each offer binding its own host's configuration
+// digest and declared capabilities; a host whose cordon declares less is
+// named as refused, for placement to record as proof_not_current (#2166).
+func TestCordonedWriterIsOfferedOnEachHostItsCordonClears(t *testing.T) {
+	t.Parallel()
+	f := newInputFilesFixture(t)
+	f.setProjectWriterClass(nil)
+	env := &f.engine.admission.environment
+	env.OperatingMode, env.ReviewConfigurationDigest = domain.ModeUnattended, "sha256:review-config"
+	seedUnattendedAdmissionTrust(t, f.store, env.Base)
+	daemon := execfake.RunnerBackend{
+		BackendName: string(domain.BackendCordonedHostProcess),
+		Caps:        exec.NewCapabilitySet(domain.CordonedCapabilities()...),
+	}
+	studio := boundCordon{RunnerBackend: daemon, digest: domain.Digest("sha256:" + strings.Repeat("5", 64))}
+	below := execfake.RunnerBackend{BackendName: string(domain.BackendCordonedHostProcess)}
+	f.engine.admission.cordons = map[domain.ExecutionHostID]hostCordon{
+		domain.DaemonHostID: {backend: daemon, configurationDigest: daemon.ConfigurationDigest()},
+		"a-studio":          {backend: studio, configurationDigest: studio.ConfigurationDigest()},
+		"b-studio":          {backend: below, configurationDigest: below.ConfigurationDigest()},
+	}
+	offers, _, admitted, err := f.engine.admitAttemptOffers(t.Context(), f.binding, f.stage, f.binding.invocation.ID)
+	if err != nil || !admitted {
+		t.Fatalf("admit = %t, %v", admitted, err)
+	}
+	if want := map[domain.ExecutionHostID][]domain.ExecutionHostCondition{
+		"b-studio": {domain.ExecutionHostProofNotCurrent},
+	}; !reflect.DeepEqual(offers.Closed, want) {
+		t.Fatalf("closed hosts = %v, want b-studio alone, proof_not_current", offers.Closed)
+	}
+	want := []struct {
+		host   domain.ExecutionHostID
+		digest domain.Digest
+	}{{"a-studio", studio.ConfigurationDigest()}, {domain.DaemonHostID, daemon.ConfigurationDigest()}}
+	if len(offers.Admissions) != len(want) {
+		t.Fatalf("%d offers, want %d", len(offers.Admissions), len(want))
+	}
+	for i, offer := range offers.Admissions {
+		if offer.Host() != want[i].host || offer.BackendConfigurationDigest != want[i].digest ||
+			!slices.Equal(offer.Capabilities, domain.NewCapabilitySnapshot(domain.CordonedCapabilities()...)) {
+			t.Fatalf("offer %d on %s binds %s with %v, want %s binding %s with the class's capabilities",
+				i, offer.Host(), offer.BackendConfigurationDigest, offer.Capabilities, want[i].host, want[i].digest)
+		}
+	}
+
+	// With every host's cordon below the floor the writer holds as unproven.
+	for host := range f.engine.admission.cordons {
+		f.engine.admission.cordons[host] = hostCordon{backend: below, configurationDigest: below.ConfigurationDigest()}
+	}
+	if _, _, admitted, err := f.engine.admitAttemptOffers(
+		t.Context(), f.binding, f.stage, f.binding.invocation.ID,
+	); admitted || !errors.Is(err, ErrCordonNotConformant) {
+		t.Fatalf("admit with no host's cordon at the floor = %t, %v; want ErrCordonNotConformant", admitted, err)
+	}
+}
+
 // The run's first writer admission fixes its class: a remediation round
 // and an operator-feedback turn follow it, and a later admission whose
 // settings now resolve another class is refused with one notice.
@@ -338,37 +406,43 @@ func (unboundCordon) ConfigurationDigest() domain.Digest {
 	return domain.UnboundBackendConfigurationDigest
 }
 
-// WithCordonedWriters composes only a cordon by its class name, after
-// WithAdmission, and under unattended only one whose configuration digest
-// binds, since that digest is the proof admission records.
+// WithCordonedWriters composes only cordons by their class name, each on a
+// named host, after WithAdmission, and under unattended only ones whose
+// configuration digest binds, since that digest is the proof admission
+// records. One unusable cordon refuses them all.
 func TestWithCordonedWritersRefusesAnUnusableCordon(t *testing.T) {
 	t.Parallel()
 	cordon := execfake.RunnerBackend{BackendName: string(domain.BackendCordonedHostProcess)}
 	admitterIn := func(mode domain.OperatingMode) *admitter {
 		return &admitter{environment: AdmissionEnvironment{OperatingMode: mode}}
 	}
+	on := func(host domain.ExecutionHostID, backend exec.ConfigurationBoundBackend) map[domain.ExecutionHostID]exec.ConfigurationBoundBackend {
+		return map[domain.ExecutionHostID]exec.ConfigurationBoundBackend{host: backend, "a-studio": cordon}
+	}
 	for _, tc := range []struct {
 		name      string
-		cordon    exec.ConfigurationBoundBackend
+		cordons   map[domain.ExecutionHostID]exec.ConfigurationBoundBackend
 		admission *admitter
 	}{
-		{name: "nil backend", admission: admitterIn(domain.ModeAttendedDev)},
-		{name: "ward backend", cordon: execfake.RunnerBackend{
+		{name: "no backend", admission: admitterIn(domain.ModeAttendedDev)},
+		{name: "nil backend", cordons: on(domain.DaemonHostID, nil), admission: admitterIn(domain.ModeAttendedDev)},
+		{name: "no host", cordons: on("", cordon), admission: admitterIn(domain.ModeAttendedDev)},
+		{name: "ward backend", cordons: on(domain.DaemonHostID, execfake.RunnerBackend{
 			BackendName: string(domain.BackendFreshVMReadOnlyVolumeHandoff),
-		}, admission: admitterIn(domain.ModeAttendedDev)},
-		{name: "admission not configured", cordon: cordon},
+		}), admission: admitterIn(domain.ModeAttendedDev)},
+		{name: "admission not configured", cordons: on(domain.DaemonHostID, cordon)},
 		{
-			name: "unbound digest under unattended", cordon: unboundCordon{cordon},
+			name: "unbound digest under unattended", cordons: on(domain.DaemonHostID, unboundCordon{cordon}),
 			admission: admitterIn(domain.ModeUnattended),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			e := &Engine{admission: tc.admission}
-			if err := WithCordonedWriters(tc.cordon)(e); err == nil {
-				t.Fatal("WithCordonedWriters accepted the cordon")
+			if err := WithCordonedWriters(tc.cordons)(e); err == nil {
+				t.Fatal("WithCordonedWriters accepted the cordons")
 			}
-			if tc.admission != nil && tc.admission.cordon != nil {
+			if tc.admission != nil && tc.admission.cordons != nil {
 				t.Fatal("a refused cordon was composed")
 			}
 		})
@@ -382,12 +456,12 @@ func TestWithCordonedWritersRefusesAnUnusableCordon(t *testing.T) {
 		{cordon: unboundCordon{cordon}, mode: domain.ModeAttendedDev},
 	} {
 		e := &Engine{admission: admitterIn(tc.mode)}
-		if err := WithCordonedWriters(tc.cordon)(e); err != nil {
+		if err := WithCordonedWriters(on(domain.DaemonHostID, tc.cordon))(e); err != nil {
 			t.Fatalf("%s: %v", tc.mode, err)
 		}
-		if e.admission.cordon == nil ||
-			e.admission.cordonConfigurationDigest != tc.cordon.ConfigurationDigest() {
-			t.Fatalf("%s: cordon not composed with its digest", tc.mode)
+		if got := e.admission.cordons[domain.DaemonHostID]; got.backend == nil ||
+			got.configurationDigest != tc.cordon.ConfigurationDigest() || len(e.admission.cordons) != 2 {
+			t.Fatalf("%s: cordons not composed with their digests", tc.mode)
 		}
 	}
 }
@@ -402,7 +476,6 @@ func TestReadmissionKeepsACordonedAdmissionsClass(t *testing.T) {
 	ctx := t.Context()
 	c := newCordonedImplementer(t)
 	c.engine.driver = &failFirstStart{StageDriver: c.engine.driver}
-	recordCordonedCap(t, c.store, 1, *c.now)
 	if _, err := c.engine.Reconcile(ctx); err == nil {
 		t.Fatal("the injected start failure did not surface")
 	}
@@ -444,7 +517,7 @@ func TestReadmissionKeepsACordonedAdmissionsClass(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	c.engine.admission.cordonConfigurationDigest = reconfigured
+	c.engine.admission.cordons[domain.DaemonHostID] = hostCordon{backend: c.cordon, configurationDigest: reconfigured}
 	setWriterClass(c.engine, new(domain.BackendFreshVMReadOnlyVolumeHandoff))
 	if started, err := c.engine.dispatchPendingInvocations(ctx); err != nil || started != 0 {
 		t.Fatalf("dispatch = %d, %v; want the pass to continue with nothing started", started, err)
@@ -459,7 +532,7 @@ func TestReadmissionKeepsACordonedAdmissionsClass(t *testing.T) {
 		t.Fatalf("stored admission %s with %d superseded, want the stale %s alone", got.ID, superseded, stale.ID)
 	}
 
-	c.engine.admission.cordonConfigurationDigest = c.cordon.ConfigurationDigest()
+	c.engine.admission.cordons = daemonCordon(c.cordon)
 	setWriterClass(c.engine, nil)
 	if started, err := c.engine.dispatchPendingInvocations(ctx); err != nil || started != 1 {
 		t.Fatalf("dispatch = %d, %v; want the attempt started", started, err)
@@ -470,5 +543,125 @@ func TestReadmissionKeepsACordonedAdmissionsClass(t *testing.T) {
 	}
 	if _, superseded := storedAdmission(); superseded != 0 {
 		t.Fatalf("an admission bound to the running cordon was superseded %d times", superseded)
+	}
+}
+
+// A stale cordoned admission is checked against its own host's running
+// digest, and its re-admission is placed again: when the daemon host's
+// cordon is reconfigured and only a-studio proves its cordon, the attempt
+// is superseded onto a-studio and starts there, binding that host's digest
+// (#2166).
+func TestReadmissionPlacesACordonedAttemptAgain(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	c := newCordonedImplementer(t)
+	c.engine.driver = &failFirstStart{StageDriver: c.engine.driver}
+	if _, err := c.engine.Reconcile(ctx); err == nil {
+		t.Fatal("the injected start failure did not surface")
+	}
+	var stale domain.ExecutionAdmission
+	if err := c.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		stale, err = tx.GetExecutionAdmissionRecord(ctx, c.id)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if stale.Host() != domain.DaemonHostID {
+		t.Fatalf("the stale admission is on %q, want the daemon's host", stale.Host())
+	}
+
+	studio := boundCordon{RunnerBackend: c.cordon, digest: domain.Digest("sha256:" + strings.Repeat("5", 64))}
+	account := "runner"
+	proof, err := domain.NewBackendConformance(domain.BackendConformanceInput{
+		Backend: domain.BackendCordonedHostProcess, Outcome: domain.ConformancePassed,
+		ConfigurationDigest: studio.ConfigurationDigest(), Capabilities: domain.CordonedCapabilities(),
+		ProvedAt: unattendedExportEpoch,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.store.Write(ctx, func(tx *store.WriteTx) error {
+		return tx.AddExecutionHost(ctx, domain.ExecutionHost{
+			ID: "a-studio", Name: "a-studio", RunAccount: domain.HostRunAccount{Name: &account},
+			Reach:      &domain.HostReach{Address: "a-studio.local", HostKey: "ssh-ed25519 AAAA"},
+			Conditions: []domain.HostObservedCondition{},
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		_, err := tx.RecordBackendConformance(ctx, "a-studio", proof)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.engine.admission.cordons = map[domain.ExecutionHostID]hostCordon{
+		domain.DaemonHostID: {backend: c.cordon, configurationDigest: domain.Digest("sha256:" + strings.Repeat("7", 64))},
+		"a-studio":          {backend: studio, configurationDigest: studio.ConfigurationDigest()},
+	}
+	if started, err := c.engine.dispatchPendingInvocations(ctx); err != nil || started != 1 {
+		t.Fatalf("dispatch = %d, %v; want the re-admitted attempt started", started, err)
+	}
+	spec, started := c.driver.StartSpec(c.id)
+	if !started || spec.AdmissionID == stale.ID || spec.ExecutionHostID != "a-studio" {
+		t.Fatalf("started %t under admission %s on %q, want a fresh admission on a-studio",
+			started, spec.AdmissionID, spec.ExecutionHostID)
+	}
+	if err := c.store.Read(ctx, func(tx *store.ReadTx) error {
+		fresh, err := tx.GetExecutionAdmissionRecord(ctx, c.id)
+		if err == nil && fresh.BackendConfigurationDigest != studio.ConfigurationDigest() {
+			t.Errorf("fresh admission binds %s, want a-studio's %s",
+				fresh.BackendConfigurationDigest, studio.ConfigurationDigest())
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Every class but the cordon makes one offer, on the daemon's host, even
+// when another host composes a cordon: a warded writer and a specifier
+// record the daemon's host (#2166).
+func TestNonCordonedAdmissionsAreOfferedOnTheDaemonsHostAlone(t *testing.T) {
+	t.Parallel()
+	for _, role := range []domain.RoleName{domain.RoleImplementer, domain.RoleSpecifier} {
+		t.Run(string(role), func(t *testing.T) {
+			t.Parallel()
+			f := newInputFilesFixture(t)
+			cordon := execfake.RunnerBackend{BackendName: string(domain.BackendCordonedHostProcess)}
+			f.engine.admission.cordons = map[domain.ExecutionHostID]hostCordon{
+				domain.DaemonHostID: {backend: cordon, configurationDigest: cordon.ConfigurationDigest()},
+				"a-studio":          {backend: cordon, configurationDigest: cordon.ConfigurationDigest()},
+			}
+			f.requireTaskWarded(t)
+			if role == domain.RoleSpecifier {
+				f.bindConversation(t, 1, inputMessage(t, 1, domain.AuthorUser))
+			}
+			stage, invocationID := f.stage, f.binding.invocation.ID
+			binding := f.binding
+			if role == domain.RoleSpecifier {
+				runID := binding.run.ID
+				stage = domain.Stage{ID: specificationStageID(runID), RunID: runID, Name: specificationStageName}
+				invocation, err := domain.NewAgentInvocation(specificationInvocationID(runID, 1), nil,
+					binding.invocation.ConversationID, binding.invocation.ThroughSequence)
+				if err != nil {
+					t.Fatal(err)
+				}
+				binding.invocation, invocationID = invocation, invocation.ID
+			}
+			offers, _, admitted, err := f.engine.admitAttemptOffers(t.Context(), binding, stage, invocationID)
+			if err != nil || !admitted {
+				t.Fatalf("admit = %t, %v", admitted, err)
+			}
+			if len(offers.Admissions) != 1 || len(offers.Closed) != 0 {
+				t.Fatalf("%d offers and closed %v, want one offer and no closed host",
+					len(offers.Admissions), offers.Closed)
+			}
+			if got := offers.Admissions[0]; got.Host() != domain.DaemonHostID ||
+				got.Backend == string(domain.BackendCordonedHostProcess) {
+				t.Fatalf("offer on %s with backend %s, want the daemon's host off the cordon", got.Host(), got.Backend)
+			}
+		})
 	}
 }

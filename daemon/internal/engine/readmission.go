@@ -24,11 +24,13 @@ const admissionConfigurationChangedPrefix = "admission-configuration-changed-"
 //
 // It acts only when this engine admits unattended work and the stored
 // admission is unattended and binds another configuration than the one this
-// process yields for its image. Then the driver decides: an invocation it has
+// process yields for its image on its recorded host. Then the driver decides: an invocation it has
 // no intent for never started, because the driver commits its intent before
 // any runtime object exists, and only this engine's pass calls Start. That
 // attempt is admitted again under the running configuration and the stored
-// admission is superseded in one write (store.SupersedeUnstartedExecutionAdmission).
+// admission is superseded in one write (store.SupersedeUnstartedExecutionAdmission),
+// which places the fresh admission again, so a cordoned attempt whose host's
+// configuration moved may move to another host.
 // The fresh admission keeps the stale one's class, because a run's first
 // writer admission fixes it (Engine.writerClass): a class change refuses
 // instead, so a warded admission is never superseded by a cordoned one and
@@ -100,7 +102,7 @@ func (e *Engine) readmitStaleAdmission(
 	}); err != nil {
 		return reserved, err
 	}
-	fresh, _, _, err := e.admitAttempt(ctx, binding, stage, invocationID)
+	fresh, _, _, err := e.admitAttemptOffers(ctx, binding, stage, invocationID)
 	if err != nil {
 		return reserved, err
 	}
@@ -108,21 +110,22 @@ func (e *Engine) readmitStaleAdmission(
 		if err := requireTaskExecutionOpen(ctx, &tx.ReadTx, binding.run.ID); err != nil {
 			return err
 		}
-		if err := e.requireAdmissionProjectReady(ctx, &tx.ReadTx, fresh, binding.run.ProjectID); err != nil {
+		if err := e.requireAdmissionProjectReady(ctx, &tx.ReadTx, fresh.Admissions[0], binding.run.ProjectID); err != nil {
 			return err
 		}
-		if err := e.requireReviewConfigurationApproved(ctx, tx, fresh); err != nil {
+		if err := e.requireReviewConfigurationApproved(ctx, tx, fresh.Admissions[0]); err != nil {
 			return err
 		}
 		run, err := tx.GetRun(ctx, binding.run.ID)
 		if err != nil {
 			return err
 		}
-		memory, err := e.executionMemory(ctx, &tx.ReadTx, run, fresh)
+		memory, err := e.executionMemory(ctx, &tx.ReadTx, run, fresh.Admissions[0])
 		if err != nil {
 			return err
 		}
-		return tx.SupersedeUnstartedExecutionAdmission(ctx, stale, fresh, memory)
+		_, err = tx.SupersedeUnstartedExecutionAdmission(ctx, stale, fresh, memory)
+		return err
 	})
 }
 

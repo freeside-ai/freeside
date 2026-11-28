@@ -82,7 +82,11 @@ func (p ProductionEngine) Options() []engine.Option {
 		engine.WithProjectAuthority(p.ProjectAuthority),
 	}
 	if p.Cordon != nil {
-		options = append(options, engine.WithCordonedWriters(p.Cordon))
+		// Only the daemon's host is offered; a named host whose gate is
+		// composed joins this map with #3784.
+		options = append(options, engine.WithCordonedWriters(
+			map[domain.ExecutionHostID]exec.ConfigurationBoundBackend{domain.DaemonHostID: p.Cordon},
+		))
 	}
 	if p.SelectImage != nil {
 		options = append(options, engine.WithAdmissionImageSelection(p.SelectImage))

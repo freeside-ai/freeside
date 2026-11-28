@@ -596,34 +596,6 @@ func TestExecutionPauseReadsAloneAndFollowsTheFold(t *testing.T) {
 	}
 }
 
-// TestCordonedLaunchesReadsAloneAndFollowsTheFold pins the cap read the
-// admitting transaction makes: it answers from a record that holds no run
-// section, follows a later cap, and reads none after a clear.
-func TestCordonedLaunchesReadsAloneAndFollowsTheFold(t *testing.T) {
-	var revisions []domain.InstanceSettingsRevision
-	for i, value := range []string{`{"max_concurrent":1}`, `{"max_concurrent":3}`, ``} {
-		revisions = append(revisions, instanceRevision(t, i+1, domain.InstanceSectionCordonedLaunches, json.RawMessage(value)))
-		record, err := domain.NewInstanceSettingsRecord(revisions)
-		if err != nil {
-			t.Fatal(err)
-		}
-		launches, err := record.CordonedLaunches()
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := map[int]int{0: 1, 1: 3}[i]
-		if want == 0 {
-			if launches != nil {
-				t.Fatalf("after the clear, cap = %+v, want none", launches)
-			}
-			continue
-		}
-		if launches == nil || launches.MaxConcurrent != want {
-			t.Fatalf("revision %d: cap = %+v, want %d", i+1, launches, want)
-		}
-	}
-}
-
 // TestExecutionSwitchesReadAloneAndDefaultOff pins the start's reads of the
 // two switches: each answers from a record that holds no run section, an
 // unset section and an explicit false read as off, and a clear turns a set
