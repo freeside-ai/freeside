@@ -75,10 +75,14 @@ func checkHost(ctx context.Context, cfg ClaudeDriverConfig, probes hostProbes) e
 			Fix: "install the Xcode command line tools with xcode-select --install", Err: err,
 		}
 	}
-	// The writer's image is the project's, which the readiness record checks.
+	// A project image is checked by the readiness record. A project with none
+	// runs its specifier on the agent base, which nothing else checks.
 	images := []struct{ check, ref string }{
 		{"exporter_image", cfg.ExporterImage},
 		{"reviewer_image", cfg.ReviewImage},
+	}
+	if cfg.noProjectImage() {
+		images = append(images, struct{ check, ref string }{"agent_base_image", string(cfg.AgentBaseImage)})
 	}
 	if cfg.ShadowReviewImage != "" {
 		images = append(images, struct{ check, ref string }{"shadow_reviewer_image", cfg.ShadowReviewImage})

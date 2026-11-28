@@ -126,7 +126,8 @@ func TestStoredDriverConfigNamesTheMissingProjectImage(t *testing.T) {
 		t.Fatalf("storedDriverConfig = %+v, %v; want ErrNoProjectImage and no configuration", cfg, err)
 	}
 	named := namedCompositionFailure(&StoredCompositionError{Err: err})
-	if named == nil || named.Check != "project_image" || !strings.Contains(named.Evidence, "no agent_image") {
-		t.Fatalf("named failure %+v, want the project_image check naming the missing image", named)
+	if named == nil || named.Check != "project_image" || !strings.Contains(named.Evidence, "no agent_image") ||
+		!strings.Contains(named.Evidence, "#3627") {
+		t.Fatalf("named failure %+v, want the project_image check naming the missing image and #3627", named)
 	}
 }

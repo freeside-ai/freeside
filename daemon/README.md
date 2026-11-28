@@ -3200,9 +3200,13 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   `images` section takes an optional `agent_base` beside `exporter` and
   `review`: the digest-pinned Freeside Claude agent base
   (`images/agent-claude/`) that a project with no project image runs its
-  warded specifier on (#3705). No other run uses it, and nothing reads it
-  until that specifier runs (#3621). It is not the instance's `agent_base`
-  section, which names the repository upkeep builds the base from. A `set`
+  warded specifier on (#3705). Every admission of a no-image composition
+  names it as its image, and the ward's conformance pass proves it; a
+  cordoned writer's run starts no image. A composition with a recipe
+  binding and no `images.agent_base` fails at startup and names the
+  setting, and the `agent_base_image` host check fails when the local
+  image store lacks it. It is not the instance's `agent_base` section,
+  which names the repository upkeep builds the base from. A `set`
   replaces the whole `images` value, so it repeats `exporter` and `review`;
   a value without the key leaves it unset. `import` copies the file's
   `images.agent_base` when it has one.
@@ -3441,8 +3445,9 @@ The host checks run before composition and stop at the first failure, which
 the card names with what it found and its fix. They use the preflight's
 names: `host_tools.container` (an executable file at the stored path),
 `host_tools.git` (`git` resolves on the daemon's `PATH`), `exporter_image`,
-`reviewer_image`, and `shadow_reviewer_image` when configured (each in the
-local image store), `seed_root` (a clean seed checkout), `prompt_packages`,
+`reviewer_image`, `shadow_reviewer_image` when configured, and
+`agent_base_image` for a project with no project image (each in the local
+image store), `seed_root` (a clean seed checkout), `prompt_packages`,
 and `review_instructions`. Composition names `judgment_configuration`,
 `agent_selection` (a role whose lineup line does not resolve, or a reviewer
 whose auth mode the review section does not accept),

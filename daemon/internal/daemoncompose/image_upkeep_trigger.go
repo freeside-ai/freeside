@@ -65,6 +65,20 @@ func (t *imageUpkeepTrigger) Wake() {
 	}
 }
 
+// upkeepTipAdvance is the entry point cfg's tip watch hands a moved tip to.
+// A project with no project image keeps its tip watch, since admission reads
+// the base it records, but has no image to keep: its moved tip needs no work.
+// tipAdvanced keeps refusing a repository with no worker, so a project that
+// has an image never goes unkept.
+func upkeepTipAdvance(
+	cfg ClaudeDriverConfig, trigger *imageUpkeepTrigger,
+) func(context.Context, domain.RepositoryTipObservation) error {
+	if cfg.noProjectImage() {
+		return func(context.Context, domain.RepositoryTipObservation) error { return nil }
+	}
+	return trigger.tipAdvanced
+}
+
 // tipAdvanced is the reconciler's upkeepTipAdvance entry point. It hands
 // the tip to its repository's worker and never blocks: a tip still pending
 // for that repository is replaced. The reconciler is its one caller, so the

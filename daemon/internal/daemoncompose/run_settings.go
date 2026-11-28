@@ -144,12 +144,17 @@ func NewClaudeDriverConfig(settings RunSettings, launch RunLaunch) ClaudeDriverC
 	if project.HandBackLabel != nil {
 		handBackLabel = *project.HandBackLabel
 	}
-	// A project with no image leaves AgentImage empty, which
-	// ClaudeDriverConfig.Validate refuses; the installed daemon refuses one
-	// earlier, in storedDriverConfig, with a host check.
+	// A project with no image leaves AgentImage empty and carries its recipe
+	// binding; the installed daemon still refuses one before composing it, in
+	// storedDriverConfig, with a host check.
 	var agentImage domain.ImageRef
 	if project.AgentImage != nil {
 		agentImage = *project.AgentImage
+	}
+	var recipeBinding *domain.RecipeBinding
+	if project.RecipeBinding != nil {
+		binding := *project.RecipeBinding
+		recipeBinding = &binding
 	}
 	var agentBaseImage domain.ImageRef
 	if instance.Images.AgentBase != nil {
@@ -157,7 +162,8 @@ func NewClaudeDriverConfig(settings RunSettings, launch RunLaunch) ClaudeDriverC
 	}
 	return ClaudeDriverConfig{
 		AgentImage: agentImage, AgentBaseImage: agentBaseImage, ExporterImage: string(instance.Images.Exporter),
-		ContainerBin: instance.HostTools.Container, SeedRoot: instance.SeedRoot,
+		RecipeBinding: recipeBinding,
+		ContainerBin:  instance.HostTools.Container, SeedRoot: instance.SeedRoot,
 		WriterStopTimeout: settings.WriterStopTimeout, WriterStallInterval: settings.WriterStallInterval,
 		Rebuild: RebuildInputs(instance.Build), ImageBuildLimit: instance.ImageBuildLimit(),
 		StateDir: launch.StateDir, RigTokenFile: launch.RigTokenFile,

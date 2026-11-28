@@ -138,6 +138,11 @@ func TestWriterAdmissionPinsTheRecipeBinding(t *testing.T) {
 	if admission.Backend != string(domain.BackendCordonedHostProcess) {
 		t.Fatalf("admission placed on %s, want the cordon", admission.Backend)
 	}
+	// The composition selects no image, so the admission names the static
+	// one, which for such a project is the agent base.
+	if agentBase := f.engine.admission.environment.ImageRef; admission.ImageRef != agentBase {
+		t.Fatalf("admission image = %s, want the agent base %s", admission.ImageRef, agentBase)
+	}
 	f.record(t, admission)
 
 	warded := newInputFilesFixture(t)
@@ -161,6 +166,43 @@ func TestSpecifierAdmissionResolvesNoWriterClass(t *testing.T) {
 	}
 	if admission.Backend != (stageInputBackend{}).Name() {
 		t.Fatalf("specifier placed on %s", admission.Backend)
+	}
+}
+
+// With no image selection, as in the composition of a project with no
+// project image, an unattended specifier runs on the static agent base and
+// is bound to that image's proof: a ward that proves only a project image
+// holds it.
+func TestSpecifierAdmissionNeedsTheStaticImagesProof(t *testing.T) {
+	t.Parallel()
+	for _, proved := range []bool{true, false} {
+		f := newInputFilesFixture(t)
+		env := &f.engine.admission.environment
+		env.OperatingMode, env.ReviewConfigurationDigest = domain.ModeUnattended, "sha256:review-config"
+		seedUnattendedAdmissionTrust(t, f.store, env.Base)
+		ceiling, _ := domain.ProvableCapabilities(domain.BackendFreshVMReadOnlyVolumeHandoff)
+		backend := imageBoundBackend{
+			RunnerBackend: execfake.RunnerBackend{
+				BackendName: string(domain.BackendFreshVMReadOnlyVolumeHandoff), Caps: exec.NewCapabilitySet(ceiling...),
+			},
+			proved: []string{"ghcr.io/owner/project@sha256:" + strings.Repeat("d", 64)},
+		}
+		if proved {
+			backend.proved = append(backend.proved, string(env.ImageRef))
+		}
+		f.engine.admission.backend = backend
+		f.bindConversation(t, 1, inputMessage(t, 1, domain.AuthorUser))
+		admission, admitted, err := f.admitAs(t, domain.RoleSpecifier)
+		if !proved {
+			if admitted || !errors.Is(err, ErrImageNotProved) {
+				t.Fatalf("unproved agent base: admit = %t, %v; want ErrImageNotProved", admitted, err)
+			}
+			continue
+		}
+		if err != nil || !admitted || admission.ImageRef != env.ImageRef ||
+			admission.BackendConfigurationDigest != backend.digestFor(string(env.ImageRef)) {
+			t.Fatalf("admit = %+v, %t, %v; want the agent base under its own proof", admission, admitted, err)
+		}
 	}
 }
 

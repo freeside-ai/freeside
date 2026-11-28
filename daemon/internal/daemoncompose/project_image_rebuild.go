@@ -152,6 +152,9 @@ func composeImageUpkeeps(
 	loops []repositoryLoop,
 	doctorLock *sync.Mutex,
 ) (imageUpkeeps, error) {
+	if cfg.Claude.noProjectImage() {
+		return nil, nil
+	}
 	workDir := filepath.Join(cfg.Claude.SeedRoot, "image-upkeep")
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create image upkeep scratch: %w", err)

@@ -61,6 +61,16 @@ func TestCheckHostNamesTheFirstFailure(t *testing.T) {
 				return nil
 			}
 		}},
+		{"agent_base_image", func(cfg *ClaudeDriverConfig, probes *hostProbes) {
+			*cfg = noImageClaudeConfig(*cfg)
+			base := string(cfg.AgentBaseImage)
+			probes.imageInStore = func(_ context.Context, _, ref string) error {
+				if ref == base {
+					return failed
+				}
+				return nil
+			}
+		}},
 		{"seed_root", func(_ *ClaudeDriverConfig, probes *hostProbes) {
 			probes.seedClean = func(context.Context, string) error { return failed }
 		}},

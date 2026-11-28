@@ -104,6 +104,34 @@ func TestClaudeDriverConfigRequiresExplicitBindings(t *testing.T) {
 			c.SettingsRevisions = &domain.SettingsRevisions{Instance: 3}
 		},
 	}
+	noImage := noImageClaudeConfig(valid)
+	if err := noImage.Validate(); err != nil {
+		t.Fatalf("config with no project image rejected: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		edit func(*ClaudeDriverConfig)
+		want string
+	}{
+		"no agent base":         {func(c *ClaudeDriverConfig) { c.AgentBaseImage = "" }, "images.agent_base"},
+		"unpinned agent base":   {func(c *ClaudeDriverConfig) { c.AgentBaseImage = "local/agent:latest" }, "images.agent_base"},
+		"both sources":          {func(c *ClaudeDriverConfig) { c.AgentImage = valid.AgentImage }, "both set"},
+		"attended":              {func(c *ClaudeDriverConfig) { c.OperatingMode = domain.ModeAttendedDev }, "unattended"},
+		"malformed binding":     {func(c *ClaudeDriverConfig) { c.RecipeBinding.CommitSHA = "main" }, "commit_sha"},
+		"another repository":    {func(c *ClaudeDriverConfig) { c.RecipeBinding.Repository = "freeside-ai/other" }, "names repository"},
+		"another repository id": {func(c *ClaudeDriverConfig) { c.RecipeBinding.RepositoryID = 43 }, "names repository"},
+		"another recipe": {
+			func(c *ClaudeDriverConfig) { c.ApprovedRecipe = domain.Digest("sha256:" + strings.Repeat("2", 64)) },
+			"approved_recipe",
+		},
+	} {
+		t.Run("no project image/"+name, func(t *testing.T) {
+			cfg := noImageClaudeConfig(valid)
+			tc.edit(&cfg)
+			if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Validate = %v, want an error naming %q", err, tc.want)
+			}
+		})
+	}
 	stored := valid
 	stored.SettingsRevisions = &domain.SettingsRevisions{Instance: 3, Project: 2}
 	if err := stored.Validate(); err != nil {
@@ -125,6 +153,21 @@ func TestClaudeDriverConfigRequiresExplicitBindings(t *testing.T) {
 			}
 		})
 	}
+}
+
+// noImageClaudeConfig is cfg for a project with no project image: the agent
+// base and a binding to its repository and approved recipe take the image's
+// place.
+func noImageClaudeConfig(cfg ClaudeDriverConfig) ClaudeDriverConfig {
+	cfg.AgentImage = ""
+	cfg.AgentBaseImage = domain.ImageRef("ghcr.io/x/agent-base@sha256:" + strings.Repeat("f", 64))
+	cfg.ProjectID = "project-no-image"
+	cfg.ApprovedRecipe = domain.Digest("sha256:" + strings.Repeat("1", 64))
+	cfg.RecipeBinding = &domain.RecipeBinding{
+		Repository: cfg.Repo, RepositoryID: cfg.RepositoryID,
+		CommitSHA: strings.Repeat("d", 40), RecipeDigest: cfg.ApprovedRecipe,
+	}
+	return cfg
 }
 
 func TestClaudeDriverConfigAttendedModeDoesNotRequireProductionReview(t *testing.T) {

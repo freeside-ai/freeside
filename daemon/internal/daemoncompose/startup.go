@@ -583,7 +583,7 @@ func ComposeClaudeLoops(
 		evictConcluded:   claudeWiring.evictConcluded,
 		tipWatches:       tipWatches(claudeWiring.loops),
 		observeTip:       claudeWiring.observeRepositoryTip,
-		upkeepTipAdvance: upkeepTrigger.tipAdvanced,
+		upkeepTipAdvance: upkeepTipAdvance(*cfg.Claude, upkeepTrigger),
 		readinessGate:    claudeWiring.ReadinessGate(),
 		Now:              func() time.Time { return time.Now().UTC() },
 	}

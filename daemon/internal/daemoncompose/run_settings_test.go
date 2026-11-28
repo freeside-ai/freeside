@@ -347,6 +347,10 @@ func TestLoadRunSettingsReadsANoImageProject(t *testing.T) {
 		settings.Project.RecipeBinding.RecipeDigest != settings.Project.ApprovedRecipe {
 		t.Fatalf("loaded image %v and binding %+v, want the binding alone", settings.Project.AgentImage, settings.Project.RecipeBinding)
 	}
+	if cfg := daemoncompose.NewClaudeDriverConfig(settings, daemoncompose.RunLaunch{}); cfg.RecipeBinding == nil ||
+		*cfg.RecipeBinding != *settings.Project.RecipeBinding || cfg.AgentImage != "" {
+		t.Fatalf("composed image %q and binding %+v, want the loaded binding alone", cfg.AgentImage, cfg.RecipeBinding)
+	}
 	for name, tc := range map[string]struct {
 		binding string
 		want    string

@@ -442,6 +442,45 @@ func TestStartClaudeConformance(t *testing.T) {
 		}
 	})
 
+	// A project with no image may hold records an earlier onboarding left:
+	// the start reads none of them, and proves or restores its agent base.
+	t.Run("a project with no image proves only its agent base", func(t *testing.T) {
+		t.Parallel()
+		cfg := noImageClaudeConfig(ClaudeDriverConfig{
+			Repo: selectorRepo, RepositoryID: selectorRepositoryID, OperatingMode: domain.ModeUnattended,
+		})
+		st := selectorStore(t, pointed, stale)
+		ward := newFakeWard()
+		start := func(runConformance bool, prove func(context.Context, domain.ImageRef) error) (domain.ImageRef, error) {
+			cfg.RunConformance = runConformance
+			image, _, err := startClaudeConformance(t.Context(), st, ward, cfg, selectorBase,
+				selectorBaseInputs("2", errors.New("the start read the base")), "", prove, slog.New(slog.DiscardHandler))
+			return image, err
+		}
+		recordConformance(t, st, ward, pointed.ImageRef, domain.ConformancePassed)
+		if _, err := start(false, refuseProof(t)); !errors.Is(err, errBackendConformanceUnavailable) {
+			t.Fatalf("start with only a project image's proof = %v, want errBackendConformanceUnavailable", err)
+		}
+		if got := ward.ProvenImages(); len(got) != 0 {
+			t.Fatalf("start restored %v, want nothing", got)
+		}
+		image, err := start(true, func(_ context.Context, image domain.ImageRef) error {
+			ward.publish(image, true)
+			return nil
+		})
+		if err != nil || image != cfg.AgentBaseImage {
+			t.Fatalf("start = (%s, %v), want the agent base", image, err)
+		}
+		ward = newFakeWard()
+		recordConformance(t, st, ward, cfg.AgentBaseImage, domain.ConformancePassed)
+		if image, err = start(false, refuseProof(t)); err != nil || image != cfg.AgentBaseImage {
+			t.Fatalf("restoring start = (%s, %v), want the agent base", image, err)
+		}
+		if got := imageRefs(ward.ProvenImages()); !slices.Equal(got, []domain.ImageRef{cfg.AgentBaseImage}) {
+			t.Fatalf("restored proofs = %v, want only the agent base's", got)
+		}
+	})
+
 	t.Run("an attended start restores only its configured image", func(t *testing.T) {
 		t.Parallel()
 		st := selectorStore(t, pointed, stale)
