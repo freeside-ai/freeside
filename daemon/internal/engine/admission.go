@@ -312,19 +312,23 @@ func (a *admitter) runningConfigurationDigest(
 }
 
 // writerClass resolves the class an implementer or remediator attempt of
-// run runs on: the task's requirement, else the project's setting (project,
-// read with the admission's project authority), else the cordon
-// (domain.ResolveWriterClass), refusing warded when hasImage is false: a
-// project with a recipe binding has no image for the warded writer. The run's first writer admission
-// fixes it: a later writer admission whose resolved class differs is
-// refused with ErrWriterClassChanged and raises one notice on the run, so
-// a remediation never runs on another containment than the candidate it
-// fixes, and re-admission never supersedes across classes.
+// run runs on: the task's requirement, else the project's writer_class
+// setting, else the cordon (domain.ResolveWriterClass), refusing warded when
+// the project has a recipe binding, which leaves no image for the warded
+// writer. A cordoned result is then mapped through the project's Simulator
+// and desktop-control settings to its uncordoned class
+// (domain.UncordonedClass), so the settings move only a cordoned writer and
+// never a warded one. The run's first writer admission fixes the class: a
+// later writer admission whose class differs is refused with
+// ErrWriterClassChanged and raises one notice on the run, so a remediation
+// never runs on another containment than the candidate it fixes, and
+// re-admission never supersedes across classes.
 //
-// An admission counts as cordoned only when it names the cordon's class;
-// every other one was placed on the admitter's ward backend.
+// An admission pins its own class when the class runs under the cordon
+// (cordoned_host_process or an uncordoned class); every other one was placed
+// on the admitter's ward backend.
 func (e *Engine) writerClass(
-	ctx context.Context, run domain.Run, project *domain.RunnerBackendClass, hasImage bool,
+	ctx context.Context, run domain.Run, project ProjectAuthority,
 ) (domain.RunnerBackendClass, error) {
 	var (
 		requirement *domain.TaskWriterClass
@@ -342,9 +346,14 @@ func (e *Engine) writerClass(
 	}); err != nil {
 		return "", fmt.Errorf("read run %s writer class: %w", run.ID, err)
 	}
-	resolved, err := domain.ResolveWriterClass(project, requirement, hasImage)
+	resolved, err := domain.ResolveWriterClass(project.WriterClass, requirement, project.RecipeBinding == nil)
 	if err != nil {
 		return "", err
+	}
+	if resolved == domain.BackendCordonedHostProcess {
+		if uncordoned, ok := domain.UncordonedClass(project.Simulator, project.DesktopControl); ok {
+			resolved = uncordoned
+		}
 	}
 	writerStages := make(map[domain.StageID]bool, len(run.Stages))
 	for _, stage := range run.Stages {
@@ -355,8 +364,8 @@ func (e *Engine) writerClass(
 			continue
 		}
 		pinned := domain.BackendFreshVMReadOnlyVolumeHandoff
-		if admission.Backend == string(domain.BackendCordonedHostProcess) {
-			pinned = domain.BackendCordonedHostProcess
+		if class := domain.RunnerBackendClass(admission.Backend); class.RunsUnderCordon() {
+			pinned = class
 		}
 		if pinned == resolved {
 			return resolved, nil
@@ -411,12 +420,28 @@ func cordonedManifestReason(manifest domain.Digest) string {
 }
 
 // writerClassChangedReason is the class-change notice's operator-facing
-// reason.
+// reason. Its remedy names the settings that resolve the pinned class.
 func writerClassChangedReason(pinned, resolved domain.RunnerBackendClass) string {
 	return fmt.Sprintf("This run's writers run on %s, but its task and project settings now resolve %s, "+
 		"after a setting changed or, for a run admitted before cordoned writers, because the default did. "+
 		"A run keeps one writer class, so its next writer attempt waits under backend_not_conformant. "+
-		"Set the writer class to %s to let it continue, or stop the task.", pinned, resolved, pinned)
+		"%s to let it continue, or stop the task.", pinned, resolved, writerClassRemedy(pinned))
+}
+
+// writerClassRemedy names the settings under which a writer resolves class.
+func writerClassRemedy(class domain.RunnerBackendClass) string {
+	simulator, desktop := "off", "off"
+	if class.NeedsSimulator() {
+		simulator = "on"
+	}
+	if class.NeedsDesktopControl() {
+		desktop = "on"
+	}
+	if class.RunsUnderCordon() {
+		return fmt.Sprintf("Leave the writer class unset or set it to %s, with the project's simulator setting %s "+
+			"and its desktop_control setting %s,", domain.BackendCordonedHostProcess, simulator, desktop)
+	}
+	return fmt.Sprintf("Set the writer class to %s", class)
 }
 
 // WithAdmission makes the engine admit every dispatched attempt against
@@ -793,17 +818,20 @@ func (e *Engine) admitAttemptIn(
 	stage domain.Stage, invocationID domain.InvocationID,
 ) (domain.ExecutionAdmission, bool, error) {
 	// Only the implementer and the remediator have a writer class; the
-	// specifier and clean verification run on the ward. A cordoned writer
-	// is never placed on the ward, and a warded one never on the cordon.
+	// specifier and clean verification run on the ward. A writer under the
+	// cordon, cordoned or uncordoned, is never placed on the ward, and a
+	// warded one never under the cordon.
 	cordoned := false
+	var class domain.RunnerBackendClass
 	if role, ok := wardRole(binding.run, stage, invocationID); ok &&
 		(role == domain.RoleImplementer || role == domain.RoleRemediator) {
-		class, err := e.writerClass(ctx, binding.run, project.WriterClass, project.RecipeBinding == nil)
+		var err error
+		class, err = e.writerClass(ctx, binding.run, project)
 		if err != nil {
 			return domain.ExecutionAdmission{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
 		}
-		cordoned = class == domain.BackendCordonedHostProcess
-		if cordoned && e.admission.cordon == nil {
+		cordoned = class.RunsUnderCordon()
+		if class == domain.BackendCordonedHostProcess && e.admission.cordon == nil {
 			return domain.ExecutionAdmission{}, false, fmt.Errorf(
 				"admit invocation %q: no %s backend is composed: %w", invocationID,
 				domain.BackendCordonedHostProcess, errors.Join(ErrCordonNotConformant, store.ErrBackendNotConformant))
@@ -841,12 +869,34 @@ func (e *Engine) admitAttemptIn(
 	// admission's, but its proof is the cordon's one configuration: its floor
 	// is the class's own (domain.RequiredCapabilities), not the ward's, and a
 	// cordon that declares less holds the attempt as unproven.
+	//
+	// An uncordoned writer is placed on a host first (placeUncordoned): its
+	// proof is that host's proof of its class, and its floor is the class's.
 	backendConfigurationDigest := e.admission.backendConfigurationDigest
+	host := domain.DaemonHostID
 	var (
 		snapshot exec.Admission
 		err      error
 	)
-	if cordoned {
+	if class.Uncordoned() {
+		placement, placeErr := e.placeUncordoned(ctx, env.OperatingMode, class)
+		if placeErr != nil {
+			return domain.ExecutionAdmission{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, placeErr)
+		}
+		floor, floorErr := domain.RequiredCapabilities(env.OperatingMode, class, nil)
+		if floorErr != nil {
+			return domain.ExecutionAdmission{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, floorErr)
+		}
+		var declared exec.CapabilitySet
+		if placement.capabilities != nil {
+			declared = exec.NewCapabilitySet(placement.capabilities...)
+		}
+		snapshot, err = exec.CheckDeclaredCapabilities(string(class), declared, floor)
+		if err != nil {
+			err = errors.Join(store.ErrBackendNotConformant, err)
+		}
+		host, backendConfigurationDigest = placement.host, placement.digest
+	} else if cordoned {
 		floor, floorErr := domain.RequiredCapabilities(env.OperatingMode, domain.BackendCordonedHostProcess, nil)
 		if floorErr != nil {
 			return domain.ExecutionAdmission{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, floorErr)
@@ -1026,7 +1076,7 @@ func (e *Engine) admitAttemptIn(
 	if cordoned && len(stageInputs.Attachments) > 0 {
 		refusal := fmt.Errorf("%w: a %s writer can't receive the %d attached files; "+
 			"set the task or project writer class to %s before the run's first writer to deliver them",
-			errOperatorInputsUndeliverable, domain.BackendCordonedHostProcess, len(stageInputs.Attachments),
+			errOperatorInputsUndeliverable, class, len(stageInputs.Attachments),
 			domain.BackendFreshVMReadOnlyVolumeHandoff)
 		return domain.ExecutionAdmission{}, false, fmt.Errorf(
 			"admit invocation %q stage inputs: %w", invocationID,
@@ -1150,9 +1200,9 @@ func (e *Engine) admitAttemptIn(
 		WorkspaceHydration:         hydration,
 		SettingsRevisions:          settings,
 		RecipeBinding:              project.RecipeBinding,
-		// Every launch runs on the daemon's host until admission chooses one
-		// (#2166).
-		ExecutionHostID: domain.DaemonHostID,
+		// Every launch but an uncordoned one runs on the daemon's host until
+		// admission chooses one (#2166).
+		ExecutionHostID: host,
 		AdmittedAt:      admittedAt,
 	})
 	if err != nil {

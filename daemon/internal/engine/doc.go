@@ -52,6 +52,8 @@
 //   - readmission.go  the fresh admission of a never-started attempt after
 //     the backend configuration changed, and the notice for a started one
 //     (#3433)
+//   - uncordoned_admission.go the host an uncordoned writer is admitted on,
+//     and the hold when no host can take it (#3629)
 //   - daemon_rerun.go the next attempt of a root implementation invocation
 //     the daemon's own restart, shutdown, or forced drain ended (#3105)
 //   - update_drain.go, running_work.go
