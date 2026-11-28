@@ -1,5 +1,5 @@
 {
-  "id": "sha256:d0d6a7fef00b136c60bee5aac83b464763ae6d9fa008d92ec73b5712f5649272",
+  "id": "sha256:7a8a4dcfc8cf4a04604375bfda0d77961f7310d651469cce3ca74c8fd77e9918",
   "invocation_id": "inv-2",
   "run_id": "run-1",
   "stage_id": "stage-1",
@@ -8,6 +8,7 @@
   "capabilities": [
     "supports_cordoned_daemon_protection",
     "supports_cordoned_launch_denial",
+    "supports_cordoned_launch_denial_outside_simulator",
     "supports_cordoned_run_end_proof",
     "supports_cordoned_secret_denial",
     "supports_credential_free_host_verification",

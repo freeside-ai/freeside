@@ -91,13 +91,15 @@ type Authority struct {
 	// invocation; nil authenticates on every start.
 	StartAuthors *CommitAuthorCache
 	// BackendConfigurationDigestFor returns the configuration digest the
-	// running backend of class yields for a writer image: the ward's per
-	// image, the cordon's one configuration whatever the image, and "" for a
-	// class this process composes no backend for. An unattended start or
-	// recovery is refused unless it returns the admission's recorded digest
-	// for the admission's class and image; nil refuses every unattended
-	// start.
-	BackendConfigurationDigestFor func(class domain.RunnerBackendClass, image string) domain.Digest
+	// running backend of class yields on host for a writer image: the
+	// ward's per image, the cordon's one configuration whatever the image,
+	// and "" for a class this process composes no backend for there. An
+	// uncordoned class has no configuration on the daemon's host and one per
+	// host elsewhere, so the host is part of the question. An unattended
+	// start or recovery is refused unless it returns the admission's
+	// recorded digest for the admission's host, class, and image; nil
+	// refuses every unattended start.
+	BackendConfigurationDigestFor func(host domain.ExecutionHostID, class domain.RunnerBackendClass, image string) domain.Digest
 }
 
 // CommitAuthorResolver resolves the GitHub App identity selected for a
@@ -228,6 +230,11 @@ func (a Authority) admission(
 			if err := tx.AuthenticateBackendConformant(ctx, admission); err != nil {
 				return err
 			}
+			// An uncordoned launch starts only on a host whose run account
+			// is still not the daemon owner's.
+			if err := tx.RequireUncordonedHost(ctx, admission); err != nil {
+				return err
+			}
 		}
 		policy, err := tx.GetResolvedPolicy(ctx, admission.RunID)
 		if err != nil {
@@ -308,11 +315,11 @@ func (a Authority) requireRunnableConfiguration(admission domain.ExecutionAdmiss
 			admission.ID, domain.ErrAdmissionConfigurationMismatch)
 	}
 	class := domain.RunnerBackendClass(admission.Backend)
-	current := a.BackendConfigurationDigestFor(class, string(admission.ImageRef))
+	current := a.BackendConfigurationDigestFor(admission.Host(), class, string(admission.ImageRef))
 	if current != admission.BackendConfigurationDigest {
 		return fmt.Errorf(
-			"admission %s configuration %s, running %s backend yields %q for image %s: %w",
-			admission.ID, admission.BackendConfigurationDigest, class, current, admission.ImageRef,
+			"admission %s configuration %s, running %s backend on host %s yields %q for image %s: %w",
+			admission.ID, admission.BackendConfigurationDigest, class, admission.Host(), current, admission.ImageRef,
 			domain.ErrAdmissionConfigurationMismatch)
 	}
 	return nil

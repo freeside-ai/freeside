@@ -14,5 +14,7 @@
   "writer_class": "fresh_vm_read_only_volume_handoff",
   "enabled": {
     "enabled": true
-  }
+  },
+  "simulator": null,
+  "desktop_control": null
 }

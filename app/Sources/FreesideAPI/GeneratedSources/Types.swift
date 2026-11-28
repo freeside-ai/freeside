@@ -9158,7 +9158,7 @@ public enum Components {
                 case since
             }
         }
-        /// A condition that closes an execution host to new launches (mirrors domain.ExecutionHostCondition). no_desktop_session, unreachable, proof_not_current (a failed or lapsed proof), other_build (a build other than the daemon's), and lost (declared lost) close it to every new launch; cordoned_count_full, memory_pressure (pressure that isn't normal), and no_desktop_control close it to some work. Widening it is a contract change.
+        /// A condition that closes an execution host to new launches (mirrors domain.ExecutionHostCondition). no_desktop_session, unreachable, proof_not_current (a failed or lapsed proof), other_build (a build other than the daemon's), and lost (declared lost) close it to every new launch; cordoned_count_full, memory_pressure (pressure that isn't normal), no_desktop_control, and no_simulator (the host can't run the iOS Simulator) close it to some work. Widening it is a contract change.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/ExecutionHostCondition`.
@@ -9171,6 +9171,7 @@ public enum Components {
             case cordoned_count_full = "cordoned_count_full"
             case memory_pressure = "memory_pressure"
             case no_desktop_control = "no_desktop_control"
+            case no_simulator = "no_simulator"
             case unknown = "unknown"
         }
         /// A kind of running work a daemon restart would cut short (mirrors domain.RestartBlockerKind). execution_launch and review_launch are admissions that still hold their slot; verification_job, image_build, probe, proof_pass (a ward proof pass), and publication are work in progress in the running daemon; credential_lease is a held auth-store mutation lease, such as an enrollment or a token refresh, that no counted launch holds. Widening it is a contract change.
@@ -14272,7 +14273,8 @@ public enum Components {
             }
             /// - Remark: Generated from `#/components/schemas/InvocationAdmissionFacts/operating_mode`.
             public var operating_mode: Components.Schemas.InvocationAdmissionFacts.operating_modePayload?
-            /// The admitting backend, the class `freesided doctor` reports.
+            /// The admitting backend, the class `freesided doctor` reports. A writer that needs the iOS Simulator, desktop control, or both names uncordoned_simulator_host_process, uncordoned_desktop_host_process, or uncordoned_simulator_desktop_host_process.
+            ///
             ///
             /// - Remark: Generated from `#/components/schemas/InvocationAdmissionFacts/isolation_class`.
             public var isolation_class: Swift.String?
@@ -14308,7 +14310,7 @@ public enum Components {
             ///   - credential_mode:
             ///   - egress_profile:
             ///   - operating_mode:
-            ///   - isolation_class: The admitting backend, the class `freesided doctor` reports.
+            ///   - isolation_class: The admitting backend, the class `freesided doctor` reports. A writer that needs the iOS Simulator, desktop control, or both names uncordoned_simulator_host_process, uncordoned_desktop_host_process, or uncordoned_simulator_desktop_host_process.
             ///   - execution_host_id: The execution host the launch ran on, an ExecutionHost id. Null on a review admission's facts and on facts a card recorded before hosts existed.
             ///   - independence: Present exactly on a review admission's facts: the reviewer's lineage relation to each writing role, compared against the latest writer admitted at or before the review. A recorded fact, never a gate.
             public init(

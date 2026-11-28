@@ -39,6 +39,7 @@ var refusedCapabilities = []exec.Capability{
 	exec.CapCredentialFreeHostVerification,
 	exec.CapCordonedSecretDenial,
 	exec.CapCordonedLaunchDenial,
+	exec.CapCordonedLaunchDenialOutsideSimulator,
 	exec.CapCordonedDaemonProtection,
 	exec.CapCordonedRunEndProof,
 }

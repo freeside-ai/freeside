@@ -31,7 +31,7 @@ import (
 // lowered or cleared since, as a held memory reservation does. A pass ends the
 // launch's cordoned_launch wait.
 func (tx *WriteTx) RequireCordonedLaunchCap(ctx context.Context, admission domain.ExecutionAdmission) error {
-	if admission.Backend != string(domain.BackendCordonedHostProcess) || admission.AuthIdentityID == nil {
+	if !domain.RunnerBackendClass(admission.Backend).RunsUnderCordon() || admission.AuthIdentityID == nil {
 		return nil
 	}
 	running, err := tx.runningCordonedLaunches(ctx)
@@ -131,7 +131,9 @@ func (tx *ReadTx) runningCordonedLaunches(ctx context.Context) ([]domain.Invocat
 		if err != nil {
 			return nil, err
 		}
-		if admission.Backend == string(domain.BackendCordonedHostProcess) {
+		// An uncordoned run is a cordoned launch with some denials lifted,
+		// so it takes a place under the same cap.
+		if domain.RunnerBackendClass(admission.Backend).RunsUnderCordon() {
 			running = append(running, id)
 		}
 	}

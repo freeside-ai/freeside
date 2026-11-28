@@ -38,6 +38,8 @@ const (
 	CapCordonedLaunchDenial     = domain.CapCordonedLaunchDenial
 	CapCordonedDaemonProtection = domain.CapCordonedDaemonProtection
 	CapCordonedRunEndProof      = domain.CapCordonedRunEndProof
+
+	CapCordonedLaunchDenialOutsideSimulator = domain.CapCordonedLaunchDenialOutsideSimulator
 )
 
 // AllCapabilities lists every valid Capability; it drives table-driven tests

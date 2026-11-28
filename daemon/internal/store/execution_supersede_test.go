@@ -40,6 +40,13 @@ func unattendedSupersedeOptions() store.Options {
 // admission bound to it passes the backend gate.
 func seedConformanceFor(t *testing.T, s *store.Store, digest domain.Digest) {
 	t.Helper()
+	seedConformanceOn(t, s, domain.DaemonHostID, digest)
+}
+
+// seedConformanceOn is seedConformanceFor on host, which admission gates an
+// admission naming that host against.
+func seedConformanceOn(t *testing.T, s *store.Store, host domain.ExecutionHostID, digest domain.Digest) {
+	t.Helper()
 	record, err := domain.NewBackendConformance(domain.BackendConformanceInput{
 		Backend: domain.BackendFreshVMReadOnlyVolumeHandoff, Outcome: domain.ConformancePassed,
 		ConfigurationDigest: digest, Capabilities: conformantCapabilities(t), ProvedAt: admissionEpoch,
@@ -48,7 +55,7 @@ func seedConformanceFor(t *testing.T, s *store.Store, digest domain.Digest) {
 		t.Fatalf("NewBackendConformance: %v", err)
 	}
 	if err := s.WriteInternal(context.Background(), func(tx *store.InternalTx) error {
-		_, err := tx.RecordBackendConformance(context.Background(), domain.DaemonHostID, record)
+		_, err := tx.RecordBackendConformance(context.Background(), host, record)
 		return err
 	}); err != nil {
 		t.Fatalf("seed conformance for %s: %v", digest, err)
@@ -87,6 +94,18 @@ func newSupersedeFixture(
 	recordTrustProfileRevision(t, s, profile, admissionEpoch)
 	if freshConformant {
 		seedConformanceFor(t, s, supersedeConfigDigest)
+	}
+	// A proof is read on the host an admission names, so a fixture that
+	// names another host records it with both configurations proved there.
+	for _, host := range []domain.ExecutionHostID{f.admission.ExecutionHostID, fresh.ExecutionHostID} {
+		if host == "" || host == domain.DaemonHostID {
+			continue
+		}
+		if _, err := readExecutionHost(t, s, host); errors.Is(err, store.ErrNotFound) {
+			addHost(t, s, extraExecutionHost(host, string(host)))
+			seedConformanceOn(t, s, host, f.admission.BackendConfigurationDigest)
+			seedConformanceOn(t, s, host, supersedeConfigDigest)
+		}
 	}
 	if err := recordAdmission(t, s, f.admission); err != nil {
 		t.Fatalf("record stale admission: %v", err)

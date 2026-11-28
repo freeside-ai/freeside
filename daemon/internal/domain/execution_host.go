@@ -36,6 +36,9 @@ const (
 	// ExecutionHostNoDesktopControl: the host can't grant desktop control,
 	// so only a launch that needs it is closed.
 	ExecutionHostNoDesktopControl ExecutionHostCondition = "no_desktop_control"
+	// ExecutionHostNoSimulator: the host can't run the iOS Simulator, so
+	// only a launch that needs it is closed (#3629).
+	ExecutionHostNoSimulator ExecutionHostCondition = "no_simulator"
 )
 
 // AllExecutionHostConditions is the single registration point for host
@@ -49,13 +52,14 @@ var AllExecutionHostConditions = []ExecutionHostCondition{
 	ExecutionHostCordonedCountFull,
 	ExecutionHostMemoryPressure,
 	ExecutionHostNoDesktopControl,
+	ExecutionHostNoSimulator,
 }
 
 func (c ExecutionHostCondition) valid() bool {
 	switch c {
 	case ExecutionHostNoDesktopSession, ExecutionHostUnreachable, ExecutionHostProofNotCurrent,
 		ExecutionHostOtherBuild, ExecutionHostLost, ExecutionHostCordonedCountFull,
-		ExecutionHostMemoryPressure, ExecutionHostNoDesktopControl:
+		ExecutionHostMemoryPressure, ExecutionHostNoDesktopControl, ExecutionHostNoSimulator:
 		return true
 	default:
 		return false
@@ -70,7 +74,8 @@ func (c ExecutionHostCondition) ClosesEveryLaunch() bool {
 	case ExecutionHostNoDesktopSession, ExecutionHostUnreachable, ExecutionHostProofNotCurrent,
 		ExecutionHostOtherBuild, ExecutionHostLost:
 		return true
-	case ExecutionHostCordonedCountFull, ExecutionHostMemoryPressure, ExecutionHostNoDesktopControl:
+	case ExecutionHostCordonedCountFull, ExecutionHostMemoryPressure, ExecutionHostNoDesktopControl,
+		ExecutionHostNoSimulator:
 		return false
 	}
 	return false

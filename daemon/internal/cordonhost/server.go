@@ -486,9 +486,14 @@ func (s *Server) stageSeed(r io.Reader, runID string) (string, *replyBody) {
 func (s *Server) launch(ctx context.Context, req *launchBody, staged string, token ward.SetupToken) *replyBody {
 	release := s.awake.hold()
 	defer release()
-	s.logger.Info("cordon host: launch", "run", req.RunID)
+	class := req.RunnerClass
+	if class == "" {
+		class = domain.BackendCordonedHostProcess
+	}
+	s.logger.Info("cordon host: launch", "run", req.RunID, "class", class)
+	// The backend refuses a class that has no rule file.
 	res, err := s.backend.Launch(ctx, cordon.LaunchRequest{
-		RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
+		Class: class, RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
 		Prompt: req.Prompt, Args: req.Args, Token: token, RequireProof: req.RequireProof,
 		Seeder: &stagedSeed{
 			tree: filepath.Join(staged, "tree"), repository: req.Repository, baseRef: req.BaseRef, baseSHA: req.BaseSHA,

@@ -347,12 +347,40 @@ func (tx *ReadTx) RequireHostVerificationConformant(
 
 // admissionHost names the execution host whose proof an admission is gated
 // against. The gates take it from the admission here, never from a caller,
-// so no caller can pair an admission with another host's proof. An
-// admission records no host yet (#3641), and every admitted launch runs on
-// the daemon's host, so this returns the daemon's host; #2166 makes it
-// return the host the admission records.
-func admissionHost(domain.ExecutionAdmission) domain.ExecutionHostID {
-	return domain.DaemonHostID
+// so no caller can pair an admission with another host's proof. It is the
+// host the admission records, the daemon's for every admission that
+// records none, so an uncordoned launch is gated by the proof of the host
+// that runs it (#3629).
+func admissionHost(admission domain.ExecutionAdmission) domain.ExecutionHostID {
+	return admission.Host()
+}
+
+// RequireUncordonedHost re-checks the host an uncordoned admission names
+// against that host's current record: the record must exist and its run
+// account must not be the daemon owner's, since only such a host honors the
+// Simulator and desktop-control settings (plan §5.7, "How an uncordoned run
+// is admitted"). It refuses with domain.ErrUncordonedOnDaemonOwnerHost and
+// passes every other class without a read. The admission write runs it, and
+// so does the start authority before an admitted launch starts, because a
+// host can be removed and named again with another account after the
+// admission was written.
+func (tx *ReadTx) RequireUncordonedHost(ctx context.Context, admission domain.ExecutionAdmission) error {
+	if !domain.RunnerBackendClass(admission.Backend).Uncordoned() {
+		return nil
+	}
+	host, err := tx.ExecutionHost(ctx, admission.Host())
+	if errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("admission %q on host %q, which has no record: %w",
+			admission.InvocationID, admission.Host(), domain.ErrUncordonedOnDaemonOwnerHost)
+	}
+	if err != nil {
+		return err
+	}
+	if host.RunAccount.DaemonOwner {
+		return fmt.Errorf("admission %q on host %q: %w",
+			admission.InvocationID, host.ID, domain.ErrUncordonedOnDaemonOwnerHost)
+	}
+	return nil
 }
 
 // conformanceSubject is what requireConformantDeclaration gates: a declaration

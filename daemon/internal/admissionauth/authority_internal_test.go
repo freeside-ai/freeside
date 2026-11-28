@@ -708,16 +708,23 @@ func TestAttendedProtectedPatternsWithoutProfile(t *testing.T) {
 }
 
 // The start authority checks an admission's bound configuration against the
-// running backend of the admission's own class, so an unattended cordoned
-// admission starts only while the cordon yields its digest, and a warded
-// one only while the ward does (#3472).
+// running backend of the admission's own class on the admission's own host,
+// so an unattended cordoned admission starts only while the cordon yields its
+// digest, a warded one only while the ward does (#3472), and an uncordoned
+// one only while its host yields its digest (#3629).
 func TestRunnableConfigurationReadsTheAdmissionsClass(t *testing.T) {
 	t.Parallel()
 	ward := domain.Digest("sha256:" + strings.Repeat("1", 64))
 	cordon := domain.Digest("sha256:" + strings.Repeat("2", 64))
+	studio := domain.Digest("sha256:" + strings.Repeat("3", 64))
 	authority := Authority{
-		BackendConfigurationDigestFor: func(class domain.RunnerBackendClass, _ string) domain.Digest {
-			if class == domain.BackendCordonedHostProcess {
+		BackendConfigurationDigestFor: func(host domain.ExecutionHostID, class domain.RunnerBackendClass, _ string) domain.Digest {
+			switch {
+			case class.Uncordoned() && host == "studio":
+				return studio
+			case class.Uncordoned():
+				return ""
+			case class == domain.BackendCordonedHostProcess:
 				return cordon
 			}
 			return ward
@@ -725,17 +732,20 @@ func TestRunnableConfigurationReadsTheAdmissionsClass(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		class  domain.RunnerBackendClass
+		host   domain.ExecutionHostID
 		bound  domain.Digest
 		starts bool
 	}{
-		{domain.BackendCordonedHostProcess, cordon, true},
-		{domain.BackendCordonedHostProcess, ward, false},
-		{domain.BackendFreshVMReadOnlyVolumeHandoff, ward, true},
-		{domain.BackendFreshVMReadOnlyVolumeHandoff, cordon, false},
+		{domain.BackendCordonedHostProcess, "", cordon, true},
+		{domain.BackendCordonedHostProcess, "", ward, false},
+		{domain.BackendFreshVMReadOnlyVolumeHandoff, "", ward, true},
+		{domain.BackendFreshVMReadOnlyVolumeHandoff, "", cordon, false},
+		{domain.BackendUncordonedSimulatorHostProcess, "studio", studio, true},
+		{domain.BackendUncordonedSimulatorHostProcess, "attic", studio, false},
 	} {
 		err := authority.requireRunnableConfiguration(domain.ExecutionAdmission{
 			ID: "inv-config", OperatingMode: domain.ModeUnattended,
-			Backend: string(tc.class), BackendConfigurationDigest: tc.bound,
+			Backend: string(tc.class), BackendConfigurationDigest: tc.bound, ExecutionHostID: tc.host,
 		})
 		if tc.starts && err != nil {
 			t.Fatalf("%s admission bound to its running digest refused: %v", tc.class, err)

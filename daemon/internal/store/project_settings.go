@@ -87,7 +87,8 @@ func (tx *InternalTx) checkRecipeSource(ctx context.Context, revision domain.Pro
 			}
 		}
 	case domain.ProjectSectionRepository, domain.ProjectSectionAllowedPaths, domain.ProjectSectionApprovedRecipe,
-		domain.ProjectSectionHandBackLabel, domain.ProjectSectionEnabled:
+		domain.ProjectSectionHandBackLabel, domain.ProjectSectionEnabled, domain.ProjectSectionSimulator,
+		domain.ProjectSectionDesktopControl:
 		return nil
 	}
 	revisions, err := tx.ProjectSettingsRevisions(ctx, revision.ProjectID)

@@ -12,7 +12,10 @@ func ValidateWriterClass(class RunnerBackendClass) error {
 	switch class {
 	case BackendCordonedHostProcess, BackendFreshVMReadOnlyVolumeHandoff:
 		return nil
-	case BackendCredentialFreeHostVerification:
+	case BackendCredentialFreeHostVerification, BackendUncordonedSimulatorHostProcess,
+		BackendUncordonedDesktopHostProcess, BackendUncordonedSimulatorDesktopHostProcess:
+		// An uncordoned class follows from the project's Simulator and
+		// desktop-control settings, never from writer_class.
 	}
 	return fmt.Errorf("writer class %q: %w", class, ErrInvalidWriterClass)
 }

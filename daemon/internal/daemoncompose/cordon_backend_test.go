@@ -209,17 +209,22 @@ func TestRunningConfigurationDigestReadsTheAdmissionsClass(t *testing.T) {
 	composed := &ComposedCordon{Backend: backend}
 	const image = "agent@sha256:image"
 	withCordon := runningConfigurationDigestFor(nil, composed)
-	if got := withCordon(domain.BackendCordonedHostProcess, image); got != backend.ConfigurationDigest() || got == "" {
+	if got := withCordon(domain.DaemonHostID, domain.BackendCordonedHostProcess, image); got != backend.ConfigurationDigest() || got == "" {
 		t.Fatalf("cordoned digest = %q, want the cordon's %q", got, backend.ConfigurationDigest())
 	}
 	for _, class := range []domain.RunnerBackendClass{
 		domain.BackendFreshVMReadOnlyVolumeHandoff, domain.BackendCredentialFreeHostVerification,
 	} {
-		if got := withCordon(class, image); got != "" {
+		if got := withCordon(domain.DaemonHostID, class, image); got != "" {
 			t.Fatalf("%s digest = %q, want none from a composition with no ward", class, got)
 		}
 	}
-	if got := runningConfigurationDigestFor(nil, nil)(domain.BackendCordonedHostProcess, image); got != "" {
+	// No uncordoned rule file exists yet (#3630, #3631), so no host yields
+	// an uncordoned configuration.
+	if got := withCordon("studio", domain.BackendUncordonedSimulatorHostProcess, image); got != "" {
+		t.Fatalf("uncordoned digest = %q, want none", got)
+	}
+	if got := runningConfigurationDigestFor(nil, nil)(domain.DaemonHostID, domain.BackendCordonedHostProcess, image); got != "" {
 		t.Fatalf("cordoned digest with no cordon = %q, want none", got)
 	}
 }

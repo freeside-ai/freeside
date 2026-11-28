@@ -1,0 +1,131 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/store"
+)
+
+// errUncordonedHostsClosed marks an uncordoned launch that no host can take
+// now. It joins the *domain.CordonedLaunchCapError the launch holds under,
+// so the hold names each host and what closes it, but the launch joins no
+// cordoned launch order (recordLaunchOrder): it waits on a host, not on the
+// cap, and holds back no cordoned launch behind it.
+var errUncordonedHostsClosed = errors.New("no execution host can take the uncordoned launch")
+
+// uncordonedPlacement is the host an uncordoned writer launch is admitted
+// on, and what its admission binds there: under unattended, the
+// configuration the host runs the class under and the capabilities its
+// passed proof of that configuration declares; under attended_dev, neither.
+type uncordonedPlacement struct {
+	host         domain.ExecutionHostID
+	digest       domain.Digest
+	capabilities domain.CapabilitySnapshot
+}
+
+// placeUncordoned chooses the host an uncordoned writer launch of class runs
+// on under mode (#3629). It re-checks, from the host records and proofs read
+// in one transaction, the three things an uncordoned launch needs: a host
+// whose run account isn't the daemon owner's, which is the only place the
+// Simulator and desktop-control settings are honored; a host open to the
+// launch; and, under unattended, a passed proof of the class's
+// configuration on that host. A host is closed to the launch by each
+// condition that closes every launch, by a no_simulator or
+// no_desktop_control the class needs, by the conditions of the class's
+// settings on the daemon owner's account, and under unattended by
+// proof_not_current when this daemon yields no configuration for the class
+// on the host, or no passed proof of it exists there that declares the
+// class's unattended floor (domain.RequiredCapabilities), so a weaker proof
+// on one host never shadows a full one on another. It takes the open host
+// with the lowest id. When none is open it refuses with a
+// *domain.CordonedLaunchCapError naming every host and its conditions, with
+// none ahead, joined with errUncordonedHostsClosed. It writes nothing; the
+// store re-checks the run account (store.ReadTx.RequireUncordonedHost) and
+// the proof (store.ReadTx.RequireBackendConformant) when the admission is
+// recorded, and the start authority again before the driver starts it.
+func (e *Engine) placeUncordoned(
+	ctx context.Context, mode domain.OperatingMode, class domain.RunnerBackendClass,
+) (uncordonedPlacement, error) {
+	floor, err := domain.RequiredCapabilities(mode, class, nil)
+	if err != nil {
+		return uncordonedPlacement{}, fmt.Errorf("place the %s launch: %w", class, err)
+	}
+	var (
+		hold   domain.CordonedLaunchHold
+		placed *uncordonedPlacement
+	)
+	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
+		hosts, err := tx.ListExecutionHosts(ctx)
+		if err != nil {
+			return err
+		}
+		for _, host := range hosts {
+			closing, placement, err := e.uncordonedHostConditions(ctx, tx, mode, class, floor, host)
+			if err != nil {
+				return err
+			}
+			if len(closing) == 0 && placed == nil {
+				placed = &placement
+			}
+			hold.Hosts = append(hold.Hosts, domain.CordonedLaunchHost{HostID: host.ID, Conditions: closing})
+		}
+		return nil
+	}); err != nil {
+		return uncordonedPlacement{}, fmt.Errorf("place the %s launch: %w", class, err)
+	}
+	if placed != nil {
+		return *placed, nil
+	}
+	return uncordonedPlacement{}, fmt.Errorf("place the %s launch: %w",
+		class, errors.Join(errUncordonedHostsClosed, &domain.CordonedLaunchCapError{Hold: hold}))
+}
+
+// uncordonedHostConditions returns what closes host to an uncordoned launch
+// of class with floor, in domain.AllExecutionHostConditions order and never
+// nil, and where it is empty the placement on host.
+func (e *Engine) uncordonedHostConditions(
+	ctx context.Context, tx *store.ReadTx, mode domain.OperatingMode,
+	class domain.RunnerBackendClass, floor []domain.RunnerCapability, host domain.ExecutionHost,
+) ([]domain.ExecutionHostCondition, uncordonedPlacement, error) {
+	needs := func(condition domain.ExecutionHostCondition) bool {
+		return (condition == domain.ExecutionHostNoSimulator && class.NeedsSimulator()) ||
+			(condition == domain.ExecutionHostNoDesktopControl && class.NeedsDesktopControl())
+	}
+	closing := make(map[domain.ExecutionHostCondition]bool)
+	if host.RunAccount.DaemonOwner {
+		closing[domain.ExecutionHostNoSimulator] = class.NeedsSimulator()
+		closing[domain.ExecutionHostNoDesktopControl] = class.NeedsDesktopControl()
+	}
+	for _, observed := range host.Conditions {
+		if observed.Condition.ClosesEveryLaunch() || needs(observed.Condition) {
+			closing[observed.Condition] = true
+		}
+	}
+	placement := uncordonedPlacement{host: host.ID}
+	if mode == domain.ModeUnattended {
+		if e.admission.uncordonedConfiguration != nil {
+			placement.digest = e.admission.uncordonedConfiguration(host.ID, class)
+		}
+		proved := false
+		if placement.digest != "" {
+			proof, found, err := tx.LatestConfigurationConformance(ctx, host.ID, class, placement.digest)
+			if err != nil {
+				return nil, uncordonedPlacement{}, fmt.Errorf("host %q %s proof: %w", host.ID, class, err)
+			}
+			proved = found && proof.Outcome == domain.ConformancePassed &&
+				len(domain.MissingCapabilities(proof.Capabilities, floor)) == 0
+			placement.capabilities = proof.Capabilities
+		}
+		closing[domain.ExecutionHostProofNotCurrent] = closing[domain.ExecutionHostProofNotCurrent] || !proved
+	}
+	conditions := []domain.ExecutionHostCondition{}
+	for _, condition := range domain.AllExecutionHostConditions {
+		if closing[condition] {
+			conditions = append(conditions, condition)
+		}
+	}
+	return conditions, placement, nil
+}

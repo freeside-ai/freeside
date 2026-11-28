@@ -5982,7 +5982,8 @@ components:
         proof_not_current (a failed or lapsed proof), other_build (a build
         other than the daemon's), and lost (declared lost) close it to every
         new launch; cordoned_count_full, memory_pressure (pressure that
-        isn't normal), and no_desktop_control close it to some work.
+        isn't normal), no_desktop_control, and no_simulator (the host can't
+        run the iOS Simulator) close it to some work.
         Widening it is a contract change.
       enum:
         - no_desktop_session
@@ -5993,6 +5994,7 @@ components:
         - cordoned_count_full
         - memory_pressure
         - no_desktop_control
+        - no_simulator
         - unknown
 
     RestartBlockerKind:
@@ -8874,7 +8876,12 @@ components:
           type: string
           nullable: true
           minLength: 1
-          description: The admitting backend, the class `freesided doctor` reports.
+          description: >
+            The admitting backend, the class `freesided doctor` reports. A
+            writer that needs the iOS Simulator, desktop control, or both
+            names uncordoned_simulator_host_process,
+            uncordoned_desktop_host_process, or
+            uncordoned_simulator_desktop_host_process.
         execution_host_id:
           type: string
           nullable: true

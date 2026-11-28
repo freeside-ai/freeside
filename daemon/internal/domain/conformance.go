@@ -34,18 +34,35 @@ const BackendCredentialFreeHostVerification RunnerBackendClass = "credential_fre
 // minimum before one does.
 const BackendCordonedHostProcess RunnerBackendClass = "cordoned_host_process"
 
+// The uncordoned classes (§5.7, "How an uncordoned run is admitted"): a
+// cordoned writer launch whose project turns on the Simulator setting, the
+// desktop-control setting, or both. Each runs on a host whose run account
+// isn't the daemon owner's, is recorded under its own class rather than the
+// cordoned one, and has a ceiling and an unattended minimum exact for what
+// its settings lift (UncordonedCapabilities). UncordonedClass maps the
+// settings to one.
+const (
+	BackendUncordonedSimulatorHostProcess        RunnerBackendClass = "uncordoned_simulator_host_process"
+	BackendUncordonedDesktopHostProcess          RunnerBackendClass = "uncordoned_desktop_host_process"
+	BackendUncordonedSimulatorDesktopHostProcess RunnerBackendClass = "uncordoned_simulator_desktop_host_process"
+)
+
 // AllRunnerBackendClasses lists every valid RunnerBackendClass; it drives
 // table-driven tests and is the single place a new class is registered.
 var AllRunnerBackendClasses = []RunnerBackendClass{
 	BackendFreshVMReadOnlyVolumeHandoff,
 	BackendCredentialFreeHostVerification,
 	BackendCordonedHostProcess,
+	BackendUncordonedSimulatorHostProcess,
+	BackendUncordonedDesktopHostProcess,
+	BackendUncordonedSimulatorDesktopHostProcess,
 }
 
 func (c RunnerBackendClass) valid() bool {
 	switch c {
 	case BackendFreshVMReadOnlyVolumeHandoff, BackendCredentialFreeHostVerification,
-		BackendCordonedHostProcess:
+		BackendCordonedHostProcess, BackendUncordonedSimulatorHostProcess,
+		BackendUncordonedDesktopHostProcess, BackendUncordonedSimulatorDesktopHostProcess:
 		return true
 	default:
 		return false
@@ -90,6 +107,11 @@ func ProvableCapabilities(class RunnerBackendClass) (CapabilitySnapshot, bool) {
 		// the executor alone; its suite can prove only the cordon's own
 		// denials and how a run ends.
 		return CordonedCapabilities(), true
+	case BackendUncordonedSimulatorHostProcess, BackendUncordonedDesktopHostProcess,
+		BackendUncordonedSimulatorDesktopHostProcess:
+		// An uncordoned run proves every denial its settings don't lift and
+		// nothing more.
+		return UncordonedCapabilities(class), true
 	}
 	return nil, false
 }

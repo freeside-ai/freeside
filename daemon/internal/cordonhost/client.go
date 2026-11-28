@@ -215,6 +215,8 @@ func (cc *clientConn) keep(ctx context.Context, body *recordBody) error {
 	if err != nil {
 		return fmt.Errorf("the launcher's record: %w", err)
 	}
+	// A launcher runs only the cordoned suite until #3630 and #3631 add the
+	// uncordoned ones, so a record of any other class is refused.
 	if record.Backend != domain.BackendCordonedHostProcess {
 		return fmt.Errorf("the launcher's record is for %s, not the cordon", record.Backend)
 	}
@@ -296,12 +298,21 @@ func (c *Client) Launch(ctx context.Context, req cordon.LaunchRequest) (cordon.L
 	if req.Seeder != nil {
 		return cordon.LaunchResult{}, errors.New("cordonhost: a launch on a host seeds from the client's seeder")
 	}
+	// The wire omits the cordoned class, so a missing one is refused here
+	// rather than sent as the cordoned class.
+	if !req.Class.RunsUnderCordon() {
+		return cordon.LaunchResult{}, fmt.Errorf("cordonhost: runner class %q doesn't run under the cordon", req.Class)
+	}
+	wireClass := req.Class
+	if wireClass == domain.BackendCordonedHostProcess {
+		wireClass = ""
+	}
 	reply, err := c.start(ctx, req.RunID, req.Repository, req.BaseRef, req.BaseSHA, func(cc *clientConn, seed string) error {
 		// The token's one crossing, cleared once written.
 		token := req.Token.Reveal()
 		defer clear(token)
 		return cc.send(frame{Kind: kindLaunch, Launch: &launchBody{
-			RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
+			RunnerClass: wireClass, RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
 			Prompt: req.Prompt, Args: req.Args, Token: token, RequireProof: req.RequireProof,
 		}}, seed)
 	})

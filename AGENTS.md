@@ -581,7 +581,13 @@ lists only the names resolved against it. All under `daemon/`:
   enforces when it resolves a selection),
   `internal/domain/writer_class.go` (the classes a writer may run on and
   the resolver that picks a writer's class from the project's setting and
-  the task's requirement), `internal/store/task_writer_class.go` (stores a
+  the task's requirement), `internal/domain/uncordoned.go` (the uncordoned
+  class the Simulator and desktop-control settings map a cordoned writer
+  to, and each class's capability ceiling and unattended floor),
+  `internal/engine/uncordoned_admission.go` (chooses the host an
+  uncordoned writer runs on, never one on the daemon owner's account, and
+  the proof its admission binds there),
+  `internal/store/task_writer_class.go` (stores a
   task's requirement and refuses a stored row naming any class but the
   warded one), `cmd/freesided/task_writer_class.go` (the operator command
   that sets or clears it), `internal/admissionauth/`

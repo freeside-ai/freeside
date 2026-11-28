@@ -692,6 +692,10 @@ var (
 	// with no project image, or for one of its tasks (#3620): the warded
 	// writer runs in the project image.
 	ErrWardedWithoutProjectImage = errors.New("the warded writer class needs a project image, and the project has none")
+	// ErrUncordonedOnDaemonOwnerHost refuses an uncordoned admission on a
+	// host whose run account is the daemon owner's, the daemon's own host
+	// always among them, or on a host with no record (#3629).
+	ErrUncordonedOnDaemonOwnerHost = errors.New("an uncordoned launch runs only on a host whose run account isn't the daemon owner's")
 )
 
 // Execution host errors (issue #2162).
