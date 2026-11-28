@@ -200,6 +200,10 @@ type admitter struct {
 	// digest is fixed for the backend's life, so it is read once.
 	cordon                    exec.ConfigurationBoundBackend
 	cordonConfigurationDigest domain.Digest
+	// uncordonedConfiguration yields the configuration an uncordoned class
+	// runs under on a host, "" where it has none
+	// (WithUncordonedConfigurations); nil yields none anywhere.
+	uncordonedConfiguration UncordonedConfiguration
 }
 
 // ErrCordonNotConformant holds a writer attempt resolved to the cordoned
@@ -252,14 +256,48 @@ func WithCordonedWriters(cordon exec.ConfigurationBoundBackend) Option {
 	}
 }
 
+// UncordonedConfiguration returns the configuration digest an uncordoned
+// class runs under on host, "" where this daemon composes none.
+type UncordonedConfiguration func(host domain.ExecutionHostID, class domain.RunnerBackendClass) domain.Digest
+
+// WithUncordonedConfigurations gives the admitter the configuration each
+// uncordoned class runs under on each host, so an unattended uncordoned
+// admission binds it and is gated by that host's proof of it (#3629). It
+// applies after WithAdmission. Without it no host yields an uncordoned
+// configuration, so under unattended every uncordoned launch holds with
+// proof_not_current. The composed daemon sets none until #3630 and #3631
+// add the rule files.
+func WithUncordonedConfigurations(configuration UncordonedConfiguration) Option {
+	return func(e *Engine) error {
+		if configuration == nil {
+			return errors.New("with uncordoned configurations: nil function")
+		}
+		if e.admission == nil {
+			return errors.New("with uncordoned configurations: admission is not configured")
+		}
+		e.admission.uncordonedConfiguration = configuration
+		return nil
+	}
+}
+
 // runningConfigurationDigest is the backend configuration digest a fresh
-// unattended admission of an attempt of class on image binds: the digest
-// admitAttemptIn reads for it. It is the function the start authority
+// unattended admission of an attempt of class on host and image binds: the
+// digest admitAttemptIn reads for it. It is the function the start authority
 // checks a recorded admission against
 // (admissionauth.Authority.BackendConfigurationDigestFor), and it is fixed
 // for the life of the process. A cordoned attempt with no cordon composed
-// yields "", which matches no recorded admission.
-func (a *admitter) runningConfigurationDigest(class string, image domain.ImageRef) domain.Digest {
+// yields "", which matches no recorded admission, and so does an uncordoned
+// attempt on a host the composition yields no configuration for; an
+// uncordoned class never falls through to the ward's digest.
+func (a *admitter) runningConfigurationDigest(
+	host domain.ExecutionHostID, class string, image domain.ImageRef,
+) domain.Digest {
+	if runner := domain.RunnerBackendClass(class); runner.Uncordoned() {
+		if a.uncordonedConfiguration == nil {
+			return ""
+		}
+		return a.uncordonedConfiguration(host, runner)
+	}
 	if class == string(domain.BackendCordonedHostProcess) {
 		if a.cordon == nil {
 			return ""

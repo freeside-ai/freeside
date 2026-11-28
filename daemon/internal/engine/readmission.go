@@ -75,7 +75,7 @@ func (e *Engine) readmitStaleAdmission(
 	if !found || stale.OperatingMode != domain.ModeUnattended {
 		return false, nil
 	}
-	running := e.admission.runningConfigurationDigest(stale.Backend, stale.ImageRef)
+	running := e.admission.runningConfigurationDigest(stale.Host(), stale.Backend, stale.ImageRef)
 	if running == stale.BackendConfigurationDigest {
 		return false, nil
 	}

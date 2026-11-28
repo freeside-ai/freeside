@@ -1496,16 +1496,21 @@ func composeClaudeDriver(
 // otherwise, which matches no recorded admission. It reads the same digests
 // admission binds (engine.WithAdmission and engine.WithCordonedWriters), so
 // an admission starts only on the backend of the class it was admitted to.
+// An uncordoned class yields "" on every host: this daemon composes no
+// uncordoned rule file until #3630 and #3631 supply each host's
+// configuration for their class, so no unattended uncordoned admission
+// starts.
 func runningConfigurationDigestFor(
 	wardBackend *ward.Backend, cordon *ComposedCordon,
-) func(domain.RunnerBackendClass, string) domain.Digest {
-	return func(class domain.RunnerBackendClass, image string) domain.Digest {
+) func(domain.ExecutionHostID, domain.RunnerBackendClass, string) domain.Digest {
+	return func(_ domain.ExecutionHostID, class domain.RunnerBackendClass, image string) domain.Digest {
 		switch class {
 		case domain.BackendFreshVMReadOnlyVolumeHandoff:
 			return wardBackend.ConfigurationDigestFor(image)
 		case domain.BackendCordonedHostProcess:
 			return cordon.ConfigurationDigest()
-		case domain.BackendCredentialFreeHostVerification:
+		case domain.BackendCredentialFreeHostVerification, domain.BackendUncordonedSimulatorHostProcess,
+			domain.BackendUncordonedDesktopHostProcess, domain.BackendUncordonedSimulatorDesktopHostProcess:
 		}
 		return ""
 	}

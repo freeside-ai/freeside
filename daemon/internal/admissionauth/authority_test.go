@@ -253,8 +253,8 @@ func TestReleasedImportKeepsCurrentPolicyAcrossBackendChange(t *testing.T) {
 	running := oldDigest
 	authority := admissionauth.Authority{
 		Store: st, Blobs: blobs, Projects: projectPaths(admission.Base, "daemon/**"), CommitAuthors: resolver,
-		BackendConfigurationDigestFor: func(class domain.RunnerBackendClass, image string) domain.Digest {
-			if class != domain.RunnerBackendClass(admission.Backend) || image != string(admission.ImageRef) {
+		BackendConfigurationDigestFor: func(host domain.ExecutionHostID, class domain.RunnerBackendClass, image string) domain.Digest {
+			if host != admission.Host() || class != domain.RunnerBackendClass(admission.Backend) || image != string(admission.ImageRef) {
 				return domain.Digest("sha256:" + strings.Repeat("9", 64))
 			}
 			return running
