@@ -285,6 +285,10 @@ func (s *Suite) Full(ctx context.Context) (err error) {
 	return nil
 }
 
+// CheckDeclaration is the check a probe refuses under when no recorded pass
+// declares the class, or one began or failed while it ran.
+const CheckDeclaration = "declaration"
+
 // ProbeBeforeJob re-proves, inside a launch of its own, the checks with no
 // lasting effect: the preconditions, the secret reads, the protected
 // writes, the reserved ports, the host launcher's socket and files, the
@@ -304,7 +308,7 @@ func (s *Suite) Full(ctx context.Context) (err error) {
 func (s *Suite) ProbeBeforeJob(ctx context.Context) error {
 	generation, declared := s.b.declaredGeneration()
 	if !declared {
-		return failure("declaration", "no recorded pass declares the %s class", s.b.class)
+		return failure(CheckDeclaration, "no recorded pass declares the %s class", s.b.class)
 	}
 	err := s.preconditions()
 	if err == nil {
@@ -312,7 +316,7 @@ func (s *Suite) ProbeBeforeJob(ctx context.Context) error {
 	}
 	if err == nil {
 		if current, declared := s.b.declaredGeneration(); current != generation || !declared {
-			return failure("declaration", "a conformance pass began or failed while the probe ran")
+			return failure(CheckDeclaration, "a conformance pass began or failed while the probe ran")
 		}
 		return nil
 	}

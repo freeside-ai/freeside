@@ -594,6 +594,37 @@ func TestRecordsCrossToTheClientsRecorder(t *testing.T) {
 	}
 }
 
+// TestAPassNamesItsLauncherAndWhetherItEnded: every hello of one launcher
+// process carries one name and another process's carries another, and a pass
+// its launcher left unanswered is told from one it answered with a failure.
+func TestAPassNamesItsLauncherAndWhetherItEnded(t *testing.T) {
+	t.Parallel()
+	failed := &cordon.ConformanceFailure{Check: "read", Reason: "the probe read it"}
+	backend := &fakeServed{digest: digestOf("config")}
+	backend.full = func(context.Context) error { return failed }
+	s := serve(t, "build", backend)
+	c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	if err := c.Suite(domain.BackendCordonedHostProcess).Full(t.Context()); err == nil || errors.Is(err, ErrNoAnswer) {
+		t.Fatalf("an answered pass = %v, want its failure", err)
+	}
+	other := newTestClient(t, serve(t, "build", &fakeServed{digest: digestOf("config")}).socket, "build", &countingSeeder{}, &collectingRecorder{})
+	var names []string
+	for _, client := range []*Client{c, c, other} {
+		hello, err := client.Hello(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, hello.Launcher)
+	}
+	if names[0] == "" || names[0] != names[1] || names[0] == names[2] {
+		t.Fatalf("launchers named themselves %q", names)
+	}
+	s.server.Close()
+	if err := c.Suite(domain.BackendCordonedHostProcess).Full(t.Context()); !errors.Is(err, ErrNoAnswer) {
+		t.Fatalf("a pass of a launcher that is gone = %v, want ErrNoAnswer", err)
+	}
+}
+
 // TestAPassProvesOnlyItsClass: a pass runs the suite of the class it names
 // and its record is kept for that class alone, so the launcher's cordoned
 // pass never proves the Simulator class nor the reverse, and a class the

@@ -2,6 +2,7 @@ package cordonhost
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -83,6 +84,8 @@ type ServedClass struct {
 // running; only a cancel frame cancels it.
 type Server struct {
 	build string
+	// launcher is the name every hello gives this process (Hello.Launcher).
+	launcher string
 	// backends is ordered as the hello lists its classes; backend is its
 	// first, the cordoned one.
 	backends []served
@@ -152,7 +155,7 @@ func newServer(build string, backends []served, account Account, seedRoot string
 		}
 	}
 	return &Server{
-		build: build, backends: backends, backend: backends[0], account: account, seedRoot: seedRoot, logger: logger,
+		build: build, launcher: rand.Text(), backends: backends, backend: backends[0], account: account, seedRoot: seedRoot, logger: logger,
 		awake: &awakeHolder{logger: logger}, exporting: runLocks{held: map[string]chan struct{}{}},
 		conns: map[net.Conn]struct{}{},
 	}, nil
@@ -357,7 +360,7 @@ func (s *Server) saw(k kind) {
 }
 
 func (s *Server) hello() *helloBody {
-	h := &helloBody{Build: s.build, Account: &s.account}
+	h := &helloBody{Build: s.build, Launcher: s.launcher, Account: &s.account}
 	for _, b := range s.backends {
 		h.Configurations = append(h.Configurations, configurationBody{RunnerClass: b.Class(), Digest: b.ConfigurationDigest()})
 	}

@@ -85,6 +85,10 @@ func hostConditions(t *testing.T, st *store.Store) []domain.ExecutionHostConditi
 func testConfigurations(seed string) []cordonhost.ClassConfiguration {
 	return []cordonhost.ClassConfiguration{
 		{Class: domain.BackendCordonedHostProcess, Digest: domain.Digest(contentaddr.Sum([]byte(seed)))},
+		{
+			Class:  domain.BackendUncordonedSimulatorHostProcess,
+			Digest: domain.Digest(contentaddr.Sum([]byte(seed + " simulator"))),
+		},
 	}
 }
 
@@ -154,8 +158,28 @@ func TestHostObserverRecordsTheHello(t *testing.T) {
 			t.Fatalf("%s: %d writes, want %d", step.name, got, step.writes)
 		}
 	}
-	if got, want := o.configurationDigest(), testHello(true).ConfigurationDigest(domain.BackendCordonedHostProcess); got != want {
-		t.Fatalf("digest = %q, want the newest hello's %q", got, want)
+	for _, configuration := range testHello(true).Configurations {
+		if got := o.configurationDigest(configuration.Class); got != configuration.Digest || got == "" {
+			t.Fatalf("%s digest = %q, want the newest hello's %q", configuration.Class, got, configuration.Digest)
+		}
+	}
+	named := &namedHosts{observers: map[domain.ExecutionHostID]*hostObserver{namedTestHost: o}}
+	simulator := domain.BackendUncordonedSimulatorHostProcess
+	if got := named.uncordonedConfiguration(namedTestHost, simulator); got != o.configurationDigest(simulator) {
+		t.Fatalf("the host's Simulator configuration = %q, want its hello's", got)
+	}
+	// What a host doesn't name places and starts nothing: the daemon's own
+	// host, a class the launcher doesn't serve, and a composition with no
+	// named host at all.
+	for name, got := range map[string]domain.Digest{
+		"the daemon's host": named.uncordonedConfiguration(domain.DaemonHostID, simulator),
+		"another class":     named.uncordonedConfiguration(namedTestHost, domain.BackendUncordonedDesktopHostProcess),
+		"a cordoned launch": named.uncordonedConfiguration(namedTestHost, domain.BackendCordonedHostProcess),
+		"no named hosts":    (*namedHosts)(nil).uncordonedConfiguration(namedTestHost, simulator),
+	} {
+		if got != "" {
+			t.Fatalf("%s yields an uncordoned configuration %q, want none", name, got)
+		}
 	}
 
 	// A hello cut short by shutdown records nothing, whether ctx ended or
@@ -173,11 +197,12 @@ func TestHostObserverRecordsTheHello(t *testing.T) {
 	}
 }
 
-// TestHostObserverJoinsOnceAndStopsForARemovedHost runs the observer's
-// loop: it joins the host's suite once, after the first good hello, with
-// the newest hello's digest, reads again on each forward change, and stops
+// TestHostObserverJoinsAndStopsForARemovedHost runs the observer's
+// loop: after each good hello it joins the suite of each class the hello
+// names, under the launcher process that answered, and each join reads the
+// newest hello's digest. It reads again on each forward change, and stops
 // once the host is removed.
-func TestHostObserverJoinsOnceAndStopsForARemovedHost(t *testing.T) {
+func TestHostObserverJoinsAndStopsForARemovedHost(t *testing.T) {
 	t.Parallel()
 	st := namedHostStore(t)
 	hellos := make(chan struct{})
@@ -185,7 +210,8 @@ func TestHostObserverJoinsOnceAndStopsForARemovedHost(t *testing.T) {
 		mu    sync.Mutex
 		calls int
 	)
-	second := testHello(true)
+	first, second := testHello(true), testHello(true)
+	first.Launcher, second.Launcher = "first", "second"
 	second.Configurations = testConfigurations("changed")
 	hello := func(context.Context) (cordonhost.Hello, error) {
 		defer func() { hellos <- struct{}{} }()
@@ -196,14 +222,21 @@ func TestHostObserverJoinsOnceAndStopsForARemovedHost(t *testing.T) {
 		case 1:
 			return cordonhost.Hello{}, errors.New("connect to the launcher: refused")
 		case 2:
-			return testHello(true), nil
+			return first, nil
 		default:
 			return second, nil
 		}
 	}
-	joins := make(chan func() domain.Digest, 2)
+	type join struct {
+		class  domain.RunnerBackendClass
+		digest func() domain.Digest
+		on     string
+	}
+	joins := make(chan join, 8)
 	o := newHostObserver(namedTestHost, hello, st, slog.New(slog.DiscardHandler),
-		func(_ context.Context, digest func() domain.Digest) { joins <- digest })
+		func(_ context.Context, class domain.RunnerBackendClass, digest func() domain.Digest, launcher string) {
+			joins <- join{class, digest, launcher}
+		})
 	done := make(chan struct{})
 	go func() {
 		o.run(t.Context())
@@ -212,11 +245,17 @@ func TestHostObserverJoinsOnceAndStopsForARemovedHost(t *testing.T) {
 	<-hellos // unreachable: no join
 	o.forwardChanged(true)
 	<-hellos // reached: joins
-	digest := <-joins
+	if first, second := <-joins, <-joins; first.on != "first" || second.on != "first" {
+		t.Fatalf("the first joins are on launchers %q and %q", first.on, second.on)
+	}
 	o.forwardChanged(true)
-	<-hellos // reached again: no second join
-	if got := digest(); got != second.ConfigurationDigest(domain.BackendCordonedHostProcess) {
-		t.Fatalf("the joined digest reads %q, want the newest hello's %q", got, second.ConfigurationDigest(domain.BackendCordonedHostProcess))
+	<-hellos // reached again, as another launcher: joins again
+	joined := []join{<-joins, <-joins}
+	for i, want := range second.Configurations {
+		if joined[i].on != "second" || joined[i].class != want.Class || joined[i].digest() != want.Digest {
+			t.Fatalf("join %d = %s reading %q, want %s reading the newest hello's %q",
+				i, joined[i].class, joined[i].digest(), want.Class, want.Digest)
+		}
 	}
 	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
 		return tx.RemoveExecutionHost(t.Context(), namedTestHost)
@@ -231,7 +270,7 @@ func TestHostObserverJoinsOnceAndStopsForARemovedHost(t *testing.T) {
 		t.Fatal("the observer kept running for a removed host")
 	}
 	if len(joins) != 0 {
-		t.Fatal("the observer joined the host's suite twice")
+		t.Fatal("the observer joined with no good hello before it")
 	}
 }
 

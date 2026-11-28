@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
@@ -44,8 +45,10 @@ const admissionConfigurationChangedPrefix = "admission-configuration-changed-"
 // hold its start refusal would record, and raises one execution_failure
 // notice on the run so the operator learns why it waits; later passes
 // converge on the open notice. Starting the invocation releases it, and
-// closing the task's workflow expires it. Any other Inspect error fails
-// closed: nothing is superseded.
+// closing the task's workflow expires it. An uncordoned attempt whose host
+// hasn't named its configuration is held without that notice
+// (hostConfigurationUnknown). Any other Inspect error fails closed: nothing
+// is superseded.
 //
 // reserved reports, with a refusal, whether the stored admission carries a
 // dispatch reservation for the caller to release (Engine.refuseStart).
@@ -83,6 +86,9 @@ func (e *Engine) readmitStaleAdmission(
 	}
 	reserved = stale.AuthIdentityID != nil
 	if _, err := e.driver.Inspect(ctx, invocationID); err == nil {
+		if err := hostConfigurationUnknown(stale, running); err != nil {
+			return false, fmt.Errorf("invocation %q started: %w", invocationID, err)
+		}
 		if err := recordProductionQuarantine(ctx, e.store, e.signet, admissionConfigurationChangedPrefix,
 			binding.run.ID, binding.run.ProjectID, admissionConfigurationChangedReason(invocationID),
 		); err != nil {
@@ -106,6 +112,14 @@ func (e *Engine) readmitStaleAdmission(
 	if err != nil {
 		return reserved, err
 	}
+	// A host names its uncordoned configuration while the daemon runs, so it
+	// may have named the stored admission's since running was read. That
+	// admission is current again, and the replay starts under it.
+	if slices.ContainsFunc(fresh.Admissions, func(offer domain.ExecutionAdmission) bool {
+		return offer.Host() == stale.Host() && offer.BackendConfigurationDigest == stale.BackendConfigurationDigest
+	}) {
+		return false, nil
+	}
 	return reserved, e.store.Write(ctx, func(tx *store.WriteTx) error {
 		if err := requireTaskExecutionOpen(ctx, &tx.ReadTx, binding.run.ID); err != nil {
 			return err
@@ -127,6 +141,22 @@ func (e *Engine) readmitStaleAdmission(
 		_, err = tx.SupersedeUnstartedExecutionAdmission(ctx, stale, fresh, memory)
 		return err
 	})
+}
+
+// hostConfigurationUnknown holds a started uncordoned attempt whose host
+// hasn't named the class's configuration to this process yet. That says
+// nothing about what the attempt started under, so the attempt waits for the
+// host as a new launch does, holds nothing else back, and raises no notice.
+func hostConfigurationUnknown(stale domain.ExecutionAdmission, running domain.Digest) error {
+	class := domain.RunnerBackendClass(stale.Backend)
+	if running != "" || !class.Uncordoned() {
+		return nil
+	}
+	hold := domain.CordonedLaunchHold{Hosts: []domain.CordonedLaunchHost{{
+		HostID: stale.Host(), Conditions: []domain.ExecutionHostCondition{domain.ExecutionHostProofNotCurrent},
+	}}}
+	return fmt.Errorf("host %q names no %s configuration: %w", stale.Host(), class,
+		errors.Join(errUncordonedHostsClosed, &domain.CordonedLaunchCapError{Hold: hold}))
 }
 
 // admissionConfigurationChangedReason is the notice's operator-facing reason.

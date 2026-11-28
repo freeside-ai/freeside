@@ -52,14 +52,15 @@ type cordonLauncher interface {
 // enrollment generation, and the token read refuses any other generation.
 type cordonGate struct {
 	backend cordonLauncher
-	// probe proves the launch's host before a job: the runner's pre-job
-	// pass, which reruns the full suite when the host's configuration
-	// changed and then runs the probe.
-	probe func(context.Context) error
+	// probe proves the launch's class on its host before a job: the
+	// runner's pre-job pass, which reruns the class's full suite when its
+	// configuration there changed and then runs its probe.
+	probe func(context.Context, domain.RunnerBackendClass) error
 	// settle brings the launch's host's proof condition in line with its
-	// newest record, after a launch that required proof failed: the probe
-	// the launch runs again may have withdrawn the declaration.
-	settle func(context.Context) error
+	// newest record, after a launch of the class that required proof
+	// failed: the probe the launch runs again may have withdrawn the
+	// declaration.
+	settle func(context.Context, domain.RunnerBackendClass) error
 	// admission reads the attempt's durable admission.
 	admission func(context.Context, domain.InvocationID) (domain.ExecutionAdmission, error)
 	// readToken is wardstore.CredentialReader.Read.
@@ -98,8 +99,12 @@ func newCordonGate(
 ) *cordonGate {
 	return &cordonGate{
 		backend: launcher,
-		probe:   func(ctx context.Context) error { return proofs.PreJob(ctx, host) },
-		settle:  func(ctx context.Context) error { return proofs.Settle(ctx, host) },
+		probe: func(ctx context.Context, class domain.RunnerBackendClass) error {
+			return proofs.PreJob(ctx, host, class)
+		},
+		settle: func(ctx context.Context, class domain.RunnerBackendClass) error {
+			return proofs.Settle(ctx, host, class)
+		},
 		admission: func(ctx context.Context, id domain.InvocationID) (domain.ExecutionAdmission, error) {
 			var admission domain.ExecutionAdmission
 			err := cfg.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -152,7 +157,7 @@ func (g *cordonGate) PreJob(ctx context.Context, id domain.InvocationID) error {
 	if !g.requiresProof(admission) {
 		return nil
 	}
-	return g.probe(ctx)
+	return g.probe(ctx, domain.RunnerBackendClass(admission.Backend))
 }
 
 // requiresProof reports whether a launch must run under the class's
@@ -194,7 +199,7 @@ func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (sta
 		if requireProof {
 			// The launch's own error is what the driver acts on; a
 			// condition left unsettled is repaired by the host's next pass.
-			if settleErr := g.settle(ctx); settleErr != nil {
+			if settleErr := g.settle(ctx, class); settleErr != nil {
 				g.logger.Warn("settle the host's proof condition after a failed launch", "error", settleErr)
 			}
 		}
@@ -239,7 +244,11 @@ func (g *cordonGate) Export(ctx context.Context, req stage.CordonExportRequest) 
 	return cordonExportResult(res), nil
 }
 
+// Started is bounded, since the stage driver asks it under its lock and a
+// named host may never answer.
 func (g *cordonGate) Started(ctx context.Context, runID string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, hostHelloTimeout)
+	defer cancel()
 	return g.backend.Started(ctx, runID)
 }
 

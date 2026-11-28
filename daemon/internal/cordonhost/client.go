@@ -41,6 +41,9 @@ type ClientConfig struct {
 // Hello is what a launcher says of itself before any request.
 type Hello struct {
 	Build string
+	// Launcher is a name the launcher's process drew when it started. What
+	// its suites declare lasts only as long as the process does.
+	Launcher string
 	// Configurations are the classes the launcher launches, the cordoned one
 	// first, each with its configuration digest.
 	Configurations []ClassConfiguration
@@ -174,7 +177,7 @@ func (cc *clientConn) exchangeHellos() error {
 	if !validConfigurations(h.Configurations) || h.Account == nil || h.Account.Name == "" || !shortText(h.Account.Name) {
 		return fmt.Errorf("%w: a malformed launcher hello", ErrProtocol)
 	}
-	cc.hello = Hello{Build: h.Build, Account: *h.Account}
+	cc.hello = Hello{Build: h.Build, Launcher: h.Launcher, Account: *h.Account}
 	for _, c := range h.Configurations {
 		cc.hello.Configurations = append(cc.hello.Configurations, ClassConfiguration{Class: c.RunnerClass, Digest: c.Digest})
 	}
@@ -802,7 +805,7 @@ func (s ClassSuite) ProbeBeforeJob(ctx context.Context) error { return s.run(ctx
 func (s ClassSuite) run(ctx context.Context, k kind) error {
 	reply, err := s.client.call(ctx, frame{Kind: k, RunnerClass: s.class})
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrNoAnswer, err)
 	}
 	return expectEmpty(reply, "")
 }

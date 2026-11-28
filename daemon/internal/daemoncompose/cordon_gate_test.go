@@ -96,8 +96,10 @@ func newTestCordonGate(t *testing.T, backend *fakeCordonLauncher, unattended boo
 	var reads []tokenRead
 	gate := &cordonGate{
 		backend: backend,
-		probe:   func(context.Context) error { return errors.New("the class is not declared") },
-		settle:  func(context.Context) error { return nil },
+		probe: func(context.Context, domain.RunnerBackendClass) error {
+			return errors.New("the class is not declared")
+		},
+		settle: func(context.Context, domain.RunnerBackendClass) error { return nil },
 		admission: func(_ context.Context, id domain.InvocationID) (domain.ExecutionAdmission, error) {
 			if id != testCordonInvocation {
 				return domain.ExecutionAdmission{}, fmt.Errorf("no admission for %s", id)
@@ -196,7 +198,13 @@ func TestCordonGateSettlesAfterAFailedProvenLaunch(t *testing.T) {
 			backend.err = tc.launchErr
 			gate, _ := newTestCordonGate(t, backend, tc.unattended)
 			settles := 0
-			gate.settle = func(context.Context) error { settles++; return nil }
+			gate.settle = func(_ context.Context, class domain.RunnerBackendClass) error {
+				if class != domain.BackendCordonedHostProcess {
+					t.Errorf("settled class %s, want the launch's", class)
+				}
+				settles++
+				return nil
+			}
 			if _, err := gate.Launch(context.Background(), testGateLaunch()); (err != nil) != (tc.launchErr != nil) {
 				t.Fatalf("Launch = %v, want the launch's error %v", err, tc.launchErr)
 			}

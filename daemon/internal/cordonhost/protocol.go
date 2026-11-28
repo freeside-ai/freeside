@@ -29,6 +29,9 @@ var (
 	// not_streamed rather than leaving it to be offered again at every
 	// start.
 	ErrMessageUnsupported = fmt.Errorf("cordonhost: the launcher takes no message yet: %w", cordon.ErrNotStreamed)
+	// ErrNoAnswer is a suite the launcher didn't answer for: the connection
+	// failed before its reply, so the pass or probe may not have ended.
+	ErrNoAnswer = errors.New("cordonhost: the launcher gave no answer")
 	// ErrProtocol is a frame that breaks the protocol: too large, not
 	// strict JSON, the wrong kind, or a field its kind doesn't carry.
 	ErrProtocol = errors.New("cordonhost: protocol violation")
@@ -116,7 +119,9 @@ type frame struct {
 // approval check reads (nil when they can't be read, which refuses every
 // launch).
 type helloBody struct {
-	Build          string              `json:"build"`
+	Build string `json:"build"`
+	// Launcher names the launcher's process (Hello.Launcher).
+	Launcher       string              `json:"launcher,omitempty"`
 	Configurations []configurationBody `json:"configurations,omitempty"`
 	Account        *Account            `json:"account,omitempty"`
 	Facts          *factsBody          `json:"facts,omitempty"`

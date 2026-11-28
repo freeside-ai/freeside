@@ -258,6 +258,37 @@ func TestReadmissionStartsAnAttemptTheDriverNeverStarted(t *testing.T) {
 	}
 }
 
+// configuredOnInspect yields configuration A from its first Inspect on, as a
+// host that names its configuration during a pass does.
+type configuredOnInspect struct {
+	exec.StageDriver
+	configuration *string
+}
+
+func (d configuredOnInspect) Inspect(ctx context.Context, id domain.InvocationID) (exec.Inspection, error) {
+	*d.configuration = "A"
+	return d.StageDriver.Inspect(ctx, id)
+}
+
+// A recorded attempt whose configuration is yielded again between a pass's
+// first read of it and the fresh admission starts under its stored
+// admission, rather than stopping the pass.
+func TestReadmissionKeepsAnAdmissionThatIsCurrentAgain(t *testing.T) {
+	t.Parallel()
+	h := newReadmissionFixture(t, func(driver exec.StageDriver) exec.StageDriver {
+		return &failFirstStart{StageDriver: driver}
+	})
+	stale := h.storedAdmission(t)
+	h.engine.driver = configuredOnInspect{h.engine.driver, &h.configuration}
+	h.configuration = "unnamed"
+	if started := h.dispatch(t); started != 1 {
+		t.Fatalf("started %d, want the stored admission's attempt", started)
+	}
+	if got := h.storedAdmission(t); got.ID != stale.ID || len(h.superseded(t)) != 0 {
+		t.Fatalf("stored admission = %s with %d superseded, want %s alone", got.ID, len(h.superseded(t)), stale.ID)
+	}
+}
+
 // A recorded attempt the driver already started may have run its writer,
 // so it is never admitted again: it keeps its backend_not_conformant hold
 // and raises one notice, which later passes converge on and the start

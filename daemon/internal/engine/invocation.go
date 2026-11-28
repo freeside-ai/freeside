@@ -748,6 +748,7 @@ func (e *Engine) dispatchIntent(
 	stage domain.Stage, invocationID domain.InvocationID,
 ) (bool, bool, error) {
 	started, hold, err := e.dispatchAdmittedIntent(ctx, entry, binding, stage, invocationID)
+	err = e.uncordonedRefusal(ctx, invocationID, err)
 	if orderErr := recordLaunchOrder(
 		ctx, e.store, e.signet, binding.run.ID, invocationID, err, time.Now().UTC(),
 	); orderErr != nil {
@@ -901,6 +902,11 @@ func (e *Engine) dispatchAdmittedIntent(
 		}
 		if fresh == nil && entry.Status == "dispatching" && errors.Is(err, domain.ErrProjectNotReady) {
 			return false, false, e.refuseNotReadyReplay(ctx, entry, invocationID, err)
+		}
+		// A host's recheck can begin between the pass that read its proof as
+		// open and this write, which then stores no admission to classify by.
+		if fresh != nil {
+			err = holdUncordoned(fresh.Admissions[0], err)
 		}
 		return false, false, err
 	}

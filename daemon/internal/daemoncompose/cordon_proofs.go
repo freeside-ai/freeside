@@ -17,6 +17,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
+// uncordonedProbeTimeout bounds an extra host's pre-job probe. A probe it
+// cuts short refuses the job and has the class proved again.
+const uncordonedProbeTimeout = time.Minute
+
 // cordonSuite is what cordonProofs runs on a host: the full suite and the
 // pre-job probe. A suite in this process and a host launcher's client both
 // offer it.
@@ -30,44 +34,61 @@ var (
 	_ cordonSuite = cordonhost.ClassSuite{}
 )
 
-// cordonProofs runs the cordoned suite on each execution host it holds and
-// keeps each host's proof condition (plan §5.7, Conformance per host). It
-// runs the full suite on a host when the host joins, on the doctor
-// schedule, and before a job when the host's configuration digest has
-// changed since its last pass; the pre-job probe runs on the job's own
-// host. Each record a host's suite writes is bound to that host by the
-// recorder Recorder hands out, so a pass on one host admits nothing on
-// another.
+// cordonProofs runs the suite of each class on each execution host it holds
+// and keeps each host's proof condition (plan §5.7, Conformance per host).
+// It runs a class's full suite on a host when the host joins, on the doctor
+// schedule, after a named host's hello names another configuration digest
+// for the class or another launcher process, and before a job of the
+// cordoned class when that digest has changed since its last pass; the
+// pre-job probe runs on the job's own host, for its class. Each record a host's suite writes is
+// bound to that host by the recorder Recorder hands out and names its
+// suite's class, so a pass on one host admits nothing on another, and a
+// pass of one class nothing of another.
 //
 // It sets domain.ExecutionHostProofNotCurrent on a host exactly when the
 // host's newest cordoned record isn't a pass, after each full pass and each
 // failed probe ends; a recheck under way doesn't set it. Only cordoned
-// records count, and a host it holds no
-// suite for keeps whatever conditions it has.
+// records count: an uncordoned class's proof decides only its own
+// admission. A host it holds no cordoned suite for keeps whatever
+// conditions it has.
 //
 // Tier A: it binds each record to the host whose suite wrote it, and
-// decides when a host's proof is run again.
+// decides when a host's proof of a class is run again.
 type cordonProofs struct {
 	store  *store.Store
 	now    func() time.Time
 	logger *slog.Logger
 
-	mu    sync.Mutex
-	hosts map[domain.ExecutionHostID]*hostProof
+	mu     sync.Mutex
+	proofs map[hostClass]*hostProof
 }
 
-// hostProof is one host's suite and what the runner knows of its passes.
+// hostClass is one class on one execution host.
+type hostClass struct {
+	host  domain.ExecutionHostID
+	class domain.RunnerBackendClass
+}
+
+// hostProof is one class's suite on one host and what the runner knows of
+// its passes.
 type hostProof struct {
 	suite cordonSuite
-	// digest reads the host's current configuration digest.
+	// digest reads the class's current configuration digest on the host.
 	digest func() domain.Digest
 
-	// pass serializes the host's full passes, so two never overlap on a
-	// host, and guards provedUnder.
+	// pass serializes the class's full passes, so two never overlap on a
+	// host, and guards the fields below it but settle.
 	pass sync.Mutex
-	// provedUnder is the configuration digest the host's last completed
-	// full pass ran under, whatever its outcome; empty until one completes.
+	// provedUnder is the configuration digest the class's last completed
+	// full pass ran under, whatever its outcome; empty until one completes,
+	// after one that didn't, and after a probe that shows the launcher may
+	// have lost what the pass declared (preJobUncordoned).
 	provedUnder domain.Digest
+	// passed is whether the last pass passed and no probe since has failed
+	// a check of it.
+	passed bool
+	// provedOn is the launcher process Join last completed a pass on.
+	provedOn string
 
 	// settle serializes the host's condition updates apart from its
 	// passes, so a probe's failure is settled without waiting out a pass,
@@ -76,7 +97,7 @@ type hostProof struct {
 }
 
 func newCordonProofs(st *store.Store, logger *slog.Logger) *cordonProofs {
-	return &cordonProofs{store: st, now: func() time.Time { return time.Now().UTC() }, logger: logger, hosts: map[domain.ExecutionHostID]*hostProof{}}
+	return &cordonProofs{store: st, now: func() time.Time { return time.Now().UTC() }, logger: logger, proofs: map[hostClass]*hostProof{}}
 }
 
 // Recorder is the recorder a suite on host writes its records through.
@@ -84,60 +105,119 @@ func (p *cordonProofs) Recorder(host domain.ExecutionHostID) StoreConformanceRec
 	return StoreConformanceRecorder{Store: p.store, Host: host}
 }
 
-// Add holds suite for host, whose current configuration digest digest
-// reads, and runs its full pass. The suite must record through
-// Recorder(host). A failed pass leaves the host undeclared and is logged;
-// Add returns only a record the store didn't take, a condition it couldn't
-// write, or ctx's end.
+// Add holds suite as class's on host, whose current configuration digest
+// for the class digest reads, and runs its full pass. The suite must record
+// class through Recorder(host). A failed pass leaves the class undeclared
+// on the host and is logged; Add returns only a record the store didn't
+// take, a condition it couldn't write, or ctx's end.
 func (p *cordonProofs) Add(
-	ctx context.Context, host domain.ExecutionHostID, suite cordonSuite, digest func() domain.Digest,
+	ctx context.Context, host domain.ExecutionHostID, class domain.RunnerBackendClass,
+	suite cordonSuite, digest func() domain.Digest,
 ) error {
+	at := hostClass{host, class}
 	h := &hostProof{suite: suite, digest: digest}
 	p.mu.Lock()
-	if _, held := p.hosts[host]; held {
+	if _, held := p.proofs[at]; held {
 		p.mu.Unlock()
-		return fmt.Errorf("cordon proofs: host %q already has a suite", host)
+		return fmt.Errorf("cordon proofs: host %q already has a %s suite", host, class)
 	}
-	p.hosts[host] = h
+	p.proofs[at] = h
 	p.mu.Unlock()
-	return p.full(ctx, host, h)
+	return p.full(ctx, at, h)
 }
 
-// RunScheduled runs the full pass on every host it holds, one host at a
-// time in id order, as the scheduled doctor pass does. One host's failed
-// pass doesn't stop the others; it returns, joined, what Add would.
+// Join holds suite as class's on host as Add does, unless it already holds
+// one, and runs the class's full pass unless the last one completed under
+// its configuration digest there and on launcher, the host's launcher
+// process: a launcher declares nothing it didn't prove since it started. It
+// returns what Add would, or that the pass didn't complete.
+func (p *cordonProofs) Join(
+	ctx context.Context, host domain.ExecutionHostID, class domain.RunnerBackendClass,
+	suite cordonSuite, digest func() domain.Digest, launcher string,
+) error {
+	at := hostClass{host, class}
+	p.mu.Lock()
+	h, held := p.proofs[at]
+	if !held {
+		h = &hostProof{suite: suite, digest: digest}
+		p.proofs[at] = h
+	}
+	p.mu.Unlock()
+	h.pass.Lock()
+	defer h.pass.Unlock()
+	if h.provedUnder == h.digest() && h.provedOn == launcher {
+		return nil
+	}
+	if err := p.passLocked(ctx, at, h); err != nil {
+		return err
+	}
+	if h.provedUnder == "" {
+		return cordonhost.ErrNoAnswer
+	}
+	h.provedOn = launcher
+	return nil
+}
+
+// RunScheduled runs the full pass of every class on every host it holds, as
+// the scheduled doctor pass does: one at a time, hosts in id order, and
+// each host's cordoned class first, since the host's proof condition reads
+// that one. One failed pass doesn't stop the others; it returns, joined,
+// what Add would.
 func (p *cordonProofs) RunScheduled(ctx context.Context) error {
 	p.mu.Lock()
-	ids := slices.SortedFunc(maps.Keys(p.hosts), cmp.Compare[domain.ExecutionHostID])
-	hosts := make([]*hostProof, len(ids))
-	for i, id := range ids {
-		hosts[i] = p.hosts[id]
+	held := slices.SortedFunc(maps.Keys(p.proofs), func(a, b hostClass) int {
+		return cmp.Or(cmp.Compare(a.host, b.host), cordonedFirst(a.class, b.class), cmp.Compare(a.class, b.class))
+	})
+	proofs := make([]*hostProof, len(held))
+	for i, at := range held {
+		proofs[i] = p.proofs[at]
 	}
 	p.mu.Unlock()
 	var errs []error
-	for i, id := range ids {
+	for i, at := range held {
 		if ctx.Err() != nil {
 			return errors.Join(append(errs, ctx.Err())...)
 		}
-		errs = append(errs, p.full(ctx, id, hosts[i]))
+		errs = append(errs, p.full(ctx, at, proofs[i]))
 	}
 	return errors.Join(errs...)
 }
 
-// PreJob proves host before a job runs there: it reruns the full pass when
-// the host's configuration digest differs from the one its last pass ran
-// under, then runs the pre-job probe. A failed probe refuses the job and
-// settles the host's proof condition.
-func (p *cordonProofs) PreJob(ctx context.Context, host domain.ExecutionHostID) error {
-	h, err := p.host(host)
+// cordonedFirst orders the cordoned class before any other.
+func cordonedFirst(a, b domain.RunnerBackendClass) int {
+	rank := func(class domain.RunnerBackendClass) int {
+		if class == domain.BackendCordonedHostProcess {
+			return 0
+		}
+		return 1
+	}
+	return cmp.Compare(rank(a), rank(b))
+}
+
+// PreJob proves class on host before a job of it runs there: it reruns the
+// class's full pass when its configuration digest there differs from the
+// one its last pass ran under, then runs its pre-job probe. A failed probe
+// refuses the job and settles the host's proof condition.
+//
+// The stage driver calls it holding the lock every other start, inspection,
+// and cancellation takes. An uncordoned class runs only on an extra host,
+// which may be busy or not answer, so its job waits for neither a pass nor
+// an unanswered probe: it is refused while a pass runs, and until Join or
+// the doctor schedule has proved a changed configuration.
+func (p *cordonProofs) PreJob(ctx context.Context, host domain.ExecutionHostID, class domain.RunnerBackendClass) error {
+	at := hostClass{host, class}
+	h, err := p.proof(at)
 	if err != nil {
 		return err
+	}
+	if class.Uncordoned() {
+		return preJobUncordoned(ctx, at, h)
 	}
 	// The digest is compared and the pass run under one hold of the pass
 	// lock, so jobs that see the same change rerun it once.
 	h.pass.Lock()
 	if h.provedUnder != h.digest() {
-		err = p.passLocked(ctx, host, h)
+		err = p.passLocked(ctx, at, h)
 	}
 	h.pass.Unlock()
 	if err != nil {
@@ -147,46 +227,91 @@ func (p *cordonProofs) PreJob(ctx context.Context, host domain.ExecutionHostID) 
 	if probeErr == nil {
 		return nil
 	}
-	return errors.Join(probeErr, p.settle(ctx, host, h, false))
+	return errors.Join(probeErr, p.settle(ctx, at, h, false))
+}
+
+// preJobUncordoned is PreJob for a class that runs only on an extra host. It
+// sets no proof condition, since only the cordoned class has one.
+//
+// A probe or a launch whose connection drops withdraws the launcher's
+// declaration, and the record of that can't reach the store, which still
+// reads the class as proved. So an unanswered probe, or one refused for want
+// of a declaration the last pass made, marks the class for the next Join.
+// Until that has run, a host that doesn't answer is asked nothing more here.
+func preJobUncordoned(ctx context.Context, at hostClass, h *hostProof) error {
+	if !h.pass.TryLock() {
+		return fmt.Errorf("cordon proofs: a full pass of %s is running on host %q", at.class, at.host)
+	}
+	current := h.provedUnder == h.digest()
+	h.pass.Unlock()
+	if !current {
+		return fmt.Errorf("cordon proofs: host %q's %s configuration changed since its last full pass", at.host, at.class)
+	}
+	ctx, cancel := context.WithTimeout(ctx, uncordonedProbeTimeout)
+	defer cancel()
+	err := h.suite.ProbeBeforeJob(ctx)
+	if err == nil {
+		return nil
+	}
+	var failed *cordon.ConformanceFailure
+	undeclared := errors.As(err, &failed) && failed.Check == cordon.CheckDeclaration
+	// A pass that began meanwhile settles both for itself.
+	if h.pass.TryLock() {
+		defer h.pass.Unlock()
+		switch {
+		case errors.Is(err, cordonhost.ErrNoAnswer), undeclared && h.passed:
+			h.provedUnder = ""
+		case failed != nil:
+			h.passed = false
+		}
+	}
+	return err
 }
 
 // Settle brings host's proof condition in line with its newest cordoned
-// record, for a caller that saw a check fail outside the runner, such as
-// the probe a launch that requires proof runs again.
-func (p *cordonProofs) Settle(ctx context.Context, host domain.ExecutionHostID) error {
-	h, err := p.host(host)
+// record, for a caller that saw a check of class fail outside the runner,
+// such as the probe a launch that requires proof runs again. Only the
+// cordoned class has a condition to settle.
+func (p *cordonProofs) Settle(ctx context.Context, host domain.ExecutionHostID, class domain.RunnerBackendClass) error {
+	at := hostClass{host, class}
+	h, err := p.proof(at)
 	if err != nil {
 		return err
 	}
-	return p.settle(ctx, host, h, false)
+	return p.settle(ctx, at, h, false)
 }
 
-func (p *cordonProofs) host(host domain.ExecutionHostID) (*hostProof, error) {
+func (p *cordonProofs) proof(at hostClass) (*hostProof, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	h, ok := p.hosts[host]
+	h, ok := p.proofs[at]
 	if !ok {
-		return nil, fmt.Errorf("cordon proofs: no suite for host %q", host)
+		return nil, fmt.Errorf("cordon proofs: no %s suite for host %q", at.class, at.host)
 	}
 	return h, nil
 }
 
-// full runs host's full pass and settles its proof condition. A failed
-// pass is logged and returns nil; it returns a record the store didn't
-// take, a condition it couldn't write, or ctx's end.
-func (p *cordonProofs) full(ctx context.Context, host domain.ExecutionHostID, h *hostProof) error {
+// full runs a class's full pass on its host and settles the host's proof
+// condition. A failed pass is logged and returns nil; it returns a record
+// the store didn't take, a condition it couldn't write, or ctx's end.
+func (p *cordonProofs) full(ctx context.Context, at hostClass, h *hostProof) error {
 	h.pass.Lock()
 	defer h.pass.Unlock()
-	return p.passLocked(ctx, host, h)
+	return p.passLocked(ctx, at, h)
 }
 
 // passLocked is full's body, run with h.pass held.
-func (p *cordonProofs) passLocked(ctx context.Context, host domain.ExecutionHostID, h *hostProof) error {
+func (p *cordonProofs) passLocked(ctx context.Context, at hostClass, h *hostProof) error {
 	digest := h.digest()
+	h.provedUnder = ""
 	err := h.suite.Full(ctx)
-	settleErr := p.settle(ctx, host, h, true)
+	settleErr := p.settle(ctx, at, h, true)
 	switch {
 	case err == nil:
+	case errors.Is(err, cordonhost.ErrNoAnswer) && ctx.Err() == nil:
+		p.log(slog.LevelWarn, "the host-process class's pass was cut short; it runs again once the host answers",
+			"host", at.host, "class", at.class, "reason", err.Error())
+		return settleErr
 	case errors.Is(err, cordon.ErrConformanceRecord):
 		return errors.Join(err, settleErr)
 	case ctx.Err() != nil:
@@ -194,23 +319,26 @@ func (p *cordonProofs) passLocked(ctx context.Context, host domain.ExecutionHost
 	}
 	// The pass completed under digest, whatever its outcome, so a job
 	// reruns it only when the configuration changes again.
-	h.provedUnder = digest
+	h.provedUnder, h.passed = digest, err == nil
 	if settleErr != nil {
 		return settleErr
 	}
 	if err == nil {
 		// The digest is what `freesided doctor -cordon-configuration-digest`
-		// takes, so the log is where an operator finds it.
-		p.log(slog.LevelInfo, "the cordoned class is proven", "host", host, "configuration_digest", digest)
+		// takes for the cordoned class, so the log is where an operator
+		// finds it.
+		p.log(slog.LevelInfo, "the host-process class is proven",
+			"host", at.host, "class", at.class, "configuration_digest", digest)
 		return nil
 	}
-	p.log(slog.LevelWarn, "the cordoned class declares nothing on this host; unattended admission refuses it "+
-		"until a pass succeeds", "host", host, "configuration_digest", digest, "reason", err.Error())
+	p.log(slog.LevelWarn, "the host-process class declares nothing on this host; unattended admission refuses it "+
+		"until a pass succeeds", "host", at.host, "class", at.class, "configuration_digest", digest, "reason", err.Error())
 	return nil
 }
 
-// settle sets host's proof condition when its newest cordoned record isn't
-// a pass and clears it when it is. It reads first and writes only when the
+// settle sets the host's proof condition when its newest cordoned record
+// isn't a pass and clears it when it is, after a check of the cordoned
+// class; any other class's leaves the condition alone. It reads first and writes only when the
 // condition changes, because every Write moves the server revision.
 //
 // Outside a pass (endOfPass false), a superseded newest record means a
@@ -220,7 +348,11 @@ func (p *cordonProofs) passLocked(ctx context.Context, host domain.ExecutionHost
 // settles at its end, a canceled one included, since it runs without ctx's
 // cancel, as the suite records its own steps; a canceled pass's marker
 // stays newest and sets the condition until the next pass.
-func (p *cordonProofs) settle(ctx context.Context, host domain.ExecutionHostID, h *hostProof, endOfPass bool) error {
+func (p *cordonProofs) settle(ctx context.Context, at hostClass, h *hostProof, endOfPass bool) error {
+	if at.class != domain.BackendCordonedHostProcess {
+		return nil
+	}
+	host := at.host
 	ctx = context.WithoutCancel(ctx)
 	h.settle.Lock()
 	defer h.settle.Unlock()
