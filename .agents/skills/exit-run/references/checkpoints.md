@@ -1,14 +1,16 @@
 # Checkpoint Lists
 
-Templates for the exit run's gate table and its operator checkpoints: the
+Templates for the exit run's blocked notice, its gate table, and its
+operator checkpoints: the
 handover from `prod` that opens every run, five more on every run, a sixth
 when a seeded pass has a row that needs a device, and the hand back to
 `prod` that closes a run that paused it.
 SKILL.md says when each is used; this file fixes their shape so every run
 asks the same way. Replace every bracketed placeholder and delete rows the
 contract doesn't need, then run `scripts/check-checkpoint.py` on the
-filled list (SKILL.md says when). Send each list as one message and wait for all of
-its answers; between lists, ask the operator nothing. A row marked
+filled list (SKILL.md says when). Send each list as one message, with
+one blocked notice (Blocked Notice, below), and wait for all of its
+answers; between lists, ask the operator nothing. A row marked
 "(after my step)" waits for something you do mid-list, such as a test
 notification; the row says what to watch for, and you say when you sent
 it.
@@ -18,6 +20,26 @@ operator never reports what the record shows (status, timeline, delivery,
 spend): read those with `freesided inspect task` and `freesided follow
 -snapshot`. Every list ends with the same last row: a screenshot of
 anything that looks wrong, on either device.
+
+## Blocked Notice
+
+Sent with the host's notification tool each time the run starts waiting on
+a person: with every list below, when an owner decision blocks the next
+step, with a batch of decisions that can wait, and when the run stops and
+reports (SKILL.md, When The Run Waits On A Person). One line, under 200
+characters, sent once per ask, in the first shape for an ask and the
+second for a stop:
+
+```text
+exit run #<tracker> needs you: <the one action> (<where the detail is>)
+exit run #<tracker> stopped: <why, in a few words> (<where the report is>)
+```
+
+For example: `exit run #1211 needs you: pair the Mac and iPhone (pairing
+list in the terminal)`, or `exit run #1211 stopped: deputy self-check
+failed (Exit Preparation comment on #1211)`. `<where the detail is>` names
+the checkpoint message or a link. Never put a pairing code, token, or
+other secret in a notice; the pairing code goes only in its list.
 
 ## Gate Table
 
