@@ -168,7 +168,7 @@ func exerciseSettingsSetAndShow(t *testing.T, ctx context.Context, dbPath string
 // applies, one row per answer (#3209). allowed_paths stands for the sections
 // the per-task gates read (hand_back_label too), the repository adds that
 // its loops follow at the next start, approved_recipe that readiness does,
-// writer_class applies at the next admission, and agent_image stands for
+// writer_class applies at the next admission (simulator too), and agent_image stands for
 // the sections composed at start (enabled too).
 func TestProjectSectionTakesEffect(t *testing.T) {
 	t.Parallel()
@@ -177,6 +177,7 @@ func TestProjectSectionTakesEffect(t *testing.T) {
 		domain.ProjectSectionRepository:     repositoryTakeEffect,
 		domain.ProjectSectionApprovedRecipe: recipeTakeEffect,
 		domain.ProjectSectionWriterClass:    nextAdmissionTakeEffect,
+		domain.ProjectSectionSimulator:      nextAdmissionTakeEffect,
 		domain.ProjectSectionAgentImage:     settingsTakeEffect,
 	} {
 		if got := settingsSetTakesEffect("project-widgets", string(section)); got != want {
@@ -246,6 +247,54 @@ func TestSettingsSetImagesAgentBaseRoundTrips(t *testing.T) {
 	if err := json.Unmarshal(instance.Sections[0].Value, &shown); err != nil ||
 		shown.AgentBase == nil || string(*shown.AgentBase) != image("agent-claude") {
 		t.Fatalf("images value %s (%v), want agent_base %s", instance.Sections[0].Value, err, image("agent-claude"))
+	}
+}
+
+// TestSettingsSetUncordonedSectionsThroughTheGate: the operator sets and
+// clears the Simulator and desktop-control settings like any optional
+// section, each applies at the next admission, and a value that isn't
+// {"enabled": bool} is refused.
+func TestSettingsSetUncordonedSectionsThroughTheGate(t *testing.T) {
+	t.Parallel()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	seedTemplateStore(t, dbPath)
+	ctx := t.Context()
+	for _, section := range []string{"simulator", "desktop_control"} {
+		out, err := runSettings(t, ctx, "set", "-db", dbPath, "-project", "project-widgets",
+			"-section", section, "-value", `{"enabled":true}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var set settingsSetResult
+		if err := json.Unmarshal([]byte(out), &set); err != nil || set.TakesEffect != nextAdmissionTakeEffect {
+			t.Fatalf("%s set result %q (%v), want it to apply %s", section, out, err, nextAdmissionTakeEffect)
+		}
+		if _, err := runSettings(t, ctx, "set", "-db", dbPath, "-project", "project-widgets",
+			"-section", section, "-value", `{"enabled":"yes"}`); err == nil || !strings.Contains(err.Error(), section) {
+			t.Fatalf("%s set to a string: error %v, want it to name the section", section, err)
+		}
+	}
+	if _, err := runSettings(t, ctx, "set", "-db", dbPath, "-project", "project-widgets",
+		"-section", "simulator", "-clear"); err != nil {
+		t.Fatalf("clearing simulator: %v", err)
+	}
+	out, err := runSettings(t, ctx, "show", "-db", dbPath, "-project", "project-widgets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var project domain.ProjectSettingsRecord
+	if err := json.Unmarshal([]byte(out), &project); err != nil {
+		t.Fatal(err)
+	}
+	sections := map[domain.ProjectSettingsSection]domain.EnabledSettings{}
+	for _, revision := range project.Sections {
+		var value domain.EnabledSettings
+		if json.Unmarshal(revision.Value, &value) == nil {
+			sections[revision.Section] = value
+		}
+	}
+	if _, set := sections[domain.ProjectSectionSimulator]; set || !sections[domain.ProjectSectionDesktopControl].Enabled {
+		t.Fatalf("project sections %+v, want simulator cleared and desktop_control on", sections)
 	}
 }
 
@@ -360,8 +409,10 @@ func TestSettingsImportYieldsTheFileSettings(t *testing.T) {
 				t.Fatalf("loaded revisions %d and %d, import wrote %d and %d",
 					got.InstanceRevision, got.ProjectRevision, result.InstanceRevision, result.ProjectRevision)
 			}
-			if got.Instance.Execution != nil || got.Project.Enabled != nil {
-				t.Fatalf("import set a switch: execution %+v, enabled %+v", got.Instance.Execution, got.Project.Enabled)
+			if got.Instance.Execution != nil || got.Project.Enabled != nil ||
+				got.Project.Simulator != nil || got.Project.DesktopControl != nil {
+				t.Fatalf("import set a switch: execution %+v, enabled %+v, simulator %+v, desktop_control %+v",
+					got.Instance.Execution, got.Project.Enabled, got.Project.Simulator, got.Project.DesktopControl)
 			}
 			// images.agent_base is imported when the file has it and left
 			// unset when it doesn't (#3705).

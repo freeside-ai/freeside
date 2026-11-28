@@ -65,6 +65,7 @@ func StoredProjectAuthority(ctx context.Context, tx *store.ReadTx, project domai
 	if settings.HandBackLabel != nil {
 		authority.HandBackLabel = *settings.HandBackLabel
 	}
+	authority.Simulator, authority.DesktopControl = settings.Uncordoned()
 	return authority, nil
 }
 

@@ -13,7 +13,7 @@ import (
 // ProjectAuthority is what a project's current settings grant its tasks: the
 // repository a task is admitted, started, imported, and published against,
 // the paths it may change, the recipe its images must be built from, the
-// hand-back label, and the writer class. The path, repository, recipe,
+// hand-back label, the writer class, and the uncordoned settings. The path, repository, recipe,
 // review, and hand-back gates read it per task from the task's project
 // (#3209), so an edit to a project's settings reaches the task's next gate
 // without a restart.
@@ -39,6 +39,12 @@ type ProjectAuthority struct {
 	// every admission, so the run's proofs bind that recipe, and the
 	// writer-class resolver reads it as the project having no image.
 	RecipeBinding *domain.RecipeBinding
+	// Simulator and DesktopControl are the project's uncordoned settings
+	// (#3629), false when unset. Admission maps a cordoned writer launch
+	// through them to its uncordoned class (domain.UncordonedClass). A fixed
+	// authority leaves both false: a settings file has neither section.
+	Simulator      bool
+	DesktopControl bool
 }
 
 // ProjectAuthoritySource reads a project's current authority inside the

@@ -32,6 +32,14 @@ const (
 	// daemon composes its driver for (#2083). Unset reads as not enabled,
 	// and settings import never writes it.
 	ProjectSectionEnabled ProjectSettingsSection = "enabled"
+	// ProjectSectionSimulator and ProjectSectionDesktopControl let the
+	// project's cordoned writers use the Simulator or control the desktop
+	// (§5.7, "Seeing its own work is standard"; #3629). Each is honored only
+	// on a host whose run account isn't the daemon owner's, and records the
+	// run under an uncordoned class (UncordonedClass). Unset reads as off,
+	// neither is ever a default, and settings import never writes one.
+	ProjectSectionSimulator      ProjectSettingsSection = "simulator"
+	ProjectSectionDesktopControl ProjectSettingsSection = "desktop_control"
 )
 
 // AllProjectSettingsSections lists every ProjectSettingsSection in the order
@@ -39,14 +47,14 @@ const (
 var AllProjectSettingsSections = []ProjectSettingsSection{
 	ProjectSectionRepository, ProjectSectionAllowedPaths, ProjectSectionApprovedRecipe,
 	ProjectSectionAgentImage, ProjectSectionRecipeBinding, ProjectSectionHandBackLabel, ProjectSectionWriterClass,
-	ProjectSectionEnabled,
+	ProjectSectionEnabled, ProjectSectionSimulator, ProjectSectionDesktopControl,
 }
 
 func (s ProjectSettingsSection) valid() bool {
 	switch s {
 	case ProjectSectionRepository, ProjectSectionAllowedPaths, ProjectSectionApprovedRecipe,
 		ProjectSectionAgentImage, ProjectSectionRecipeBinding, ProjectSectionHandBackLabel, ProjectSectionWriterClass,
-		ProjectSectionEnabled:
+		ProjectSectionEnabled, ProjectSectionSimulator, ProjectSectionDesktopControl:
 		return true
 	default:
 		return false
@@ -67,7 +75,7 @@ func ParseProjectSettingsSection(name string) (ProjectSettingsSection, error) {
 func (s ProjectSettingsSection) Optional() bool {
 	switch s {
 	case ProjectSectionAgentImage, ProjectSectionRecipeBinding, ProjectSectionHandBackLabel,
-		ProjectSectionWriterClass, ProjectSectionEnabled:
+		ProjectSectionWriterClass, ProjectSectionEnabled, ProjectSectionSimulator, ProjectSectionDesktopControl:
 		return true
 	case ProjectSectionRepository, ProjectSectionAllowedPaths, ProjectSectionApprovedRecipe:
 		return false
@@ -108,6 +116,16 @@ type ProjectSettings struct {
 	WriterClass *RunnerBackendClass `json:"writer_class"`
 	// Enabled is the project's switch; unset reads as not enabled.
 	Enabled *EnabledSettings `json:"enabled"`
+	// Simulator and DesktopControl are the uncordoned settings; unset reads
+	// as off. Read them through Uncordoned.
+	Simulator      *EnabledSettings `json:"simulator"`
+	DesktopControl *EnabledSettings `json:"desktop_control"`
+}
+
+// Uncordoned reports whether the Simulator and desktop-control settings are
+// on. An unset section and {"enabled": false} both read as off.
+func (s ProjectSettings) Uncordoned() (simulator, desktopControl bool) {
+	return s.Simulator != nil && s.Simulator.Enabled, s.DesktopControl != nil && s.DesktopControl.Enabled
 }
 
 // Validate checks every section that is set and that every required one
@@ -200,6 +218,16 @@ func (s ProjectSettings) ValidateSection(section ProjectSettingsSection) error {
 			return errors.New("enabled is required")
 		}
 		return nil
+	case ProjectSectionSimulator:
+		if s.Simulator == nil {
+			return errors.New("simulator is required")
+		}
+		return nil
+	case ProjectSectionDesktopControl:
+		if s.DesktopControl == nil {
+			return errors.New("desktop_control is required")
+		}
+		return nil
 	}
 	return fmt.Errorf("project settings section %q: %w", section, ErrUnknownSettingsSection)
 }
@@ -237,6 +265,10 @@ func (s *ProjectSettings) field(section ProjectSettingsSection) any {
 		return &s.WriterClass
 	case ProjectSectionEnabled:
 		return &s.Enabled
+	case ProjectSectionSimulator:
+		return &s.Simulator
+	case ProjectSectionDesktopControl:
+		return &s.DesktopControl
 	}
 	return nil
 }
@@ -266,6 +298,10 @@ func (s ProjectSettings) unset(section ProjectSettingsSection) bool {
 		return s.WriterClass == nil
 	case ProjectSectionEnabled:
 		return s.Enabled == nil
+	case ProjectSectionSimulator:
+		return s.Simulator == nil
+	case ProjectSectionDesktopControl:
+		return s.DesktopControl == nil
 	case ProjectSectionRepository, ProjectSectionAllowedPaths, ProjectSectionApprovedRecipe:
 	}
 	return false

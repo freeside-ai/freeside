@@ -133,6 +133,21 @@ func TestSettingsGolden(t *testing.T) {
 		t.Fatalf("no-image project Validate: %v", err)
 	}
 	assertSettingsGolden(t, "project_settings_recipe_binding", noImage)
+	// The uncordoned settings (#3629): each alone, the other unset or off,
+	// and both. The project_settings fixture above holds neither.
+	on, off := &domain.EnabledSettings{Enabled: true}, &domain.EnabledSettings{Enabled: false}
+	for name, uncordoned := range map[string][2]*domain.EnabledSettings{
+		"project_settings_simulator":                 {on, nil},
+		"project_settings_desktop_control":           {off, on},
+		"project_settings_simulator_desktop_control": {on, on},
+	} {
+		settings := projectSettingsFixture()
+		settings.Simulator, settings.DesktopControl = uncordoned[0], uncordoned[1]
+		if err := settings.Validate(); err != nil {
+			t.Fatalf("%s Validate: %v", name, err)
+		}
+		assertSettingsGolden(t, name, settings)
+	}
 	binding := recipeBindingFixture()
 	if err := binding.Validate(); err != nil {
 		t.Fatalf("recipe binding Validate: %v", err)
@@ -691,5 +706,50 @@ func TestImageBuildLimitReadsOneWhenUnset(t *testing.T) {
 	}
 	if limit := instanceSettingsFixture().ImageBuildLimit(); limit != 2 {
 		t.Fatalf("set limit = %d, want 2", limit)
+	}
+}
+
+// TestUncordonedSettingsReadOffUnlessSetOn pins the fold of the Simulator
+// and desktop-control sections: each reads off when unset and when set to
+// {"enabled": false}, reads on only when set on, and follows a later
+// revision, including a clear.
+func TestUncordonedSettingsReadOffUnlessSetOn(t *testing.T) {
+	steps := []struct {
+		section            domain.ProjectSettingsSection
+		value              string
+		simulator, desktop bool
+	}{
+		{domain.ProjectSectionSimulator, `{"enabled":false}`, false, false},
+		{domain.ProjectSectionSimulator, `{"enabled":true}`, true, false},
+		{domain.ProjectSectionDesktopControl, `{"enabled":true}`, true, true},
+		{domain.ProjectSectionSimulator, ``, false, true},
+	}
+	if simulator, desktop := projectSettingsFixture().Uncordoned(); simulator || desktop {
+		t.Fatalf("unset settings read simulator %t, desktop %t; want both off", simulator, desktop)
+	}
+	revisions := []domain.ProjectSettingsRevision{}
+	for _, section := range domain.AllProjectSettingsSections {
+		value, err := projectSettingsFixture().SectionValue(section)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if value != nil {
+			revisions = append(revisions, projectRevision(t, len(revisions)+1, section, value))
+		}
+	}
+	for _, step := range steps {
+		revisions = append(revisions, projectRevision(t, len(revisions)+1, step.section, json.RawMessage(step.value)))
+		record, err := domain.NewProjectSettingsRecord("project-widgets", revisions)
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings, err := record.Settings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if simulator, desktop := settings.Uncordoned(); simulator != step.simulator || desktop != step.desktop {
+			t.Fatalf("after %s = %q: simulator %t, desktop %t; want %t, %t",
+				step.section, step.value, simulator, desktop, step.simulator, step.desktop)
+		}
 	}
 }

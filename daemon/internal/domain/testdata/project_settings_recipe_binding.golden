@@ -19,5 +19,7 @@
   "writer_class": "cordoned_host_process",
   "enabled": {
     "enabled": true
-  }
+  },
+  "simulator": null,
+  "desktop_control": null
 }

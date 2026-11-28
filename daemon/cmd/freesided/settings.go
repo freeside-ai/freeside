@@ -32,7 +32,8 @@ const settingsTakeEffect = "at the daemon's next start"
 
 // nextAdmissionTakeEffect is when a section the admitting transaction reads
 // applies: the cordoned launch cap (#3471) and the project's writer class,
-// which each admission resolves from the project's current record (#3209).
+// Simulator, and desktop-control settings, which each admission resolves from
+// the project's current record (#3209, #3629).
 const nextAdmissionTakeEffect = "at the next admission"
 
 // nextGateTakeEffect is when a section the path, publish, recipe, and
@@ -78,7 +79,7 @@ func projectSectionTakesEffect(section domain.ProjectSettingsSection) string {
 		return repositoryTakeEffect
 	case domain.ProjectSectionApprovedRecipe:
 		return recipeTakeEffect
-	case domain.ProjectSectionWriterClass:
+	case domain.ProjectSectionWriterClass, domain.ProjectSectionSimulator, domain.ProjectSectionDesktopControl:
 		return nextAdmissionTakeEffect
 	case domain.ProjectSectionAgentImage, domain.ProjectSectionRecipeBinding, domain.ProjectSectionEnabled:
 		return settingsTakeEffect
