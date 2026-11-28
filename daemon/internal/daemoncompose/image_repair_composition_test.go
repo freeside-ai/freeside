@@ -37,8 +37,12 @@ func TestImageUpkeepSubmitsMaintenanceOnlyWithImageSelection(t *testing.T) {
 			return "", nil
 		},
 	} {
-		upkeeps, err := composeImageUpkeeps(t.Context(), st, signet.NewService(st), nil, cfg,
-			&ClaudeComposition{selectImage: selection}, nil, nil, nil)
+		loops, err := servedLoops(t.Context(), st, cfg, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		upkeeps, err := composeImageUpkeeps(st, signet.NewService(st), nil, cfg,
+			&ClaudeComposition{selectImage: selection}, nil, loops, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

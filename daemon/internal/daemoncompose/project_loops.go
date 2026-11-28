@@ -131,6 +131,22 @@ func repositoryLoops(
 	return loops, nil
 }
 
+// servedLoops are the loop entries of the repositories cfg's daemon serves:
+// the configured one until #3213.
+func servedLoops(
+	ctx context.Context, st *store.Store, cfg ClaudeStartupConfig,
+	manualProjects map[domain.ProjectID]engine.ManualInitiator,
+) ([]repositoryLoop, error) {
+	bound, err := bindManualProjects(ctx, st, manualProjects)
+	if err != nil {
+		return nil, err
+	}
+	return repositoryLoops([]loopRepository{{
+		Repo: cfg.Claude.Repo, RepositoryID: cfg.Claude.RepositoryID, BaseRef: cfg.Claude.BaseRef,
+		Project: cfg.Claude.ProjectID,
+	}}, cfg.IntakeInitiators, bound)
+}
+
 // tipWatches are the served repositories' tip watches, one per repository
 // in loop order.
 func tipWatches(loops []repositoryLoop) []repositoryTipWatch {

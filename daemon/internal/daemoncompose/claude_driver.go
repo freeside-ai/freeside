@@ -738,6 +738,9 @@ type ClaudeComposition struct {
 	// an attended composition, which runs no project image.
 	selectImage     engine.ImageSelection
 	bindImageUpkeep func(func(context.Context, int64) (*domain.ImageUpkeepHold, error))
+	// loops are the served repositories' loop entries, which image upkeep and
+	// the tip watches run over; ComposeClaudeWorkflow sets them.
+	loops []repositoryLoop
 	// agentBaseBump handles the agent_base_bump schedule, nil when no
 	// project takes its task; ComposeClaudeWorkflow sets it beside upkeep.
 	agentBaseBump  *agentBaseBump
@@ -804,6 +807,28 @@ type ClaudeComposition struct {
 	// same read-only issue grant, never on the publication token; nil when
 	// no App transport is composed.
 	openIssues *publish.OpenIssueLister
+}
+
+// resolveProjectImage reads the configured agent image's project-image record
+// and the preparation command its launches run. Only the unattended path runs
+// a project image; the attended conversation-turn path carries no preparation
+// and stays unchanged.
+func resolveProjectImage(
+	ctx context.Context, st *store.Store, cfg ClaudeDriverConfig,
+) (image domain.ProjectImage, preparation []string, err error) {
+	if cfg.OperatingMode != domain.ModeUnattended {
+		return domain.ProjectImage{}, nil, nil
+	}
+	var found bool
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		image, found, err = tx.GetProjectImageByRef(ctx, cfg.AgentImage)
+		return err
+	}); err != nil {
+		return domain.ProjectImage{}, nil, fmt.Errorf("resolve project image: %w", err)
+	}
+	preparation, err = projectimage.ResolvePreparation(image, found, cfg.AgentImage, cfg.Repo, cfg.RepositoryID)
+	return image, preparation, err
 }
 
 // seedAdmittedImagePointer makes the configured agent image the pointer's
@@ -940,25 +965,10 @@ func composeClaudeDriver(
 	}
 	// Resolve the workspace-hydration command before any network-touching
 	// composition, so an image the record alone rules out fails at startup
-	// without a network round trip. Only the unattended path runs a project
-	// image; the attended conversation-turn path carries no preparation and
-	// stays unchanged.
-	var (
-		preparation []string
-		image       domain.ProjectImage
-	)
-	if cfg.OperatingMode == domain.ModeUnattended {
-		var found bool
-		if readErr := st.Read(ctx, func(tx *store.ReadTx) error {
-			var err error
-			image, found, err = tx.GetProjectImageByRef(ctx, cfg.AgentImage)
-			return err
-		}); readErr != nil {
-			return nil, fmt.Errorf("resolve project image: %w", readErr)
-		}
-		if preparation, err = projectimage.ResolvePreparation(image, found, cfg.AgentImage, cfg.Repo, cfg.RepositoryID); err != nil {
-			return nil, err
-		}
+	// without a network round trip.
+	image, preparation, err := resolveProjectImage(ctx, st, cfg)
+	if err != nil {
+		return nil, err
 	}
 	if err := cfg.AuthorityLock.Covers(cfg.StateRoot); err != nil {
 		return nil, fmt.Errorf("open the App authority: %w", err)
