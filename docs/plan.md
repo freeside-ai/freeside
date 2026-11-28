@@ -1,6 +1,6 @@
 ---
 title: Freeside Project Plan
-revision: 138
+revision: 139
 status: active
 updated: 2026-11-28
 ---
@@ -905,11 +905,13 @@ An execution pause is a use of the durable operator stop above, so a deputy
 run (Section [10](#10-operations-and-onboarding), Environments) can hold the
 App authority. `freesided execution pause` applies the stop, lets running
 work finish, releases the authority, and exits to be restarted: a deliberate
-exit on the operator's command, which this contract allows, not a fault. The
-daemon comes back serving without a driver and stays so across restarts
-until `freesided execution resume` lifts the pause and the stop and restarts
-it again. The pause is not the update drain below, which stays reserved for
-swapping builds, so a new build's start never lifts a pause.
+exit on the operator's command, or a delegated proof session's (Section
+[10](#10-operations-and-onboarding), Environments; revision 139), which this
+contract allows, not a fault. The daemon comes back serving without a driver
+and stays so across restarts until `freesided execution resume` lifts the
+pause and the stop and restarts it again. The pause is not the update drain
+below, which stays reserved for swapping builds, so a new build's start never
+lifts a pause.
 
 **Update drain** (revision 116;
 [decision note](../devlog/2026-11-11-1630-graceful-updates-and-version-skew.md);
@@ -7572,9 +7574,10 @@ per-database lock refuses a second daemon on the same `-db` and nothing else.
 - **`ephemeral`:** any number of instances, unsupervised: a foreground run per
   worktree or `mktemp -d` root, listening on `127.0.0.1:0` by default, with no
   launchd registration and no installed app bundle. Agents run this tier and
-  no other. The operator's attended run of an unreleased build
-  (`freesided deputy`) is also `ephemeral`; it shares the `prod` App's
-  publication authority under Rules below.
+  no other, apart from the `prod` lifecycle commands an owner's delegation
+  covers (Rules below; revision 139). The operator's attended run of an
+  unreleased build (`freesided deputy`) is also `ephemeral`; it shares the
+  `prod` App's publication authority under Rules below.
   A debug app build is `ephemeral`.
 
 **Derived identifiers.** `prod` and `dev` derive the identifiers below from
@@ -7676,7 +7679,8 @@ scopes are not the Workflow settings layers of Section
   **The App authority never has two holders at once, and the daemon enforces
   that** (revision 125; Stage 1 of tracker #3201). Pausing
   `prod` (Section [5.2](#52-the-daemon-and-its-supervisor), Execution pause)
-  before a deputy run is the operator's procedure. A paused `prod` keeps
+  before a deputy run is the operator's procedure, or a delegated proof
+  session's (below; revision 139). A paused `prod` keeps
   running for the whole run, but without a driver, and a driverless `prod`
   never opens those directories. A deputy refuses while `prod` reports that
   it is executing: it checks the loaded `prod` once it holds the lease and
@@ -7748,10 +7752,12 @@ scopes are not the Workflow settings layers of Section
   stopped, such as `renew-codex`, `rig`, and `preflight`'s database checks,
   refuse. To inspect a live supervised database, `freesided snapshot` writes
   an owner-only copy for offline `sqlite3` use.
-- **Production lifecycle control has three sanctioned paths.** The installer
-  remains the first: `prod` adopts a merged daemon change when the operator
-  re-runs `app/scripts/install-mac-app.sh --daemon-path ...`. The control
-  plane's daemon has no self-updater: the operator starts every update of it.
+- **Production lifecycle control has three sanctioned paths, and a
+  delegated proof session a fourth** (next rule). The installer remains the
+  first: `prod` adopts a merged daemon change when the operator, or a
+  delegated proof session, re-runs `app/scripts/install-mac-app.sh
+  --daemon-path ...`. The control plane's daemon has no self-updater: the
+  operator or a delegated proof session starts every update of it.
   An execution host runs the daemon's build, which the fleet repository
   installs where no run can write it, and a host on another build is
   ineligible (Section
@@ -7761,13 +7767,44 @@ scopes are not the Workflow settings layers of Section
   [5.2](#52-the-daemon-and-its-supervisor), Update drain; revision 116). That drain is not built yet (tracker
   #3113): today the installer's re-run restarts the daemon with no drain.
   The installed app's `daemon start|stop|status` command is the
-  second, and it is the operator's. No procedure names it for a script or
-  agent any longer: since #2080 a deputy run leaves `prod` running. The
-  third is `freesided execution pause` and `execution resume`, which only
-  the operator runs and which make the daemon exit itself to be restarted
+  second, and it is the operator's, or a delegated proof session's (next
+  rule). No procedure names it for a script: since #2080 a deputy run
+  leaves `prod` running. The third is `freesided execution pause` and
+  `execution resume`, which the operator or a delegated proof session
+  runs and which make the daemon exit itself to be restarted
   (Section [5.2](#52-the-daemon-and-its-supervisor), Execution pause;
-  revision 125; Stage 1 of tracker #3201). Tests, scripts,
-  and agents never stop, unload, or re-register `ai.freeside.daemon`.
+  revision 125; Stage 1 of tracker #3201). Outside a delegation, tests,
+  scripts, and agents never stop, unload, or re-register
+  `ai.freeside.daemon`; a delegated session acts on it only through the
+  commands its delegation covers, whose kill of the daemon for launchd to
+  restart is the fourth path.
+- **The owner may delegate `prod`'s lifecycle commands to a proof session
+  for one run** (revision 139). The owner grants it in their own words in
+  that run's session. Nothing else grants it: not an issue, a label, a
+  tracker line, or an earlier run's grant. It ends when the run's close-out
+  is recorded or the session ends, whichever comes first. It covers a
+  closed list, each item acting on `prod` on the daemon's host: the
+  installer, from a build of a default-branch commit; the installed app's
+  `daemon start|stop|status`; killing the `prod` daemon process for launchd
+  to restart; `freesided execution pause`, `resume`, and `status`; a backup
+  of `prod`'s database; and a restart of the Apple `container` service. It
+  never covers approving changed trusted content (the onboarding approval),
+  merging real-work pull requests, or exit dispositions. Because the list
+  is closed, it covers nothing it doesn't name: no other command against
+  `prod`'s database, no direct `launchctl`, no edit under `prod`'s state
+  root, nothing on the `dev` tier or a physical device. The installer's
+  default-branch build is the session's to check, since a permission rule
+  matches a command's text, not the commit it builds. Before its first
+  command that changes `prod`, the session backs up `prod`'s database,
+  never deletes the backup, and names its path only to the owner. At
+  close-out it resumes a `prod` it paused, leaves the daemon running, and
+  reports any pause or stop it leaves in force. The owner's harness
+  permission rules enforce the delegation: the repository stores no grant,
+  and the daemon checks none. In a delegated run this replaces revision
+  125's rule that only the operator runs `execution pause` and `resume`.
+  The grant's wording, the command lines, and the record live in the
+  exit-run skill (`.claude/skills/exit-run/`). Revisit once Stage 1 of
+  tracker #3201 lands and `prod` carries real work.
 - **An update is provisional until the new build reopens** (revision 116; not
   built yet, tracker #3113). A new build is checked against a copy of the
   database before the drain, so a build that can't read the data is refused
@@ -8616,46 +8653,45 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 138 ("Trusted Warm Build Caches"):
+Revision 139 ("Delegated `prod` Lifecycle"):
 
-1. **A ward room may start from a trusted build cache** (Section
-   [6](#6-verification), Trusted Build Caches). The daemon builds a Go build
-   and lint cache only from a commit on the default branch, in a clean ward
-   room that starts cold, by the approved recipe. The cache is content-addressed and bound to
-   the toolchain and project image digests. A room receives it read-only and
-   copies it into its own writable cache, and nothing a writer, candidate, or
-   verifier writes reaches a stored cache. It covers verification,
-   handoff-check, and warded writer rooms; the cordoned self-check and the
-   slot executor keep their caches.
-2. **A seeded room is still a clean room, and an unusable cache decides no
-   verdict** (Section [6](#6-verification), Trusted Build Caches). A seeded
-   run executes every test it selects; no test result is reused. A cache
-   that is missing, mismatched, or refused means a cold run, never a failed,
-   skipped, or passed check.
-3. **The proof names the cache as evidence of what ran** (Section
-   [6](#6-verification), The Verification State Algebra): its digest, or that
-   the run was cold, the way it names the base. It is not a match key, so a
-   later cache build leaves a proof valid.
-4. **The cache is control-plane state, not continuity** (Section
-   [5.8](#58-control-plane-trust)). No invocation writes it, so the rule
-   against carrying state from one invocation to another still holds.
-5. **The owner accepts the residual** (Section [14](#14-risks)): building
-   the cache runs merged code, and a seeded run trusts Go's cache keys.
+1. **The owner may delegate `prod`'s lifecycle commands to a proof session
+   for one run** (Section [10](#10-operations-and-onboarding),
+   Environments). The owner grants it in their own words in that run's
+   session; nothing else grants it, and it ends when the run's close-out is
+   recorded or the session ends.
+2. **The delegation covers a closed list** (Section
+   [10](#10-operations-and-onboarding), Environments): the `prod`
+   installer from a default-branch build, the installed app's `daemon
+   start|stop|status`, killing the `prod` daemon for launchd to restart,
+   `freesided execution pause`, `resume`, and `status`, a backup of
+   `prod`'s database, and a restart of the Apple `container` service. The
+   onboarding approval, merging real-work pull requests, exit dispositions,
+   and everything the list doesn't name stay the owner's.
+3. **A delegated session backs up first and hands back** (Section
+   [10](#10-operations-and-onboarding), Environments). It backs up
+   `prod`'s database before its first command that changes `prod`, keeps
+   the backup, and at close-out resumes a `prod` it paused and leaves the
+   daemon running.
+4. **The owner's harness enforces it, not the daemon** (Section
+   [10](#10-operations-and-onboarding), Environments). The repository
+   stores no grant, and nothing in the daemon checks one.
+5. **Revision 125's operator-only pause changes** (Sections
+   [5.2](#52-the-daemon-and-its-supervisor) and
+   [10](#10-operations-and-onboarding), Environments): in a delegated run the
+   session runs `execution pause` and `execution resume`.
 
-Rejected: one cache that every room shares and writes, as the cordoned
-self-check's host caches are, and writing a candidate's cache back, since
-either lets a candidate plant output a later run trusts; reusing test
-results, since a cached pass is not a run; making the cache digest a match
-key, since a seeded and a cold run prove the same thing and a key would void
-same-head verification reuse (#3445) each time a new cache is built; and
-building the cache by compiling and linting alone, so no repository code runs
-while it is written, which the approved-recipe rule replaces.
+Rejected: an agent-owned production host, since a second agent-controlled
+App on a repository whose `main` needs no approving review could merge; a
+scoped client credential, since a daemon credential can't authorize launchd
+or operating-system actions; and keeping every `prod` command with the
+owner, which costs the owner's time while `prod` runs no real work to
+protect.
 
-Nothing in this revision is built yet: #3414 builds it for verification
-rooms, then a later unit for warded writer rooms, on tracker #3418.
+Revisit once Stage 1 of tracker #3201 lands and `prod` carries real work.
 
-(Owner's throughput assessment of 2026-11-18 and the rules set in #3409;
-[decision note](../devlog/2026-11-28-0909-trusted-build-caches.md).)
+(Owner decision of 2026-11-28 on #3754;
+[decision note](../devlog/2026-11-28-1030-delegate-prod-lifecycle.md).)
 
 ## 14. Risks
 
