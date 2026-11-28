@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -39,22 +40,25 @@ func runnerClassOf(spec exec.StartSpec) (cordoned bool, err error) {
 	return false, fmt.Errorf("%w: runner class %q has no stage port", ErrUnsupportedStart, spec.RunnerClass)
 }
 
-// requireStartHost refuses a new start this driver can't route to its host:
-// a cordoned start that names no host, and a start of either class that
-// names a host other than the daemon's, with ErrUnsupportedStart and
-// exec.ErrStartHostUnsupported, so the engine holds only that invocation. A
-// warded start with no host runs on the daemon's host, as every warded
-// launch does (plan §5.7 Placement). The driver composes only the daemon's host's gate, so until #3625 composes
-// other hosts' gates, and replaces the daemon-only rule with a lookup of the
-// named host's gate, a launch on any other host has nowhere to go. It runs
-// only for a new start: recovery resumes a journaled intent, which may
-// predate hosts and name none.
-func requireStartHost(spec exec.StartSpec, cordoned bool) error {
+// requireStartHost refuses a new start this driver can't route to its host,
+// with ErrUnsupportedStart and exec.ErrStartHostUnsupported, so the engine
+// holds only that invocation: a cordoned start that names no host or a host
+// with no composed gate, and a warded start that names a host other than
+// the daemon's. A warded start with no host runs on the daemon's host, as
+// every warded launch does (plan §5.7 Placement). It runs only for a new
+// start: recovery resumes a journaled intent, which may predate hosts and
+// name none (cordonPort).
+func (d *Driver) requireStartHost(spec exec.StartSpec, cordoned bool) error {
 	switch {
 	case cordoned && spec.ExecutionHostID == "":
 		return fmt.Errorf("%w: %w: a cordoned start names none", ErrUnsupportedStart, exec.ErrStartHostUnsupported)
+	case cordoned:
+		if _, ok := d.cordons[spec.ExecutionHostID]; !ok {
+			return fmt.Errorf("%w: %w: execution host %q has no cordon gate",
+				ErrUnsupportedStart, exec.ErrStartHostUnsupported, spec.ExecutionHostID)
+		}
 	case spec.ExecutionHostID != "" && spec.ExecutionHostID != domain.DaemonHostID:
-		return fmt.Errorf("%w: %w: execution host %q has no stage gate",
+		return fmt.Errorf("%w: %w: a warded start runs on the daemon's host, not %q",
 			ErrUnsupportedStart, exec.ErrStartHostUnsupported, spec.ExecutionHostID)
 	}
 	return nil
@@ -90,7 +94,7 @@ func (d *Driver) authenticateCordonExport(ctx context.Context, in intent, dir st
 	if in.Phase == phaseCommitted || in.Phase == phaseLost {
 		return nil
 	}
-	port, err := d.cordonPort()
+	port, err := d.cordonPort(in.Spec)
 	if err != nil {
 		return err
 	}
@@ -112,12 +116,23 @@ func (d *Driver) authenticateCordonExport(ctx context.Context, in intent, dir st
 	return err
 }
 
-// cordonPort is the composed cordon, refusing when none is.
-func (d *Driver) cordonPort() (CordonGate, error) {
-	if d.cordon == nil {
-		return nil, fmt.Errorf("%w: no cordon is composed for a cordoned start", ErrUnsupportedStart)
+// cordonPort is the gate of the host spec names, refusing when none is
+// composed. An intent journaled before launches named a host ran on the
+// daemon's host, so an empty host reads as the daemon's.
+func (d *Driver) cordonPort(spec exec.StartSpec) (CordonGate, error) {
+	host := cordonHost(spec)
+	gate, ok := d.cordons[host]
+	if !ok {
+		return nil, fmt.Errorf("%w: no cordon is composed on execution host %q", ErrUnsupportedStart, host)
 	}
-	return d.cordon, nil
+	return gate, nil
+}
+
+func cordonHost(spec exec.StartSpec) domain.ExecutionHostID {
+	if spec.ExecutionHostID == "" {
+		return domain.DaemonHostID
+	}
+	return spec.ExecutionHostID
 }
 
 // cordonLaunch builds the intent's launch and export request through the
@@ -126,7 +141,7 @@ func (d *Driver) cordonPort() (CordonGate, error) {
 // declares the export the launch did. Every refusal wraps
 // ErrUnsupportedStart.
 func (d *Driver) cordonLaunch(ctx context.Context, in intent) (CordonLaunch, CordonExportRequest, error) {
-	if _, err := d.cordonPort(); err != nil {
+	if _, err := d.cordonPort(in.Spec); err != nil {
 		return CordonLaunch{}, CordonExportRequest{}, err
 	}
 	provider, ok := d.provider.(CordonLaunchProvider)
@@ -204,14 +219,19 @@ func (d *Driver) cordonHandoff(ctx context.Context, in intent) (exec.StageResult
 		}
 		return exec.StageResult{}, handoffSpecRefusal{err}
 	}
+	// cordonLaunch found the host's gate.
+	port, err := d.cordonPort(in.Spec)
+	if err != nil {
+		return exec.StageResult{}, handoffSpecRefusal{err}
+	}
 	// From here on the run's directory may exist, and only the cordon's
 	// recovery may say how it ended.
 	if err := d.advance(&in, phaseRunning, nil); err != nil {
 		return exec.StageResult{}, err
 	}
-	end, err := d.cordon.Launch(ctx, launch)
+	end, err := port.Launch(ctx, launch)
 	if err != nil {
-		return d.cordonLaunchFailed(ctx, in, err)
+		return d.cordonLaunchFailed(ctx, port, in, err)
 	}
 	if !end.EndedBy.valid() {
 		return exec.StageResult{}, fmt.Errorf("%w: cordon reported an invalid end %q", ErrRecoveryRetryable, end.EndedBy)
@@ -229,7 +249,7 @@ func (d *Driver) cordonHandoff(ctx context.Context, in intent) (exec.StageResult
 		// Only recovery ends a run lost.
 		return exec.StageResult{}, fmt.Errorf("%w: a cordoned launch reported a lost end", ErrRecoveryRetryable)
 	}
-	exp, err := d.cordon.Export(ctx, req)
+	exp, err := port.Export(ctx, req)
 	if err != nil {
 		// A stop that raced the writer's clean exit: the cordon reads the
 		// run as canceled once cancellation was requested, as its recovery
@@ -254,11 +274,11 @@ func (d *Driver) cordonHandoff(ctx context.Context, in intent) (exec.StageResult
 // a directory started nothing, so it ends here; its error is logged in
 // full, and the outcome carries a fixed summary because a launch error can
 // name a path from the run.
-func (d *Driver) cordonLaunchFailed(ctx context.Context, in intent, err error) (exec.StageResult, error) {
+func (d *Driver) cordonLaunchFailed(ctx context.Context, port CordonGate, in intent, err error) (exec.StageResult, error) {
 	if errors.Is(err, ErrCordonDetached) || errors.Is(err, ErrCordonEndUnproven) {
 		return exec.StageResult{}, fmt.Errorf("%w: cordoned launch: %w", ErrRecoveryRetryable, err)
 	}
-	started, startedErr := d.cordon.Started(context.WithoutCancel(ctx), in.RunID)
+	started, startedErr := port.Started(context.WithoutCancel(ctx), in.RunID)
 	if startedErr != nil {
 		return exec.StageResult{}, fmt.Errorf("%w: cordoned launch: %w", ErrRecoveryRetryable,
 			errors.Join(err, startedErr))
@@ -342,7 +362,11 @@ func (d *Driver) recoverCordoned(ctx context.Context, in intent) error {
 	if err != nil {
 		return fmt.Errorf("%w: rebuild cordoned launch: %w", ErrRecoveryRetryable, err)
 	}
-	recovered, err := d.cordon.Recover(ctx, req)
+	port, err := d.cordonPort(in.Spec)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrRecoveryRetryable, err)
+	}
+	recovered, err := port.Recover(ctx, req)
 	if err != nil {
 		// Cancellation was requested after Recover read a clean end but
 		// before its export: the run ended canceled.
@@ -389,7 +413,7 @@ func (d *Driver) handoffStarted(ctx context.Context, in intent) (bool, error) {
 	if !cordoned {
 		return d.gate.HandoffStarted(ctx, in.RunID)
 	}
-	port, err := d.cordonPort()
+	port, err := d.cordonPort(in.Spec)
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", ErrRecoveryRetryable, err)
 	}
@@ -405,7 +429,7 @@ func (d *Driver) requestCancellation(ctx context.Context, in intent) error {
 	if !cordoned {
 		return d.gate.RequestCancellation(ctx, in.RunID)
 	}
-	port, err := d.cordonPort()
+	port, err := d.cordonPort(in.Spec)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrRecoveryRetryable, err)
 	}
@@ -439,7 +463,7 @@ func (d *Driver) SendMessage(ctx context.Context, id domain.InvocationID, ordina
 	if in.Phase == phaseSeeding {
 		return fmt.Errorf("%w: invocation %s is seeding", ErrCordonNotStarted, id)
 	}
-	port, err := d.cordonPort()
+	port, err := d.cordonPort(in.Spec)
 	if err != nil {
 		return err
 	}
@@ -453,22 +477,27 @@ func (d *Driver) SendMessage(ctx context.Context, id domain.InvocationID, ordina
 }
 
 // releaseFinished releases each terminal intent's run through its own
-// gate. An intent whose class can't be read releases nothing, the safe
+// gate: the ward's, or its host's cordon gate. An intent whose class can't
+// be read, or whose host has no gate now, releases nothing, the safe
 // direction.
 func (d *Driver) releaseFinished(ctx context.Context, terminal []intent) {
-	var warded, cordoned []string
+	var warded []string
+	cordoned := map[domain.ExecutionHostID][]string{}
 	for _, in := range terminal {
 		isCordoned, err := runnerClassOf(in.Spec)
 		switch {
 		case err != nil:
 		case isCordoned:
-			cordoned = append(cordoned, in.RunID)
+			host := cordonHost(in.Spec)
+			cordoned[host] = append(cordoned[host], in.RunID)
 		default:
 			warded = append(warded, in.RunID)
 		}
 	}
 	d.gate.ReleaseFinishedHandoffs(ctx, warded)
-	if len(cordoned) > 0 && d.cordon != nil {
-		d.cordon.ReleaseFinished(ctx, cordoned)
+	for _, host := range slices.Sorted(maps.Keys(cordoned)) {
+		if gate, ok := d.cordons[host]; ok {
+			gate.ReleaseFinished(ctx, cordoned[host])
+		}
 	}
 }

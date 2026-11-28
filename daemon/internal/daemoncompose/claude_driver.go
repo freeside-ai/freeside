@@ -1194,7 +1194,7 @@ func composeClaudeDriver(
 	// sessions. Without one the driver lives on ctx as before.
 	driverLifetime := ctx
 	var (
-		cordonPort   stage.CordonGate
+		cordons      map[domain.ExecutionHostID]stage.CordonGate
 		cordonCloser SessionCloser
 	)
 	cordonRuns, err := cordonRunsRoot(cfg.StateDir)
@@ -1209,7 +1209,7 @@ func composeClaudeDriver(
 			Now: utcNow,
 		}.Read, cfg.OperatingMode == domain.ModeUnattended, filepath.Join(cfg.StateDir, cordonScanDir), logger)
 		driverLifetime = cordonDriverLifetime(ctx, gate.Detach)
-		cordonPort, cordonCloser = gate, gate
+		cordons, cordonCloser = map[domain.ExecutionHostID]stage.CordonGate{domain.DaemonHostID: gate}, gate
 	}
 
 	// The follower is composed after the driver, whose pre-job hook reports
@@ -1267,7 +1267,7 @@ func composeClaudeDriver(
 		Preparation:    preparation,
 		Now:            func() time.Time { return time.Now().UTC() },
 		Logger:         logger,
-		Cordon:         cordonPort,
+		Cordons:        cordons,
 		CordonRunsRoot: cordonRuns,
 	})
 	if driverErr != nil {
