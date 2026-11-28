@@ -2972,6 +2972,8 @@ const (
 	DaemonFeatureExecutionHosts DaemonFeature = "execution_hosts"
 	// DaemonFeatureDeviceTestNotification is POST /devices/{device_id}/test-notification.
 	DaemonFeatureDeviceTestNotification DaemonFeature = "device_test_notification"
+	// DaemonFeatureSettings is the GET /settings read.
+	DaemonFeatureSettings DaemonFeature = "settings"
 )
 
 // AllDaemonFeatures lists every feature this build serves; it is the single
@@ -2982,12 +2984,13 @@ var AllDaemonFeatures = []DaemonFeature{
 	DaemonFeatureQuestionOptionAnswers,
 	DaemonFeatureExecutionHosts,
 	DaemonFeatureDeviceTestNotification,
+	DaemonFeatureSettings,
 }
 
 func (f DaemonFeature) valid() bool {
 	switch f {
 	case DaemonFeatureParkedTaskMove, DaemonFeatureWorkHours, DaemonFeatureQuestionOptionAnswers,
-		DaemonFeatureExecutionHosts, DaemonFeatureDeviceTestNotification:
+		DaemonFeatureExecutionHosts, DaemonFeatureDeviceTestNotification, DaemonFeatureSettings:
 		return true
 	default:
 		return false

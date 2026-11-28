@@ -475,6 +475,79 @@ public struct Client: APIProtocol {
             }
         )
     }
+    /// Read the stored instance and project settings
+    ///
+    /// Reads the stored instance settings record and every project that
+    /// holds at least one settings revision, in project id order. Each
+    /// record carries its head revision and every section of its scope in
+    /// declaration order: a set section carries its stored JSON value,
+    /// `set_by`, `set_at`, and `set_revision`, and an unset section carries
+    /// nulls. A partial fetch, like `GET /execution-hosts`: settings are
+    /// not in the bootstrap snapshot, and this read never marks the whole
+    /// cache current. A settings change advances the server revision, so a
+    /// client reads again when the revision moves. The read writes nothing
+    /// and runs no settings gate: it serves what is stored, which is not a
+    /// grant.
+    ///
+    ///
+    /// - Remark: HTTP `GET /settings`.
+    /// - Remark: Generated from `#/paths//settings/get(getSettings)`.
+    public func getSettings(_ input: Operations.getSettings.Input) async throws -> Operations.getSettings.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.getSettings.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/settings",
+                    parameters: []
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .get
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.getSettings.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.SettingsSnapshot.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// How runs' time divided over the days of a period
     ///
     /// Divides every run's elapsed time into four classes and adds it to

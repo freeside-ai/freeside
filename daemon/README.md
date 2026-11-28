@@ -3334,6 +3334,15 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   an older policy fails closed rather than reaching a run. Each gate that
   reads a project's record runs the project half of those checks again,
   and holds the task when the project has no record or its record fails.
+- **Paired clients read what is stored through `GET /settings`.** The route
+  serves the instance record and every project that holds a revision, with
+  every section of each scope in declaration order and nulls for unset
+  sections. Like `freesided settings show`, it writes nothing and runs no
+  settings gate; the read serves what is stored, which is not a grant,
+  because the gates re-check a record when they use it. Every settings write
+  (`settings set`, `settings import`, no-image onboarding's recipe binding, or
+  an execution pause or resume) advances the sync revision so a client knows
+  when to read again, and `GET /health` advertises the `settings` feature.
 
 **Import a deputy settings file once.** `settings import` turns a deputy
 `settings.json` into both scopes' records, one revision per set section,

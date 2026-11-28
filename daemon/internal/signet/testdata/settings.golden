@@ -1,0 +1,285 @@
+{
+  "as_of_revision": 4,
+  "instance": {
+    "revision": 4,
+    "sections": [
+      {
+        "section": "host_tools",
+        "value": {
+          "container": "/usr/local/bin/container"
+        },
+        "set_by": "cli:operator",
+        "set_at": "2026-11-26T09:00:00Z",
+        "set_revision": 1
+      },
+      {
+        "section": "images",
+        "value": null,
+        "set_by": null,
+        "set_at": null,
+        "set_revision": null
+      },
+      {
+        "section": "seed_root",
+        "value": "/rig/seed",
+        "set_by": "cli:operator",
+        "set_at": "2026-11-26T09:01:00Z",
+        "set_revision": 2
+      },
+      {
+        "section": "prompts",
+        "value": null,
+        "set_by": null,
+        "set_at": null,
+        "set_revision": null
+      },
+      {
+        "section": "agent_tree",
+        "value": null,
+        "set_by": null,
+        "set_at": null,
+        "set_revision": null
+      },
+      {
+        "section": "review",
+        "value": null,
+        "set_by": null,
+        "set_at": null,
+        "set_revision": null
+      },
+      {
+        "section": "judgment",
+        "value": null,
+        "set_by": null,
+        "set_at": null,
+        "set_revision": null
+      },
+      {
+        "section": "timeouts",
+        "value": null,
+        "set_by": null,
+        "set_at": null,
+        "set_revision": null
+      },
+      {
+        "section": "manual_submission_config",
+        "value": null,
+        "set_by": null,
+        "set_at": null,
+        "set_revision": null
+      },
+      {
+        "section": "build",
+        "value": null,
+        "set_by": null,
+        "set_at": null,
+        "set_revision": null
+      },
+      {
+        "section": "macos_verification",
+        "value": null,
+        "set_by": null,
+        "set_at": null,
+        "set_revision": null
+      },
+      {
+        "section": "execution_pause",
+        "value": null,
+        "set_by": null,
+        "set_at": null,
+        "set_revision": null
+      },
+      {
+        "section": "cordoned_launches",
+        "value": null,
+        "set_by": null,
+        "set_at": null,
+        "set_revision": null
+      },
+      {
+        "section": "execution",
+        "value": null,
+        "set_by": null,
+        "set_at": null,
+        "set_revision": null
+      },
+      {
+        "section": "image_builds",
+        "value": null,
+        "set_by": null,
+        "set_at": null,
+        "set_revision": null
+      },
+      {
+        "section": "agent_base",
+        "value": null,
+        "set_by": null,
+        "set_at": null,
+        "set_revision": null
+      }
+    ]
+  },
+  "projects": [
+    {
+      "project_id": "project-alpha",
+      "revision": 1,
+      "sections": [
+        {
+          "section": "repository",
+          "value": null,
+          "set_by": null,
+          "set_at": null,
+          "set_revision": null
+        },
+        {
+          "section": "allowed_paths",
+          "value": null,
+          "set_by": null,
+          "set_at": null,
+          "set_revision": null
+        },
+        {
+          "section": "approved_recipe",
+          "value": null,
+          "set_by": null,
+          "set_at": null,
+          "set_revision": null
+        },
+        {
+          "section": "agent_image",
+          "value": null,
+          "set_by": null,
+          "set_at": null,
+          "set_revision": null
+        },
+        {
+          "section": "recipe_binding",
+          "value": null,
+          "set_by": null,
+          "set_at": null,
+          "set_revision": null
+        },
+        {
+          "section": "hand_back_label",
+          "value": null,
+          "set_by": null,
+          "set_at": null,
+          "set_revision": null
+        },
+        {
+          "section": "writer_class",
+          "value": null,
+          "set_by": null,
+          "set_at": null,
+          "set_revision": null
+        },
+        {
+          "section": "enabled",
+          "value": {
+            "enabled": true
+          },
+          "set_by": "cli:operator",
+          "set_at": "2026-11-26T09:13:00Z",
+          "set_revision": 1
+        },
+        {
+          "section": "simulator",
+          "value": null,
+          "set_by": null,
+          "set_at": null,
+          "set_revision": null
+        },
+        {
+          "section": "desktop_control",
+          "value": null,
+          "set_by": null,
+          "set_at": null,
+          "set_revision": null
+        }
+      ]
+    },
+    {
+      "project_id": "project-widgets",
+      "revision": 3,
+      "sections": [
+        {
+          "section": "repository",
+          "value": {
+            "repo": "acme/widgets",
+            "repository_id": 42,
+            "base_ref": "main"
+          },
+          "set_by": "cli:operator",
+          "set_at": "2026-11-26T09:10:00Z",
+          "set_revision": 1
+        },
+        {
+          "section": "allowed_paths",
+          "value": [
+            "src/**",
+            "docs/**"
+          ],
+          "set_by": "cli:operator",
+          "set_at": "2026-11-26T09:11:00Z",
+          "set_revision": 2
+        },
+        {
+          "section": "approved_recipe",
+          "value": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "set_by": "cli:operator",
+          "set_at": "2026-11-26T09:12:00Z",
+          "set_revision": 3
+        },
+        {
+          "section": "agent_image",
+          "value": null,
+          "set_by": null,
+          "set_at": null,
+          "set_revision": null
+        },
+        {
+          "section": "recipe_binding",
+          "value": null,
+          "set_by": null,
+          "set_at": null,
+          "set_revision": null
+        },
+        {
+          "section": "hand_back_label",
+          "value": null,
+          "set_by": null,
+          "set_at": null,
+          "set_revision": null
+        },
+        {
+          "section": "writer_class",
+          "value": null,
+          "set_by": null,
+          "set_at": null,
+          "set_revision": null
+        },
+        {
+          "section": "enabled",
+          "value": null,
+          "set_by": null,
+          "set_at": null,
+          "set_revision": null
+        },
+        {
+          "section": "simulator",
+          "value": null,
+          "set_by": null,
+          "set_at": null,
+          "set_revision": null
+        },
+        {
+          "section": "desktop_control",
+          "value": null,
+          "set_by": null,
+          "set_at": null,
+          "set_revision": null
+        }
+      ]
+    }
+  ]
+}

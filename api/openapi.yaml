@@ -107,6 +107,9 @@ tags:
       The execution hosts that run the daemon's cordoned launches (plan §5.7
       Execution Hosts), read surface. The daemon's own host is always
       among them.
+  - name: settings
+    description: >
+      Stored instance and project run settings, read surface (plan §3.2).
   - name: attention
     description: Attention items and their deliveries, read surface (plan §4).
   - name: runs
@@ -301,6 +304,31 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/ExecutionHost"
+
+  /settings:
+    get:
+      operationId: getSettings
+      tags: [settings]
+      summary: Read the stored instance and project settings
+      description: |
+        Reads the stored instance settings record and every project that
+        holds at least one settings revision, in project id order. Each
+        record carries its head revision and every section of its scope in
+        declaration order: a set section carries its stored JSON value,
+        `set_by`, `set_at`, and `set_revision`, and an unset section carries
+        nulls. A partial fetch, like `GET /execution-hosts`: settings are
+        not in the bootstrap snapshot, and this read never marks the whole
+        cache current. A settings change advances the server revision, so a
+        client reads again when the revision moves. The read writes nothing
+        and runs no settings gate: it serves what is stored, which is not a
+        grant.
+      responses:
+        "200":
+          description: The stored instance and project settings snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsSnapshot"
 
   /work-hours:
     get:
@@ -5945,6 +5973,104 @@ components:
           items:
             $ref: "#/components/schemas/ExecutionHostObservedCondition"
 
+    SettingsSnapshot:
+      type: object
+      description: >
+        The stored instance and project run settings at one server revision
+        (GET /settings). Serves what is stored without running the settings
+        gate, so a record the gate would refuse still reads.
+      required: [as_of_revision, instance, projects]
+      properties:
+        as_of_revision:
+          $ref: "#/components/schemas/AsOfRevision"
+        instance:
+          $ref: "#/components/schemas/SettingsRecord"
+        projects:
+          type: array
+          description: >
+            One record for each project that holds at least one settings
+            revision, in project id order. Empty when no project holds one.
+          items:
+            $ref: "#/components/schemas/ProjectSettingsRecord"
+
+    SettingsRecord:
+      type: object
+      description: >
+        The stored instance settings record: its head revision (0 when no
+        revision has been written) and every instance section in declaration
+        order.
+      required: [revision, sections]
+      properties:
+        revision:
+          type: integer
+          minimum: 0
+          description: The head revision of the instance settings, or 0 when none was written.
+        sections:
+          type: array
+          description: >
+            Every section of the instance scope in declaration order
+            (domain.AllInstanceSettingsSections).
+          items:
+            $ref: "#/components/schemas/SettingsSection"
+
+    ProjectSettingsRecord:
+      type: object
+      description: >
+        One project's stored settings record: its project id, head revision,
+        and every project section in declaration order.
+      required: [project_id, revision, sections]
+      properties:
+        project_id:
+          type: string
+          minLength: 1
+          description: The project identifier.
+        revision:
+          type: integer
+          minimum: 1
+          description: The head revision of this project's settings (at least 1, because projects with no revision are omitted).
+        sections:
+          type: array
+          description: >
+            Every section of the project scope in declaration order
+            (domain.AllProjectSettingsSections).
+          items:
+            $ref: "#/components/schemas/SettingsSection"
+
+    SettingsSection:
+      type: object
+      description: >
+        One section of a settings record. A set section carries its stored
+        JSON value, who set it, when it was set, and the scope revision that
+        set it; an unset section carries nulls for all four.
+      required: [section, value, set_by, set_at, set_revision]
+      properties:
+        section:
+          type: string
+          minLength: 1
+          description: >
+            The section name (plain string, not an enum, so adding a section
+            requires no schema change).
+        value:
+          nullable: true
+          description: >
+            The section's stored JSON value (an object, array, string, or
+            other JSON value), or null when the section is unset.
+        set_by:
+          type: string
+          minLength: 1
+          nullable: true
+          description: Who wrote the revision that set the section, or null when unset.
+        set_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the revision that set the section was recorded (RFC3339 UTC), or null when unset.
+        set_revision:
+          type: integer
+          minimum: 1
+          nullable: true
+          description: The scope revision number that set the section, or null when unset.
+
     ExecutionHostRunAccount:
       type: object
       description: >
@@ -7633,7 +7759,7 @@ components:
 
     DaemonFeature:
       type: string
-      enum: [parked_task_move, work_hours, question_option_answers, execution_hosts, device_test_notification, unknown]
+      enum: [parked_task_move, work_hours, question_option_answers, execution_hosts, device_test_notification, settings, unknown]
       description: >
         A feature a daemon build may serve, named in `/health`'s `features`
         so an app can turn off what an older daemon lacks. A name is
@@ -7644,6 +7770,7 @@ components:
         `question_option_answers`: `question_answers` on an agent_question
         answer. `execution_hosts`: the `GET /execution-hosts` read.
         `device_test_notification`: `POST /devices/{device_id}/test-notification`.
+        `settings`: the `GET /settings` read.
 
     PairingRequest:
       type: object
