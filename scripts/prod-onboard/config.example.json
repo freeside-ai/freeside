@@ -1,0 +1,83 @@
+{
+  "prod_onboard": {
+    "app": "/Users/<you>/Applications/Freeside.app",
+    "placeholder": {
+      "image": "<any digest-pinned agent image; the onboarding approval replaces it>",
+      "recipe": "<any sha256 recipe digest; the onboarding approval replaces it>"
+    },
+    "base_build_ref": "<local tag matching onboard -base-image>",
+    "dns": ["<build DNS server>"],
+    "onboard_args": [
+      "-state-dir", "/Users/<you>/Library/Application Support/Freeside/daemon",
+      "-credentials-dir", "/Users/<you>/Library/Application Support/Freeside/credentials",
+      "-registration-id", "<prod App registration id>",
+      "-account", "<repository owner>",
+      "-account-id", "<repository owner's numeric id>",
+      "-installation-id", "<prod App installation id on the repository>",
+      "-base-image", "<digest-pinned agent base image>",
+      "-local-registry-port", "<managed loopback registry port>",
+      "-image-name", "<project image name>"
+    ],
+    "instance_sections": {
+      "cordoned_launches": {"max_concurrent": 1}
+    }
+  },
+  "settings": {
+    "listen": "<this Mac's Tailscale IPv4>:7340",
+    "manual_submission_config": "",
+    "memory_budget_mib": 16384,
+    "images": {
+      "exporter": "<the installed build's digest-pinned exporter image>",
+      "review": "<the installed build's digest-pinned review image>"
+    },
+    "repository": {
+      "repo": "<owner>/<name>",
+      "repository_id": "<the repository's numeric id>",
+      "base_ref": "main",
+      "allowed_paths": ["<path glob the writer may change>"],
+      "checkout": "/Users/<you>/.freeside/prod/<name>",
+      "project": "<name>"
+    },
+    "prompts": {
+      "vendor_instructions": "/Users/<you>/.freeside/inputs/execution-host.md"
+    },
+    "agent_tree": {
+      "checkout": "/Users/<you>/.freeside/agent-tree",
+      "auth_identity": "<writer identity>",
+      "review_auth_identity": "<review identity>",
+      "cost_owner": "<writer cost owner>",
+      "review_cost_owner": "<review cost owner>",
+      "claude_account": "<writer's attested account>",
+      "terms_basis_date": "<YYYY-MM-DD>",
+      "pricing_revision": "<pricing revision>",
+      "offer_not_after": "<YYYY-MM-DD>",
+      "auth_volume": "<writer credential volume>"
+    },
+    "review": {
+      "input_root": "/Users/<you>/.freeside/prod/review-input",
+      "auth_mode": "subscription",
+      "auth_snapshot": "/Users/<you>/.freeside/prod/review-input/auth.json",
+      "instructions": "/Users/<you>/.freeside/inputs/review-instructions.md",
+      "model": "<review model>",
+      "effort": "<review effort>"
+    },
+    "writers": {
+      "implementer": {"model": "<model>", "effort": "<effort>"},
+      "specifier": {"model": "<model>", "effort": "<effort>"},
+      "remediator": {"model": "<model>", "effort": "<effort>"}
+    },
+    "judgment": {
+      "claude_bin": "",
+      "claude_sha256": "",
+      "model": "",
+      "publication_author_prompt": ""
+    },
+    "prod": {
+      "app_state_dir": "/Users/<you>/Library/Application Support/Freeside/daemon",
+      "app_credentials_dir": "/Users/<you>/Library/Application Support/Freeside/credentials",
+      "installed_daemon": "/Users/<you>/Applications/Freeside.app/Contents/Resources/freesided"
+    },
+    "timeouts": {"writer_stop": "45m", "writer_stall": "0s"},
+    "build": {"proxy": ""}
+  }
+}
