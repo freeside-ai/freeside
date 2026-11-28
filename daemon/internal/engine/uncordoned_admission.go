@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -47,7 +48,9 @@ type uncordonedPlacement struct {
 // none ahead, joined with errUncordonedHostsClosed. It writes nothing; the
 // store re-checks the run account (store.ReadTx.RequireUncordonedHost) and
 // the proof (store.ReadTx.RequireBackendConformant) when the admission is
-// recorded, and the start authority again before the driver starts it.
+// recorded, and the start authority again before the driver starts it. Only
+// the store closes a host whose Simulator another run holds
+// (store.WriteTx.RequireSimulatorFree).
 func (e *Engine) placeUncordoned(
 	ctx context.Context, mode domain.OperatingMode, class domain.RunnerBackendClass,
 ) ([]uncordonedPlacement, map[domain.ExecutionHostID][]domain.ExecutionHostCondition, error) {
@@ -133,4 +136,32 @@ func (e *Engine) uncordonedHostConditions(
 		}
 	}
 	return conditions, placement, nil
+}
+
+// unstartedSimulatorLaunch returns the admission of a closed workflow's
+// Simulator launch which the driver never started, or nil. It holds its host
+// until it ends (store.ReadTx.SimulatorLaunches), and nothing else would ever
+// end it. One the driver knows, or can't answer for, keeps its host: the
+// driver records how that one ends.
+func (e *Engine) unstartedSimulatorLaunch(
+	ctx context.Context, invocation domain.InvocationID,
+) (*domain.ExecutionAdmission, error) {
+	var admission domain.ExecutionAdmission
+	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		admission, err = tx.GetExecutionAdmissionRecord(ctx, invocation)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	if !domain.RunnerBackendClass(admission.Backend).NeedsSimulator() {
+		return nil, nil
+	}
+	if _, err := e.driver.Inspect(ctx, invocation); !errors.Is(err, exec.ErrUnknownInvocation) {
+		return nil, nil
+	}
+	return &admission, nil
 }

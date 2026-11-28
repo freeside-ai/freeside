@@ -811,7 +811,7 @@ func (e *Engine) dispatchAdmittedIntent(
 	ctx context.Context, entry store.QueueEntry, binding invocationBinding,
 	stage domain.Stage, invocationID domain.InvocationID,
 ) (bool, bool, error) {
-	if retired, err := e.retireClosedInvocationIntent(ctx, entry, binding.run.ID, binding.invocation.ConversationID); err != nil || retired {
+	if retired, err := e.retireClosedInvocationIntent(ctx, entry, binding.run.ID, binding.invocation.ConversationID, true); err != nil || retired {
 		return false, false, err
 	}
 	// Durable state decides first. The run snapshot already says whether

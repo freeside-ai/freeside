@@ -322,6 +322,9 @@ func (tx *WriteTx) requireNewAdmissionGates(
 	if err := tx.requireCordonedPlace(ctx, placement); err != nil {
 		return err
 	}
+	if err := tx.RequireSimulatorFree(ctx, admission); err != nil {
+		return err
+	}
 	return tx.RequireExecutionMemory(ctx, admission, memory)
 }
 
