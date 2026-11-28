@@ -32,6 +32,7 @@ struct InvocationTranscriptLink: View {
         let mediaType: String
         let bytes: [UInt8]
         let prompt: String?
+        let operatorMessages: [Components.Schemas.OperatorMessage]
     }
 
     private enum Notice {
@@ -86,7 +87,8 @@ struct InvocationTranscriptLink: View {
         .sheet(item: $opened) { opened in
             AgentTranscriptSheet(
                 digest: opened.digest, bytes: opened.bytes, mediaType: opened.mediaType, title: title,
-                outcome: outcome, workingTime: workingTime, prompt: opened.prompt)
+                outcome: outcome, workingTime: workingTime, prompt: opened.prompt,
+                operatorMessages: opened.operatorMessages)
         }
     }
 
@@ -128,7 +130,7 @@ struct InvocationTranscriptLink: View {
             }
             opened = Opened(
                 digest: claim.digest, mediaType: claim.metadata.media_type.rawValue, bytes: Array(bytes),
-                prompt: read.prompt)
+                prompt: read.prompt, operatorMessages: read.operator_messages)
         }
     }
 }

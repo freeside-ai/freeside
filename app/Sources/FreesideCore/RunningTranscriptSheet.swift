@@ -11,6 +11,9 @@ import SwiftUI
 /// Any answer that isn't live drops the held records before the sheet shows
 /// anything else. Once the writer's transcript is kept, the sheet becomes
 /// the finished or failed sheet over the kept bytes.
+///
+/// Each answer's operator messages show whatever its availability, and a
+/// running cordoned writer's sheet offers a composer to send one (#3633).
 struct RunningTranscriptSheet: View {
     let coordinator: SyncCoordinator
     let runID: String
@@ -21,6 +24,21 @@ struct RunningTranscriptSheet: View {
     /// hasn't, when the kept stream's own last record decides.
     let endedOutcome: AgentTranscriptSheet.Outcome?
     let workingTime: TimeInterval?
+
+    init(
+        coordinator: SyncCoordinator, runID: String, invocationID: String, title: String, startedAt: Date?,
+        endedOutcome: AgentTranscriptSheet.Outcome?, workingTime: TimeInterval?
+    ) {
+        self.coordinator = coordinator
+        self.runID = runID
+        self.invocationID = invocationID
+        self.title = title
+        self.startedAt = startedAt
+        self.endedOutcome = endedOutcome
+        self.workingTime = workingTime
+        _messages = State(
+            initialValue: WriterMessageModel(coordinator: coordinator, runID: runID, invocationID: invocationID))
+    }
 
     static let pollInterval: Duration = .seconds(3)
     /// How many answers with no transcript an ended writer gets before the
@@ -40,6 +58,9 @@ struct RunningTranscriptSheet: View {
     @State private var buffer = LiveTranscriptBuffer()
     @State private var running = AgentTranscriptSheet.Running()
     @State private var prompt: String?
+    /// The last answer's operator messages.
+    @State private var operatorMessages: [Components.Schemas.OperatorMessage] = []
+    @State private var messages: WriterMessageModel
     @State private var kept: Kept?
     /// Set when the kept transcript can't open here, or an ended writer
     /// kept none, so polling stops.
@@ -53,16 +74,33 @@ struct RunningTranscriptSheet: View {
         if let kept {
             AgentTranscriptSheet(
                 digest: kept.digest, bytes: kept.bytes, mediaType: kept.mediaType, title: title,
-                outcome: kept.outcome, workingTime: workingTime, prompt: kept.prompt)
+                outcome: kept.outcome, workingTime: workingTime, prompt: kept.prompt,
+                operatorMessages: messages.messages(merging: operatorMessages))
         } else {
             AgentTranscriptSheet(
                 digest: invocationID, bytes: [], mediaType: "application/jsonl", title: title, outcome: .running,
-                prompt: prompt, running: running, folds: folds
+                prompt: prompt, running: running, operatorMessages: messages.messages(merging: operatorMessages),
+                composer: composer, folds: folds
             )
             // Restarts when the run page sees the writer end, so the loop
             // reads the ended outcome it now has.
             .task(id: endedOutcome) { await follow() }
         }
+    }
+
+    /// The composer, while the run page has seen the writer neither end nor
+    /// leave the daemon's cordoned writers.
+    private var composer: WriterMessageComposer? {
+        let stages = coordinator.runs.first { $0.run.id == runID }?.run.stages ?? []
+        guard endedOutcome == nil,
+            WriterMessageModel.offersComposer(
+                invocationID: invocationID, timeline: coordinator.timelinesByRunID[runID], stages: stages)
+        else { return nil }
+        let model = messages
+        return WriterMessageComposer(
+            draft: Bindable(model).draft, canSend: model.canSend, showsRetry: model.hasUnanswered,
+            canRetry: model.canRetry, sending: model.sending, notice: model.unavailableReason ?? model.failure,
+            send: { Task { await model.send() } }, retry: { Task { await model.retry() } })
     }
 
     /// Reads until the transcript is kept or the sheet closes.
@@ -94,6 +132,8 @@ struct RunningTranscriptSheet: View {
             return
         }
         prompt = answer.prompt
+        operatorMessages = answer.operator_messages
+        messages.settle(polled: answer.operator_messages)
         switch buffer.take(answer) {
         case .showLive:
             let bytes = buffer.bytes
