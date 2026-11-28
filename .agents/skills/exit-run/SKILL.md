@@ -32,7 +32,8 @@ Three parties share it:
 
 Stop and report when a precondition fails, when the deputy's self-check
 fails before its daemon serves, when a fix would need a production store mutation, or
-when an exit disposition needs a call only the owner can make. A partial
+when an exit disposition needs a call only the owner can make, and send a
+blocked notice when you do (When The Run Waits On A Person). A partial
 record on the tracker is better than a guessed one.
 
 ## Inputs
@@ -75,7 +76,79 @@ store shapes the plan here, not at the keyboard. Then wait for the user's go-ahe
 approves the lineup with the spend, before preflight: a run costs real
 money, opens a real PR on someone's
 repository, and takes the operator's afternoon, so a wrong reading should
-cost one message, not a run.
+cost one message, not a run. The go-ahead message also says whether this
+host can send a blocked notice and whether it wakes the agent when a
+background command ends (When The Run Waits On A Person). With no
+notification tool, it says blocked asks will reach only the terminal; with
+no wake, it says the watchdog reports only when the agent next looks.
+
+## When The Run Waits On A Person
+
+Past runs waited silently: three hours on a container-service restart,
+about eight hours with the state root deleted (#3564), eleven hours on a
+red pull request (#3598), and 33 hours for one approval. This section says
+how the person hears that the run needs them, and how a stall is noticed
+while it waits.
+
+**Send a blocked notice each time the run starts waiting on a person:**
+
+- A checkpoint list from `references/checkpoints.md` goes out: Hand Over
+  From `prod`, the Environment Checkpoint, each checkpoint in Run the
+  Deputy and Walk Through on Both Clients, a seeded pass's list, and Hand
+  Back To `prod`.
+- An owner decision blocks the next step, such as an in-run fix to assign
+  or a store edit to approve.
+- The run stops and reports (the stop conditions above Inputs).
+
+The notice is one line under 200 characters in the Blocked Notice shape
+(`references/checkpoints.md`): the tracker, the one action needed, and
+where its detail is (the checkpoint message or a link). It never carries a
+pairing code, token, or other secret; the pairing code stays in its
+checkpoint message. Send it once per ask with the host's notification tool
+(`PushNotification` in Claude Code, which reaches the terminal and, with
+Remote Control connected, the phone). Don't repeat it while the ask is
+unanswered. A host with no notification tool gets no other channel; the
+go-ahead message said so.
+
+**While waiting,** go on with work that doesn't depend on the answer:
+filing findings, drafting the tracker comment, preparing the next
+checkpoint list, and preflight checks that need no person. Keep the
+watchdog running, and ask the person nothing more until they answer.
+
+**Batch the decisions that can wait.** Owner decisions that don't block
+the next step (exit dispositions, which findings block exit, follow-up
+calls) are collected and sent together in one message, each with a
+recommended answer and a one-line reason, with one notice for the batch.
+Propose Exit Dispositions sends its proposal as that batch.
+
+### The Watchdog
+
+`scripts/exit-run-watchdog.sh watch` checks, every `--interval`, that the
+root still holds its database, that the host isn't overloaded, that the
+root's disk has room, and, given the pass's task, that its record reads
+and still advances. Its header holds the flags, defaults, output lines,
+and exit codes.
+
+- **Start it** as a tracked background task once a pass's root exists
+  (after `exit-root.sh` prints `root=`): `bash
+  scripts/exit-run-watchdog.sh watch --root <root> --for 6000`. Keep
+  `--for` under the host's background-task limit (two hours in Claude
+  Code). Once the submit returns a task id, stop it and re-arm it with
+  `--task <task-id> --freesided <the pass's build>`. When the pass changes,
+  re-arm it on the next pass's root.
+- **Stop it before starting a deputy on its root** when it has `--task`,
+  and re-arm it after the readiness line: with no daemon serving, its
+  record read takes the daemon lock, which a starting deputy needs.
+- **On exit 0, re-arm it** with the same flags, until Close Out. On `ended
+  record_final` the task's runs are all final, so re-arm it without
+  `--task`.
+- **On exit 1,** read the record and act on the failed check (a deleted
+  root, an overloaded host, a full disk, an unreadable or stalled record).
+  When the fix needs the owner, send a blocked notice. Re-arm it once the
+  cause is handled.
+- A host that doesn't re-invoke the agent when a background command ends
+  gets no wake: the watchdog's result shows only when the agent next
+  looks, as the go-ahead message said.
 
 ## Derive the Exit Contract
 
@@ -196,7 +269,8 @@ Every command that takes the App authority writer lock refuses while the
 installed `prod` executes: `prelaunch`, `onboard`, each `exit-root.sh` pass,
 and the deputy (daemon/README.md, Run An Unreleased Build With The Deputy).
 So before Preflight's first `prelaunch`, send the operator the Hand Over
-From `prod` list in `references/checkpoints.md` as one message. Its
+From `prod` list in `references/checkpoints.md` as one message, with a
+blocked notice (When The Run Waits On A Person). Its
 commands are the operator's (plan §10): never run a command against
 `prod`'s database yourself, here or at Close Out. The read-only report
 the go-ahead message cites (Inputs) is the one `prod` read you run, and
@@ -318,7 +392,7 @@ with a partial run.
 
 Hand the operator the environment list from `references/checkpoints.md`
 after the fixture pass completes and before the real run starts, as one
-message. docs/production-walkthrough.md (Prepare The Operator's Devices)
+message with a blocked notice. docs/production-walkthrough.md (Prepare The Operator's Devices)
 says what each row needs and how to fix it. Three rows need more than the
 fix:
 
@@ -443,7 +517,8 @@ pass**) holds the procedure; this says what makes one count.
    routing, a run's hold and its reset for a park. The seeding command's
    own output proves only that the seed was written.
 4. **A row that needs a device gets a checkpoint of its own**
-   (`references/checkpoints.md`, A Seeded Pass), with the clients paired
+   (`references/checkpoints.md`, A Seeded Pass), sent with a blocked
+   notice (When The Run Waits On A Person), with the clients paired
    to that pass's daemon and the daemon left serving until the operator
    has answered. Nothing is asked of the operator until the rehearsal has
    completed and the environment checkpoint has passed.
@@ -500,7 +575,8 @@ because a run can take an hour and the operator needs to know when their
 step is next.
 
 Each operator step is one list from `references/checkpoints.md`, filled in
-and sent as one message: pairing and health, specification approval, the
+and sent as one message with a blocked notice (When The Run Waits On A
+Person): pairing and health, specification approval, the
 pre-merge walkthrough and merge, and the post-merge alerts. The handover
 lists that open and close the run (Hand Over From `prod`, Close Out) are
 checkpoints too. Between checkpoints, ask the operator nothing. Status,
@@ -607,7 +683,7 @@ Don't mutate the store, and don't resubmit with edited inputs. The record
 shows exactly one task for the target. A second one is a finding.
 
 A defect that stops the run is a finding first: file it, then stop and
-report. Running this skill authorizes no implementation.
+report with a blocked notice. Running this skill authorizes no implementation.
 
 - An in-run fix proceeds only when the owner assigns it in this session,
   and it still passes the Coordination Gates (AGENTS.md): its own claim and
@@ -793,8 +869,10 @@ that reason. Use these rules:
 - A cosmetic or ergonomic defect with no functional loss carries no marker;
   give the trigger that would promote it.
 
-Write the proposal, then ask the owner. Put the suggested-to-block-on group
-first, the reason in one line each, and the conditionally blocking items (a
+Write the proposal, then ask the owner in one message with one blocked
+notice, the batch of deferrable decisions (When The Run Waits On A
+Person), with a recommended answer and a one-line reason for each. Put the
+suggested-to-block-on group first, the reason in one line each, and the conditionally blocking items (a
 check to run before deciding) as their own group. Record the owner's answer
 on the tracker with its date; until then the comment says "proposal".
 
@@ -872,7 +950,8 @@ unit stays open.
 
 - **Hand back to `prod`** when the run paused it or found it paused (Hand
   Over From `prod`). Once the last deputy pass has ended and released its
-  lease, send the Hand Back To `prod` list in `references/checkpoints.md`.
+  lease, send the Hand Back To `prod` list in `references/checkpoints.md`
+  with a blocked notice.
   Check that `execution resume` printed the status JSON with
   `"pause":null` (or, with no daemon running, `execution resume: cleared
   the pause; ...`) and no rig-lease warning, and that the `execution
@@ -884,6 +963,8 @@ unit stays open.
   or left its lease: end it, or have the operator run `freesided rig
   recover` for a stale one, then ask for the list again. Record the
   result. When the run never paused `prod`, skip this and record that.
+- **End the watchdog** (The Watchdog) once the last pass's root needs no
+  more watching, and don't re-arm it.
 - Open a PR for any in-run fix branch that is still local, and for a
   `references/prior-runs.md` update when the run taught something a future
   run should look for on purpose. Routine rows aren't needed; the tracker
