@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
@@ -51,6 +52,29 @@ func TestFramesCarryOnlyTheirKindsFields(t *testing.T) {
 		}
 		if _, err := readFrame(&buf, false); !errors.Is(err, ErrProtocol) {
 			t.Errorf("a %s frame carrying %v = %v, want ErrProtocol", f.Kind, f.present(), err)
+		}
+	}
+}
+
+// TestALaunchFrameNamesOnlyAnUncordonedClass: a cordoned launch's frame
+// omits runner_class, so its bytes are what they were before the field, and
+// an uncordoned one carries its class across.
+func TestALaunchFrameNamesOnlyAnUncordonedClass(t *testing.T) {
+	t.Parallel()
+	for _, class := range []domain.RunnerBackendClass{"", domain.BackendUncordonedSimulatorHostProcess} {
+		var buf bytes.Buffer
+		if err := writeFrame(&buf, frame{Kind: kindLaunch, Launch: &launchBody{RunnerClass: class, RunID: "run-1"}}); err != nil {
+			t.Fatal(err)
+		}
+		if named := bytes.Contains(buf.Bytes(), []byte(`"runner_class"`)); named != (class != "") {
+			t.Errorf("class %q: the frame names runner_class = %v", class, named)
+		}
+		f, err := readFrame(&buf, false)
+		if err != nil {
+			t.Fatalf("class %q: %v", class, err)
+		}
+		if f.Launch.RunnerClass != class {
+			t.Errorf("class %q decoded as %q", class, f.Launch.RunnerClass)
 		}
 	}
 }

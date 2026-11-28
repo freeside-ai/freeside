@@ -167,7 +167,7 @@ func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (sta
 	if g.detaching.Load() {
 		return stage.CordonEnd{}, stage.ErrCordonDetached
 	}
-	token, requireProof, err := g.launchCredential(ctx, launch.InvocationID)
+	class, token, requireProof, err := g.launchCredential(ctx, launch.InvocationID)
 	if err != nil {
 		// A shutdown that began during the read ends it with nothing
 		// started; detached leaves the intent for recovery instead of the
@@ -187,7 +187,7 @@ func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (sta
 	})
 	defer stop()
 	res, err := g.backend.Launch(launchCtx, cordon.LaunchRequest{
-		RunID: launch.RunID, Repository: launch.Base.Repo, BaseRef: launch.Base.BaseRef, BaseSHA: launch.Base.BaseSHA,
+		Class: class, RunID: launch.RunID, Repository: launch.Base.Repo, BaseRef: launch.Base.BaseRef, BaseSHA: launch.Base.BaseSHA,
 		Prompt: launch.Prompt, Args: launch.Args, Token: token, RequireProof: requireProof,
 	})
 	if err != nil {
@@ -203,30 +203,32 @@ func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (sta
 	return g.end(ctx, res.EndedBy, res.ExitCode, res.TranscriptPath, res.StderrPath)
 }
 
-// launchCredential reads the attempt's admission, and from it the setup
-// token of the generation it bound and whether the launch requires the
-// class's proof.
-func (g *cordonGate) launchCredential(ctx context.Context, id domain.InvocationID) (ward.SetupToken, bool, error) {
+// launchCredential reads the attempt's admission, and from it the class the
+// backend launches, the setup token of the generation it bound, and whether
+// the launch requires the class's proof.
+func (g *cordonGate) launchCredential(
+	ctx context.Context, id domain.InvocationID,
+) (domain.RunnerBackendClass, ward.SetupToken, bool, error) {
 	admission, err := g.admission(ctx, id)
 	if err != nil {
-		return ward.SetupToken{}, false, fmt.Errorf("read the admission of %s: %w", id, err)
+		return "", ward.SetupToken{}, false, fmt.Errorf("read the admission of %s: %w", id, err)
 	}
 	// Only the cordoned class: an uncordoned class has no rule file until
 	// #3630 and #3631 add one, so it is refused here, before its token is
 	// read, as the backend refuses it.
 	if admission.Backend != string(domain.BackendCordonedHostProcess) {
-		return ward.SetupToken{}, false, fmt.Errorf("admission %s names backend %q, not the cordon", id, admission.Backend)
+		return "", ward.SetupToken{}, false, fmt.Errorf("admission %s names backend %q, not the cordon", id, admission.Backend)
 	}
 	binding := admission.AgentBinding
 	if binding == nil {
-		return ward.SetupToken{}, false, fmt.Errorf("admission %s binds no enrollment generation", id)
+		return "", ward.SetupToken{}, false, fmt.Errorf("admission %s binds no enrollment generation", id)
 	}
 	token, err := g.readToken(ctx, binding.EnrollmentID, binding.EnrollmentGeneration)
 	if err != nil {
-		return ward.SetupToken{}, false, fmt.Errorf("enrollment %s generation %d: %w",
+		return "", ward.SetupToken{}, false, fmt.Errorf("enrollment %s generation %d: %w",
 			binding.EnrollmentID, binding.EnrollmentGeneration, err)
 	}
-	return token, g.requiresProof(admission), nil
+	return domain.RunnerBackendClass(admission.Backend), token, g.requiresProof(admission), nil
 }
 
 func (g *cordonGate) Export(ctx context.Context, req stage.CordonExportRequest) (stage.CordonExport, error) {

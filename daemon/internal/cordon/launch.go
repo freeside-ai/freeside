@@ -15,9 +15,15 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
+
+// ErrUncordonedClass refuses a launch of an uncordoned class. Each needs a
+// rule file of its own, which #3630 and #3631 add; until then the backend
+// starts no process for one, so no launch runs as cordoned in its place.
+var ErrUncordonedClass = errors.New("cordon: the backend has no rule file for an uncordoned class")
 
 // EndedBy names what ended a launch.
 type EndedBy string
@@ -57,6 +63,11 @@ type Seeder interface {
 
 // LaunchRequest is one writer launch.
 type LaunchRequest struct {
+	// Class is the admission's runner class: cordoned_host_process or an
+	// uncordoned class (domain.RunnerBackendClass.RunsUnderCordon). Any
+	// other value, the empty one included, is refused, so a launch never
+	// reads a missing class as the cordoned one.
+	Class domain.RunnerBackendClass
 	// RunID names the launch's directory under Config.RunsRoot. It is one
 	// path component, and a launch refuses a RunID whose directory exists.
 	RunID      string
@@ -279,6 +290,10 @@ func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 	if err := req.validate(); err != nil {
 		return LaunchResult{}, err
 	}
+	// Before the probe, which starts a process of its own.
+	if req.Class.Uncordoned() {
+		return LaunchResult{}, fmt.Errorf("runner class %q: %w", req.Class, ErrUncordonedClass)
+	}
 	// Whatever RequireProof says: an approval the launching program holds
 	// reaches the run whether or not a pass declared the class.
 	if err := b.approvalRefusal(); err != nil {
@@ -316,6 +331,9 @@ func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 }
 
 func (r LaunchRequest) validate() error {
+	if !r.Class.RunsUnderCordon() {
+		return fmt.Errorf("cordon: runner class %q doesn't run under the cordon", r.Class)
+	}
 	if !plainRunID(r.RunID) {
 		return fmt.Errorf("cordon: run id %q must be one plain path component", r.RunID)
 	}

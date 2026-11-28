@@ -723,6 +723,9 @@ func TestCordonedStartRefusals(t *testing.T) {
 		{"cordoned on another host", true, func(s *exec.StartSpec) {
 			s.ExecutionHostID = "mac-studio"
 		}, true},
+		{"uncordoned on the daemon's host", true, func(s *exec.StartSpec) {
+			s.RunnerClass, s.ExecutionHostID = domain.BackendUncordonedSimulatorHostProcess, domain.DaemonHostID
+		}, true},
 		{"warded on another host", true, func(s *exec.StartSpec) {
 			s.RunnerClass, s.EgressProfile, s.ExecutionHostID = "", domain.EgressProviderOnly, "mac-studio"
 		}, true},

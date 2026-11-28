@@ -203,7 +203,7 @@ func launchRequest(t *testing.T, runID string) cordon.LaunchRequest {
 		t.Fatal(err)
 	}
 	return cordon.LaunchRequest{
-		RunID: runID, Repository: "owner/repo", BaseRef: "main", BaseSHA: "0123456789abcdef0123456789abcdef01234567",
+		Class: domain.BackendCordonedHostProcess, RunID: runID, Repository: "owner/repo", BaseRef: "main", BaseSHA: "0123456789abcdef0123456789abcdef01234567",
 		Prompt: []byte("the prompt"), Args: []string{"-p"}, Token: token,
 	}
 }
@@ -370,6 +370,48 @@ func TestServedLaunchSeedsFromTheConnection(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Dir(res.TranscriptPath)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the released run's transcript stayed: %v", err)
+	}
+}
+
+// TestServedLaunchCarriesItsClass shows the launcher hands its backend the
+// class the client launched, the cordoned one for a frame that omits it, so
+// the backend's refusal of an uncordoned class (cordon.ErrUncordonedClass)
+// is what a launcher answers with; and that the client sends no launch
+// without a class.
+func TestServedLaunchCarriesItsClass(t *testing.T) {
+	t.Parallel()
+	backend := &fakeServed{digest: digestOf("config")}
+	var mu sync.Mutex
+	var got []domain.RunnerBackendClass
+	backend.launch = func(_ context.Context, req cordon.LaunchRequest) (cordon.LaunchResult, error) {
+		mu.Lock()
+		got = append(got, req.Class)
+		mu.Unlock()
+		if req.Class.Uncordoned() {
+			return cordon.LaunchResult{}, cordon.ErrUncordonedClass
+		}
+		return cordon.LaunchResult{EndedBy: cordon.EndedByExited}, nil
+	}
+	s := serve(t, "build", backend)
+	c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	if _, err := c.Launch(t.Context(), launchRequest(t, "run-cordoned")); err != nil {
+		t.Fatalf("cordoned Launch: %v", err)
+	}
+	uncordoned := launchRequest(t, "run-uncordoned")
+	uncordoned.Class = domain.BackendUncordonedDesktopHostProcess
+	if _, err := c.Launch(t.Context(), uncordoned); err == nil {
+		t.Fatal("uncordoned Launch succeeded")
+	}
+	missing := launchRequest(t, "run-noclass")
+	missing.Class = ""
+	if _, err := c.Launch(t.Context(), missing); err == nil {
+		t.Fatal("Launch without a class succeeded")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	want := []domain.RunnerBackendClass{domain.BackendCordonedHostProcess, domain.BackendUncordonedDesktopHostProcess}
+	if !slices.Equal(got, want) {
+		t.Fatalf("the backend launched %v, want %v", got, want)
 	}
 }
 

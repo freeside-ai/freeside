@@ -132,15 +132,21 @@ type factsBody struct {
 
 // launchBody is a launch's request. The token is its one crossing of the
 // connection; the base follows the frame as a seed stream (seed.go).
+// RunnerClass is the launch's class, omitted for the cordoned class, so a
+// cordoned launch's frame is what it was before the field. A launcher that
+// predates the field refuses a frame that carries it, since a launch frame
+// decodes strictly (readFrame), so an uncordoned launch never runs as
+// cordoned there.
 type launchBody struct {
-	RunID        string   `json:"run_id"`
-	Repository   string   `json:"repository"`
-	BaseRef      string   `json:"base_ref"`
-	BaseSHA      string   `json:"base_sha"`
-	Prompt       []byte   `json:"prompt"`
-	Args         []string `json:"args"`
-	Token        []byte   `json:"token"`
-	RequireProof bool     `json:"require_proof"`
+	RunnerClass  domain.RunnerBackendClass `json:"runner_class,omitempty"`
+	RunID        string                    `json:"run_id"`
+	Repository   string                    `json:"repository"`
+	BaseRef      string                    `json:"base_ref"`
+	BaseSHA      string                    `json:"base_sha"`
+	Prompt       []byte                    `json:"prompt"`
+	Args         []string                  `json:"args"`
+	Token        []byte                    `json:"token"`
+	RequireProof bool                      `json:"require_proof"`
 }
 
 // checkBody is a check's request. It carries no token: a check gets

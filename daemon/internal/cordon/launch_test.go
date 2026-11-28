@@ -295,7 +295,7 @@ func request(id string) LaunchRequest {
 		panic(err)
 	}
 	return LaunchRequest{
-		RunID: id, Repository: "owner/repo", BaseRef: "main", BaseSHA: "0123456789abcdef0123456789abcdef01234567",
+		Class: domain.BackendCordonedHostProcess, RunID: id, Repository: "owner/repo", BaseRef: "main", BaseSHA: "0123456789abcdef0123456789abcdef01234567",
 		Prompt: []byte("the prompt"), Args: []string{"-p"}, Token: token,
 	}
 }
@@ -667,6 +667,42 @@ func TestLaunchRetriesAFailedCancellation(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestLaunchRefusesAnUncordonedOrMissingClass: an uncordoned class has no
+// rule file yet and a launch without a class names none, so neither starts a
+// process, seeds, or creates its directory, even with a proof required.
+func TestLaunchRefusesAnUncordonedOrMissingClass(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakeLauncher{host: newFakeHost()}
+		seeder := &fakeSeeder{}
+		b, err := New(cfg, seeder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		useFakes(b, l)
+		uncordoned := request("run-uncordoned")
+		uncordoned.Class = domain.BackendUncordonedSimulatorHostProcess
+		uncordoned.RequireProof = true
+		if _, err := b.Launch(t.Context(), uncordoned); !errors.Is(err, ErrUncordonedClass) {
+			t.Errorf("uncordoned Launch = %v, want ErrUncordonedClass", err)
+		}
+		missing := request("run-noclass")
+		missing.Class = ""
+		if _, err := b.Launch(t.Context(), missing); err == nil {
+			t.Error("Launch without a class succeeded")
+		}
+		if len(l.specs) != 0 || seeder.calls != 0 {
+			t.Fatalf("started %d processes and seeded %d times", len(l.specs), seeder.calls)
+		}
+		for _, id := range []string{"run-uncordoned", "run-noclass"} {
+			if _, err := os.Stat(filepath.Join(cfg.RunsRoot, id)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the launch directory %s exists: %v", id, err)
+			}
+		}
+	})
 }
 
 func TestLaunchRefusesBeforeStartingWhenNoProofIsPossible(t *testing.T) {

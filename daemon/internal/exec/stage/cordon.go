@@ -44,16 +44,23 @@ func runnerClassOf(spec exec.StartSpec) (cordoned bool, err error) {
 
 // requireStartHost refuses a new start this driver can't route to its host,
 // with ErrUnsupportedStart and exec.ErrStartHostUnsupported, so the engine
-// holds only that invocation: a cordoned start that names no host or a host
-// with no composed gate, and a warded start that names a host other than
-// the daemon's. A warded start with no host runs on the daemon's host, as
-// every warded launch does (plan §5.7 Placement). It runs only for a new
-// start: recovery resumes a journaled intent, which may predate hosts and
-// name none (cordonPort).
+// holds only that invocation: a cordoned start that names no host, an
+// uncordoned start that names the daemon's host, a cordoned start that names
+// a host with no composed gate, and a warded start that names a host other
+// than the daemon's. An uncordoned start never runs on the daemon's host,
+// whose run account is the daemon owner's
+// (domain.ErrUncordonedOnDaemonOwnerHost); the admission already refuses one
+// there, and this keeps a journaled spec from reaching it. A warded start
+// with no host runs on the daemon's host, as every warded launch does (plan
+// §5.7 Placement). It runs only for a new start: recovery resumes a
+// journaled intent, which may predate hosts and name none (cordonPort).
 func (d *Driver) requireStartHost(spec exec.StartSpec, cordoned bool) error {
 	switch {
 	case cordoned && spec.ExecutionHostID == "":
 		return fmt.Errorf("%w: %w: a cordoned start names none", ErrUnsupportedStart, exec.ErrStartHostUnsupported)
+	case spec.RunnerClass.Uncordoned() && spec.ExecutionHostID == domain.DaemonHostID:
+		return fmt.Errorf("%w: %w: %w", ErrUnsupportedStart, exec.ErrStartHostUnsupported,
+			domain.ErrUncordonedOnDaemonOwnerHost)
 	case cordoned:
 		if _, ok := d.cordons[spec.ExecutionHostID]; !ok {
 			return fmt.Errorf("%w: %w: execution host %q has no cordon gate",

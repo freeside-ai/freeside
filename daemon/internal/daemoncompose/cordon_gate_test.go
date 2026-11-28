@@ -164,8 +164,8 @@ func TestCordonGateLaunchUsesTheAdmittedGeneration(t *testing.T) {
 			req := requests[0]
 			if req.RunID != launch.RunID || req.Repository != launch.Base.Repo || req.BaseRef != launch.Base.BaseRef ||
 				req.BaseSHA != launch.Base.BaseSHA || string(req.Prompt) != string(launch.Prompt) ||
-				req.RequireProof != tc.requireProof {
-				t.Fatalf("launch request = %+v, want the launch's run, base, and prompt, proof %v", req, tc.requireProof)
+				req.RequireProof != tc.requireProof || req.Class != domain.BackendCordonedHostProcess {
+				t.Fatalf("launch request = %+v, want the launch's run, base, prompt, and class, proof %v", req, tc.requireProof)
 			}
 			if err := gate.PreJob(context.Background(), testCordonInvocation); (err != nil) != tc.requireProof {
 				t.Fatalf("PreJob = %v; it probes exactly when the launch requires the proof", err)
@@ -214,6 +214,10 @@ func TestCordonGateRefusesAnUnboundAdmission(t *testing.T) {
 		edit func(*domain.ExecutionAdmission)
 	}{
 		{"warded backend", func(a *domain.ExecutionAdmission) { a.Backend = "" }},
+		// No rule file yet (#3630, #3631), so its token is never read.
+		{"uncordoned backend", func(a *domain.ExecutionAdmission) {
+			a.Backend = string(domain.BackendUncordonedSimulatorHostProcess)
+		}},
 		{"no binding", func(a *domain.ExecutionAdmission) { a.AgentBinding = nil }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
