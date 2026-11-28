@@ -81,6 +81,13 @@ const (
 		"builds the whole archive before it writes, and a heavily loaded host slows that down; " +
 		"run the command again once the host is less busy, and if it fails again, " +
 		"run `container system stop`, then `container system start`, which stops every container on this host"
+	// lineupProbeReapAttempts bounds teardown's tries at removing the probe
+	// container, lineupProbeReapRetryDelay apart, all inside the teardown
+	// budget. While a runtime is still building an export, inspect can time
+	// out after 38 to 109 seconds, so a retry helps only once that build
+	// ends; the export budget is the fix, and the retry a fallback (#3718).
+	lineupProbeReapAttempts   = 3
+	lineupProbeReapRetryDelay = 5 * time.Second
 	// lineupProbeCodexExpiryFloor is the least access-token lifetime a Codex
 	// probe starts with. The probe never refreshes, so a token that could
 	// expire inside the call is renewed by the operator first.
@@ -614,11 +621,27 @@ func readLineupProbeArchive(r io.Reader, outputCap int64) (LineupProbeOutput, er
 }
 
 // teardown reaps whatever the run still owns, closing the proxy first so no
-// connection outlives the network.
+// connection outlives the network. A container the run still claims is
+// reaped and then proved absent from a fresh listing, whatever the reap
+// returned, because a runtime can report a delete it didn't do. Until that
+// proof, the reap is retried within the teardown budget, for a runtime that
+// answered one inspect or listing with a timeout (#3718). While the container
+// may still be there, the network is left alone, since the runtime refuses to
+// delete a network a container still uses, and the error names both objects
+// and the commands that remove them.
 func (r *lineupProbeRun) teardown(ctx context.Context) error {
 	var errs []error
 	if r.container.attempted {
-		errs = append(errs, r.ops.reapUnlistedContainer(ctx, r.name, r.container, r.owner))
+		reapErr, absentErr := r.reapContainer(ctx)
+		if reapErr != nil {
+			errs = append(errs, fmt.Errorf("remove lineup probe container %s: %w", r.name, reapErr))
+		}
+		if absentErr != nil {
+			if r.proxy != nil {
+				errs = append(errs, r.proxy.Close())
+			}
+			return errors.Join(append([]error{lineupProbeLeftBehind(r.name, r.network)}, append(errs, absentErr)...)...)
+		}
 	}
 	if r.proxy != nil {
 		errs = append(errs, r.proxy.Close())
@@ -627,6 +650,42 @@ func (r *lineupProbeRun) teardown(ctx context.Context) error {
 		errs = append(errs, r.ops.teardownNetwork(ctx, r.network, r.networkObj, r.owner))
 	}
 	return errors.Join(errs...)
+}
+
+// reapContainer reaps the probe container and proves it absent, up to
+// lineupProbeReapAttempts times, waiting lineupProbeReapRetryDelay between
+// attempts, and returns the last attempt's reap and absence errors, or none
+// once the container is proven absent. Each attempt re-inspects, so a retry
+// deletes only what fresh evidence proves is this run's container.
+func (r *lineupProbeRun) reapContainer(ctx context.Context) (reapErr, absentErr error) {
+	for attempt := 1; ; attempt++ {
+		reapErr = r.ops.reapUnlistedContainer(ctx, r.name, r.container, r.owner)
+		absentErr = r.ops.verifyContainerAbsent(ctx, r.name, r.container, r.owner, CheckTeardown)
+		if absentErr == nil {
+			// A reap error beside a proven absence is noise: the retry's
+			// inspect fails on the container an earlier attempt deleted.
+			return nil, nil
+		}
+		if attempt == lineupProbeReapAttempts {
+			return reapErr, absentErr
+		}
+		if err := r.cfg.Sleep(ctx, lineupProbeReapRetryDelay); err != nil {
+			return reapErr, absentErr
+		}
+	}
+}
+
+// lineupProbeLeftBehind is the teardown error of a probe that could not
+// prove its container gone, because the runtime kept it or couldn't list it.
+// Its text is fixed apart from the probe's own two names, so it carries no
+// runtime output. The container's filesystem held the staged credential and
+// was never checked, so the operator deletes it rather than inspects it.
+func lineupProbeLeftBehind(container, network string) error {
+	return failf(CheckTeardown,
+		"lineup probe left container %s and network %s behind: teardown could not prove the container gone, "+
+			"and its filesystem, which held the staged credential, was not checked for it; "+
+			"remove both with `container delete --force %s`, then `container network delete %s`",
+		container, network, container, network)
 }
 
 // RecoverLineupProbeNetworks deletes the lineup probe networks a stale rig

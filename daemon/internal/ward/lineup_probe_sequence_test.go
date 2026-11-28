@@ -2,6 +2,7 @@ package ward
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -15,9 +16,9 @@ import (
 const lineupProbeContainerPrefix = "freeside-lineup-probe-"
 
 // lineupProbeSequenceSteps are the probe container's steps a failure row
-// injects at: the helper-role steps plus the credential copy and the
-// delete.
-var lineupProbeSequenceSteps = []string{"create", "inspect", "allowlist", "start", "copy", "stopped", "delete"}
+// injects at: the helper-role steps plus the credential copy, the export,
+// and the delete.
+var lineupProbeSequenceSteps = []string{"create", "inspect", "allowlist", "start", "copy", "stopped", "export", "delete"}
 
 // newLineupProbeSequenceRun builds the run probeLineupImage builds, so a test
 // can read the container claim between probe and teardown.
@@ -96,6 +97,8 @@ func lineupProbeFailureRow(t *testing.T, step string) string {
 			}
 			return nil
 		}
+	case "export":
+		rt.exportFailure = func(context.Context) error { return injected }
 	case "delete":
 		// Only the probe's own delete fails, so teardown can still reap.
 		deletes := 0
