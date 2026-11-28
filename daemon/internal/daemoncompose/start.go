@@ -167,9 +167,9 @@ type ControlRouteInputs struct {
 	// driver or with StoredExecution, executing or not; nil in any other
 	// daemon.
 	ExecutionPause *ExecutionPauseControl
-	// RepositoryID is the repository of the project a store-composed driver
-	// runs; zero leaves the one the control socket was opened with.
-	RepositoryID int64
+	// RepositoryIDs are the repositories a store-composed daemon serves;
+	// empty leaves the one the control socket was opened with.
+	RepositoryIDs []int64
 	// ProjectReadinessGate refuses an operator submission of new work for
 	// a project that is not ready (#3205). It checks nothing when the
 	// daemon evaluates no project's readiness.
@@ -485,6 +485,10 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 			return nil, composeErr(err)
 		}
 		claudeWiring, workflow, upkeeps = claude.ClaudeWiring, claude.Workflow, claude.ImageUpkeeps
+		// The composition serves what its start checks passed, and everything
+		// below composes from that.
+		served := claudeWiring.served
+		cfg.Claude, claudeStartup.Claude = &served, &served
 		settleDiscovery = claude.SettleDiscovery
 	} else if cfg.Scenario != nil {
 		var parts ScenarioParts
@@ -569,12 +573,23 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		}),
 		Store: st, Attention: attention, Workflow: workflow, Driver: driver, Usage: usage,
 	}
+	// A stored configuration's commands approve the recipes adopted for the
+	// repositories the composed driver serves or, driverless, for the one
+	// its settings chose.
+	var servedIDs []int64
+	switch {
+	case cfg.StoredExecution == nil:
+	case claudeWiring != nil:
+		servedIDs = claudeWiring.served.servedRepositoryIDs()
+	case stored.Project.Repository.RepositoryID != 0:
+		servedIDs = []int64{stored.Project.Repository.RepositoryID}
+	}
 	pairing.Configure(d.Readiness().APIURL, attention.MintPairingCode)
 	routes := ControlRouteInputs{
 		Store: st, Blobs: blobs, LocalBackupFiles: localBackupFiles, ApprovedRecipes: storeOptions.ApprovedRecipes,
 		IntegrityProbe: integrityProbe, Usage: d.Usage, Attention: attention,
 		UpdateDrain: updateDrain, Running: running, Execution: execution,
-		ProjectReadinessGate: late.ProjectReadinessGate, RepositoryID: stored.Project.Repository.RepositoryID,
+		ProjectReadinessGate: late.ProjectReadinessGate, RepositoryIDs: servedIDs,
 		CommitWorkflowClosure: func(ctx context.Context, id domain.TaskID, commit func() error) error {
 			if workflow == nil {
 				return commit()

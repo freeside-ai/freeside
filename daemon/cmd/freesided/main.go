@@ -940,9 +940,9 @@ func run(parent context.Context, stop func(), cfg config) (*daemon, error) {
 	// The control routes approve the store's recipe set, which a scenario
 	// extends with its own recipe, and the recipes adopted for the Claude
 	// driver's repository; with no Claude driver there is none.
-	var repositoryID int64
+	var repositoryIDs []int64
 	if cfg.Claude != nil {
-		repositoryID = cfg.Claude.RepositoryID
+		repositoryIDs = []int64{cfg.Claude.RepositoryID}
 	}
 	var pairing *pairingControl
 	started, err := daemoncompose.Start(parent, stop, daemoncompose.StartOptions{
@@ -968,7 +968,7 @@ func run(parent context.Context, stop func(), cfg config) (*daemon, error) {
 			}
 			pairing = opened
 			return pairingControlSocket{
-				pairing: opened, repositoryID: repositoryID, environment: cfg.Environment,
+				pairing: opened, repositoryIDs: repositoryIDs, environment: cfg.Environment,
 				execution: cfg.execution(), launch: cfg.DeputyLaunch,
 			}, nil
 		},

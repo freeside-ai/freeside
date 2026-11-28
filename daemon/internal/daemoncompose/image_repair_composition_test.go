@@ -3,6 +3,7 @@ package daemoncompose
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync"
 	"testing"
 
@@ -38,7 +39,7 @@ func TestImageUpkeepSubmitsMaintenanceOnlyWithImageSelection(t *testing.T) {
 			return "", nil
 		},
 	} {
-		loops, err := servedLoops(t.Context(), st, cfg, nil)
+		loops, err := servedLoops(t.Context(), st, cfg, &ClaudeComposition{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -81,7 +82,7 @@ func TestNoProjectImageComposesNoUpkeepAndKeepsTheTipWatch(t *testing.T) {
 	compose := func(cfg ClaudeDriverConfig) (ClaudeStartupConfig, []repositoryLoop, imageUpkeeps) {
 		t.Helper()
 		startup := ClaudeStartupConfig{Claude: &cfg}
-		loops, err := servedLoops(t.Context(), st, startup, map[domain.ProjectID]engine.ManualInitiator{project: {}})
+		loops, err := servedLoops(t.Context(), st, startup, &ClaudeComposition{}, map[domain.ProjectID]engine.ManualInitiator{project: {}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -94,11 +95,11 @@ func TestNoProjectImageComposesNoUpkeepAndKeepsTheTipWatch(t *testing.T) {
 	// The same project with an image gets an upkeep and a bump, so their
 	// absence below is the missing image's doing.
 	startup, _, upkeeps := compose(withImage)
-	if len(upkeeps) != 1 || composeAgentBaseBump(st, nil, startup, &ClaudeComposition{}, upkeeps) == nil {
+	if len(upkeeps) != 1 || len(composeAgentBaseBumps(st, nil, startup, &ClaudeComposition{}, upkeeps)) == 0 {
 		t.Fatalf("a project with an image composed %d upkeeps, want one and a bump", len(upkeeps))
 	}
 	startup, loops, upkeeps := compose(noImage)
-	if len(upkeeps) != 0 || composeAgentBaseBump(st, nil, startup, &ClaudeComposition{}, upkeeps) != nil {
+	if len(upkeeps) != 0 || len(composeAgentBaseBumps(st, nil, startup, &ClaudeComposition{}, upkeeps)) != 0 {
 		t.Fatalf("a project with no image composed %d upkeeps or a bump, want neither", len(upkeeps))
 	}
 	if err := upkeeps.runScheduled(t.Context(), slog.New(slog.DiscardHandler)); err != nil {
@@ -129,9 +130,9 @@ func TestNoProjectImageResolvesNoRecord(t *testing.T) {
 	st := storetest.Open(t, t.TempDir()+"/freesided.db", store.Options{})
 	_ = st.Close() // any read fails
 	cfg := noImageClaudeConfig(ClaudeDriverConfig{Repo: "owner/repo", RepositoryID: 7, OperatingMode: domain.ModeUnattended})
-	image, preparation, err := resolveProjectImage(t.Context(), st, cfg)
-	if err != nil || image.ID != "" || preparation != nil {
-		t.Fatalf("resolveProjectImage = %+v, %v, %v; want nothing read", image, preparation, err)
+	prepared, err := prepareServedProjects(t.Context(), st, cfg)
+	if err != nil || len(prepared.images) != 0 || prepared.preparation != nil || len(prepared.leftOut) != 0 {
+		t.Fatalf("prepareServedProjects = %+v, %v; want nothing read", prepared, err)
 	}
 	authority := fixedProjectAuthority(cfg)
 	if authority.RecipeBinding == nil || *authority.RecipeBinding != *cfg.RecipeBinding {
@@ -155,28 +156,117 @@ func (baseCapableBuilder) BuildAgentBase(context.Context, projectimage.AgentBase
 	return projectimage.AgentBase{}, nil
 }
 
-// Only the configured repository's upkeep keeps the agent base: the base is
-// one daemon-wide pointer the agent_base setting may build from that
-// repository alone, so another repository's upkeep gets no keeper.
-func TestOnlyTheConfiguredRepositorysUpkeepKeepsTheAgentBase(t *testing.T) {
+// Each served repository gets its own upkeep, reading its own repository and
+// branch, with its own cards and repair project, and a project the start left
+// out takes no other repository's.
+func TestImageUpkeepsServeEachRepository(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, t.TempDir()+"/freesided.db", store.Options{})
 	t.Cleanup(func() { _ = st.Close() })
-	cfg := ClaudeStartupConfig{Claude: &ClaudeDriverConfig{Repo: "owner/a", RepositoryID: 1}}
+	for _, project := range []domain.Project{
+		{ID: "project-a", Repo: "owner/a", RepositoryID: 1},
+		{ID: "project-b", Repo: "owner/b", RepositoryID: 2},
+	} {
+		if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+			return tx.RegisterProject(t.Context(), project)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claude := twoServedProjects()
+	claude.SeedRoot = t.TempDir()
+	var reads, fetches []string
+	wiring := &ClaudeComposition{
+		observeRepositoryTip: func(_ context.Context, repo, branch string) (string, error) {
+			reads = append(reads, repo+"@"+branch)
+			return "", nil
+		},
+		fetchTip: func(_ context.Context, repo, branch, _, _ string) (int64, error) {
+			fetches = append(fetches, repo+"@"+branch)
+			return 0, nil
+		},
+		leftOut: []LeftOutProject{{ProjectID: "a-left-out"}},
+	}
+	var doctorLock sync.Mutex
+	compose := func(startup ClaudeStartupConfig, manual map[domain.ProjectID]engine.ManualInitiator) (imageUpkeeps, error) {
+		loops, err := servedLoops(t.Context(), st, startup, wiring, manual)
+		if err != nil {
+			return nil, err
+		}
+		return composeImageUpkeeps(st, signet.NewService(st), nil, startup, wiring, nil, loops, &doctorLock)
+	}
+	upkeeps, err := compose(ClaudeStartupConfig{Claude: &claude},
+		map[domain.ProjectID]engine.ManualInitiator{"project-a": {}, "project-b": {}, "a-left-out": {}})
+	if err != nil || len(upkeeps) != 2 {
+		t.Fatalf("upkeeps = %+v, %v; want one per repository", upkeeps, err)
+	}
+	for at, want := range []struct {
+		project domain.ProjectID
+		id      int64
+	}{{"project-a", 1}, {"project-b", 2}} {
+		served := upkeeps[at]
+		repair, ok := ImageRepairProject(served.loop.Manual)
+		if served.upkeep.RepositoryID != want.id || served.loop.cardProject() != want.project || !ok || repair != want.project ||
+			!slices.Equal(served.upkeep.Projects, []domain.ProjectID{want.project}) {
+			t.Fatalf("upkeep %d = %+v, repair project %s; want %s's", at, served.loop, repair, want.project)
+		}
+		if _, err := served.upkeep.ReadTip(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := served.upkeep.Checkout(t.Context(), "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"owner/a@main", "owner/b@trunk"}
+	if !slices.Equal(reads, want) || !slices.Equal(fetches, want) {
+		t.Fatalf("read %v and fetched %v, want %v", reads, fetches, want)
+	}
+	watches := tipWatches([]repositoryLoop{upkeeps[0].loop, upkeeps[1].loop})
+	if watches[1] != (repositoryTipWatch{Repo: "owner/b", RepositoryID: 2, Branch: "trunk"}) {
+		t.Fatalf("tip watches = %+v", watches)
+	}
+
+	// With one repository served, an unbound project joins it only when the
+	// start did not leave that project out.
+	one := claude.serving(claude.Served[:1])
+	wiring.leftOut = []LeftOutProject{{ProjectID: "a-left-out"}, {ProjectID: "project-b"}}
+	upkeeps, err = compose(ClaudeStartupConfig{Claude: &one},
+		map[domain.ProjectID]engine.ManualInitiator{"project-a": {}, "a-left-out": {}})
+	if err != nil || len(upkeeps) != 1 || !slices.Equal(upkeeps[0].upkeep.Projects, []domain.ProjectID{"project-a"}) {
+		t.Fatalf("upkeeps = %+v, %v; want project-a alone on its repository", upkeeps, err)
+	}
+}
+
+// The agent base is one daemon-wide pointer built from the repository the
+// agent_base setting names, so the keeper of that repository's upkeep reads
+// the setting and another served repository's keeper reads none. A setting
+// that names no served repository reaches every keeper, which reports it.
+func TestTheAgentBaseSettingPicksTheUpkeepThatKeepsIt(t *testing.T) {
+	t.Parallel()
+	st := storetest.Open(t, t.TempDir()+"/freesided.db", store.Options{})
+	t.Cleanup(func() { _ = st.Close() })
+	served := twoServedProjects()
+	cfg := ClaudeStartupConfig{Claude: &served}
 	rebuild := &engine.ProjectImageRebuild{Builder: baseCapableBuilder{}}
 	var doctorLock sync.Mutex
-	for _, loop := range []repositoryLoop{
-		{Repo: "owner/a", RepositoryID: 1, Project: "project-a"},
-		{Repo: "owner/b", RepositoryID: 2, Projects: []domain.ProjectID{"project-b"}},
-	} {
+	for _, repository := range served.servedRepositories() {
+		loop := repositoryLoop{Repo: repository.Repo, RepositoryID: repository.RepositoryID, Project: repository.ProjectID}
 		upkeep := composeImageUpkeep(st, signet.NewService(st), nil, cfg, &ClaudeComposition{}, rebuild, loop,
 			t.TempDir(), &doctorLock, &orphanUpkeepCards{store: st, cfg: cfg})
-		keeps := upkeep.AgentBase != nil
-		if keeps != (loop.RepositoryID == cfg.Claude.RepositoryID) {
-			t.Fatalf("%s keeps the agent base = %t", loop.Repo, keeps)
+		if upkeep.AgentBase == nil || upkeep.AgentBase.Repository != repository.Repo {
+			t.Fatalf("%s's upkeep has keeper %+v, want its own", repository.Repo, upkeep.AgentBase)
 		}
-		if keeps && upkeep.AgentBase.Repository != loop.Repo {
-			t.Fatalf("keeper repository = %q, want %q", upkeep.AgentBase.Repository, loop.Repo)
+		for _, setting := range []int64{1, 2, 9} {
+			source := agentBaseSourceFor(served, repository.RepositoryID, func(context.Context) (*domain.AgentBaseSettings, error) {
+				return &domain.AgentBaseSettings{RepositoryID: setting}, nil
+			})
+			read, err := source(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if keeps := read != nil; keeps != (setting == repository.RepositoryID || setting == 9) {
+				t.Fatalf("with the setting at repository %d, %s's keeper reads it = %t", setting, repository.Repo, keeps)
+			}
 		}
 	}
 }

@@ -246,14 +246,14 @@ func composeImageUpkeep(
 	}
 	upkeep.AdoptionPending = upkeep.PendingAdoption
 	// The agent base is one daemon-wide pointer built from the one repository
-	// the agent_base setting may name, the daemon's configured repository, so
-	// only that repository's upkeep keeps it. Another repository's upkeep has
-	// no keeper and leaves its image on the base it has. The daemon's builder
-	// builds agent bases too; a test double that cannot leaves it off.
-	if rebuild != nil && loop.RepositoryID == cfg.Claude.RepositoryID {
+	// the agent_base setting names, so every repository's upkeep has a keeper
+	// and the one the setting names keeps it (agentBaseSourceFor). The
+	// daemon's builder builds agent bases too; a test double that cannot
+	// leaves it off.
+	if rebuild != nil {
 		if builder, ok := rebuild.Builder.(engine.AgentBaseBuilder); ok {
 			upkeep.AgentBase = &engine.AgentBaseUpkeep{
-				Builder: builder, Source: agentBaseSourceSetting(st),
+				Builder: builder, Source: agentBaseSourceFor(*cfg.Claude, loop.RepositoryID, agentBaseSourceSetting(st)),
 				Repository: loop.Repo, HarnessBuild: agentbaseline.ClaudeCodeHarnessBuild,
 				LocalDigest: func(ctx context.Context, ref string) (string, error) {
 					return projectimage.InspectImageDigest(ctx, cfg.Claude.ContainerBin, ref)

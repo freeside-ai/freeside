@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -161,32 +162,57 @@ func TestDaemonPinIsAPlainRelease(t *testing.T) {
 	}
 }
 
-// The bump goes with the configured repository's upkeep, the one that keeps
-// the agent base, and to a manual-submission project on that repository; a
-// configured repository with no such project composes no bump.
-func TestAgentBaseBumpFollowsTheConfiguredRepository(t *testing.T) {
+// A bump is composed for each served repository with a manual-submission
+// project. A fire opens a task only on the repository the agent_base setting
+// names, in that repository's project, and one bump's failure doesn't stop
+// another's. A repository with no such project composes no bump.
+func TestAgentBaseBumpFollowsTheSettingsRepository(t *testing.T) {
 	t.Parallel()
-	cfg := ClaudeStartupConfig{Claude: &ClaudeDriverConfig{Repo: "owner/a", RepositoryID: 1}}
-	other := repositoryUpkeep{
-		loop: repositoryLoop{
-			Repo: "owner/b", RepositoryID: 2,
-			Manual: map[domain.ProjectID]engine.ManualInitiator{"project-b": {}},
-		},
-		upkeep: &engine.ImageUpkeep{},
+	upkeep := func(repo string, id int64, project domain.ProjectID) repositoryUpkeep {
+		return repositoryUpkeep{
+			loop: repositoryLoop{
+				Repo: repo, RepositoryID: id, Manual: map[domain.ProjectID]engine.ManualInitiator{project: {}},
+			},
+			upkeep: &engine.ImageUpkeep{},
+		}
 	}
-	configured := repositoryUpkeep{
-		loop: repositoryLoop{
-			Repo: "owner/a", RepositoryID: 1,
-			Manual: map[domain.ProjectID]engine.ManualInitiator{"project-a": {}},
-		},
-		upkeep: &engine.ImageUpkeep{},
+	cfg := ClaudeStartupConfig{}
+	upkeeps := imageUpkeeps{upkeep("owner/a", 1, "project-a"), upkeep("owner/b", 2, "project-b")}
+	for _, setting := range []domain.AgentBaseSettings{
+		{RepositoryID: 1, Repository: "owner/a"}, {RepositoryID: 2, Repository: "owner/b"},
+	} {
+		bumps := composeAgentBaseBumps(nil, nil, cfg, &ClaudeComposition{}, upkeeps)
+		if len(bumps) != 2 || bumps[0].project != "project-a" || bumps[1].project != "project-b" {
+			t.Fatalf("bumps = %+v, want one per repository in its own project", bumps)
+		}
+		st := schedTestStore(t)
+		var read []domain.ProjectID
+		for _, bump := range bumps {
+			bump.store = st
+			bump.source = func(context.Context) (*domain.AgentBaseSettings, error) { return &setting, nil }
+			bump.authority = func(_ context.Context, _ *store.ReadTx, project domain.ProjectID) (engine.ProjectAuthority, error) {
+				read = append(read, project)
+				return engine.ProjectAuthority{}, nil
+			}
+			bump.tipPinned = func() string { return "" }
+		}
+		if err := bumps.handle(t.Context(), domain.ScheduleEvent{}); err != nil {
+			t.Fatal(err)
+		}
+		want := bumps[setting.RepositoryID-1].project
+		if !slices.Equal(read, []domain.ProjectID{want}) {
+			t.Fatalf("setting %s reached %v, want only %s", setting.Repository, read, want)
+		}
+		failure := errors.New("unreadable")
+		bumps[0].source = func(context.Context) (*domain.AgentBaseSettings, error) { return nil, failure }
+		read = nil
+		if err := bumps.handle(t.Context(), domain.ScheduleEvent{}); !errors.Is(err, failure) ||
+			(setting.RepositoryID == 2 && len(read) != 1) {
+			t.Fatalf("a failed first bump = %v after %v, want its error and the second bump run", err, read)
+		}
 	}
-	bump := composeAgentBaseBump(nil, nil, cfg, &ClaudeComposition{}, imageUpkeeps{other, configured})
-	if bump == nil || bump.project != "project-a" || bump.repositoryID != 1 {
-		t.Fatalf("bump = %+v, want project-a on repository 1", bump)
-	}
-	configured.loop.Manual = nil
-	if bump := composeAgentBaseBump(nil, nil, cfg, &ClaudeComposition{}, imageUpkeeps{other, configured}); bump != nil {
-		t.Fatalf("bump = %+v, want none without a manual project on the configured repository", bump)
+	upkeeps[0].loop.Manual = nil
+	if bumps := composeAgentBaseBumps(nil, nil, cfg, &ClaudeComposition{}, upkeeps); len(bumps) != 1 || bumps[0].project != "project-b" {
+		t.Fatalf("bumps = %+v, want none without a manual project on the repository", bumps)
 	}
 }

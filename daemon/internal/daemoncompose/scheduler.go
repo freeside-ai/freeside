@@ -295,17 +295,17 @@ func newClaudeScheduler(
 	// The bump kind registers even when this start composed no bump (no
 	// manual project, or no project image), because a schedule an earlier start armed persists
 	// and still fires; that fire opens nothing.
-	bump := wiring.agentBaseBump
+	bumps := wiring.agentBaseBumps
 	kinds[domain.ScheduleAgentBaseBump] = scheduler.Registration{Handle: func(
 		ctx context.Context, event domain.ScheduleEvent, _ domain.Schedule,
 	) (scheduler.Consumption, error) {
-		if bump == nil {
+		if len(bumps) == 0 {
 			upkeepLogger.Info("agent base bump: this start composed no bump; opened no task")
 			return failures.consumption(domain.ScheduleAgentBaseBump, nil)
 		}
 		// As with upkeep, a failed fire is logged and the next retries;
 		// nothing was opened, and the pin stays where it is.
-		if err := bump.handle(ctx, event); err != nil {
+		if err := bumps.handle(ctx, event); err != nil {
 			if ctx.Err() != nil {
 				return scheduler.Consumption{}, err
 			}
@@ -349,7 +349,7 @@ func armTrustedConfigJobs(
 	// The bump is armed only where its handler is registered. Whether a fire
 	// opens a task is read at the fire (agentBaseBump.handle), so a setting
 	// change takes effect without a restart.
-	if wiring != nil && wiring.agentBaseBump != nil {
+	if wiring != nil && len(wiring.agentBaseBumps) != 0 {
 		jobs = append(jobs, trustedJob{agentBaseBumpScheduleID, domain.ScheduleAgentBaseBump, agentBaseBumpInterval})
 	}
 	for _, job := range jobs {

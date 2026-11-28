@@ -132,6 +132,9 @@ type RunLaunch struct {
 	ReviewWorkspaceSizeMB int64
 	RunConformance        bool
 	OperatingMode         domain.OperatingMode
+	// Served are the projects a stored start serves; a settings-file launch
+	// leaves it empty and serves the one project its settings name.
+	Served []ServedProject
 }
 
 // NewClaudeDriverConfig composes the Claude driver's configuration from run
@@ -190,6 +193,7 @@ func NewClaudeDriverConfig(settings RunSettings, launch RunLaunch) ClaudeDriverC
 		ProjectID:             settings.ProjectID,
 		ApprovedRecipe:        project.ApprovedRecipe,
 		WriterClass:           project.WriterClass,
+		Served:                launch.Served,
 	}
 }
 

@@ -99,7 +99,7 @@ func TestClaudeAdmissionDerivationReadsTheTasksProject(t *testing.T) {
 // fails the start only when none is stored.
 func TestStartupRepositoryTip(t *testing.T) {
 	t.Parallel()
-	cfg := ClaudeDriverConfig{Repo: "owner/repo", RepositoryID: 7, BaseRef: "main"}
+	cfg := ServedProject{Repo: "owner/repo", RepositoryID: 7, BaseRef: "main"}
 	now := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
 	stale, remote := "1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222"
 	logger := slog.New(slog.DiscardHandler)
@@ -193,7 +193,7 @@ func TestBindStartupProject(t *testing.T) {
 			t.Parallel()
 			st := storetest.Open(t, t.TempDir()+"/freesided.db", store.Options{})
 			t.Cleanup(func() { _ = st.Close() })
-			cfg := ClaudeDriverConfig{Repo: "owner/repo", RepositoryID: 7, BaseRef: "main", ProjectID: project}
+			cfg := ServedProject{Repo: "owner/repo", RepositoryID: 7, BaseRef: "main", ProjectID: project}
 			if err := bindStartupProject(t.Context(), st, cfg); err != nil {
 				t.Fatal(err)
 			}

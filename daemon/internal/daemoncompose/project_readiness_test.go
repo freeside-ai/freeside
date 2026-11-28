@@ -157,9 +157,9 @@ func readBase(memo *baseInputsMemo) func(
 	context.Context, readinessRepository, string, domain.ProjectImageInputLayout,
 ) (domain.ProjectImageBaseInputs, error) {
 	return func(
-		ctx context.Context, _ readinessRepository, baseSHA string, layout domain.ProjectImageInputLayout,
+		ctx context.Context, repository readinessRepository, baseSHA string, layout domain.ProjectImageInputLayout,
 	) (domain.ProjectImageBaseInputs, error) {
-		return memo.read(ctx, baseSHA, layout)
+		return memo.read(ctx, repository.repositoryID, baseSHA, layout)
 	}
 }
 
