@@ -78,6 +78,15 @@ func cordonedCapStore(t *testing.T, names ...string) *Store {
 // cordonedCapAdmission is name's attended admission on class.
 func cordonedCapAdmission(t *testing.T, name string, class domain.RunnerBackendClass) domain.ExecutionAdmission {
 	t.Helper()
+	return cordonedCapAdmissionOn(t, name, class, "")
+}
+
+// cordonedCapAdmissionOn is cordonedCapAdmission on host; empty is the
+// daemon's.
+func cordonedCapAdmissionOn(
+	t *testing.T, name string, class domain.RunnerBackendClass, host domain.ExecutionHostID,
+) domain.ExecutionAdmission {
+	t.Helper()
 	identity := domain.AuthIdentityID("auth-" + name)
 	capabilities, egress := domain.CordonedCapabilities(), domain.EgressHostOpen
 	if class != domain.BackendCordonedHostProcess {
@@ -96,6 +105,7 @@ func cordonedCapAdmission(t *testing.T, name string, class domain.RunnerBackendC
 			Repo: originTestRepository, RepositoryID: originTestRepositoryID, BaseRef: "refs/heads/main", BaseSHA: "deadbeef",
 		},
 		Workspace: "ws-" + name, AuthIdentityID: &identity, AdmittedAt: cordonedCapAt,
+		ExecutionHostID: host,
 	})
 	if err != nil {
 		t.Fatalf("NewExecutionAdmission %s: %v", name, err)
