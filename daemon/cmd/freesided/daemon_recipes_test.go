@@ -60,7 +60,7 @@ func TestRunningDaemonApprovesAdoptedRecipes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		if err := tx.RegisterProject(ctx, project); err != nil {
 			return err
 		}

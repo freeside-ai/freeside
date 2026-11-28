@@ -86,6 +86,7 @@ func (h httpHandler) routes() []httpRoute {
 		{"GET /sync/revision", h.authenticated(h.getRevision)},
 		{"GET /restart-readiness", h.authenticated(h.getRestartReadiness)},
 		{"GET /execution-hosts", h.authenticated(h.listExecutionHosts)},
+		{"GET /settings", h.authenticated(h.getSettings)},
 		{"GET /work-hours", h.authenticated(h.getWorkHours)},
 		{"GET /attention/items", h.authenticated(h.listAttentionItems)},
 		{"GET /attention/items/{item_id}", h.authenticated(h.getAttentionItem)},

@@ -257,3 +257,26 @@ A drain in force also shows on the sync surface as an `update_drain` entry in
 `unattended_operation.stops`, with null `item_id` and `command_id` and `since`
 set to when the drain began. The daemon starts sending it in #3104, in the
 same change that makes it hold launches.
+
+## Settings Read Contract
+
+`GET /settings` returns the stored instance settings record and one record for
+each project that holds at least one settings revision, in project id order, at
+one `as_of_revision`. Like `GET /execution-hosts`, it is a partial fetch
+outside the bootstrap snapshot, and every settings write (`settings set`,
+`settings import`, no-image onboarding's recipe binding, or an execution pause
+or resume) advances the server revision so a client knows when to read again.
+
+Each record carries its head `revision` (0 when the instance has no revision)
+and every section of its scope in declaration order
+(`AllInstanceSettingsSections` and `AllProjectSettingsSections`). A set section
+carries its stored JSON `value` (free-form JSON: object, array, or string),
+`set_by`, `set_at`, and `set_revision`; an unset section carries nulls for all
+four. `section` is a plain string so adding a section needs no schema change.
+`projects` is an empty array when no project holds a revision.
+
+The read writes nothing and runs no settings gate: it serves what is stored,
+which is not a grant because the gates re-check a record when they use it, so
+a record the gate would refuse still reads. Clients cannot edit run settings
+over this surface. `GET /health` advertises the `settings` feature when a
+daemon serves this route.

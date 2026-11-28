@@ -107,6 +107,24 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /execution-hosts`.
     /// - Remark: Generated from `#/paths//execution-hosts/get(listExecutionHosts)`.
     func listExecutionHosts(_ input: Operations.listExecutionHosts.Input) async throws -> Operations.listExecutionHosts.Output
+    /// Read the stored instance and project settings
+    ///
+    /// Reads the stored instance settings record and every project that
+    /// holds at least one settings revision, in project id order. Each
+    /// record carries its head revision and every section of its scope in
+    /// declaration order: a set section carries its stored JSON value,
+    /// `set_by`, `set_at`, and `set_revision`, and an unset section carries
+    /// nulls. A partial fetch, like `GET /execution-hosts`: settings are
+    /// not in the bootstrap snapshot, and this read never marks the whole
+    /// cache current. A settings change advances the server revision, so a
+    /// client reads again when the revision moves. The read writes nothing
+    /// and runs no settings gate: it serves what is stored, which is not a
+    /// grant.
+    ///
+    ///
+    /// - Remark: HTTP `GET /settings`.
+    /// - Remark: Generated from `#/paths//settings/get(getSettings)`.
+    func getSettings(_ input: Operations.getSettings.Input) async throws -> Operations.getSettings.Output
     /// How runs' time divided over the days of a period
     ///
     /// Divides every run's elapsed time into four classes and adds it to
@@ -649,6 +667,26 @@ extension APIProtocol {
     /// - Remark: Generated from `#/paths//execution-hosts/get(listExecutionHosts)`.
     public func listExecutionHosts(headers: Operations.listExecutionHosts.Input.Headers = .init()) async throws -> Operations.listExecutionHosts.Output {
         try await listExecutionHosts(Operations.listExecutionHosts.Input(headers: headers))
+    }
+    /// Read the stored instance and project settings
+    ///
+    /// Reads the stored instance settings record and every project that
+    /// holds at least one settings revision, in project id order. Each
+    /// record carries its head revision and every section of its scope in
+    /// declaration order: a set section carries its stored JSON value,
+    /// `set_by`, `set_at`, and `set_revision`, and an unset section carries
+    /// nulls. A partial fetch, like `GET /execution-hosts`: settings are
+    /// not in the bootstrap snapshot, and this read never marks the whole
+    /// cache current. A settings change advances the server revision, so a
+    /// client reads again when the revision moves. The read writes nothing
+    /// and runs no settings gate: it serves what is stored, which is not a
+    /// grant.
+    ///
+    ///
+    /// - Remark: HTTP `GET /settings`.
+    /// - Remark: Generated from `#/paths//settings/get(getSettings)`.
+    public func getSettings(headers: Operations.getSettings.Input.Headers = .init()) async throws -> Operations.getSettings.Output {
+        try await getSettings(Operations.getSettings.Input(headers: headers))
     }
     /// How runs' time divided over the days of a period
     ///
@@ -9102,6 +9140,167 @@ public enum Components {
                 case conditions
             }
         }
+        /// The stored instance and project run settings at one server revision (GET /settings). Serves what is stored without running the settings gate, so a record the gate would refuse still reads.
+        ///
+        ///
+        /// - Remark: Generated from `#/components/schemas/SettingsSnapshot`.
+        public struct SettingsSnapshot: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SettingsSnapshot/as_of_revision`.
+            public var as_of_revision: Components.Schemas.AsOfRevision
+            /// - Remark: Generated from `#/components/schemas/SettingsSnapshot/instance`.
+            public var instance: Components.Schemas.SettingsRecord
+            /// One record for each project that holds at least one settings revision, in project id order. Empty when no project holds one.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/SettingsSnapshot/projects`.
+            public var projects: [Components.Schemas.ProjectSettingsRecord]
+            /// Creates a new `SettingsSnapshot`.
+            ///
+            /// - Parameters:
+            ///   - as_of_revision:
+            ///   - instance:
+            ///   - projects: One record for each project that holds at least one settings revision, in project id order. Empty when no project holds one.
+            public init(
+                as_of_revision: Components.Schemas.AsOfRevision,
+                instance: Components.Schemas.SettingsRecord,
+                projects: [Components.Schemas.ProjectSettingsRecord]
+            ) {
+                self.as_of_revision = as_of_revision
+                self.instance = instance
+                self.projects = projects
+            }
+            public enum CodingKeys: String, CodingKey {
+                case as_of_revision
+                case instance
+                case projects
+            }
+        }
+        /// The stored instance settings record: its head revision (0 when no revision has been written) and every instance section in declaration order.
+        ///
+        ///
+        /// - Remark: Generated from `#/components/schemas/SettingsRecord`.
+        public struct SettingsRecord: Codable, Hashable, Sendable {
+            /// The head revision of the instance settings, or 0 when none was written.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SettingsRecord/revision`.
+            public var revision: Swift.Int
+            /// Every section of the instance scope in declaration order (domain.AllInstanceSettingsSections).
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/SettingsRecord/sections`.
+            public var sections: [Components.Schemas.SettingsSection]
+            /// Creates a new `SettingsRecord`.
+            ///
+            /// - Parameters:
+            ///   - revision: The head revision of the instance settings, or 0 when none was written.
+            ///   - sections: Every section of the instance scope in declaration order (domain.AllInstanceSettingsSections).
+            public init(
+                revision: Swift.Int,
+                sections: [Components.Schemas.SettingsSection]
+            ) {
+                self.revision = revision
+                self.sections = sections
+            }
+            public enum CodingKeys: String, CodingKey {
+                case revision
+                case sections
+            }
+        }
+        /// One project's stored settings record: its project id, head revision, and every project section in declaration order.
+        ///
+        ///
+        /// - Remark: Generated from `#/components/schemas/ProjectSettingsRecord`.
+        public struct ProjectSettingsRecord: Codable, Hashable, Sendable {
+            /// The project identifier.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ProjectSettingsRecord/project_id`.
+            public var project_id: Swift.String
+            /// The head revision of this project's settings (at least 1, because projects with no revision are omitted).
+            ///
+            /// - Remark: Generated from `#/components/schemas/ProjectSettingsRecord/revision`.
+            public var revision: Swift.Int
+            /// Every section of the project scope in declaration order (domain.AllProjectSettingsSections).
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/ProjectSettingsRecord/sections`.
+            public var sections: [Components.Schemas.SettingsSection]
+            /// Creates a new `ProjectSettingsRecord`.
+            ///
+            /// - Parameters:
+            ///   - project_id: The project identifier.
+            ///   - revision: The head revision of this project's settings (at least 1, because projects with no revision are omitted).
+            ///   - sections: Every section of the project scope in declaration order (domain.AllProjectSettingsSections).
+            public init(
+                project_id: Swift.String,
+                revision: Swift.Int,
+                sections: [Components.Schemas.SettingsSection]
+            ) {
+                self.project_id = project_id
+                self.revision = revision
+                self.sections = sections
+            }
+            public enum CodingKeys: String, CodingKey {
+                case project_id
+                case revision
+                case sections
+            }
+        }
+        /// One section of a settings record. A set section carries its stored JSON value, who set it, when it was set, and the scope revision that set it; an unset section carries nulls for all four.
+        ///
+        ///
+        /// - Remark: Generated from `#/components/schemas/SettingsSection`.
+        public struct SettingsSection: Codable, Hashable, Sendable {
+            /// The section name (plain string, not an enum, so adding a section requires no schema change).
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/SettingsSection/section`.
+            public var section: Swift.String
+            /// The section's stored JSON value (an object, array, string, or other JSON value), or null when the section is unset.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/SettingsSection/value`.
+            public var value: OpenAPIRuntime.OpenAPIValueContainer?
+            /// Who wrote the revision that set the section, or null when unset.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SettingsSection/set_by`.
+            public var set_by: Swift.String?
+            /// When the revision that set the section was recorded (RFC3339 UTC), or null when unset.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SettingsSection/set_at`.
+            public var set_at: Foundation.Date?
+            /// The scope revision number that set the section, or null when unset.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SettingsSection/set_revision`.
+            public var set_revision: Swift.Int?
+            /// Creates a new `SettingsSection`.
+            ///
+            /// - Parameters:
+            ///   - section: The section name (plain string, not an enum, so adding a section requires no schema change).
+            ///   - value: The section's stored JSON value (an object, array, string, or other JSON value), or null when the section is unset.
+            ///   - set_by: Who wrote the revision that set the section, or null when unset.
+            ///   - set_at: When the revision that set the section was recorded (RFC3339 UTC), or null when unset.
+            ///   - set_revision: The scope revision number that set the section, or null when unset.
+            public init(
+                section: Swift.String,
+                value: OpenAPIRuntime.OpenAPIValueContainer? = nil,
+                set_by: Swift.String? = nil,
+                set_at: Foundation.Date? = nil,
+                set_revision: Swift.Int? = nil
+            ) {
+                self.section = section
+                self.value = value
+                self.set_by = set_by
+                self.set_at = set_at
+                self.set_revision = set_revision
+            }
+            public enum CodingKeys: String, CodingKey {
+                case section
+                case value
+                case set_by
+                case set_at
+                case set_revision
+            }
+        }
         /// The account a host's runs execute as. The daemon's own host runs as the daemon owner and names no account; every other host names it.
         ///
         ///
@@ -12219,7 +12418,7 @@ public enum Components {
                 case started_at
             }
         }
-        /// A feature a daemon build may serve, named in `/health`'s `features` so an app can turn off what an older daemon lacks. A name is registered here once, by the unit that adds an app-visible surface a newer app would otherwise send to a daemon that refuses it. `parked_task_move`: the `move_parked_task` command (plan §4, quota park). `work_hours`: the `GET /work-hours` read. `question_option_answers`: `question_answers` on an agent_question answer. `execution_hosts`: the `GET /execution-hosts` read. `device_test_notification`: `POST /devices/{device_id}/test-notification`.
+        /// A feature a daemon build may serve, named in `/health`'s `features` so an app can turn off what an older daemon lacks. A name is registered here once, by the unit that adds an app-visible surface a newer app would otherwise send to a daemon that refuses it. `parked_task_move`: the `move_parked_task` command (plan §4, quota park). `work_hours`: the `GET /work-hours` read. `question_option_answers`: `question_answers` on an agent_question answer. `execution_hosts`: the `GET /execution-hosts` read. `device_test_notification`: `POST /devices/{device_id}/test-notification`. `settings`: the `GET /settings` read.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/DaemonFeature`.
@@ -12229,6 +12428,7 @@ public enum Components {
             case question_option_answers = "question_option_answers"
             case execution_hosts = "execution_hosts"
             case device_test_notification = "device_test_notification"
+            case settings = "settings"
             case unknown = "unknown"
         }
         /// The pairing exchange's input: the short-lived code read off the daemon host and the human label the new device will carry.
@@ -20210,6 +20410,129 @@ public enum Operations {
             /// - Throws: An error if `self` is not `.ok`.
             /// - SeeAlso: `.ok`.
             public var ok: Operations.listExecutionHosts.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Read the stored instance and project settings
+    ///
+    /// Reads the stored instance settings record and every project that
+    /// holds at least one settings revision, in project id order. Each
+    /// record carries its head revision and every section of its scope in
+    /// declaration order: a set section carries its stored JSON value,
+    /// `set_by`, `set_at`, and `set_revision`, and an unset section carries
+    /// nulls. A partial fetch, like `GET /execution-hosts`: settings are
+    /// not in the bootstrap snapshot, and this read never marks the whole
+    /// cache current. A settings change advances the server revision, so a
+    /// client reads again when the revision moves. The read writes nothing
+    /// and runs no settings gate: it serves what is stored, which is not a
+    /// grant.
+    ///
+    ///
+    /// - Remark: HTTP `GET /settings`.
+    /// - Remark: Generated from `#/paths//settings/get(getSettings)`.
+    public enum getSettings {
+        public static let id: Swift.String = "getSettings"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/settings/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getSettings.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getSettings.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.getSettings.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - headers:
+            public init(headers: Operations.getSettings.Input.Headers = .init()) {
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/settings/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/settings/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.SettingsSnapshot)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SettingsSnapshot {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSettings.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSettings.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// The stored instance and project settings snapshot.
+            ///
+            /// - Remark: Generated from `#/paths//settings/get(getSettings)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.getSettings.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.getSettings.Output.Ok {
                 get throws {
                     switch self {
                     case let .ok(response):

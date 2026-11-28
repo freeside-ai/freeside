@@ -43,7 +43,7 @@ func storeRunSettings(t *testing.T, st *store.Store) {
 		domain.ProjectSectionApprovedRecipe: `"sha256:` + strings.Repeat("b", 64) + `"`,
 		domain.ProjectSectionAgentImage:     `"` + settingsImage("agent") + `"`,
 	}
-	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		for _, section := range domain.AllInstanceSettingsSections {
 			if value, ok := instance[section]; ok {
 				if _, err := tx.AppendInstanceSettingsRevision(ctx, domain.InstanceSettingsInput{
@@ -125,7 +125,7 @@ func TestAdmissionRecordsTheComposedSettingsRevisions(t *testing.T) {
 	}
 
 	// Newer revisions of both records leave the admitted ones in place.
-	if err := f.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
 		if _, err := tx.AppendInstanceSettingsRevision(ctx, domain.InstanceSettingsInput{
 			Section: domain.InstanceSectionSeedRoot, Value: json.RawMessage(`"/rig/seed-2"`), SetBy: "cli:operator",
 		}, admittedAt); err != nil {

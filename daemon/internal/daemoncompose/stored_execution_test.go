@@ -174,7 +174,7 @@ func storedDecisionStore(
 		domain.InstanceSectionBuild:    `{"proxy":"","base_build_ref":"","dns":[]}`,
 	}
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
-	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		for section, value := range instance {
 			if _, err := tx.AppendInstanceSettingsRevision(ctx, domain.InstanceSettingsInput{
 				Section: section, Value: json.RawMessage(value), SetBy: "cli:operator",

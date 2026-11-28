@@ -42,7 +42,7 @@ func newNoImageFixture(t *testing.T) *carryFixture {
 }
 
 func appendBinding(
-	ctx context.Context, tx *store.InternalTx, project domain.ProjectID, binding domain.RecipeBinding,
+	ctx context.Context, tx *store.WriteTx, project domain.ProjectID, binding domain.RecipeBinding,
 ) error {
 	value, err := json.Marshal(binding)
 	if err != nil {
@@ -70,7 +70,7 @@ func (f *carryFixture) settings(t *testing.T) []domain.ProjectSettingsRevision {
 
 func (f *carryFixture) setSection(t *testing.T, section domain.ProjectSettingsSection, value string) {
 	t.Helper()
-	if err := f.st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+	if err := f.st.Write(t.Context(), func(tx *store.WriteTx) error {
 		_, err := tx.AppendProjectSettingsRevision(t.Context(), domain.ProjectSettingsInput{
 			ProjectID: noImageProject, Section: section, Value: json.RawMessage(value), SetBy: "cli:test",
 		}, noImageSetAt)
@@ -128,10 +128,21 @@ func TestOnboardNoImageBindsTheReviewedRecipe(t *testing.T) {
 	}
 	f.requireNothingWritten(t, "an approval of another digest")
 
+	beforeApprove, err := f.st.ServerState(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.req.ApprovalDigest = review.ApprovalDigest
 	complete, err := f.onboard.Run(t.Context(), f.req)
 	if err != nil || complete.Status != "complete" || complete.ProjectImage != nil {
 		t.Fatalf("approval = %+v, %v", complete, err)
+	}
+	afterApprove, err := f.st.ServerState(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterApprove.Revision <= beforeApprove.Revision {
+		t.Fatalf("server revision after no-image approval = %d, want > %d", afterApprove.Revision, beforeApprove.Revision)
 	}
 	f.requireBound(t, carryCommitA)
 	if got := f.activeDigest(t); got != review.Profile.ProfileDigest {
@@ -309,7 +320,7 @@ func TestOnboardNoImageRerunAfterFailedActivation(t *testing.T) {
 	}
 	f.req.ApprovalDigest = review.ApprovalDigest
 	f.onboard.Bindings = func(
-		ctx context.Context, tx *store.InternalTx, project domain.ProjectID, binding domain.RecipeBinding,
+		ctx context.Context, tx *store.WriteTx, project domain.ProjectID, binding domain.RecipeBinding,
 	) error {
 		f.gate.allowed = false
 		return appendBinding(ctx, tx, project, binding)

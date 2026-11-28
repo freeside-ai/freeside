@@ -530,6 +530,13 @@ public actor MockServer {
         executionHosts
     }
 
+    func settingsSnapshot() -> Components.Schemas.SettingsSnapshot {
+        .init(
+            as_of_revision: revision,
+            instance: SettingsFixtures.defaultInstanceRecord(),
+            projects: SettingsFixtures.defaultProjectRecords())
+    }
+
     /// The work hours for `request` at the fixture clock, or nil for a
     /// project the mock doesn't have, as the daemon answers 404.
     func workHours(_ request: MockWorkHours.Request) -> Components.Schemas.WorkHours? {

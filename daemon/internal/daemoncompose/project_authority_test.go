@@ -21,7 +21,7 @@ const otherSettingsProject domain.ProjectID = "project-gadgets"
 func appendProjectSections(t *testing.T, st *store.Store, project domain.ProjectID, sections map[domain.ProjectSettingsSection]string) {
 	t.Helper()
 	ctx := context.Background()
-	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		for _, section := range domain.AllProjectSettingsSections {
 			value, ok := sections[section]
 			if !ok {

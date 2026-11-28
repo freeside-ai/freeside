@@ -96,6 +96,8 @@ public struct MockServerTransport: ClientTransport {
             return try Self.json(status: .ok, body: await server.restartReadiness())
         case "listExecutionHosts":
             return try Self.json(status: .ok, body: await server.listExecutionHosts())
+        case "getSettings":
+            return try Self.json(status: .ok, body: await server.settingsSnapshot())
         case "getWorkHours":
             let query: MockWorkHours.Request
             do {

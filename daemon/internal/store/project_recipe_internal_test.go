@@ -30,7 +30,7 @@ func TestProjectRecipeSetAfterOpenReadsEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fx.s.WriteInternal(ctx, func(tx *InternalTx) error {
+	if err := fx.s.Write(ctx, func(tx *WriteTx) error {
 		_, err := tx.AppendProjectSettingsRevision(ctx, domain.ProjectSettingsInput{
 			ProjectID: otherProjectID, Section: domain.ProjectSectionApprovedRecipe,
 			Value: value, SetBy: "cli:operator",

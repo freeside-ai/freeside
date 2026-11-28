@@ -300,7 +300,7 @@ func TestCordonedCountDefaultsToFour(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.WriteInternal(t.Context(), func(tx *InternalTx) error {
+	if err := st.Write(t.Context(), func(tx *WriteTx) error {
 		_, err := tx.AppendInstanceSettingsRevision(t.Context(), domain.InstanceSettingsInput{
 			Section: domain.InstanceSectionCordonedLaunches, Value: value, SetBy: "cli:operator",
 		}, cordonedCapAt)

@@ -547,7 +547,7 @@ func TestOnboardNoImageRefusesBeforeAnInstallationRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
 		_, err := tx.AppendProjectSettingsRevision(t.Context(), domain.ProjectSettingsInput{
 			ProjectID: "project-x", Section: domain.ProjectSectionAgentImage,
 			Value: json.RawMessage(`"ghcr.io/example/project@sha256:` + strings.Repeat("a", 64) + `"`),

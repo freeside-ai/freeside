@@ -483,7 +483,7 @@ func TestWriteRecipeBindingPassesTheSettingsGate(t *testing.T) {
 		RecipeDigest: domain.Digest("sha256:" + strings.Repeat("b", 64)),
 	}
 	write := func(binding domain.RecipeBinding) error {
-		return st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+		return st.Write(t.Context(), func(tx *store.WriteTx) error {
 			return writeRecipeBinding(t.Context(), tx, "project-x", binding)
 		})
 	}

@@ -233,7 +233,7 @@ func runSettingsSetCommand(ctx context.Context, args []string, stdout, stderr io
 		return err
 	}
 	var revision any
-	if err := handle.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+	if err := handle.store.Write(ctx, func(tx *store.WriteTx) error {
 		var err error
 		revision, err = write(ctx, tx, setBy, time.Now().UTC())
 		return err
@@ -247,7 +247,7 @@ func runSettingsSetCommand(ctx context.Context, args []string, stdout, stderr io
 	return nil
 }
 
-type settingsWrite func(ctx context.Context, tx *store.InternalTx, setBy string, at time.Time) (any, error)
+type settingsWrite func(ctx context.Context, tx *store.WriteTx, setBy string, at time.Time) (any, error)
 
 // settingsSetWrite checks a set before any store opens, so a refused value
 // is refused the same way whether or not the daemon runs: the section's
@@ -283,7 +283,7 @@ func settingsSetWrite(project domain.ProjectID, name string, value json.RawMessa
 				return nil, err
 			}
 		}
-		return func(ctx context.Context, tx *store.InternalTx, setBy string, at time.Time) (any, error) {
+		return func(ctx context.Context, tx *store.WriteTx, setBy string, at time.Time) (any, error) {
 			return tx.AppendInstanceSettingsRevision(ctx, domain.InstanceSettingsInput{
 				Section: section, Value: value, SetBy: setBy,
 			}, at)
@@ -302,7 +302,7 @@ func settingsSetWrite(project domain.ProjectID, name string, value json.RawMessa
 			return nil, err
 		}
 	}
-	return func(ctx context.Context, tx *store.InternalTx, setBy string, at time.Time) (any, error) {
+	return func(ctx context.Context, tx *store.WriteTx, setBy string, at time.Time) (any, error) {
 		return tx.AppendProjectSettingsRevision(ctx, domain.ProjectSettingsInput{
 			ProjectID: project, Section: section, Value: value, SetBy: setBy,
 		}, at)
@@ -419,7 +419,7 @@ func runSettingsImportCommand(ctx context.Context, args []string, stdout, stderr
 	result := settingsImportResult{
 		Project: run.ProjectID, NotImported: loaded.keysNotImported(), TakesEffect: effects,
 	}
-	if err := handle.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+	if err := handle.store.Write(ctx, func(tx *store.WriteTx) error {
 		var err error
 		result.InstanceRevision, result.ProjectRevision, err = importRunSettings(ctx, tx, run, setBy, time.Now().UTC())
 		return err
@@ -453,7 +453,7 @@ func importContainerBin(flagValue string) (string, error) {
 // importRunSettings appends one revision per set section of both scopes,
 // refusing when either already has one.
 func importRunSettings(
-	ctx context.Context, tx *store.InternalTx, run daemoncompose.RunSettings, setBy string, at time.Time,
+	ctx context.Context, tx *store.WriteTx, run daemoncompose.RunSettings, setBy string, at time.Time,
 ) (instanceRevision, projectRevision int, err error) {
 	instanceRevisions, err := tx.InstanceSettingsRevisions(ctx)
 	if err != nil {
