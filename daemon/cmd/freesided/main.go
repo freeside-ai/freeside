@@ -323,6 +323,9 @@ func main() {
 		"run and durably record the full ward suite for this exact Claude configuration before admission")
 	hostVerification := macverifyExecutorFlags(flags)
 	cordonBackend := cordonBackendFlags(flags)
+	executionHostLauncherSocket := flags.String("execution-host-launcher-socket", "",
+		"with -driver claude: absolute path of the host launcher's socket on every named execution host, "+
+			"where the fleet installs it; empty (default) reaches no named host")
 	operatingMode := flags.String(
 		"operating-mode", string(domain.ModeAttendedDev),
 		"operating mode: attended_dev (default) or unattended")
@@ -552,6 +555,9 @@ func main() {
 			ShadowReviewRate:            review.ShadowRate,
 			HostVerification:            hostVerification(*listenAddr),
 			Cordon:                      cordonBackend(),
+			ExecutionHosts: daemoncompose.ExecutionHostsConfig{
+				LauncherSocket: *executionHostLauncherSocket, Build: buildVersion(),
+			},
 		}
 	}
 	h, ctx, stop, err := runWithDriverlessRetry(func() (context.Context, func()) {

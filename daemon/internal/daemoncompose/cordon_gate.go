@@ -78,29 +78,38 @@ var (
 	_ cordonLauncher   = (*cordonhost.Client)(nil)
 )
 
-// newCordonGate is the port over a composed cordon. It reads each
-// admission from st and each token through readToken. Every launch runs on
-// the daemon's host, the only one composed until #3625, so the probe and
-// the proof condition are the daemon's host's.
+// cordonGateConfig is what every host's gate shares: the store it reads
+// each admission from, the token read, the operating mode, the scan root,
+// and the logger.
+type cordonGateConfig struct {
+	store *store.Store
+	// readToken is wardstore.CredentialReader.Read.
+	readToken  func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error)
+	unattended bool
+	scanRoot   string
+	logger     *slog.Logger
+}
+
+// newCordonGate is the port over launcher, which runs every launch on
+// host: the daemon's own backend, or a named host's launcher client. The
+// probe and the proof condition are that host's, from proofs.
 func newCordonGate(
-	c *ComposedCordon, st *store.Store,
-	readToken func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error),
-	unattended bool, scanRoot string, logger *slog.Logger,
+	launcher cordonLauncher, host domain.ExecutionHostID, proofs *cordonProofs, cfg cordonGateConfig,
 ) *cordonGate {
 	return &cordonGate{
-		backend: c.Backend,
-		probe:   func(ctx context.Context) error { return c.proofs.PreJob(ctx, domain.DaemonHostID) },
-		settle:  func(ctx context.Context) error { return c.proofs.Settle(ctx, domain.DaemonHostID) },
+		backend: launcher,
+		probe:   func(ctx context.Context) error { return proofs.PreJob(ctx, host) },
+		settle:  func(ctx context.Context) error { return proofs.Settle(ctx, host) },
 		admission: func(ctx context.Context, id domain.InvocationID) (domain.ExecutionAdmission, error) {
 			var admission domain.ExecutionAdmission
-			err := st.Read(ctx, func(tx *store.ReadTx) error {
+			err := cfg.store.Read(ctx, func(tx *store.ReadTx) error {
 				var err error
 				admission, err = tx.GetExecutionAdmission(ctx, id)
 				return err
 			})
 			return admission, err
 		},
-		readToken: readToken, unattended: unattended, scanRoot: scanRoot, logger: logger,
+		readToken: cfg.readToken, unattended: cfg.unattended, scanRoot: cfg.scanRoot, logger: cfg.logger,
 	}
 }
 

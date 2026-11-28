@@ -53,12 +53,9 @@ func cordonFixture(t *testing.T) (CordonBackendConfig, CordonAccount, string) {
 
 func TestCordonUnconfiguredComposesNothing(t *testing.T) {
 	t.Parallel()
-	composed, err := composeConfiguredCordon(t.Context(), nil, ClaudeDriverConfig{}, refusingSeeder{}, nil)
+	composed, err := composeConfiguredCordon(t.Context(), nil, ClaudeDriverConfig{}, refusingSeeder{})
 	if err != nil || composed != nil {
 		t.Fatalf("composeConfiguredCordon = %v, %v, want none", composed, err)
-	}
-	if err := composed.RunScheduled(t.Context()); err != nil {
-		t.Fatalf("an unconfigured cordon's scheduled pass = %v", err)
 	}
 	if digest := composed.ConfigurationDigest(); digest != "" {
 		t.Fatalf("an unconfigured cordon's digest = %q", digest)
@@ -166,7 +163,8 @@ func TestComposeCordonBackendOnlyStopsOnAnUnwrittenRecord(t *testing.T) {
 	var calls int
 	outcome := error(failed)
 	prove := func(context.Context, *cordon.Suite) error { calls++; return outcome }
-	composed, err := ComposeCordonBackend(t.Context(), st, config, refusingSeeder{}, nil, prove)
+	proofs := newCordonProofs(st, nil)
+	composed, err := ComposeCordonBackend(t.Context(), proofs, config, refusingSeeder{}, prove)
 	if err != nil {
 		t.Fatalf("a failed pass stopped startup: %v", err)
 	}
@@ -176,11 +174,11 @@ func TestComposeCordonBackendOnlyStopsOnAnUnwrittenRecord(t *testing.T) {
 	if composed.ConfigurationDigest() != composed.Backend.ConfigurationDigest() || composed.ConfigurationDigest() == "" {
 		t.Fatal("the composition doesn't report its backend's digest")
 	}
-	if err := composed.RunScheduled(t.Context()); err != nil {
+	if err := proofs.RunScheduled(t.Context()); err != nil {
 		t.Fatalf("a failed scheduled pass = %v, want nil", err)
 	}
 	outcome = unwritten
-	if err := composed.RunScheduled(t.Context()); !errors.Is(err, cordon.ErrConformanceRecord) {
+	if err := proofs.RunScheduled(t.Context()); !errors.Is(err, cordon.ErrConformanceRecord) {
 		t.Fatalf("an unwritten scheduled record = %v, want ErrConformanceRecord", err)
 	}
 	if calls != 3 {
@@ -188,7 +186,7 @@ func TestComposeCordonBackendOnlyStopsOnAnUnwrittenRecord(t *testing.T) {
 	}
 
 	// At start, an unwritten record fails the composition.
-	if _, err := ComposeCordonBackend(t.Context(), st, config, refusingSeeder{}, nil, prove); !errors.Is(err, cordon.ErrConformanceRecord) {
+	if _, err := ComposeCordonBackend(t.Context(), newCordonProofs(st, nil), config, refusingSeeder{}, prove); !errors.Is(err, cordon.ErrConformanceRecord) {
 		t.Fatalf("an unwritten record at start = %v, want ErrConformanceRecord", err)
 	}
 }
