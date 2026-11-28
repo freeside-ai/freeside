@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Print what this host can verify, without changing it.
+
+A unit whose acceptance needs a real host (the Apple `container` CLI, an
+installed `prod`, the exit-root machine file) can only be verified on a
+host that has them. Learning that per unit, late, sent work through on
+stand-ins (#3783). This report reads the facts first, so a plan can name
+them and an implementer can check them before claiming
+(docs/coordination.md, Stages and Session Start).
+
+Usage, from the repository root, after `git fetch origin`:
+
+  python3 -I scripts/read-host.py
+
+Options: --home DIR (default $HOME), --machine FILE (default
+<home>/.config/freeside/exit-root-machine.json, the file
+scripts/exit-root.sh reads), and --health-url, --repo, and --main, passed
+to scripts/read-prod.py unchanged (its docstring has their defaults).
+
+What it reads:
+
+- The OS and CPU, from Python's `platform` module.
+- The Apple `container` CLI on PATH: it runs `container --version` and
+  nothing else, and parses the output the way ParseRuntimeVersion in
+  daemon/internal/ward/runtime_cli.go does.
+- Whether the exit-root machine file exists and parses as a JSON object.
+  It prints no value from the file.
+- The whole scripts/read-prod.py report, from running that script with the
+  same --home, --health-url, --repo, and --main. That script stays the one
+  place that knows prod's surfaces; its credential section names identities
+  by id, provider, and label, never a token.
+
+What it never does: install anything, run `freesided` or any command that
+changes `prod`, or read the host's own logins (`gh`, Claude, Codex). It
+writes nothing.
+
+Output: one JSON object with `read_at`, `platform`, `container`,
+`exit_root_machine`, and `prod`. Each section is an object of facts, or a
+string `not read: <reason>` when its source is missing or answered in a
+shape this script doesn't recognize; one section failing never hides the
+others.
+
+Exit codes:
+  0  the report printed, whatever state the host is in
+  2  usage error
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+CONTAINER_VERSION_PREFIX = 'container CLI version '
+CONTAINER_TIMEOUT = 10
+# read-prod.py makes up to three network calls of 5 seconds each, plus git.
+READ_PROD_TIMEOUT = 60
+
+
+def read_platform() -> dict:
+    report = {'system': platform.system(), 'machine': platform.machine()}
+    if mac := platform.mac_ver()[0]:
+        report['macos'] = mac
+    return report
+
+
+def parse_container_version(out: str) -> str | None:
+    # Mirrors ParseRuntimeVersion: the whole trimmed output must start with
+    # the prefix, and the version is the next word, with no whitespace in it.
+    rest = out.strip()
+    if not rest.startswith(CONTAINER_VERSION_PREFIX):
+        return None
+    version = rest[len(CONTAINER_VERSION_PREFIX):].split(' ', 1)[0]
+    if not version or any(c.isspace() for c in version):
+        return None
+    return version
+
+
+def read_container() -> dict | str:
+    cli = shutil.which('container')
+    if cli is None:
+        return 'not read: no container CLI on PATH'
+    try:
+        done = subprocess.run([cli, '--version'], stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=CONTAINER_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return f'not read: {cli} --version took over {CONTAINER_TIMEOUT}s'
+    except OSError as error:
+        return f'not read: {cli} --version: {error.strerror}'
+    if done.returncode != 0:
+        return f'not read: {cli} --version exited {done.returncode}'
+    # Decoded here, not by subprocess, so bytes that aren't UTF-8 read as
+    # unrecognized output instead of raising and losing the whole report.
+    out = done.stdout.decode(errors='replace')
+    version = parse_container_version(out)
+    if version is None:
+        return f'not read: {cli} --version printed unrecognized output {json.dumps(out.strip()[:120])}'
+    return {'cli': cli, 'version': version}
+
+
+def read_machine(path: Path) -> dict | str:
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        return {'path': str(path), 'present': False}
+    except (OSError, UnicodeDecodeError) as error:
+        return f'not read: {path}: {getattr(error, "strerror", None) or type(error).__name__}'
+    # Parse only to say whether it is an object; nothing from it is printed.
+    try:
+        is_object = isinstance(json.loads(text), dict)
+    except ValueError:
+        is_object = False
+    return {'path': str(path), 'present': True, 'json_object': is_object}
+
+
+def read_prod(args: argparse.Namespace) -> dict | str:
+    script = Path(__file__).resolve().parent / 'read-prod.py'
+    command = [sys.executable, '-I', str(script), '--home', args.home]
+    for flag, value in (('--health-url', args.health_url), ('--repo', args.repo), ('--main', args.main)):
+        if value is not None:
+            command += [flag, value]
+    try:
+        done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=READ_PROD_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return f'not read: read-prod.py took over {READ_PROD_TIMEOUT}s'
+    except OSError as error:
+        return f'not read: read-prod.py: {error.strerror}'
+    if done.returncode != 0:
+        return f'not read: read-prod.py exited {done.returncode}'
+    if done.stderr:
+        return 'not read: read-prod.py wrote to stderr'
+    try:
+        report = json.loads(done.stdout)
+    except ValueError:
+        return 'not read: read-prod.py printed something other than JSON'
+    if not isinstance(report, dict):
+        return 'not read: read-prod.py printed something other than one JSON object'
+    return report
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description='Report what this host can verify, read-only.')
+    parser.add_argument('--home', default=os.environ.get('HOME', ''))
+    parser.add_argument('--machine')
+    # Passed through only when given, so read-prod.py keeps its own defaults.
+    parser.add_argument('--health-url')
+    parser.add_argument('--repo')
+    parser.add_argument('--main')
+    args = parser.parse_args()
+    if not args.home:
+        parser.error('no home: set HOME or pass --home')
+    machine = Path(args.machine or Path(args.home) / '.config' / 'freeside' / 'exit-root-machine.json')
+    now = datetime.datetime.now(datetime.timezone.utc)
+    report = {
+        'read_at': now.isoformat(timespec='seconds'),
+        'platform': read_platform(),
+        'container': read_container(),
+        'exit_root_machine': read_machine(machine),
+        'prod': read_prod(args),
+    }
+    json.dump(report, sys.stdout, indent=2)
+    sys.stdout.write('\n')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
