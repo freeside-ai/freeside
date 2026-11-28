@@ -984,10 +984,16 @@ func newDoctorPass(
 		// Project readiness reads GitHub before the lock too, for the same
 		// reason; only its store-local checks and its writes run under it.
 		readiness := claudeWiring.readiness
-		var observation projectReadinessObservation
+		var observations []readinessObservationOf
 		if readiness != nil {
-			if observation, err = readiness.observe(runCtx); err != nil {
-				return err
+			for _, evaluator := range readiness.evaluators {
+				observation, ok, err := evaluator.observe(runCtx)
+				if err != nil {
+					return err
+				}
+				if ok {
+					observations = append(observations, readinessObservationOf{evaluator, observation})
+				}
 			}
 		}
 		doctorConvergenceLock.Lock()
@@ -1010,18 +1016,25 @@ func newDoctorPass(
 		// when this one keeps none; nothing else would conclude it.
 		var evaluated domain.ProjectID
 		if readiness != nil {
-			evaluated = readiness.project
+			evaluated = readiness.evaluators[0].project
 		}
 		err = errors.Join(err, doctor.ConcludeProjectReadinessExcept(runCtx, evaluated))
-		if readiness != nil {
-			// A failed doctor check does not keep readiness from being
-			// recorded, so a start or pass that reports one still leaves
-			// the record the gate reads.
-			_, readinessErr := readiness.commit(runCtx, observation, doctor)
+		// A failed doctor check does not keep readiness from being
+		// recorded, so a start or pass that reports one still leaves the
+		// record the gate reads.
+		for _, observed := range observations {
+			_, readinessErr := observed.evaluator.commit(runCtx, observed.observation, doctor)
 			err = errors.Join(err, readinessErr)
 		}
 		return err
 	}
+}
+
+// readinessObservationOf is one evaluator's observation, which a pass
+// commits under the doctor's lock.
+type readinessObservationOf struct {
+	evaluator   *projectReadinessEvaluator
+	observation projectReadinessObservation
 }
 
 // reserveIntegrityProbe runs a doctor pass's credential-integrity probe once

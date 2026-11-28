@@ -5080,7 +5080,9 @@ the review-configuration flag is not required.
 
 An unattended daemon composed for a project (the deputy, whose settings name
 the project) also keeps a project readiness record for it (#3205), keyed by
-the project and the settings revisions it composed from. It records five
+the project and the settings revisions it reads now, so a settings change
+reads as not yet evaluated until the next evaluation under it, with no
+restart. It records five
 checks: `repository_base` (the base ref resolves and its fetched commit
 belongs to the pinned repository ID), `publication_authority` (exactly one App
 resolves on the publication token), `writer_image` (the approved recipe's

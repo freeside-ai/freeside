@@ -448,14 +448,16 @@ func ComposeClaudeWorkflow(
 		production.HealthRefresh = func(refreshCtx context.Context) error {
 			// A retry reads GitHub before the lock is taken, as the doctor
 			// pass does.
-			var (
-				observation projectReadinessObservation
-				observed    bool
-			)
+			var observations []readinessObservationOf
 			if claudeWiring.readiness != nil {
-				var err error
-				if observation, observed, err = claudeWiring.readiness.retryRemote(refreshCtx); err != nil {
-					return err
+				for _, evaluator := range claudeWiring.readiness.evaluators {
+					observation, observed, err := evaluator.retryRemote(refreshCtx)
+					if err != nil {
+						return err
+					}
+					if observed {
+						observations = append(observations, readinessObservationOf{evaluator, observation})
+					}
 				}
 			}
 			doctorConvergenceLock.Lock()
@@ -473,9 +475,10 @@ func ComposeClaudeWorkflow(
 			if claudeWiring.readiness == nil {
 				return nil
 			}
-			if observed {
-				_, err := claudeWiring.readiness.commit(refreshCtx, observation, doctor)
-				return err
+			for _, observed := range observations {
+				if _, err := observed.evaluator.commit(refreshCtx, observed.observation, doctor); err != nil {
+					return err
+				}
 			}
 			return claudeWiring.readiness.refresh(refreshCtx, doctor)
 		}

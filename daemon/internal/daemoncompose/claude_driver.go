@@ -111,8 +111,10 @@ type ClaudeDriverConfig struct {
 	// or from a settings file. An unattended daemon evaluates the project's
 	// readiness only when ProjectID is set; a configuration composed from
 	// flags names no project, so it evaluates none and gates nothing on it.
-	// ApprovedRecipe is the recipe the readiness check's writer image must be
-	// built from, and is required when ProjectID is set.
+	// ApprovedRecipe is the recipe a settings-file composition's fixed
+	// project authority serves (fixedProjectAuthority), which readiness and
+	// the gates read, and is required when ProjectID is set. A store
+	// composition reads each project's current recipe instead.
 	ProjectID      domain.ProjectID
 	ApprovedRecipe domain.Digest
 	// WriterClass is the project's writer_class setting, nil when unset or
@@ -788,10 +790,10 @@ type ClaudeComposition struct {
 	// evictConcluded drops the four conditional-request cache entries owned by
 	// a ready resource after its attention item leaves the open state.
 	evictConcluded func(domain.ReadyItemPRBinding, *int)
-	// readiness evaluates the project's readiness to run unattended work;
-	// nil unless the composition is unattended and names a project
+	// readiness evaluates each served project's readiness to run unattended
+	// work; nil unless the composition is unattended and names a project
 	// (ClaudeDriverConfig.ProjectID).
-	readiness *projectReadinessEvaluator
+	readiness *projectReadinessSet
 	// issueReadTokens authenticates research fetches of the managed
 	// repository's issues; nil when no App transport is composed.
 	issueReadTokens publish.TokenSource
@@ -1429,20 +1431,36 @@ func composeClaudeDriver(
 		janitor: janitor,
 	}
 	if cfg.OperatingMode == domain.ModeUnattended && cfg.ProjectID != "" {
-		composition.readiness = &projectReadinessEvaluator{
-			store: st, project: cfg.ProjectID, settings: cfg.SettingsRevisions,
-			repo: cfg.Repo, repositoryID: cfg.RepositoryID, baseRef: cfg.BaseRef,
-			agentImage: cfg.AgentImage, approvedRecipe: cfg.ApprovedRecipe,
-			reviewConfigurationDigest: reviewConfigurationDigest,
-			github: projectReadinessGitHub{
-				observeTip: observeRefTip,
-				fetchTip: func(ctx context.Context, tipSHA, dir string) (int64, error) {
-					return composition.fetchTip(ctx, cfg.Repo, cfg.BaseRef, tipSHA, dir)
-				},
-				appBotIdentity: commitAuthors, baseInputs: baseInputs.read,
+		composed := readinessRepository{repo: cfg.Repo, repositoryID: cfg.RepositoryID, baseRef: cfg.BaseRef}
+		github := projectReadinessGitHub{
+			observeTip: observeRefTip, fetchTip: composition.fetchTip, appBotIdentity: commitAuthors,
+			// The memo serves the composed repository, which image
+			// selection reads too. A repository a settings edit names since
+			// the start is fetched directly: readiness may wait on it.
+			baseInputs: func(
+				ctx context.Context, repository readinessRepository, baseSHA string, layout domain.ProjectImageInputLayout,
+			) (domain.ProjectImageBaseInputs, error) {
+				if repository == composed {
+					return baseInputs.read(ctx, baseSHA, layout)
+				}
+				ctx, cancel := context.WithTimeout(ctx, baseFetchTimeout)
+				defer cancel()
+				return ObserveCompositionBaseInputs(ctx, func(ctx context.Context, dir string) (int64, error) {
+					checkout, err := transport.FetchBase(ctx, repository.repo, repository.baseRef, baseSHA, dir)
+					if err != nil {
+						return 0, err
+					}
+					return checkout.RepositoryID(), nil
+				}, repository.repositoryID, baseSHA, layout)
 			},
-			now: utcNow,
 		}
+		// One evaluator per served project, each reading its own settings.
+		// A start serves one project until #3213.
+		composition.readiness = &projectReadinessSet{evaluators: []*projectReadinessEvaluator{{
+			store: st, project: cfg.ProjectID, composed: cfg.SettingsRevisions,
+			authority: projectAuthoritySource(cfg), agentImage: cfg.AgentImage,
+			reviewConfigurationDigest: reviewConfigurationDigest, github: github, now: utcNow,
+		}}}
 	}
 	return composition, nil
 }
@@ -2455,8 +2473,7 @@ func (g sessionGroup) Close(ctx context.Context) error {
 // stageDriver wraps the Claude driver in the production materializing seam,
 // so digest verification always completes before an intent is committed.
 // ReadinessGate is the composition's project readiness gate
-// (projectReadinessEvaluator.gate), nil when it evaluates no project's
-// readiness.
+// (projectReadinessSet.gate), nil when it evaluates no project's readiness.
 func (c *ClaudeComposition) ReadinessGate() engine.ProjectReadinessGate {
 	if c.readiness == nil {
 		return nil
