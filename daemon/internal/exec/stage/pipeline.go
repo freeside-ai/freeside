@@ -2179,8 +2179,9 @@ func (d *Driver) quarantinedLocked(id domain.InvocationID) bool {
 var errIntentQuarantined = errors.New("stage intent is quarantined until a restart adopts it")
 
 func (d *Driver) reconcileIntent(ctx context.Context, in intent) error {
-	// Whatever this pass does, a deferral it ended (success, a permanent
-	// conclusion, abandonment, or loss) resolves its notice here.
+	// Whatever this pass does, any deferral or current-policy hold that ended
+	// (success, a permanent conclusion, abandonment, or loss) resolves its
+	// notice here.
 	defer d.resolveRecoveryNotices(ctx)
 	d.mu.Lock()
 	if _, live := d.running[in.InvocationID]; live {
@@ -2283,7 +2284,9 @@ func (d *Driver) deferExportRecovery(ctx context.Context, in intent, cause error
 		elapsed >= d.recoveryNoticeAfter && elapsed < d.recoveryGrace
 	if notify {
 		entry.noticed = true
-		d.recoveryNotices[in.InvocationID] = struct{}{}
+		notice := d.recoveryNotices[in.InvocationID]
+		notice.deferral = true
+		d.recoveryNotices[in.InvocationID] = notice
 	}
 	d.deferred[in.InvocationID] = entry
 	usage := entry.usage
@@ -2371,19 +2374,22 @@ func (d *Driver) raiseRecoveryNotice(ctx context.Context, in intent, elapsed tim
 	d.mu.Unlock()
 }
 
-// resolveRecoveryNotices tells recoveryStall that each deferral with a
-// possibly open notice has ended, whatever ended it. It reads the ended
-// deferrals under mu and calls the hook with mu released, and forgets an
-// invocation only once its resolve succeeds, so a failed resolve is retried
-// by the next call.
+// resolveRecoveryNotices tells recoveryStall that each deferral or
+// current-policy re-check hold with a possibly open notice has ended, whatever
+// ended it. It reads the ended notices under mu and calls the hook with mu
+// released, and forgets an invocation only once its resolve succeeds and no
+// active noticed stall remains, so a failed resolve is retried by the next
+// call. If a new noticed stall began before the resolve landed, the resolve
+// may have closed it, so the active source's noticed mark is cleared for its
+// next failing pass to raise again.
 func (d *Driver) resolveRecoveryNotices(ctx context.Context) {
 	if d.recoveryStall == nil {
 		return
 	}
 	d.mu.Lock()
 	var ended []domain.InvocationID
-	for id := range d.recoveryNotices {
-		if _, deferred := d.deferred[id]; !deferred {
+	for id, notice := range d.recoveryNotices {
+		if d.recoveryNoticeEndedLocked(id, notice) {
 			ended = append(ended, id)
 		}
 	}
@@ -2395,12 +2401,54 @@ func (d *Driver) resolveRecoveryNotices(ctx context.Context) {
 			continue
 		}
 		d.mu.Lock()
-		// A new deferral of the same invocation since the read keeps its
-		// entry for its own end to resolve.
-		if _, deferred := d.deferred[id]; !deferred {
-			delete(d.recoveryNotices, id)
+		// A new noticed deferral or hold of the same invocation since the read
+		// keeps its entry for its own end to resolve, and clears its noticed
+		// mark because the resolve above may have closed its notice.
+		if notice, ok := d.recoveryNotices[id]; ok {
+			if d.recoveryNoticeEndedLocked(id, notice) {
+				delete(d.recoveryNotices, id)
+			} else {
+				d.clearRecoveryNoticeMarksLocked(id, notice)
+			}
 		}
 		d.mu.Unlock()
+	}
+}
+
+// recoveryNoticeEndedLocked reports whether every stall source that raised a
+// notice for id has ended. Each source is matched to its own flag so an
+// unnoticed deferral (or hold) does not keep the other source's notice open
+// after the noticed stall ends.
+func (d *Driver) recoveryNoticeEndedLocked(id domain.InvocationID, notice recoveryNotice) bool {
+	if notice.deferral {
+		if _, deferred := d.deferred[id]; deferred {
+			return false
+		}
+	}
+	if notice.currentCheck {
+		if _, held := d.currentCheckHolds[id]; held {
+			return false
+		}
+	}
+	return true
+}
+
+// clearRecoveryNoticeMarksLocked clears the noticed mark of each active stall
+// source recorded in notice. A resolve that ran outside mu may have closed the
+// notice a newer stall opened in the meantime, so clearing the mark lets that
+// stall's next failing pass raise again while recoveryNotices stays tracked.
+func (d *Driver) clearRecoveryNoticeMarksLocked(id domain.InvocationID, notice recoveryNotice) {
+	if notice.deferral {
+		if entry, deferred := d.deferred[id]; deferred {
+			entry.noticed = false
+			d.deferred[id] = entry
+		}
+	}
+	if notice.currentCheck {
+		if hold, held := d.currentCheckHolds[id]; held {
+			hold.noticed = false
+			d.currentCheckHolds[id] = hold
+		}
 	}
 }
 
