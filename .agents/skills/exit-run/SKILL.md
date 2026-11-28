@@ -19,7 +19,12 @@ Three parties share it:
   the App authority over from `prod` and back, pairs the Mac and iPhone,
   approves the specification in a client, and exercises cards. Hand each
   of these over as an explicit checkpoint and wait; never assume it
-  happened.
+  happened. Pipe every filled checkpoint list through
+  `python3 -I scripts/check-checkpoint.py` before you send it, and send
+  only a list it passes: it refuses a leftover placeholder, a path that
+  doesn't exist on this Mac, and a flag the named `freesided` verb or
+  repository script doesn't accept. Fix a refusal; never send the list
+  with a note about it.
 - **The owner** decides which findings block exit and merges the run's pull
   request. You propose dispositions; the owner adopts, amends, or rejects;
   only then do you record them as decided. The owner merges every real-work
@@ -60,7 +65,13 @@ remediator), judgment's, and review's, and whether it came from the
 tracker or the walkthrough's default (docs/production-walkthrough.md,
 Choose The Real Run's Writers). When the contract names a routing gate,
 also state the routing orders the run will set, each role's enrollment ids
-in order, and any drain-first account. Then wait for the user's go-ahead, which
+in order, and any drain-first account. Before that message, fetch
+`origin/main` and run `python3 -I scripts/read-prod.py`, the read-only
+report on the installed `prod` (Hand Over From `prod`), and put its
+findings in the message: how far the installed build is behind `main`
+and how old it is, whether `prod` serves and executes, and which
+identities and enrollments its store records. A stale build or an empty
+store shapes the plan here, not at the keyboard. Then wait for the user's go-ahead, which
 approves the lineup with the spend, before preflight: a run costs real
 money, opens a real PR on someone's
 repository, and takes the operator's afternoon, so a wrong reading should
@@ -187,7 +198,12 @@ and the deputy (daemon/README.md, Run An Unreleased Build With The Deputy).
 So before Preflight's first `prelaunch`, send the operator the Hand Over
 From `prod` list in `references/checkpoints.md` as one message. Its
 commands are the operator's (plan §10): never run a command against
-`prod`'s database yourself, here or at Close Out.
+`prod`'s database yourself, here or at Close Out. The read-only report
+the go-ahead message cites (Inputs) is the one `prod` read you run, and
+it isn't such a command: it reads the bundle's `Info.plist`, `/health`,
+and, while `prod` advertises a control socket, that socket's execution
+report and `auth list`, and never opens the database, takes its lock, or
+runs `freesided`.
 
 Check the answers against daemon/README.md (Pause Execution For A Deputy
 Run) and record them:
@@ -909,6 +925,10 @@ win when this skill or its references disagree with them:
 - The tracking-issue format and a finding's labels: docs/coordination.md
   (Tracking Issues, Deferral Escalation) and docs/tracker-format.md.
 - The Forge Edits and label rules: AGENTS.md.
+- What the checkpoint check refuses and never runs:
+  `scripts/check-checkpoint.py`'s header.
+- What the read-only `prod` report reads, and the daemon surfaces it
+  relies on: `scripts/read-prod.py`'s header.
 
 `references/checkpoints.md` restates this skill's operator steps as lists;
 change both in the same edit.
