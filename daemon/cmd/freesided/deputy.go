@@ -645,8 +645,30 @@ func deputySelfCheck(
 func adoptDeputyAgentTree(
 	ctx context.Context, host deputyHost, paths deputyPaths, settings loadedDeputySettings,
 ) (deputySelfCheckResult, bool) {
-	failed := func(remediation string) (deputySelfCheckResult, bool) {
-		return deputySelfCheckResult{Failed: []string{"agent_tree"}, Remediation: remediation}, false
+	matches, failure := adoptAgentTree(ctx, host, paths, settings)
+	switch {
+	case !failure.passed():
+		return failure, false
+	case !matches:
+		return deputySelfCheckResult{Failed: []string{"agent_tree"}, Remediation: fmt.Sprintf(
+			"the agent tree at %s in %s is not the tree auth adopt emitted: "+
+				"review and commit %s in that checkout, set agent_tree.commit to the new commit, and restart",
+			settings.AgentTree.Commit, settings.AgentTree.Checkout, paths.Patch)}, false
+	}
+	return deputySelfCheckResult{}, true
+}
+
+// adoptAgentTree runs auth adopt in-process and reports whether the tree it
+// emitted at paths.Patch matches agent_tree.commit. A failure is a check
+// that could not run to that answer: a missing exporter, a failed adoption,
+// or a comparison that did not complete. It reads only host.inspectImage
+// and host.adopt, and of paths only DB, Patch, AdoptReport, AdoptLog, and
+// TreeScratch, so auth prepare runs it on prod's database too.
+func adoptAgentTree(
+	ctx context.Context, host deputyHost, paths deputyPaths, settings loadedDeputySettings,
+) (bool, deputySelfCheckResult) {
+	failed := func(remediation string) (bool, deputySelfCheckResult) {
+		return false, deputySelfCheckResult{Failed: []string{"agent_tree"}, Remediation: remediation}
 	}
 	if err := removeIfPresent(paths.Patch); err != nil {
 		return failed("could not clear " + paths.Patch)
@@ -655,9 +677,9 @@ func adoptDeputyAgentTree(
 	// classified evidence, not the CLI's output.
 	if err := host.inspectImage(ctx, settings.Images.Exporter); err != nil {
 		evidence, fix := daemoncompose.ImageStoreFailure(settings.Images.Exporter, err)
-		return deputySelfCheckResult{
+		return false, deputySelfCheckResult{
 			Failed: []string{"exporter_image"}, Remediation: "images.exporter " + evidence + "; " + fix,
-		}, false
+		}
 	}
 	report, err := os.OpenFile(paths.AdoptReport, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -679,17 +701,12 @@ func adoptDeputyAgentTree(
 	}
 	matches, err := agentTreeMatches(ctx, paths.Patch, settings.AgentTree.Checkout, settings.AgentTree.Commit,
 		paths.TreeScratch)
-	switch {
-	case err != nil:
+	if err != nil {
 		_, _ = fmt.Fprintln(log, "compare agent tree:", err)
 		return failed(fmt.Sprintf("could not compare %s with the agent tree checkout %s; see %s",
 			paths.Patch, settings.AgentTree.Checkout, paths.AdoptLog))
-	case !matches:
-		return failed(fmt.Sprintf("the agent tree at %s in %s is not the tree auth adopt emitted: "+
-			"review and commit %s in that checkout, set agent_tree.commit to the new commit, and restart",
-			settings.AgentTree.Commit, settings.AgentTree.Checkout, paths.Patch))
 	}
-	return deputySelfCheckResult{}, true
+	return matches, deputySelfCheckResult{}
 }
 
 func deputyAdoptArgs(settings loadedDeputySettings, paths deputyPaths) []string {
