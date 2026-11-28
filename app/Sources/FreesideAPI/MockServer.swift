@@ -233,6 +233,9 @@ public actor MockServer {
     /// Task roles with a running attempt (setTaskLineRoleRunning).
     private var runningTaskLineRoles: Set<String> = []
     private var timelinesByRunID: [String: Components.Schemas.RunTimeline] = [:]
+    /// The operator messages send_writer_message recorded, in ordinal order,
+    /// keyed by run and invocation (operatorMessageKey).
+    private var operatorMessagesByInvocation: [String: [Components.Schemas.OperatorMessage]] = [:]
     // Comprehension telemetry (plan §8): the device capability contracts, the
     // derived action surfaces keyed by their digest, and the recorded events
     // keyed by (device, event_id). Written through their own operations; events
@@ -1915,11 +1918,8 @@ public actor MockServer {
             return try submitSetWorkflowPolicyCommand(command, payload)
         case .move_parked_task(let payload):
             return try submitMoveParkedTaskCommand(command, payload)
-        case .send_writer_message:
-            // The mock runs no writer, so it answers as a daemon with no
-            // driver does: refused before anything is recorded.
-            throw OperatorCommandRejectedError(
-                commandID: command.command_id, reason: "writer messages are not available")
+        case .send_writer_message(let payload):
+            return try submitSendWriterMessageCommand(command, payload)
         }
     }
 
@@ -2988,6 +2988,79 @@ public actor MockServer {
                     scope: payload.scope, project_id: payload.project_id, key: payload.key, value: payload.value,
                     expected_revision: payload.expected_revision, recorded: recorded,
                     revision: workflowPolicy.revision)))
+    }
+
+    /// The most bytes a writer message's text may take
+    /// (domain.MaxOperatorMessageBytes).
+    public static let maxWriterMessageBytes = 8 << 10
+
+    /// Records a message to a running cordoned writer and settles it at once,
+    /// in the daemon's order (signet.sendOperatorMessage): bad text is refused
+    /// before the replay read, and an invocation that isn't a cordoned writer
+    /// of the run records nothing. The mock has no run to offer the message
+    /// to, so a writer the timeline observes running takes it, and any other
+    /// writer's run has ended. The record isn't synchronized, so the revision
+    /// doesn't move.
+    private func submitSendWriterMessageCommand(
+        _ command: Components.Schemas.ClientCommand, _ payload: Components.Schemas.SendWriterMessagePayload
+    ) throws -> SubmitOutcome {
+        let text = payload.text
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            text.utf8.count <= Self.maxWriterMessageBytes
+        else {
+            throw OperatorCommandRejectedError(
+                commandID: command.command_id,
+                reason: "operator message text must be UTF-8 text of 1 to \(Self.maxWriterMessageBytes) bytes")
+        }
+        if let replay = try replayOperatorCommand(command) { return replay }
+        // An execution admission names its invocation's run, so one the
+        // run's timeline doesn't hold is not found, as on the daemon.
+        guard let snapshot = runsByID[payload.run_id], let timeline = timelinesByRunID[payload.run_id],
+            let admission = timeline.admissions.first(where: {
+                $0.invocation_id == payload.invocation_id && $0.kind == .execution
+            })
+        else {
+            throw UnknownItemError(itemID: payload.invocation_id)
+        }
+        // signet.recordedWriter: an attempt of an implementation stage, which
+        // the production lane names `implement` (domain.CanonicalStageRole).
+        let recordedWriter = snapshot.run.stages.contains { stage in
+            (stage.name == "implementation" || stage.name == "implement")
+                && stage.attempts.contains { $0.invocation_id == payload.invocation_id }
+        }
+        guard recordedWriter, admission.isolation_class == "cordoned_host_process" else {
+            throw OperatorCommandRejectedError(
+                commandID: command.command_id, reason: "invocation is not a cordoned writer of the run")
+        }
+        let key = Self.operatorMessageKey(payload.run_id, payload.invocation_id)
+        let running = timeline.invocations.contains {
+            $0.invocation_id == payload.invocation_id && $0.live && $0.status == .running
+        }
+        let message = Components.Schemas.OperatorMessage(
+            command_id: command.command_id, sender: "device:\(command.device_id)", run_id: payload.run_id,
+            invocation_id: payload.invocation_id, text: text,
+            ordinal: Int64((operatorMessagesByInvocation[key]?.count ?? 0) + 1), recorded_at: currentTime,
+            state: running ? .delivered : .refused, settled_at: currentTime,
+            refusal: running ? nil : .init(value1: .run_ended))
+        operatorMessagesByInvocation[key, default: []].append(message)
+        return recordOperatorResult(
+            command,
+            .send_writer_message(
+                .init(
+                    kind: .send_writer_message, command_id: message.command_id, sender: message.sender,
+                    run_id: message.run_id, invocation_id: message.invocation_id, text: message.text,
+                    ordinal: message.ordinal, recorded_at: message.recorded_at, state: message.state,
+                    settled_at: message.settled_at, refusal: message.refusal.map { .init(value1: $0.value1) })))
+    }
+
+    /// The messages operators sent one writer invocation, in ordinal order,
+    /// for the transcript read's operator_messages.
+    public func operatorMessages(runID: String, invocationID: String) -> [Components.Schemas.OperatorMessage] {
+        operatorMessagesByInvocation[Self.operatorMessageKey(runID, invocationID)] ?? []
+    }
+
+    private static func operatorMessageKey(_ runID: String, _ invocationID: String) -> String {
+        "\(runID)/\(invocationID)"
     }
 
     /// Creates new work for each distinct command ID and replays the original
