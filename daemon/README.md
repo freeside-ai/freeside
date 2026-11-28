@@ -2520,6 +2520,21 @@ of error opens no second notice. The notice resolves when the deferral ends
 for any reason: recovery succeeds or concludes, the grace abandons it, or
 the daemon restarts, since the deferral clock lives in memory.
 
+A restarted preterminal intent whose current-policy re-check keeps failing
+retryably (for example, an unreachable GitHub API or a TLS or URL
+configuration error) is held before recovery can start or continue (#3654).
+The driver logs a warning when the hold begins and whenever its error text
+changes. After 5 minutes of failed re-checks it opens the same advisory
+`stage_recovery_stalled` notice, naming the invocation, ward run, phase,
+hold duration, and latest error, and noting that recovery has not started or
+cannot continue until it passes. Unlike export recovery, a held re-check has
+no grace and is never abandoned: the daemon keeps retrying on every pass,
+and the notice resolves when the re-check gets an answer (pass or refusal),
+the invocation turns terminal, or the daemon restarts. A released export
+whose recovery failed before the hold keeps that failure's 30-minute
+deferral clock. If the cause cannot clear on its own, fix it and restart the
+daemon.
+
 An import or persist failure that shows the released export lacks content
 the import needs (a missing blob or manifest file, or a stored entry with no
 digest) is not retried: the stage concludes failed at once, and the summary
@@ -2530,13 +2545,16 @@ names the missing content and the export directory it keeps.
 At each start, restart recovery gives every stage intent in
 `<state dir>/claude-driver` its first adoption attempt, and one intent's
 failure never costs the others theirs (#386). An operational retry, or a
-refusal under mutable admission policy, holds the intent: the engine's later
-passes retry it with no item. A re-check against current policy that
-couldn't reach GitHub (a transport failure, a timeout, or a 408, 429, or 5xx
-answer) is an operational retry, and recovery runs that re-check without
-holding the driver's lock (#3381). A 403, secondary rate limits included,
-is a refusal. Any other failure quarantines that intent for
-the life of the process and the daemon starts anyway. Three classes do:
+refusal under mutable admission policy, holds the intent so the engine's
+later passes retry it without quarantining it. A re-check against current
+policy that couldn't reach GitHub (a transport failure, a timeout, or a 408,
+429, or 5xx answer) is an operational retry, and recovery runs that re-check
+without holding the driver's lock (#3381); if the re-check keeps failing
+retryably for 5 minutes, the driver opens an advisory
+`stage_recovery_stalled` notice (Stalled Stage Recovery, #3654). A 403,
+secondary rate limits included, is a refusal. Any other failure quarantines
+that intent for the life of the process and the daemon starts anyway. Three
+classes do:
 
 - **Unreadable:** the file could not be stat'ed, read, or decoded, or is not
   named for the run it records.
