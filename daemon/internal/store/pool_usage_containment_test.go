@@ -46,6 +46,12 @@ var poolUsageReaderFiles = []string{
 	// admission to hold it on its own pool's marked window (plan §5.4,
 	// routing policy). Admission itself still reads only the task line.
 	"internal/engine/router.go",
+	// Prelaunch's window check reads the marks the router and the quota
+	// park would read, to tell the operator before an unattended window
+	// that a role is held past its end (#3407). It is an operator report
+	// like the account usage view (plan §5.4, usage observation): it admits,
+	// routes, and schedules nothing.
+	"cmd/freesided/prelaunch_window.go",
 }
 
 func TestOnlyAllowlistedFilesReadPoolUsageObservations(t *testing.T) {

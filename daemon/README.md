@@ -6120,7 +6120,8 @@ Run it on the standing root with the files the run will submit:
 
 ```sh
 freesided prelaunch -root <state-root> -task <file> -policy <file> -publication <file> \
-  [-work-unit <file>] [--task-line role=enrollment/model/effort]... [-no-live]
+  [-work-unit <file>] [--task-line role=enrollment/model/effort]... [-no-live] \
+  [-until <RFC 3339 time>]
 ```
 
 **What it checks.** Each check reports `passed`, `failed` with the `fix`
@@ -6195,6 +6196,64 @@ is `not_run`, and the rest still run.
   specification text, for another repository's issue (the specifier reads
   that one without the App's grant), and when the root has no active trust
   profile or the composition resolved no App bot.
+
+**The unattended window.** Before leaving the host unattended, give
+`-until` the window's end, for example `-until 2026-11-29T08:00:00Z`, so
+what would halt work overnight fails in the evening (#3407). It must be
+later than the check's clock, or the command exits 2. It adds the
+record's `until` and the `window` group; without it, neither appears and
+the record is what it was before the flag. Each window check reads only
+the settings and the database, which prelaunch already opens read-only,
+so they run with `-no-live`; on a fresh root, or when the database does
+not open, they are `not_run`. An open system-health hold is the `state`
+group's `system_health` check, which fails window or not. Each failure
+names what stops work and when: an expiry, a reset, or "from the start".
+
+The run's roles are the lineup's at `agent_tree.commit`, without shadow
+lines, which stop no work: a role with a `--task-line` runs on that line
+alone, and a role the current routing policy orders runs on any
+enrollment of its order the router resolves, at the lineup's model, or on
+its lineup line when none resolves.
+
+- **`credential_expiry`**: for each enrollment a role can run on, the
+  current generation's recorded token expiry must still admit that role
+  as the window ends. A writer's admission requires a credential to
+  outlast the attempt's whole budget (the ward handoff timeout, an hour by
+  default and longer with a larger `timeouts.writer_stop`) plus a 5-minute
+  margin, so a writer credential that expires less than that after
+  `-until` fails, and the evidence names when admission stops starting
+  runs on it. A reviewer's needs only to outlast `-until`, and one whose
+  review source refreshes it under its lease (Codex) is not checked, as
+  review admission checks none. A wardless role's takes the margin. It reads
+  the recorded expiry, never the credential. A setup-token enrollment
+  records no expiry and passes, saying so; one the store does not hold
+  yet is named as not yet enrolled, since the deputy's start enrolls it
+  from the lineup; one with no generation, or a generation admission
+  refuses, fails.
+- **`usage_windows`**: a role is held when every enrollment it can run on
+  meters a pool with a usage window the role's model uses that the
+  provider's reading or a refusal mark shows exhausted now; it resumes
+  when the first of them has every such window reset. A held role fails
+  unless it resumes before `-until`. A resume inside the window passes
+  and is named, because the quota park resumes the work then. It
+  predicts nothing from usage counts.
+- **`project_image`**: fails when image upkeep's latest unanswered
+  refusal sits at the latest recorded default-branch tip and was measured
+  from the image the admitted-image pointer names (or `images.agent`
+  while no pointer is recorded), since attempts at that tip hold until a
+  person answers it. Its fix follows the refusal's class. It reads the
+  tip upkeep recorded and names when it was observed: a tip that moved
+  since is not seen, and no rebuild is tried. A recorded tip of another
+  repository or branch than the settings' passes with a note.
+- **`macos_executor`**, when `macos_verification` is set: fails when the
+  read-only `freesided macverify check` of the install, built from the
+  settings' root, slots, and port base with that command's defaults for
+  the rest, reports an unhealthy piece, or when the latest conformance
+  pass for exactly the configuration the settings build failed. No
+  record, one for another configuration, or an unfinished pass passes
+  with a note, because the deputy's start runs the full pass and fails at
+  start on a broken slot. A slot the executor quarantines mid-window is
+  held only in its memory, so no check sees it.
 
 **The walk.** `first_missing` names the first onboarding step the root
 lacks, with its fix, or is null: `agent_tree` (see The First Start in
@@ -6323,7 +6382,7 @@ JSON to stdout. It records the settings digest, the daemon build, the
 composed manifest's digest (`manifest_digest`, the same with or without
 `-no-live`), every check, the walk, the health items (each with `id`,
 `requested_decision`, `operator_stop`, and `closes_on_deputy_start`), the
-lineup probe,
+lineup probe, `until` with `-until`,
 and `issue` (the target issue's `url`, `readable`, and `state`, null when
 `target_issue` did not read it). With live on it also writes
 `lineup-probe.json`, as `probe-lineup` does. It never writes, removes, or replaces
