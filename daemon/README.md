@@ -1588,6 +1588,12 @@ scenario's name and description:
   reset, so the client has a latest reading to show beside the offers.
   Choosing the second subscription on the card admits the retry, the
   campaign's second run, under that enrollment, and it publishes.
+- **`two-projects`:** two projects on two repositories, each with its own
+  image, path allowlist, recipe, and task (#3213). Both tasks run at once
+  under one daemon, and each opens its own repository's pull request. The
+  dev instance submits both and prints one `task=` line per project, the
+  scenario's own project first; the second project's inputs are in
+  `scenario/projects/<project ID>/`.
 
 The dev instance is the quickest way in:
 
@@ -1596,10 +1602,10 @@ bash scripts/dev-instance.sh --scenario clean
 ```
 
 It starts the daemon with the scenario driver instead of the fixture,
-submits the scenario's task with `freesided submit` once the daemon is
-ready, prints `task=<task-id>` after the `root=` and `api_url=` lines, and
-attaches the app. Approve the specification in the app, then follow the
-run with `freesided inspect task -db <root>/daemon/freeside.db -task
+submits the scenario's task (one per project for `two-projects`) with
+`freesided submit` once the daemon is ready, prints `task=<task-id>` after
+the `root=` and `api_url=` lines, and attaches the app. Approve the
+specification in the app, then follow the run with `freesided inspect task -db <root>/daemon/freeside.db -task
 <task-id>` ([Read A Task's Record](#read-a-tasks-record)). A clean run ends
 with the implementation run's `terminal_recorded` milestone at `completed`,
 a `ready_clean` verification, and pull request #101 on the in-process
@@ -3257,8 +3263,9 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
 - **Two switches start real work.** The instance's `execution` section
   and a project's `enabled` section each take `{"enabled": true}` or
   `{"enabled": false}`, and an unset section reads as off. With both on,
-  for exactly one project, the installed daemon composes its driver (Run
-  The Installed Daemon From Its Settings). `import` never sets either, so
+  for one project or more, the installed daemon composes one driver that
+  serves every enabled project that can run (Run The Installed Daemon From
+  Its Settings). `import` never sets either, so
   an import alone starts no work.
 - **`execution_pause` is not run configuration.** The instance scope
   also holds the pause that `freesided execution pause` records and
@@ -3469,8 +3476,8 @@ serves pairing, state, and backups without a driver under one blocking
 | Order | Condition | Card when it fails |
 | --- | --- | --- |
 | 1 | The instance's `execution` section turns execution on. | `execution_not_configured` (unset or off), or `settings_refused` |
-| 2 | Exactly one project's `enabled` section is on. | `no_enabled_project`, `several_projects_enabled`, or `settings_refused` |
-| 3 | That project's settings and the instance's load and pass the run's checks. | `settings_refused` |
+| 2 | At least one project's `enabled` section is on. | `no_enabled_project` |
+| 3 | The instance's settings load, and at least one enabled project's load, pass the run's checks, and can run. | `settings_refused` or `host_check_failed` |
 | 4 | Prod's gated order lets it: no pause, a free writer lock, no rig lease (Pause Execution For A Deputy Run). | `execution_paused`, `app_authority_in_use`, or `rig_lease_present` |
 | 5 | The host checks below pass. | `host_check_failed` |
 | 6 | The driver composes. | `host_check_failed` when the failure has a named fix, otherwise `composition_failed` |
@@ -3512,6 +3519,68 @@ address so a paired iPhone reaches it (app/README.md, Daemon reachability).
 If Tailscale has not reported that address when the daemon starts, it waits
 up to a minute, then serves on loopback at the same port with an advisory
 `listener_tailscale_absent` card; any other listen failure still exits.
+
+### Onboard A Second Project
+
+To onboard a second project on a `prod` that already runs one, follow these
+five steps. Nothing runs between steps 1 and 5. Set the new project's
+sections and its `enabled` switch (steps 2 and 3 of Run The Installed Daemon
+From Its Settings) before step 5, with a daemon running or stopped.
+
+Approve the review configuration for every repository first: each trust
+profile's `-review-config-digest` must be the one the daemon uses, including
+a repository whose project isn't enabled. One profile that differs holds
+every project's unattended attempts, so check the others before onboarding
+this one.
+
+1. **Pause.** `freesided execution pause -db "$DB"`. `prod` starts no new
+   work, finishes what is running, releases the App authority's writer
+   lock, and restarts without execution.
+2. **Stop.** `FreesideMac daemon stop`. `onboard` refuses a database a
+   daemon holds and writes nothing, so it can't run before this.
+3. **Onboard.** `freesided onboard -db "$DB" ...` for the new repository
+   (Onboard Freeside for this repository). It takes the writer lock, and
+   refuses and writes nothing when another daemon, such as an executing one
+   or a deputy, holds it. Stopping `prod` frees it too; the pause adds that
+   running work finishes first and that step 4 starts no driver. The review
+   and the approval are separate runs, as for the first project.
+4. **Start.** `FreesideMac daemon start --timeout 30`. The pause still
+   holds, so `prod` serves without execution.
+5. **Resume.** `freesided execution resume -db "$DB"` clears the pause and
+   restarts `prod`, which serves both projects. Confirm as in step 5 of
+   Run The Installed Daemon From Its Settings, and that no
+   `project_left_out` card is open.
+
+Running `execution resume` before `daemon start` isn't refused: it clears
+the pause in the database, and the next start reads that. Run it last anyway:
+step 4 then starts a driverless daemon you can check before work begins.
+
+### Projects Left Out And The Seed Root
+
+The start leaves out an enabled project that can't run and serves the
+rest. Each left-out project has one advisory `project_left_out` card under
+that project naming the cause and the fix. Its new work is held, since
+readiness has no evaluator for a project the daemon doesn't serve; work it
+had already started is still recovered, verified, and published. The causes
+are: an `enabled` section that doesn't read, refused settings, no
+`agent_image`, a base that can't be read, an image record that fails its
+preparation check, a project bound to another repository, an admitted image
+recorded under the repository's earlier name, and a repository a project
+earlier in project ID order already serves under another name or branch.
+
+Fix the cause, run `freesided execution pause`, and once `prod` has
+restarted without execution run `freesided execution resume`; a start that
+no longer leaves the project out closes its card. A `prod` that executes
+doesn't restart on `resume` alone.
+
+The start's conformance pass on the first served project's image leaves no
+project out when it fails: `prod` then serves without a driver (#3802).
+
+**The seed root is instance-wide.** One `seed_root` serves every project.
+A run's base checkout is `<seed-root>/<run ID>`, where the run ID derives
+from the run's invocation, so two runs never share a directory, and no
+directory is keyed by project or repository. Each image-upkeep pass uses a
+fresh directory under `<seed-root>/image-upkeep`.
 
 ### Set The Routing Policy
 
@@ -4696,9 +4765,10 @@ admitted-image pointer.
   (to the bound recipe's digest) with `freesided settings set`, and the
   instance's `images.agent_base`.
 
-The project doesn't run yet: the installed daemon serves driverless for it
-under the `project_image` host check until its verification room exists
-(#3627).
+The project doesn't run yet: until its verification room exists (#3627), the
+installed daemon leaves it out with a `project_left_out` card, and serves
+driverless under the `project_image` host check when no other project can
+run.
 
 **Watch an onboarding build on stderr; read its whole output on disk.** The
 build can take most of an hour. As each step starts (source

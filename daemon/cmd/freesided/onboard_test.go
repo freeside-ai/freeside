@@ -7,6 +7,8 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -556,6 +559,110 @@ func TestOnboardStoreCanPassSubmitTopicKeyGate(t *testing.T) {
 	if len(key) != sha256.Size {
 		t.Fatalf("topic key length = %d, want %d", len(key), sha256.Size)
 	}
+}
+
+// TestOnboardRefusesOutOfOrder: onboarding a project on a serving instance
+// pauses execution and stops the daemon first. Onboarding refuses while the
+// daemon's lock is held, and while anything holds the App authority writer
+// lock, and either way writes nothing (#3213).
+func TestOnboardRefusesOutOfOrder(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		hold func(t *testing.T, dbPath, stateDir string) io.Closer
+		want string
+	}{
+		"the daemon holds the database": {
+			hold: func(t *testing.T, dbPath, _ string) io.Closer {
+				lock, err := daemonlock.Acquire(dbPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return lock
+			},
+			want: "stop the daemon first",
+		},
+		"something holds the writer lock": {
+			hold: func(t *testing.T, _, stateDir string) io.Closer {
+				lock, err := publish.AcquireAuthorityWriterLock(stateDir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return lock
+			},
+			want: "freesided execution pause",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			dbPath, stateDir := filepath.Join(root, "freeside.db"), filepath.Join(root, "state")
+			if err := os.Mkdir(stateDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			recipePath := filepath.Join(root, "verify.json")
+			if err := os.WriteFile(
+				recipePath, []byte(`{"commands":[["go","test","./..."]],"capture":"none"}`), 0o600,
+			); err != nil {
+				t.Fatal(err)
+			}
+			st, _, err := openStoreWithTopicKey(t.Context(), dbPath, store.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.Close(); err != nil {
+				t.Fatal(err)
+			}
+			// Both locks exist before the snapshot, so the files that carry
+			// them are in it.
+			locks := []func() (io.Closer, error){
+				func() (io.Closer, error) { return daemonlock.Acquire(dbPath) },
+				func() (io.Closer, error) { return publish.AcquireAuthorityWriterLock(stateDir) },
+			}
+			for _, acquire := range locks {
+				lock, err := acquire()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := lock.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			held := tc.hold(t, dbPath, stateDir)
+			t.Cleanup(func() { _ = held.Close() })
+			before := treeDigests(t, root)
+			err = runOnboardCommand(t.Context(), []string{
+				"example/repo",
+				"-db", dbPath, "-state-dir", stateDir, "-credentials-dir", filepath.Join(root, "credentials"),
+				"-registration-id", "11", "-repository-id", "44",
+				"-commit", "0123456789012345678901234567890123456789", "-base-ref", "main",
+				"-base-image", "example.invalid/agent@sha256:test", "-base-build-ref", "local/agent:test",
+				"-review-config-digest", "sha256:review", "-recipe", recipePath,
+			}, io.Discard, io.Discard)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("runOnboardCommand error = %v, want a refusal naming %q", err, tc.want)
+			}
+			if after := treeDigests(t, root); !maps.Equal(before, after) {
+				t.Fatalf("the refused onboard changed files:\nbefore %v\nafter  %v", before, after)
+			}
+		})
+	}
+}
+
+// treeDigests maps every file under root to its content's digest.
+func treeDigests(t *testing.T, root string) map[string][sha256.Size]byte {
+	t.Helper()
+	digests := map[string][sha256.Size]byte{}
+	if err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		body, err := os.ReadFile(path) //nolint:gosec // G304: test-owned path
+		digests[path] = sha256.Sum256(body)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return digests
 }
 
 func TestOnboardRejectsInvalidPolicyFlagsBeforeStoreWork(t *testing.T) {

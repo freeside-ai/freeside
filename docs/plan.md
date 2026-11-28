@@ -2479,11 +2479,10 @@ until it lands every merged workflow change still needs a profile review.
 
 Phase 1A supports one repository with a machine-readable profile. A human
 reviews it once; the daemon binds it by digest; drift fails closed, except
-for a merged workflow change accepted as above. One repository per daemon is
-a limit, not a commitment: one daemon serves every onboarded project, each
-with its own profile (Section [10](#10-operations-and-onboarding),
-Environments; revision 125; not built yet, Stage 2 of tracker #3201, which
-lifts the limit).
+for a merged workflow change accepted as above. One daemon serves every
+onboarded project, each with its own profile (Section
+[10](#10-operations-and-onboarding), Environments; revision 125; built by
+#3213, Stage 2 of tracker #3201).
 
 Publication authenticates as a per-user agent principal under Section [10](#10-operations-and-onboarding)'s
 GitHub App identity model. Every trusted registration is bound to that principal
@@ -7566,7 +7565,7 @@ per-database lock refuses a second daemon on the same `-db` and nothing else.
   keeps it running across updates and crashes (revision 125; not built yet,
   Stage 1 of tracker #3201). It serves every onboarded project: a project is
   a stored record, and adding one is onboarding, never a new state root or
-  a second process (revision 125; not built yet, Stage 2 of tracker #3201).
+  a second process (revision 125; built by #3213, Stage 2 of tracker #3201).
   Until Stage 1 lands, the installed `prod` runs no driver, and real work
   runs only in the deputy's attended run below.
 - **`dev`:** one instance, launchd-supervised: the operator's own development
