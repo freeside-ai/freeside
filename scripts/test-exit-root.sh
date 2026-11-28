@@ -18,6 +18,9 @@
 # upstream's main, which the repository checkout clones and
 # `advance-upstream` moves, and applies an approval at that tip when its
 # -source checkout has fetched it, naming the tip in image_request.
+# A stand-in freeside-project-image, which the `go` stand-in writes for a
+# `-o .../freeside-project-image` build, records its arguments and recipe
+# and prints a ProjectImage, or fails as a recipe command run as root does.
 # A stand-in `lsof` reports the ports a case lists as listening. The
 # synthetic repository's dev-instance.sh is a stand-in too, since
 # test-dev-instance.sh covers the real one.
@@ -40,8 +43,12 @@
 # run after the tip moved applying at the tip, the re-onboarding after a
 # moved review configuration, the re-pin of a newer approval's image, the
 # withheld ready while no recorded image serves the tip, the submit line,
-# port selection, the seeded-routing overlay, the scenario pass, and the
-# refusals that create nothing.
+# port selection, the seeded-routing overlay, the scenario pass, the
+# refusals that create nothing, and the rehearsal (--rehearse): its exact
+# call sequence, the builder's allowlisted flags and own registry port, the
+# tip's recipe, the built image in the probed settings, its single-use
+# root, a failed build, a failed probe, the reviewer-enrollment stop before
+# the probe, and its refusals that create nothing.
 #
 # Exit code: 0 when every assertion passes, 1 otherwise.
 set -euo pipefail
@@ -125,7 +132,10 @@ while [[ $# -gt 0 ]]; do
   [[ "$1" != -o ]] || out=$2
   shift
 done
-cp "${FAKE_FREESIDED:?}" "$out"
+case $out in
+*/freeside-project-image) cp "${FAKE_PROJECT_IMAGE:?}" "$out" ;;
+*) cp "${FAKE_FREESIDED:?}" "$out" ;;
+esac
 chmod +x "$out"
 GO_STUB
 
@@ -152,6 +162,30 @@ chmod +x "$STUB_BIN/go" "$STUB_BIN/lsof" "$STUB_BIN/advance-upstream"
 
 FAKE_FREESIDED=$TMP/fake-freesided
 export FAKE_FREESIDED
+# A fake freeside-project-image: records its arguments and the recipe it was
+# given, fails as a recipe command run as root does when a case asks, and
+# otherwise prints a ProjectImage naming FAKE_REHEARSAL_IMAGE.
+FAKE_PROJECT_IMAGE=$TMP/fake-project-image
+FAKE_REHEARSAL_IMAGE="127.0.0.1:5099/freeside-project@sha256:$(printf '7%.0s' $(seq 1 64))"
+export FAKE_PROJECT_IMAGE FAKE_REHEARSAL_IMAGE
+cat >"$FAKE_PROJECT_IMAGE" <<'FAKE_BUILDER'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'freeside-project-image\n' >>"${STUB_DIR:?}/calls.log"
+printf '%s\n' "$@" >"$STUB_DIR/project-image.args"
+recipe=''
+while [[ $# -gt 0 ]]; do
+  [[ "$1" != -recipe ]] || recipe=$2
+  shift
+done
+cp "$recipe" "$STUB_DIR/project-image.recipe"
+if [[ -n "${FAKE_BUILD_FAILS:-}" ]]; then
+  echo 'project image: recipe command "go test ./..." failed as root: fake HOME-dependent test' >&2
+  exit 1
+fi
+jq -n --arg i "$FAKE_REHEARSAL_IMAGE" '{image_ref: $i, recipe_digest: "sha256:fake"}'
+FAKE_BUILDER
+chmod +x "$FAKE_PROJECT_IMAGE"
 cat >"$FAKE_FREESIDED" <<'FAKE'
 #!/usr/bin/env bash
 # A fake freesided: just enough of each subcommand exit-root.sh drives.
@@ -384,6 +418,15 @@ set-pool-limit)
   ;;
 probe-lineup)
   printf '%s\n' "$@" >"$STUB_DIR/probe.args"
+  # The images the probe ran on, as the real record names them.
+  jq -n --arg i "$(jq -r '.images.agent' "$(flag -root "$@")/daemon/settings.json")" \
+    --argjson passed "$([[ -n "${FAKE_PROBE_FAILS:-}" ]] && echo false || echo true)" \
+    '{passed: $passed, calls: [{image: $i}]}' >"$(flag -root "$@")/daemon/lineup-probe.json"
+  if [[ -n "${FAKE_PROBE_FAILS:-}" ]]; then
+    echo 'error [implementer]: model "claude-haiku-5-5" at effort "low" (sent "low") on unknown: export stalled (fake)' >&2
+    echo 'freesided probe-lineup: 1 of 1 lineup calls failed; see lineup-probe.json' >&2
+    exit 1
+  fi
   # Model discovery updates what auth list shows without changing what
   # adoption reads.
   enrollments=$(flag -root "$@")/daemon/fake-enrollments.json
@@ -1173,6 +1216,149 @@ run_exit_root --pass fixture --build deadbeef --machine "$MACHINE" badsha
 assert_rc 2
 assert_contains 'is not a commit'
 assert_not_exists "$ROOTS/badsha"
+
+# --------------------------------------------------------------- rehearsal
+# The real run's base carries a verification recipe, as a real project's
+# does; the rehearsal reads it at the fetched tip.
+RECIPE_CLONE=$TMP/recipe-clone
+git clone -q "$UPSTREAM" "$RECIPE_CLONE" 2>/dev/null
+mkdir -p "$RECIPE_CLONE/.freeside"
+printf '{"version":"fake-recipe","steps":["go test ./..."]}\n' >"$RECIPE_CLONE/.freeside/verify.json"
+git_q -C "$RECIPE_CLONE" add .freeside/verify.json
+git_q -C "$RECIPE_CLONE" commit -m 'Add the verification recipe'
+git -C "$RECIPE_CLONE" push -q origin HEAD:refs/heads/main
+REAL_TPL=$TMP/real-template
+cp -R "$REPO/scripts/exit-root/passes/fixture" "$REAL_TPL"
+RROOTS=$TMP/rehearsal-roots
+RMACHINE=$TMP/rehearsal-machine.json
+# The repository's list also holds an App-only -registry and a -flag=value
+# builder flag, so the allowlist and both spellings are exercised.
+# shellcheck disable=SC2016 # $r and $review are jq's
+make_machine "$RMACHINE" "$RROOTS" '.exit_root.rehearsal.local_registry_port = "5099"
+  | .exit_root.repositories[$r].onboard_args += ["-registry", "registry.example/shared", "-container=/opt/container"]'
+# run_rehearsal <name> [machine] [extra arg...]
+run_rehearsal() {
+  local n=$1 m=${2:-$RMACHINE}
+  shift
+  [[ $# -eq 0 ]] || shift
+  run_exit_root --rehearse --pass real --template "$REAL_TPL" --build "$SHA1" --machine "$m" "$@" "$n"
+}
+
+begin_case "a rehearsal builds the tip's image, probes the lineup on it, and runs nothing else"
+run_rehearsal rh
+assert_rc 0
+RH=$RROOTS/rh
+assert_eq "$(cat "$CASE_DIR/stdout")" "root=$RH
+image=$FAKE_REHEARSAL_IMAGE
+probe=$RH/daemon/lineup-probe.json
+rehearsal=passed" 'rehearsal stdout'
+# The exact sequence: no onboard, prelaunch, deputy, submit, routing,
+# set-pool-limit, or auth call.
+assert_eq "$(tr '\n' ' ' <"$CASE_DIR/calls.log")" 'freeside-project-image probe-lineup ' 'rehearsal calls'
+assert_eq "$(tr '\n' ' ' <"$CASE_DIR/probe.args")" "-root $RH " 'probe args, with no rig token'
+assert_eq "$(tr '\n' ' ' <"$CASE_DIR/project-image.args")" "-db $RH/daemon/freeside.db -repository $REPO_SLUG \
+-repository-id 1363494422 -commit $(upstream_tip) -recipe $RH/rehearsal/verify.json -local-registry-port 5099 \
+-base-image <digest-pinned agent base image> -base-build-ref <local tag matching -base-image> -dns <build DNS server> \
+-image-name freeside-project-review-challenge -container /opt/container " 'builder args: only image flags and the rehearsal port'
+for app_flag in -state-dir -credentials-dir -registration-id -installation-id -account -account-id -registry; do
+  if grep -qx -- "$app_flag" "$CASE_DIR/project-image.args"; then report_failure "the builder got $app_flag"; else ok; fi
+done
+if cmp -s "$CASE_DIR/project-image.recipe" "$RECIPE_CLONE/.freeside/verify.json"; then ok; else
+  report_failure "the builder did not get the tip's .freeside/verify.json"
+fi
+assert_eq "$(jq -r '.images.agent' "$RH/daemon/settings.json")" "$FAKE_REHEARSAL_IMAGE" 'rendered images.agent'
+assert_eq "$(jq -r '.calls[0].image' "$RH/daemon/lineup-probe.json")" "$FAKE_REHEARSAL_IMAGE" 'the probe ran on the built image'
+assert_eq "$(jq -r '.writers.implementer.model, .review.model, .repository.base_sha' "$RH/daemon/settings.json" | tr '\n' ' ')" \
+  "claude-haiku-5-5 gpt-6-luna $(upstream_tip) " 'the template lineup at the fetched tip'
+assert_eq "$(jq -r '.rehearsal, .image' "$RH/exit-root.json" | tr '\n' ' ')" "true $FAKE_REHEARSAL_IMAGE " 'state records the rehearsal'
+if grep -q '/cmd/freeside-project-image' "$CASE_DIR/go.log"; then ok; else report_failure "freeside-project-image was not built"; fi
+
+begin_case "a rehearsal root is single-use, and no deputy pass resumes it"
+cp "$RH/exit-root.json" "$CASE_DIR/state-before.json"
+run_rehearsal rh
+assert_rc 2
+assert_contains 'a rehearsal root is single-use, so name a new root'
+run_exit_root --pass real --template "$REAL_TPL" --build "$SHA1" --machine "$RMACHINE" rh
+assert_rc 2
+assert_contains "$RH is a rehearsal root, which is single-use"
+if cmp -s "$RH/exit-root.json" "$CASE_DIR/state-before.json"; then ok; else report_failure "a refused run changed the rehearsal root"; fi
+assert_not_exists "$CASE_DIR/calls.log"
+assert_not_exists "$CASE_DIR/go.log"
+
+begin_case "a failed image build or recipe proof exits 1 with the build log's tail and runs no probe"
+FAKE_BUILD_FAILS=1 run_rehearsal rh-build-fails
+assert_rc 1
+assert_contains 'failed as root: fake HOME-dependent test'
+assert_contains "if $REPO_SLUG is private, its image can't build without the App's token"
+assert_eq "$(tr '\n' ' ' <"$CASE_DIR/calls.log")" 'freeside-project-image ' 'calls after a failed build'
+assert_not_exists "$CASE_DIR/probe.args"
+assert_eq "$(grep -c '^image=\|^rehearsal=' "$CASE_DIR/stdout" || true)" 0 'image= and rehearsal= lines after a failed build'
+assert_line "$CASE_DIR/stdout" "root=$RROOTS/rh-build-fails"
+
+begin_case "a failed probe exits 1 with the failed calls' lines and does not pass"
+FAKE_PROBE_FAILS=1 run_rehearsal rh-probe-fails
+assert_rc 1
+assert_contains 'export stalled (fake)'
+assert_contains "see $RROOTS/rh-probe-fails/logs/probe-lineup.err"
+assert_not_contains 'rehearsal=passed'
+assert_not_contains 'probe='
+
+begin_case "a missing Codex reviewer store stops before the probe with the enrollment commands"
+M=$CASE_DIR/machine.json
+# shellcheck disable=SC2016 # $r and $review are jq's
+make_machine "$M" "$RROOTS" '.exit_root.rehearsal.local_registry_port = "5099"
+  | .settings.review.auth_snapshot = ($review + "/missing.json")'
+run_rehearsal rh-no-review "$M"
+assert_rc 3
+assert_contains 'approval=codex_enrollment: '
+assert_contains 'rehearse again on a new root'
+assert_not_contains 'rehearsal=passed'
+assert_eq "$(grep -c '^root=' "$CASE_DIR/stdout" || true)" 1 'root= lines'
+assert_not_exists "$CASE_DIR/probe.args"
+
+begin_case "rehearsal refusals exit 2 and create nothing"
+run_exit_root --rehearse --pass real --build "$SHA1" --machine "$RMACHINE" rh-no-template
+assert_rc 2
+assert_contains '--rehearse needs --template'
+run_exit_root --rehearse --pass scenario:review-challenge --build "$SHA1" --machine "$RMACHINE" rh-scenario
+assert_rc 2
+assert_contains '--rehearse does not apply to a scenario pass'
+run_rehearsal rh-replace "$RMACHINE" --replace-intent
+assert_rc 2
+assert_contains '--replace-intent does not apply'
+# The example machine file's port is a placeholder, and a missing key is
+# refused alike.
+run_rehearsal rh-placeholder-port "$MACHINE"
+assert_rc 2
+assert_contains 'a rehearsal needs exit_root.rehearsal.local_registry_port'
+M=$CASE_DIR/no-port.json
+make_machine "$M" "$RROOTS" 'del(.exit_root.rehearsal)'
+run_rehearsal rh-no-port "$M"
+assert_rc 2
+assert_contains 'a rehearsal needs exit_root.rehearsal.local_registry_port'
+M=$CASE_DIR/string-rehearsal.json
+make_machine "$M" "$RROOTS" '.exit_root.rehearsal = "5099"'
+run_rehearsal rh-string-port "$M"
+assert_rc 2
+assert_contains 'a rehearsal needs exit_root.rehearsal.local_registry_port'
+M=$CASE_DIR/same-port.json
+# shellcheck disable=SC2016 # $r and $review are jq's
+make_machine "$M" "$RROOTS" '.exit_root.rehearsal.local_registry_port = 5000
+  | .exit_root.repositories[$r].onboard_args += ["--local-registry-port=5000"]'
+run_rehearsal rh-same-port "$M"
+assert_rc 2
+assert_contains "local_registry_port 5000 is onboarding's -local-registry-port"
+M=$CASE_DIR/dangling.json
+make_machine "$M" "$RROOTS" '.exit_root.rehearsal.local_registry_port = "5099" | .exit_root.onboard_args += ["-dns"]'
+run_rehearsal rh-dangling "$M"
+assert_rc 2
+assert_contains 'must hold flags with values'
+for n in rh-no-template rh-scenario rh-replace rh-placeholder-port rh-no-port rh-string-port rh-same-port rh-dangling; do
+  assert_not_exists "$RROOTS/$n"
+  assert_not_exists "$ROOTS/$n"
+done
+assert_not_exists "$CASE_DIR/go.log"
+assert_not_exists "$CASE_DIR/calls.log"
 
 echo
 echo "passed $pass assertion(s), failed $fail"

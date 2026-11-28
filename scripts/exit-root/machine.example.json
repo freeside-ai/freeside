@@ -17,6 +17,7 @@
       "-dns", "<build DNS server>"
     ],
     "commit_author": {"app_slug": "<prod App slug>", "bot_user_id": 0},
+    "rehearsal": {"local_registry_port": "<a loopback registry port no onboarding uses>"},
     "repositories": {
       "freeasinbird/freeside-review-challenge": {
         "checkout": "/Users/<you>/.freeside/fixture-clone",

@@ -27,6 +27,7 @@ Evidence basis: the run itself from `main` at `<sha>`, the state root
 
 | Step | Result |
 | --- | --- |
+| Configuration rehearsal | <real-configuration rehearsal (SKILL.md, Rehearse The Real Configuration): build SHA; the base ref's tip it built; root; `image=`; probe result and `probe=` path; passed, or each finding's issue> |
 | Rehearsal | <fixture pass: the pass's build SHA, and when the real run started from a newer tip, that SHA and the `scripts/runtime-diff.sh` verdict line; root; settings digest; canonical issue; task and run ids; `billable_cost`; record checks, alerts raised, lease released: passed or the finding> |
 | Seeded pass, <gate> | <the mechanism and its command; build SHA; root and each difference from the rehearsal, or the scenario's name; task and run ids; the record fields that show the response; `billable_cost`> |
 | State root | <fresh or retained; onboarding profile; anything the current daemon refused; if retained, the system-health items resolved at the pairing checkpoint (id and action) and any advisory ones left open, with why> |
