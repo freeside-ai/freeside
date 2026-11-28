@@ -11,7 +11,7 @@
 # `representative` fixture seeded (#1503). Once the daemon is ready it runs the
 # app with `-FreesideReadinessDir <root>/daemon`, so the app finds the daemon
 # and its pairing code without typing either. It also prints two lines on
-# stdout for a calling script to parse (three with --scenario):
+# stdout for a calling script to parse (more with --scenario):
 #
 #   root=<root>
 #   api_url=<url>
@@ -25,7 +25,9 @@
 #   --no-seed        start with an empty store
 #   --scenario NAME  instead of the fixture, run `-driver scenario -scenario
 #                    NAME` and submit the scenario's task once the daemon is
-#                    ready, printing a third line, `task=<task-id>`
+#                    ready, printing a third line, `task=<task-id>`; a
+#                    scenario of several projects submits each project's task
+#                    and prints a line for each, its own project first
 #                    (`freesided -list-scenarios` names them; daemon/README.md,
 #                    Run A Scenario)
 #   --root DIR       create the root at DIR, which must not exist yet, and keep
@@ -304,19 +306,27 @@ done
 printf 'root=%s\napi_url=%s\n' "$root" "$api_url"
 
 if [[ -n "$scenario" ]]; then
-  # The scenario daemon writes its task's submit inputs under its root.
-  inputs="$root/daemon/scenario"
-  echo "dev-instance: submitting the $scenario scenario's task" >&2
-  submitted=''
-  if ! submitted="$("$root/bin/freesided" submit -db "$root/daemon/freeside.db" \
-    -task "$inputs/task.md" -policy "$inputs/policy.json" \
-    -publication "$inputs/publication.json" -work-unit "$inputs/work-unit.json" \
-    -project project-scenario)"; then
-    daemon_failed 'scenario submission failed'
-  fi
-  task_id="$(printf '%s\n' "$submitted" | sed -n 's/.*"task_id":"\([^"]*\)".*/\1/p')"
-  [[ -n "$task_id" ]] || daemon_failed "scenario submission printed no task_id: $submitted"
-  printf 'task=%s\n' "$task_id"
+  # The scenario daemon writes its task's submit inputs under its root, and
+  # any other project's beside them, under the project's name.
+  scenario_inputs=("$root/daemon/scenario")
+  for inputs in "$root"/daemon/scenario/projects/*/; do
+    [[ ! -d "$inputs" ]] || scenario_inputs+=("${inputs%/}")
+  done
+  for inputs in "${scenario_inputs[@]}"; do
+    project='project-scenario'
+    [[ "$inputs" == "$root/daemon/scenario" ]] || project="$(basename "$inputs")"
+    echo "dev-instance: submitting the $scenario scenario's task for $project" >&2
+    submitted=''
+    if ! submitted="$("$root/bin/freesided" submit -db "$root/daemon/freeside.db" \
+      -task "$inputs/task.md" -policy "$inputs/policy.json" \
+      -publication "$inputs/publication.json" -work-unit "$inputs/work-unit.json" \
+      -project "$project")"; then
+      daemon_failed 'scenario submission failed'
+    fi
+    task_id="$(printf '%s\n' "$submitted" | sed -n 's/.*"task_id":"\([^"]*\)".*/\1/p')"
+    [[ -n "$task_id" ]] || daemon_failed "scenario submission printed no task_id: $submitted"
+    printf 'task=%s\n' "$task_id"
+  done
 fi
 
 if [[ -n "$app_exec" ]]; then

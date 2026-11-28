@@ -4,12 +4,15 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
+	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
 // Scenario is one scripted run the ephemeral Scenario daemon (-driver
@@ -38,12 +41,70 @@ type Scenario struct {
 	// and a routing policy that orders both for the implementer, so a park
 	// or a failure card has another agent to offer.
 	SecondSubscription bool
+	// OtherProjects are served beside the scenario's own project, each with
+	// its own task on its own repository.
+	OtherProjects []ScenarioProject
 	// PublicationTransitionHook, when set, is the publication lane's
 	// TransitionHook (engine.ProductionPublicationConfig). No named scenario
 	// sets it: a test sets it to stop a run at a durable boundary, such as
 	// before the publication effect, so the stored state it captures holds a
 	// publication task with no forge effect.
 	PublicationTransitionHook engine.DurableTransitionHook
+}
+
+// ScenarioProject is one project a scenario serves: its repository, the
+// recipe its image bakes, and its one task. Task through Delivery are what
+// Scenario documents them as.
+type ScenarioProject struct {
+	ID            domain.ProjectID
+	Repo          string
+	RepositoryID  int64
+	Recipe        []byte
+	Task          string
+	BaseFiles     map[string]string
+	Specification specify.Specification
+	Delivery      map[string]string
+}
+
+// Projects are the projects the scenario serves, its own first.
+func (s Scenario) Projects() []ScenarioProject {
+	return append([]ScenarioProject{{
+		ID: ScenarioProjectID, Repo: scenarioRepo, RepositoryID: scenarioRepositoryID, Recipe: ScenarioRecipe,
+		Task: s.Task, BaseFiles: s.BaseFiles, Specification: s.Specification, Delivery: s.Delivery,
+	}}, s.OtherProjects...)
+}
+
+// ApprovedRecipes is the recipe of every project the scenario serves.
+func (s Scenario) ApprovedRecipes() map[domain.Digest]bool {
+	approved := map[domain.Digest]bool{}
+	for _, project := range s.Projects() {
+		approved[verify.RecipeDigest(project.Recipe)] = true
+	}
+	return approved
+}
+
+// Dir is the project's directory under the scenario's: the scenario
+// directory itself for the scenario's own project, projects/<id> for any
+// other.
+func (p ScenarioProject) Dir(scenarioDir string) string {
+	if p.ID == ScenarioProjectID {
+		return scenarioDir
+	}
+	return filepath.Join(scenarioDir, "projects", string(p.ID))
+}
+
+// allowedPaths is the run's path policy: exactly the files the implementer
+// delivers, in sorted order.
+func (p ScenarioProject) allowedPaths() []string {
+	return slices.Sorted(maps.Keys(p.Delivery))
+}
+
+// workspace is the candidate's whole tree: the base with the delivery
+// written over it.
+func (p ScenarioProject) workspace() map[string]string {
+	tree := maps.Clone(p.BaseFiles)
+	maps.Copy(tree, p.Delivery)
+	return tree
 }
 
 // ScenarioQuotaRefusal is the refusal a quota scenario's first
@@ -56,7 +117,7 @@ type ScenarioQuotaRefusal struct {
 	ResetAfter time.Duration
 }
 
-var scenarios = []Scenario{CleanScenario(), QuotaParkScenario(), QuotaMoveScenario(), QuotaNoResetScenario()}
+var scenarios = []Scenario{CleanScenario(), QuotaParkScenario(), QuotaMoveScenario(), QuotaNoResetScenario(), TwoProjectsScenario()}
 
 func CleanScenario() Scenario {
 	title := "Describe the scenario repository"
@@ -119,6 +180,36 @@ func QuotaNoResetScenario() Scenario {
 	return s
 }
 
+// ScenarioGadgetsProjectID is the second project the two-projects scenario
+// serves.
+const ScenarioGadgetsProjectID = domain.ProjectID("project-scenario-gadgets")
+
+// TwoProjectsScenario is clean with a second project on its own repository,
+// image, path allowlist, and recipe. The second recipe passes only on the
+// second repository's tree.
+func TwoProjectsScenario() Scenario {
+	s := CleanScenario()
+	s.Name = "two-projects"
+	s.Description = "two projects on two repositories each run one task, specification through publication"
+	title := "List the gadgets the repository holds"
+	s.OtherProjects = []ScenarioProject{{
+		ID: ScenarioGadgetsProjectID, Repo: "freeside-scenario/gadgets", RepositoryID: 2,
+		Recipe:    []byte(`{"commands":[["/bin/test","-f","gadgets.txt"]],"capture":"none"}`),
+		Task:      "List the gadgets in gadgets.txt.\n",
+		BaseFiles: map[string]string{"README.md": "# Gadgets repository\n"},
+		Specification: specify.Specification{
+			Title:   &title,
+			Summary: "Add gadgets.txt with the repository's gadgets.",
+			Body: "## Change\n\n" +
+				"Add gadgets.txt, one gadget per line.\n\n" +
+				"## Acceptance\n\n- gadgets.txt lists the gadgets.",
+			Addressals: []specify.Addressal{},
+		},
+		Delivery: map[string]string{"gadgets.txt": "sprocket\nwidget\n"},
+	}}
+	return s
+}
+
 func LookupScenario(name string) (Scenario, error) {
 	for _, s := range scenarios {
 		if s.Name == name {
@@ -141,18 +232,4 @@ func ListScenarios(w io.Writer) error {
 		}
 	}
 	return nil
-}
-
-// allowedPaths is the run's path policy: exactly the files the implementer
-// delivers, in sorted order.
-func (s Scenario) allowedPaths() []string {
-	return slices.Sorted(maps.Keys(s.Delivery))
-}
-
-// workspace is the candidate's whole tree: the base with the delivery
-// written over it.
-func (s Scenario) workspace() map[string]string {
-	tree := maps.Clone(s.BaseFiles)
-	maps.Copy(tree, s.Delivery)
-	return tree
 }

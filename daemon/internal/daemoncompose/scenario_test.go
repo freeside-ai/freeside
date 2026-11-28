@@ -17,12 +17,13 @@ func TestListScenarios(t *testing.T) {
 	want := "clean\t" + CleanScenario().Description + "\n" +
 		"quota-park\t" + QuotaParkScenario().Description + "\n" +
 		"quota-move\t" + QuotaMoveScenario().Description + "\n" +
-		"quota-no-reset\t" + QuotaNoResetScenario().Description + "\n"
+		"quota-no-reset\t" + QuotaNoResetScenario().Description + "\n" +
+		"two-projects\t" + TwoProjectsScenario().Description + "\n"
 	if got := out.String(); got != want {
 		t.Fatalf("ListScenarios = %q, want %q", got, want)
 	}
 	if _, err := LookupScenario("nope"); err == nil ||
-		!strings.Contains(err.Error(), "not one of: clean, quota-park, quota-move, quota-no-reset") {
+		!strings.Contains(err.Error(), "not one of: clean, quota-park, quota-move, quota-no-reset, two-projects") {
 		t.Fatalf("LookupScenario(nope) = %v, want the known names", err)
 	}
 }

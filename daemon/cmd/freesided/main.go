@@ -32,7 +32,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/seedfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/verify"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -768,7 +767,7 @@ func (cfg config) storeOptions() (store.Options, error) {
 		if opts.ApprovedRecipes == nil {
 			opts.ApprovedRecipes = map[domain.Digest]bool{}
 		}
-		opts.ApprovedRecipes[verify.RecipeDigest(daemoncompose.ScenarioRecipe)] = true
+		maps.Copy(opts.ApprovedRecipes, cfg.Scenario.ApprovedRecipes())
 		return opts, nil
 	}
 	if cfg.Claude == nil {

@@ -24,7 +24,8 @@ type Config struct {
 	Token string
 	Issue Issue
 	// Report receives every request the double does not expect: a wrong
-	// token, an undecodable body, an unknown route. Tests pass t.Errorf.
+	// token, which is also answered 401, an undecodable body, an unknown
+	// route. Tests pass t.Errorf.
 	Report func(format string, args ...any)
 }
 
@@ -135,6 +136,8 @@ func (f *Forge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if got := r.Header.Get("Authorization"); got != "Bearer "+f.config.Token {
 		f.report("Authorization = %q", got)
+		w.WriteHeader(http.StatusUnauthorized)
+		return
 	}
 	if r.Method != http.MethodGet {
 		f.WriteCounts[r.Method+" "+r.URL.Path]++
@@ -308,7 +311,7 @@ func (f *Forge) handleDraftMutation(w http.ResponseWriter, r *http.Request) {
 		field, draft = "convertPullRequestToDraft", true
 	}
 	for i := range f.PRs {
-		if prNodeID(f.PRs[i].Number) != request.Variables.ID {
+		if f.prNodeID(f.PRs[i].Number) != request.Variables.ID {
 			continue
 		}
 		f.PRs[i].Draft = draft
@@ -324,8 +327,10 @@ func (f *Forge) handleDraftMutation(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotFound)
 }
 
-func prNodeID(number int) string {
-	return "PR_node_" + strconv.Itoa(number)
+// prNodeID names the repository too, since two repositories' pull requests
+// share numbers.
+func (f *Forge) prNodeID(number int) string {
+	return "PR_node_" + f.config.Repo + "_" + strconv.Itoa(number)
 }
 
 // LagPRListings makes the next n head-branch pull listings lag the branch:
@@ -349,7 +354,7 @@ func (f *Forge) prJSON(pr PR) map[string]any {
 	}
 	return map[string]any{
 		"number": pr.Number, "state": state, "title": pr.Title, "body": pr.Body,
-		"draft": pr.Draft, "node_id": prNodeID(pr.Number),
+		"draft": pr.Draft, "node_id": f.prNodeID(pr.Number),
 		"head": map[string]any{
 			"ref": pr.HeadRef, "sha": pr.HeadSHA,
 			"repo": map[string]string{"full_name": f.config.Repo},

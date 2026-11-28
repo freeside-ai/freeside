@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -89,15 +90,72 @@ var scenarioCommitAuthor = engine.ProductionCommitAuthor{AppSlug: "freeside-scen
 // scenarioWorld is what seeding leaves for the composition: the paths it
 // laid out and the records admission and publication bind to.
 type scenarioWorld struct {
-	// Dir is <db dir>/scenario: the repository, the fakes' state, the
+	// Dir is <db dir>/scenario: the repositories, the fakes' state, the
 	// publication work directory, and the submit inputs all live under it.
+	Dir string
+	// Projects are the scenario's, in its order, never empty.
+	Projects []scenarioProjectWorld
+	Backend  fake.RunnerBackend
+}
+
+// scenarioProjectWorld is one project's part of the world.
+type scenarioProjectWorld struct {
+	ScenarioProject
+	// Dir holds the project's repository and submit inputs
+	// (ScenarioProject.Dir).
 	Dir     string
 	BaseDir string
 	BaseSHA string
 	Image   domain.ProjectImage
 	Profile domain.AutomationTrustProfile
 	Audit   domain.WorkflowAudit
-	Backend fake.RunnerBackend
+}
+
+func (w scenarioWorld) project(id domain.ProjectID) (scenarioProjectWorld, error) {
+	for _, project := range w.Projects {
+		if project.ID == id {
+			return project, nil
+		}
+	}
+	return scenarioProjectWorld{}, fmt.Errorf("the scenario serves no project %q", id)
+}
+
+// image is the seeded image of the repository base names.
+func (w scenarioWorld) image(base domain.BaseRevision) (domain.ImageRef, error) {
+	for _, project := range w.Projects {
+		if project.RepositoryID == base.RepositoryID {
+			return project.Image.ImageRef, nil
+		}
+	}
+	return "", fmt.Errorf("the scenario serves no repository %d", base.RepositoryID)
+}
+
+// recipe is the recipe image bakes.
+func (w scenarioWorld) recipe(image domain.ProjectImage) ([]byte, error) {
+	for _, project := range w.Projects {
+		if project.Image.ID == image.ID {
+			return project.Recipe, nil
+		}
+	}
+	return nil, fmt.Errorf("the scenario seeded no image %s", image.ImageRef)
+}
+
+// authority is each project's own authority, as the installed daemon's
+// source answers it: another project's grants nothing.
+func (w scenarioWorld) authority(
+	_ context.Context, _ *store.ReadTx, id domain.ProjectID,
+) (engine.ProjectAuthority, error) {
+	project, err := w.project(id)
+	if err != nil {
+		return engine.ProjectAuthority{}, errors.Join(engine.ErrProjectSettingsRefused, err)
+	}
+	return engine.ProjectAuthority{
+		ProjectID: project.ID, Repo: project.Repo, RepositoryID: project.RepositoryID, BaseRef: scenarioBaseRef,
+		ApprovedRecipe: verify.RecipeDigest(project.Recipe),
+		// The scenario composes no cordon, so its writers run warded on its
+		// fake stage driver.
+		WriterClass: new(domain.BackendFreshVMReadOnlyVolumeHandoff),
+	}, nil
 }
 
 // seedScenario lays out the scenario's world under the database's directory
@@ -116,12 +174,6 @@ func seedScenario(
 	ctx context.Context, st *store.Store, dbPath string, sc Scenario, lineupRevision domain.Digest, now time.Time,
 ) (scenarioWorld, error) {
 	world := scenarioWorld{Dir: filepath.Join(filepath.Dir(dbPath), "scenario")}
-	world.BaseDir = filepath.Join(world.Dir, "repository")
-	baseSHA, err := seedScenarioRepository(world.BaseDir, sc.BaseFiles)
-	if err != nil {
-		return scenarioWorld{}, fmt.Errorf("seed scenario repository: %w", err)
-	}
-	world.BaseSHA = baseSHA
 	ceiling, ok := domain.ProvableCapabilities(domain.BackendFreshVMReadOnlyVolumeHandoff)
 	if !ok {
 		return scenarioWorld{}, errors.New("seed scenario: fresh-vm backend class has no capability ceiling")
@@ -130,22 +182,52 @@ func seedScenario(
 		BackendName: string(domain.BackendFreshVMReadOnlyVolumeHandoff),
 		Caps:        exec.NewCapabilitySet(ceiling...),
 	}
+	for i, project := range sc.Projects() {
+		seeded, err := seedScenarioProject(project, world.Dir, i, now)
+		if err != nil {
+			return scenarioWorld{}, fmt.Errorf("seed scenario project %s: %w", project.ID, err)
+		}
+		world.Projects = append(world.Projects, seeded)
+	}
+	if err := seedScenarioRecords(ctx, st, sc, world, ceiling, lineupRevision, now); err != nil {
+		return scenarioWorld{}, err
+	}
+	for _, project := range world.Projects {
+		if err := writeScenarioSubmission(project.Dir, sc.Name, project.ScenarioProject); err != nil {
+			return scenarioWorld{}, fmt.Errorf("write scenario submission: %w", err)
+		}
+	}
+	return world, nil
+}
+
+// seedScenarioProject lays out one project's repository, the index-th of the
+// scenario's, and derives the records its runs bind to.
+func seedScenarioProject(
+	project ScenarioProject, scenarioDir string, index int, now time.Time,
+) (scenarioProjectWorld, error) {
+	world := scenarioProjectWorld{ScenarioProject: project, Dir: project.Dir(scenarioDir)}
+	world.BaseDir = filepath.Join(world.Dir, "repository")
+	baseSHA, err := seedScenarioRepository(world.BaseDir, project.BaseFiles)
+	if err != nil {
+		return scenarioProjectWorld{}, fmt.Errorf("repository: %w", err)
+	}
+	world.BaseSHA = baseSHA
 	if world.Image, err = domain.NewProjectImage(domain.ProjectImageInput{
-		Repository: scenarioRepo, RepositoryID: scenarioRepositoryID,
-		CommitSHA: baseSHA, RecipeDigest: verify.RecipeDigest(ScenarioRecipe),
+		Repository: project.Repo, RepositoryID: project.RepositoryID,
+		CommitSHA: baseSHA, RecipeDigest: verify.RecipeDigest(project.Recipe),
 		PreparationCommand: []string{"/usr/bin/true"},
 		BaseImageRef:       scenarioImageRef("base", "1"),
-		ImageRef:           scenarioImageRef("project", "2"),
+		ImageRef:           scenarioImageRef("project", strconv.Itoa(index+2)),
 	}); err != nil {
-		return scenarioWorld{}, fmt.Errorf("seed scenario project image: %w", err)
+		return scenarioProjectWorld{}, fmt.Errorf("image: %w", err)
 	}
 	evidence, err := domain.NewWorkflowAuditEvidence([]byte(
-		`{"version":"freeside-workflow-audit/scenario","repo":"` + scenarioRepo + `","workflows":[]}`))
+		`{"version":"freeside-workflow-audit/scenario","repo":"` + project.Repo + `","workflows":[]}`))
 	if err != nil {
-		return scenarioWorld{}, fmt.Errorf("seed scenario workflow audit: %w", err)
+		return scenarioProjectWorld{}, fmt.Errorf("workflow audit: %w", err)
 	}
 	if world.Profile, err = domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
-		Repo: scenarioRepo, RepositoryID: scenarioRepositoryID,
+		Repo: project.Repo, RepositoryID: project.RepositoryID,
 		PRExecution:                domain.PRExecutionAuditedSameRepo,
 		CandidateAutomationChanges: domain.AutomationChangesBlocked,
 		PRGitHubTokenPermissions:   domain.TokenPermissionsReadOnly,
@@ -155,26 +237,20 @@ func seedScenario(
 			Mode: domain.ReviewFreesideInvoked, ConfigDigest: fake.DefaultReviewConfigurationDigest,
 		},
 	}); err != nil {
-		return scenarioWorld{}, fmt.Errorf("seed scenario trust profile: %w", err)
+		return scenarioProjectWorld{}, fmt.Errorf("trust profile: %w", err)
 	}
 	world.Audit = domain.WorkflowAudit{
-		Repo: scenarioRepo, AuditedCommitSHA: baseSHA, AuditedAt: now,
+		Repo: project.Repo, AuditedCommitSHA: baseSHA, AuditedAt: now,
 		WorkflowAuditDigest: world.Profile.WorkflowAuditDigest, Evidence: &evidence,
 		EffectiveTokenPerms: domain.TokenPermissionsReadOnly,
-	}
-	if err := seedScenarioRecords(ctx, st, sc, world, ceiling, lineupRevision, now); err != nil {
-		return scenarioWorld{}, err
-	}
-	if err := writeScenarioSubmission(world.Dir, sc); err != nil {
-		return scenarioWorld{}, fmt.Errorf("write scenario submission: %w", err)
 	}
 	return world, nil
 }
 
-// seedScenarioRecords records the auth identities, project image, backend
-// and adapter conformance, and trust profile in one transaction, so a crash
-// leaves all of them or none. A store that already holds the trust profile
-// was seeded.
+// seedScenarioRecords records the auth identities, project images, backend
+// and adapter conformance, and trust profiles in one transaction, so a crash
+// leaves all of them or none. A store that already holds the first project's
+// trust profile was seeded.
 //
 // Each writer subscription is what lineup admission reads: an enabled
 // identity, its enrollment, and a current generation. The enrollment also
@@ -256,8 +332,10 @@ func seedScenarioRecords(
 				return err
 			}
 		}
-		if err := tx.RecordProjectImage(ctx, world.Image); err != nil {
-			return err
+		for _, project := range world.Projects {
+			if err := tx.RecordProjectImage(ctx, project.Image); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.RecordBackendConformance(ctx, domain.DaemonHostID, conformance); err != nil {
 			return err
@@ -265,7 +343,12 @@ func seedScenarioRecords(
 		if _, err := tx.RecordAdapterConformance(ctx, adapterConformance); err != nil {
 			return err
 		}
-		return tx.RecordTrustProfile(ctx, world.Profile, now)
+		for _, project := range world.Projects {
+			if err := tx.RecordTrustProfile(ctx, project.Profile, now); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("seed scenario records: %w", err)
@@ -383,16 +466,16 @@ func writeTree(dir string, files map[string]string) error {
 }
 
 // writeScenarioSubmission writes the four inputs `freesided submit` reads
-// for the scenario's task, under dir: task.md, policy.json,
+// for the project's task, under dir: task.md, policy.json,
 // publication.json, and work-unit.json.
-func writeScenarioSubmission(dir string, sc Scenario) error {
+func writeScenarioSubmission(dir, scenario string, project ScenarioProject) error {
 	provenance := domain.KeyProvenance{
 		Source: domain.ProvenanceOverride,
-		Digest: scenarioDigest([]byte("scenario " + sc.Name + " policy")),
+		Digest: scenarioDigest([]byte("scenario " + scenario + " policy")),
 	}
 	var policy []domain.PolicyKey
 	for _, key := range [][2]string{
-		{"paths", strings.Join(sc.allowedPaths(), ",")},
+		{"paths", strings.Join(project.allowedPaths(), ",")},
 		{"gates.spec_approval", "true"},
 		{"specification.max_iterations", "4"},
 		{"budgets.stage_active_time", "1h"},
@@ -403,8 +486,8 @@ func writeScenarioSubmission(dir string, sc Scenario) error {
 		policy = append(policy, domain.PolicyKey{Key: key[0], Value: key[1], Provenance: provenance})
 	}
 	publication := engine.ProductionPublication{
-		Title:        *sc.Specification.Title,
-		Body:         "## Why\n\nThe " + sc.Name + " scenario's scripted change.\n",
+		Title:        *project.Specification.Title,
+		Body:         "## Why\n\nThe " + scenario + " scenario's scripted change.\n",
 		CommitAuthor: scenarioCommitAuthor,
 	}
 	inputs := map[string]any{
@@ -412,7 +495,7 @@ func writeScenarioSubmission(dir string, sc Scenario) error {
 		"publication.json": publication,
 		"work-unit.json":   map[string]string{"completion_criterion": string(domain.CompletionBoundPRMerged)},
 	}
-	files := map[string]string{"task.md": sc.Task}
+	files := map[string]string{"task.md": project.Task}
 	for name, value := range inputs {
 		body, err := json.MarshalIndent(value, "", "  ")
 		if err != nil {
