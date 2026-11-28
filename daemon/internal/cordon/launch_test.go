@@ -810,7 +810,7 @@ func TestLaunchesUnderOneConfigurationRunIdenticalRules(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !bytes.Equal(body, RenderRules(cfg)) {
+			if !bytes.Equal(body, cordonedRules(t, cfg)) {
 				t.Fatalf("launch %s ran rules other than the configuration's", id)
 			}
 		}

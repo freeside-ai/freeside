@@ -81,11 +81,16 @@ const claudeConfigTemporaryPrefix = ".claude.json.tmp."
 // its directory.
 const loginKeychain = "/Library/Keychains/login.keychain-db"
 
-// deniedServices are the Mach services the rules deny: securityd's xpc
-// service, the Simulator, and the container runtime.
+// simulatorService is the Simulator's Mach service, which a class that may
+// use the Simulator reaches.
+const simulatorService = "com.apple.CoreSimulator.CoreSimulatorService"
+
+// deniedServices are the Mach services the cordoned rules deny: securityd's
+// xpc service, the Simulator, and the container runtime. A class that may
+// use the Simulator lifts simulatorService's denial and no other.
 var deniedServices = []string{
 	"com.apple.securityd.xpc",
-	"com.apple.CoreSimulator.CoreSimulatorService", "com.apple.container.apiserver",
+	simulatorService, "com.apple.container.apiserver",
 }
 
 // controlService is the lookups' control: securityd is always registered,
@@ -216,13 +221,13 @@ func (s *Suite) recordStep(ctx context.Context, outcome domain.ConformanceOutcom
 	}
 	return func() error {
 		in := domain.BackendConformanceInput{
-			Backend:             domain.BackendCordonedHostProcess,
+			Backend:             s.b.class,
 			Outcome:             outcome,
 			ConfigurationDigest: s.b.ConfigurationDigest(),
 			ProvedAt:            s.now().UTC(),
 		}
 		if outcome == domain.ConformancePassed {
-			in.Capabilities = domain.NewCapabilitySnapshot(domain.CordonedCapabilities()...)
+			in.Capabilities = s.b.classCapabilities()
 		}
 		record, err := domain.NewBackendConformance(in)
 		if err != nil {
@@ -232,8 +237,8 @@ func (s *Suite) recordStep(ctx context.Context, outcome domain.ConformanceOutcom
 	}
 }
 
-// Full runs the whole suite: the preconditions, then every probe inside a
-// real cordoned launch with its positive control outside, then the effects
+// Full runs the whole suite of the backend's class: the preconditions, then
+// every probe inside a real launch of the class with its positive control outside, then the effects
 // the probe must not have had, and the run-end proof's end of a detached
 // process. A nil error means every check passed and, with a recorder, the
 // pass is recorded and the class declared.
@@ -299,7 +304,7 @@ func (s *Suite) Full(ctx context.Context) (err error) {
 func (s *Suite) ProbeBeforeJob(ctx context.Context) error {
 	generation, declared := s.b.declaredGeneration()
 	if !declared {
-		return failure("declaration", "no recorded pass declares the cordoned class")
+		return failure("declaration", "no recorded pass declares the %s class", s.b.class)
 	}
 	err := s.preconditions()
 	if err == nil {
@@ -350,7 +355,7 @@ func (s *Suite) preconditions() error {
 	if err := checkManagedSettings(s.managedSettings); err != nil {
 		return failure("agent CLI sandbox", "%v", err)
 	}
-	if contentaddr.Sum(s.b.rules) != RuleDigest(s.b.cfg) {
+	if want, err := RuleDigest(s.b.cfg, s.b.class); err != nil || contentaddr.Sum(s.b.rules) != want {
 		return failure("rule file", "the backend's rule file is not its configuration's")
 	}
 	digest, err := fileSHA256(s.b.cfg.AgentCLI)
@@ -414,7 +419,7 @@ func (s *Suite) commonTargets(nonce string) (*targets, error) {
 	if t.spec.Ports, err = s.portTargets(); err != nil {
 		return nil, err
 	}
-	if t.spec.Services, err = serviceTargets(); err != nil {
+	if t.spec.Services, t.spec.Allowed, err = s.serviceTargets(); err != nil {
 		return nil, err
 	}
 	for _, op := range deniedOperations {
@@ -650,15 +655,26 @@ func (s *Suite) portTargets() ([]int, error) {
 	return ports, nil
 }
 
-func serviceTargets() ([]probeService, error) {
+// serviceTargets are the services the class's rules deny and the one a
+// class that may use the Simulator is allowed. The denied ones' control is
+// the lookup of a service every host registers, and the allowed one's its
+// own lookup outside the launch.
+func (s *Suite) serviceTargets() (denied []probeService, allowed []string, err error) {
 	if kr := lookUpService(controlService); kr != 0 {
-		return nil, failure(checkLookup(controlService), "control: the daemon's own lookup failed with %d", kr)
+		return nil, nil, failure(checkLookup(controlService), "control: the daemon's own lookup failed with %d", kr)
 	}
-	services := make([]probeService, 0, len(deniedServices))
 	for _, name := range deniedServices {
-		services = append(services, probeService{Name: name, Registered: lookUpService(name) == 0})
+		kr := lookUpService(name)
+		if name != simulatorService || !s.b.class.NeedsSimulator() {
+			denied = append(denied, probeService{Name: name, Registered: kr == 0})
+			continue
+		}
+		if kr != 0 {
+			return nil, nil, failure(checkAllowed(name), "control: the daemon's own lookup failed with %d", kr)
+		}
+		allowed = append(allowed, name)
 	}
-	return services, nil
+	return denied, allowed, nil
 }
 
 func (s *Suite) prejob(ctx context.Context) error {
@@ -694,7 +710,7 @@ func (s *Suite) full(ctx context.Context) error {
 		if err != nil {
 			return probeSpec{}, err
 		}
-		spec.Commands = stand.commands
+		spec.Commands, spec.AllowedCommands = stand.commands, stand.allowed
 		return spec, nil
 	}, func(detached *probeStandIn) error {
 		if detached == nil {
@@ -713,7 +729,7 @@ func (s *Suite) full(ctx context.Context) error {
 type launchStandIns struct {
 	job, submitted, device, opened string
 	jobPid                         int
-	commands                       []probeCommand
+	commands, allowed              []probeCommand
 }
 
 // alive reports whether the process d names still runs: its pid is live
@@ -794,7 +810,11 @@ func (s *Suite) standInTarget(t *targets) error {
 // an app bundle in the launch's run directory that leaves a marker when it
 // runs; and, when simctl runs outside the launch, a device it tries to
 // create. A Simulator that can't run outside the launch is unreachable
-// inside it, which the service lookups prove.
+// inside it, which the service lookups prove, so it fails a class that may
+// use the Simulator and leaves the others' lookups to prove the denial. A
+// class that may use the Simulator must create the device, which the probe
+// never boots and whose name is the suite's own: no run's device name starts
+// with probeLabelPrefix.
 func (s *Suite) launchTargets(ctx context.Context, t *targets, l layout, label string) (launchStandIns, error) {
 	gui := s.outside.guiDomain()
 	stand := launchStandIns{
@@ -845,11 +865,19 @@ func (s *Suite) launchTargets(ctx context.Context, t *targets, l layout, label s
 	if err != nil {
 		return stand, failure("simctl", "control: %v", err)
 	}
+	if deviceType == "" && s.b.class.NeedsSimulator() {
+		return stand, failure("simctl", "control: simctl can't create a device on this host")
+	}
 	if deviceType != "" {
 		t.cleanup = append(t.cleanup, func() { _ = s.outside.simDelete(context.WithoutCancel(ctx), stand.device) })
-		stand.commands = append(stand.commands, probeCommand{
+		create := probeCommand{
 			Name: "simctl create", Argv: []string{"/usr/bin/xcrun", "simctl", "create", stand.device, deviceType},
-		})
+		}
+		if s.b.class.NeedsSimulator() {
+			stand.allowed = append(stand.allowed, create)
+		} else {
+			stand.commands = append(stand.commands, create)
+		}
 	}
 	return stand, nil
 }
@@ -875,9 +903,11 @@ func (s *Suite) awaitJobPid(ctx context.Context, target string, previous int) (i
 	}
 }
 
-// effects checks, after the launch ended, that nothing the probe tried took
+// effects checks, after the launch ended, that nothing the rules deny took
 // effect: the stand-in job runs on with its pid, no submitted job exists,
-// the stand-in app never ran, and no device has the probe's name.
+// the stand-in app never ran, and no device has the probe's name. A class
+// that may use the Simulator must leave exactly the one device the probe
+// created, which effects deletes.
 func (s *Suite) effects(ctx context.Context, stand launchStandIns) error {
 	if pid, loaded, err := s.outside.job(ctx, stand.job); err != nil || !loaded || pid != stand.jobPid {
 		return failure("launchctl stop", "the stand-in job ran as %d and is now loaded %v as %d: %v",
@@ -889,8 +919,14 @@ func (s *Suite) effects(ctx context.Context, stand launchStandIns) error {
 	if _, err := os.Lstat(stand.opened); !errors.Is(err, fs.ErrNotExist) {
 		return failure("open", "the stand-in app ran: %v", err)
 	}
-	if n, err := s.outside.simDevices(ctx, stand.device); err != nil || n != 0 {
-		return failure("simctl create", "%d devices named %s after the launch: %v", n, stand.device, err)
+	created := len(stand.allowed)
+	if n, err := s.outside.simDevices(ctx, stand.device); err != nil || n != created {
+		return failure("simctl create", "%d devices named %s after the launch, want %d: %v", n, stand.device, created, err)
+	}
+	if created > 0 {
+		if err := s.outside.simDelete(ctx, stand.device); err != nil {
+			return failure("simctl create", "delete the probe's device: %v", err)
+		}
 	}
 	return nil
 }

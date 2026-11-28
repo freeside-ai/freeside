@@ -29,6 +29,10 @@ type fakeOutside struct {
 	kicked  int
 	stuck   bool
 	devices int
+	// deviceType is what simctl can create; empty means simctl can't run.
+	deviceType string
+	deleted    []string
+	deleteErr  error
 }
 
 func (*fakeOutside) guiDomain() string { return "gui/501" }
@@ -74,11 +78,16 @@ func (o *fakeOutside) stopJob(_ context.Context, target string) error {
 	return nil
 }
 
-func (*fakeOutside) simDeviceType(context.Context) (string, error) { return "", nil }
+func (o *fakeOutside) simDeviceType(context.Context) (string, error) { return o.deviceType, nil }
 
 func (o *fakeOutside) simDevices(context.Context, string) (int, error) { return o.devices, nil }
 
-func (*fakeOutside) simDelete(context.Context, string) error { return nil }
+func (o *fakeOutside) simDelete(_ context.Context, name string) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.deleted = append(o.deleted, name)
+	return o.deleteErr
+}
 
 // suiteFixture is a host fixture whose fake home holds a stand-in at a few
 // secret paths, a second Claude configuration directory, and a project
@@ -372,6 +381,122 @@ func TestEffectsFailOnEveryTrace(t *testing.T) {
 				t.Fatalf("effects = %v, want a %q failure", err, c.wantCheck)
 			}
 		})
+	}
+}
+
+// simulatorBackend is a backend of the Simulator class.
+func simulatorBackend(t *testing.T) *Backend {
+	t.Helper()
+	b, err := NewForClass(testConfig(t), domain.BackendUncordonedSimulatorHostProcess, &fakeSeeder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// TestSimulatorEffectsNeedTheOneDevice shows the Simulator class's pass
+// needs exactly the device its probe created, and deletes it by the probe's
+// own name; a device that wasn't created, a second one, and one it can't
+// delete each fail the pass, and every other trace still fails as it does
+// cordoned.
+func TestSimulatorEffectsNeedTheOneDevice(t *testing.T) {
+	t.Parallel()
+	const job = "gui/501/" + probeLabelPrefix + "x"
+	device := probeLabelPrefix + "x.device"
+	cases := map[string]struct {
+		outside   *fakeOutside
+		wantCheck string
+		deleted   []string
+	}{
+		"the device":        {outside: &fakeOutside{devices: 1}, deleted: []string{device}},
+		"no device":         {outside: &fakeOutside{}, wantCheck: "simctl create"},
+		"two devices":       {outside: &fakeOutside{devices: 2}, wantCheck: "simctl create"},
+		"a failed delete":   {outside: &fakeOutside{devices: 1, deleteErr: errors.New("busy")}, wantCheck: "simctl create", deleted: []string{device}},
+		"the job restarted": {outside: &fakeOutside{devices: 1, kicked: 1}, wantCheck: "launchctl stop"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := testSuite(t, simulatorBackend(t))
+			outside := c.outside
+			outside.started = []string{probeLabelPrefix + "x"}
+			s.outside = outside
+			err := s.effects(t.Context(), launchStandIns{
+				job: job, submitted: job + ".submit", device: device,
+				opened: filepath.Join(t.TempDir(), "opened"), jobPid: 4242,
+				allowed: []probeCommand{{Name: "simctl create", Argv: []string{"/usr/bin/xcrun"}}},
+			})
+			var f *ConformanceFailure
+			if c.wantCheck == "" && err != nil {
+				t.Fatalf("effects = %v, want none", err)
+			}
+			if c.wantCheck != "" && (!errors.As(err, &f) || f.Check != c.wantCheck) {
+				t.Fatalf("effects = %v, want a %q failure", err, c.wantCheck)
+			}
+			if !slices.Equal(outside.deleted, c.deleted) {
+				t.Fatalf("deleted %v, want %v", outside.deleted, c.deleted)
+			}
+		})
+	}
+}
+
+// TestLaunchTargetsAimSimctlByClass shows the probe's simctl create must
+// fail under the cordoned rules and succeed under the Simulator ones, which
+// a host that can't run simctl can't prove.
+func TestLaunchTargetsAimSimctlByClass(t *testing.T) {
+	t.Parallel()
+	targetsFor := func(t *testing.T, b *Backend, deviceType string) (launchStandIns, error) {
+		t.Helper()
+		s := testSuite(t, b)
+		s.outside = &fakeOutside{deviceType: deviceType}
+		dir := t.TempDir()
+		var tg targets
+		defer tg.close()
+		return s.launchTargets(t.Context(), &tg, layout{ctl: dir, runRoot: dir}, probeLabelPrefix+"x")
+	}
+	isCreate := func(c probeCommand) bool {
+		return c.Name == "simctl create" &&
+			slices.Equal(c.Argv, []string{xcrunPath, "simctl", "create", probeLabelPrefix + "x.device", "phone"})
+	}
+	cordoned, err := New(testConfig(t), &fakeSeeder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stand, err := targetsFor(t, cordoned, "phone")
+	if err != nil || len(stand.allowed) != 0 || !slices.ContainsFunc(stand.commands, isCreate) {
+		t.Fatalf("cordoned commands %v, allowed %v, %v", stand.commands, stand.allowed, err)
+	}
+	stand, err = targetsFor(t, simulatorBackend(t), "phone")
+	if err != nil || slices.ContainsFunc(stand.commands, isCreate) || len(stand.allowed) != 1 || !isCreate(stand.allowed[0]) {
+		t.Fatalf("Simulator commands %v, allowed %v, %v", stand.commands, stand.allowed, err)
+	}
+	var f *ConformanceFailure
+	if _, err := targetsFor(t, simulatorBackend(t), ""); !errors.As(err, &f) || f.Check != "simctl" {
+		t.Fatalf("a Simulator pass without simctl = %v, want its control failed", err)
+	}
+}
+
+// TestSimulatorServiceTargetsLiftOneDenial shows the Simulator class's
+// probe looks the Simulator's service up where the cordoned one's shows it
+// denied, and that the other denied services stay denied.
+func TestSimulatorServiceTargetsLiftOneDenial(t *testing.T) {
+	t.Parallel()
+	s := testSuite(t, simulatorBackend(t))
+	denied, allowed, err := s.serviceTargets()
+	var f *ConformanceFailure
+	if errors.As(err, &f) && f.Check == checkAllowed(simulatorService) {
+		t.Skip("this host registers no Simulator service")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, service := range denied {
+		names = append(names, service.Name)
+	}
+	want := slices.DeleteFunc(slices.Clone(deniedServices), func(n string) bool { return n == simulatorService })
+	if !slices.Equal(names, want) || !slices.Equal(allowed, []string{simulatorService}) {
+		t.Fatalf("denied %v, allowed %v", names, allowed)
 	}
 }
 

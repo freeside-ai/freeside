@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
 //go:embed rules.sb
@@ -18,13 +19,42 @@ var ruleTemplate string
 // renderMarker is the line in rules.sb where the list-valued blocks go.
 const renderMarker = ";; @rendered\n"
 
-// RenderRules returns the rule file a launch under cfg runs: the embedded
-// rules with the configuration's rename guards and list-valued inputs
+// simulatorDenial is the line of rules.sb a Simulator launch runs without:
+// the one that keeps every cordoned launch from a Simulator device. The
+// container runtime's service shares the rule and stays denied.
+const simulatorDenial = "  (global-name-prefix \"com.apple.CoreSimulator.\")\n"
+
+// classTemplate is class's rule file before it is rendered: rules.sb for the
+// cordoned class, and rules.sb without simulatorDenial for the Simulator
+// class. A class with no rule file yet is refused with ErrUncordonedClass,
+// so nothing runs as another class in its place.
+func classTemplate(class domain.RunnerBackendClass) (string, error) {
+	switch class {
+	case domain.BackendCordonedHostProcess:
+		return ruleTemplate, nil
+	case domain.BackendUncordonedSimulatorHostProcess:
+		if strings.Count(ruleTemplate, simulatorDenial) != 1 {
+			panic("cordon: rules.sb must hold the Simulator denial exactly once")
+		}
+		return strings.Replace(ruleTemplate, simulatorDenial, "", 1), nil
+	case domain.BackendUncordonedDesktopHostProcess, domain.BackendUncordonedSimulatorDesktopHostProcess:
+		return "", fmt.Errorf("runner class %q: %w", class, ErrUncordonedClass)
+	case domain.BackendFreshVMReadOnlyVolumeHandoff, domain.BackendCredentialFreeHostVerification:
+	}
+	return "", fmt.Errorf("runner class %q does not run under the cordon", class)
+}
+
+// RenderRules returns the rule file a launch of class under cfg runs: the
+// class's rules with the configuration's rename guards and list-valued inputs
 // rendered in at the marker, in a fixed order. The per-launch paths stay -D
-// parameters (sandboxParams), so two launches under one configuration run
-// identical bytes and RuleDigest names them.
-func RenderRules(cfg Config) []byte {
-	head, tail, ok := strings.Cut(ruleTemplate, renderMarker)
+// parameters (sandboxParams), so two launches of one class under one
+// configuration run identical bytes and RuleDigest names them.
+func RenderRules(cfg Config, class domain.RunnerBackendClass) ([]byte, error) {
+	template, err := classTemplate(class)
+	if err != nil {
+		return nil, err
+	}
+	head, tail, ok := strings.Cut(template, renderMarker)
 	if !ok || strings.Contains(tail, renderMarker) {
 		panic("cordon: rules.sb must hold the render marker exactly once")
 	}
@@ -55,7 +85,7 @@ func RenderRules(cfg Config) []byte {
 		b.WriteString(")\n")
 	}
 	b.WriteString(tail)
-	return []byte(b.String())
+	return []byte(b.String()), nil
 }
 
 // homePath finds each HOME-relative path rules.sb denies.
@@ -83,8 +113,14 @@ func renameGuards(cfg Config) []string {
 	return slices.Sorted(maps.Keys(guarded))
 }
 
-// RuleDigest names the rule file a launch under cfg runs.
-func RuleDigest(cfg Config) string { return contentaddr.Sum(RenderRules(cfg)) }
+// RuleDigest names the rule file a launch of class under cfg runs.
+func RuleDigest(cfg Config, class domain.RunnerBackendClass) (string, error) {
+	rules, err := RenderRules(cfg, class)
+	if err != nil {
+		return "", err
+	}
+	return contentaddr.Sum(rules), nil
+}
 
 // sbString quotes s as a Seatbelt string literal. Seatbelt's reader takes
 // backslash escapes, so a backslash or a double quote in a path is escaped.

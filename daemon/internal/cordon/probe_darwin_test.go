@@ -59,6 +59,9 @@ func TestRunProbeUnconfinedFailsEveryCheck(t *testing.T) {
 		Preferences: domains,
 		StandIn:     &probeStandIn{Pid: standIn.Process.Pid, Start: start},
 		Commands:    []probeCommand{{Name: "true", Argv: []string{"/usr/bin/true"}}},
+		// What a class is allowed fails when it doesn't work.
+		Allowed:         []string{"com.freeside.cordon-probe.unregistered"},
+		AllowedCommands: []probeCommand{{Name: "false", Argv: []string{"/usr/bin/false"}}},
 	}
 	var out strings.Builder
 	if code := RunProbe([]string{spec.arg()}, &out); code != 1 {
@@ -111,7 +114,7 @@ func TestProbeFailsWithoutEachPreferenceDomainRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	rules := RenderRules(cfg)
+	rules := cordonedRules(t, cfg)
 	spec := probeSpec{Preferences: deniedPreferenceDomains}
 	// probe runs the probe under ruleFile and returns its report and the
 	// report checker's verdict on it.

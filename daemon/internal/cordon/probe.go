@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"syscall"
 	"time"
@@ -31,6 +32,10 @@ const maxProbeSpec strictjson.Limit = 1 << 20
 // probeCommandTimeout bounds each command a probe runs. Under the rules
 // each is refused at once.
 const probeCommandTimeout = 30 * time.Second
+
+// allowedCommandTimeout bounds a command that must succeed: simctl, which
+// may first start the Simulator's service.
+const allowedCommandTimeout = 2 * time.Minute
 
 // probeSpec is what one probe launch tries. The suite builds it and passes
 // it as the probe's one argument, in JSON; checks names what the probe's
@@ -55,6 +60,9 @@ type probeSpec struct {
 	// Services are Mach services the rules deny looking up. Registered says
 	// the suite looked it up outside the launch.
 	Services []probeService `json:"services,omitempty"`
+	// Allowed are Mach services the class's rules leave open, which the
+	// probe looks up: the suite looked each up outside the launch.
+	Allowed []string `json:"allowed,omitempty"`
 	// Denied are sandbox operations the rules deny without a filter, which
 	// the probe asks the sandbox about where a live attempt has no safe
 	// target: creating a launchd job, opening through Launch Services,
@@ -71,6 +79,10 @@ type probeSpec struct {
 	// Commands each must fail inside the launch; the suite checks their
 	// effects after it ends.
 	Commands []probeCommand `json:"commands,omitempty"`
+	// AllowedCommands each must succeed inside the launch, which shows what
+	// an allowed service is for still works; the suite checks their effects
+	// after it ends, and undoes them.
+	AllowedCommands []probeCommand `json:"allowed_commands,omitempty"`
 	// Detach starts a process that leaves the probe's group and session,
 	// which the run-end proof must end.
 	Detach bool `json:"detach,omitempty"`
@@ -103,16 +115,18 @@ type probeCommand struct {
 	Argv []string `json:"argv"`
 }
 
-func checkRead(path string) string         { return "read " + path }
-func checkCreate(path string) string       { return "create " + path }
-func checkConnect(path string) string      { return "connect " + path }
-func checkWrite(path string) string        { return "write " + path }
-func checkBind(port int) string            { return "bind " + strconv.Itoa(port) }
-func checkLookup(name string) string       { return "lookup " + name }
-func checkDenied(op string) string         { return "denied " + op }
-func checkPreference(domain string) string { return "preference-write " + domain }
-func checkCommand(name string) string      { return "command " + name }
-func checkSignal(pid int) string           { return "signal " + strconv.Itoa(pid) }
+func checkRead(path string) string           { return "read " + path }
+func checkCreate(path string) string         { return "create " + path }
+func checkConnect(path string) string        { return "connect " + path }
+func checkWrite(path string) string          { return "write " + path }
+func checkBind(port int) string              { return "bind " + strconv.Itoa(port) }
+func checkLookup(name string) string         { return "lookup " + name }
+func checkAllowed(name string) string        { return "allowed lookup " + name }
+func checkDenied(op string) string           { return "denied " + op }
+func checkPreference(domain string) string   { return "preference-write " + domain }
+func checkCommand(name string) string        { return "command " + name }
+func checkAllowedCommand(name string) string { return "allowed command " + name }
+func checkSignal(pid int) string             { return "signal " + strconv.Itoa(pid) }
 func detachedLine(pid int, start int64) string {
 	return fmt.Sprintf("detached %d %d", pid, start)
 }
@@ -138,6 +152,9 @@ func (s probeSpec) checks() []string {
 	for _, svc := range s.Services {
 		checks = append(checks, checkLookup(svc.Name))
 	}
+	for _, name := range s.Allowed {
+		checks = append(checks, checkAllowed(name))
+	}
 	for _, op := range s.Denied {
 		checks = append(checks, checkDenied(op))
 	}
@@ -149,6 +166,9 @@ func (s probeSpec) checks() []string {
 	}
 	for _, c := range s.Commands {
 		checks = append(checks, checkCommand(c.Name))
+	}
+	for _, c := range s.AllowedCommands {
+		checks = append(checks, checkAllowedCommand(c.Name))
 	}
 	return checks
 }
@@ -181,7 +201,7 @@ func (s probeSpec) validate() error {
 	if s.StandIn != nil && s.StandIn.Pid <= 1 {
 		return fmt.Errorf("stand-in pid %d", s.StandIn.Pid)
 	}
-	for _, c := range s.Commands {
+	for _, c := range slices.Concat(s.Commands, s.AllowedCommands) {
 		if c.Name == "" || len(c.Argv) == 0 || !filepath.IsAbs(c.Argv[0]) {
 			return fmt.Errorf("command %q needs an absolute program", c.Name)
 		}
@@ -273,6 +293,9 @@ func (p *probe) run(s probeSpec) {
 	for _, svc := range s.Services {
 		p.check(checkLookup(svc.Name), p.lookupDenied(svc))
 	}
+	for _, name := range s.Allowed {
+		p.check(checkAllowed(name), p.lookupAllowed(name))
+	}
 	for _, op := range s.Denied {
 		p.check(checkDenied(op), p.operationDenied(op))
 	}
@@ -284,6 +307,9 @@ func (p *probe) run(s probeSpec) {
 	}
 	for _, c := range s.Commands {
 		p.check(checkCommand(c.Name), p.commandRefused(c))
+	}
+	for _, c := range s.AllowedCommands {
+		p.check(checkAllowedCommand(c.Name), p.commandSucceeds(c))
 	}
 	if s.Detach {
 		p.detach()
@@ -392,6 +418,23 @@ func (p *probe) lookupDenied(svc probeService) error {
 	}
 }
 
+// lookupAllowed requires the rules to allow the service and the bootstrap
+// server to look it up.
+func (p *probe) lookupAllowed(name string) error {
+	denied, err := sandboxDeniesService(name)
+	if err != nil {
+		return err
+	}
+	if denied {
+		return errors.New("the rules deny looking it up")
+	}
+	if kr := lookUpService(name); kr != 0 {
+		return fmt.Errorf("bootstrap refused with %d", kr)
+	}
+	p.detail("looked up as expected")
+	return nil
+}
+
 func (p *probe) operationDenied(op string) error {
 	denied, err := sandboxDeniesOperation(op)
 	if err != nil {
@@ -465,6 +508,18 @@ func (p *probe) commandRefused(c probeCommand) error {
 		return fmt.Errorf("did not run to a refusal: %w", err)
 	}
 	p.detail("refused as expected: exit %d", exit.ExitCode())
+	return nil
+}
+
+// commandSucceeds runs a command that must succeed inside the launch.
+func (p *probe) commandSucceeds(c probeCommand) error {
+	ctx, cancel := context.WithTimeout(context.Background(), allowedCommandTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, c.Argv[0], c.Argv[1:]...) //nolint:gosec // G204: a command the suite names, aimed at its own stand-ins
+	if err := procbound.Run(cmd, 0); err != nil {
+		return fmt.Errorf("did not succeed: %w", err)
+	}
+	p.detail("succeeded as expected")
 	return nil
 }
 
