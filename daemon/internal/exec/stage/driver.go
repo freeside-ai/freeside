@@ -1427,6 +1427,69 @@ func (d *Driver) CancelAndConfirm(ctx context.Context, id domain.InvocationID) e
 	return nil
 }
 
+// ProveNeverLaunched proves that a warded invocation CancelAndConfirm doesn't
+// know launched nothing. It is evidence that confirms a task Stop, so it is a
+// Tier A gate, and anything it can't establish is a refusal. It checks:
+//
+//   - Under mu, the invocation is not quarantined, running, or recovering,
+//     and it has no intent. Start holds mu from its first context check
+//     through its pre-job probe to the saved intent, so a Start in progress
+//     is waited for and then found.
+//   - The gate proves the ward has no handoff record and no runtime object of
+//     the invocation, its pre-job probe's container included. The missing
+//     intent alone is no proof: a Start that failed after entering that probe
+//     leaves none.
+//
+// The caller's precondition makes the absence final: the task's execution
+// context is canceled and the store refuses new registrations for it, before
+// this call. A Start still off the lock in AuthenticateStart is then refused
+// by the context check it makes under mu, before any probe. The caller also
+// vouches that the invocation's recorded backend class is the warded one; the
+// gate's answer says nothing about a host process.
+func (d *Driver) ProveNeverLaunched(ctx context.Context, id domain.InvocationID) error {
+	runID, err := d.requireNoIntent(ctx, id)
+	if err != nil {
+		return fmt.Errorf("invocation %s never-launched proof: %w", id, err)
+	}
+	proof, ok := d.gate.(interface {
+		NeverLaunched(context.Context, string, domain.InvocationID) error
+	})
+	if !ok {
+		return fmt.Errorf("invocation %s: handoff runtime cannot prove it never launched", id)
+	}
+	if err := proof.NeverLaunched(ctx, runID, id); err != nil {
+		return fmt.Errorf("invocation %s never-launched proof: %w", id, err)
+	}
+	return nil
+}
+
+// requireNoIntent is ProveNeverLaunched's read under mu. It returns the ward
+// run ID a handoff of id would use.
+func (d *Driver) requireNoIntent(ctx context.Context, id domain.InvocationID) (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	runID, err := d.validatedProviderRunID(id)
+	if err != nil {
+		return "", err
+	}
+	if d.quarantinedLocked(id) {
+		return "", errIntentQuarantined
+	}
+	if _, running := d.running[id]; running {
+		return "", fmt.Errorf("%w: pipeline is still registered", ErrRecoveryRetryable)
+	}
+	if _, recovering := d.recovering[id]; recovering {
+		return "", fmt.Errorf("%w: recovery is still active", ErrRecoveryRetryable)
+	}
+	switch _, err := d.loadIntentAdmission(ctx, id); {
+	case errors.Is(err, exec.ErrUnknownInvocation):
+		return runID, nil
+	case err != nil:
+		return "", err
+	}
+	return "", errors.New("the invocation has a stage intent")
+}
+
 // confirmWardQuiescence requires ward's fresh owned-resource absence proof
 // for a canceled warded handoff.
 func (d *Driver) confirmWardQuiescence(ctx context.Context, id domain.InvocationID, runID string) error {

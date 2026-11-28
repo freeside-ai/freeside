@@ -22,8 +22,14 @@ import (
 // a captured task fence. StopRun must stop and prove the absence of every
 // stage, review, verification, and advisory child of the supplied run. Neither
 // a terminal display state nor absence from a process-local map is proof.
+//
+// An error is a failure that may clear, so the Stop is retried. An unprovable
+// reason names a child that no attempt can ever prove stopped, and must hold
+// for as long as the state root does: a Stop whose only failures are reasons
+// settles. A failed read is always an error, never a reason. Only a nil error
+// with no reasons is proof.
 type TaskCancellationRuntime struct {
-	StopRun func(context.Context, domain.Run, []domain.ReviewRequestRecord) error
+	StopRun func(context.Context, domain.Run, []domain.ReviewRequestRecord) (unprovable []string, err error)
 	Timeout time.Duration
 	// Unprovable is optional. A non-empty reason says no attempt can ever
 	// prove a stop of the task, so one that has reached failed_to_stop is not
@@ -78,7 +84,24 @@ func taskStopFailureKey(failure error) string {
 type taskStopAttempt struct {
 	done     chan struct{}
 	deadline time.Time
-	err      error
+	// unprovable and err are the last inventory's outcome, and are read only
+	// once done is closed. The stop is proven only when both are empty.
+	unprovable []string
+	err        error
+}
+
+// record joins one child's outcome. Callers serialize it.
+func (a *taskStopAttempt) record(unprovable []string, err error) {
+	a.unprovable = append(a.unprovable, unprovable...)
+	a.err = errors.Join(a.err, err)
+}
+
+// reasons is the attempt's unprovable children in a stable order, since
+// children stop concurrently.
+func (a *taskStopAttempt) reasons() string {
+	reasons := slices.Clone(a.unprovable)
+	slices.Sort(reasons)
+	return strings.Join(slices.Compact(reasons), "; ")
 }
 
 type cancellationRun struct {
@@ -188,8 +211,9 @@ func workflowAdvancementFenced(err error) bool {
 // records failed_to_stop; it cannot authorize confirmation. A worker that
 // ignores cancellation remains registered until it actually returns, so later
 // passes cannot accumulate duplicate stop attempts. A failed stop is retried
-// with backoff, and one that can never be proven is settled after its first
-// failure instead of retried.
+// with backoff, and one that can never be proven, because the runtime's
+// Unprovable says so or because only unprovable children remain, is settled
+// instead of retried.
 func (e *Engine) ReconcileTaskCancellations(ctx context.Context) error {
 	e.cancellation.mu.Lock()
 	defer e.cancellation.mu.Unlock()
@@ -266,14 +290,14 @@ func (e *Engine) ReconcileTaskCancellations(ctx context.Context) error {
 				children.Go(func() {
 					err := e.stopTaskWork(stopCtx, c.Target.TaskID)
 					outcomes.Lock()
-					attempt.err = errors.Join(attempt.err, err)
+					attempt.record(nil, err)
 					outcomes.Unlock()
 				})
 				for _, owned := range runs {
 					children.Go(func() {
-						err := runtime.StopRun(stopCtx, owned.run, owned.reviews)
+						unprovable, err := runtime.StopRun(stopCtx, owned.run, owned.reviews)
 						outcomes.Lock()
-						attempt.err = errors.Join(attempt.err, err)
+						attempt.record(unprovable, err)
 						outcomes.Unlock()
 					})
 				}
@@ -281,9 +305,12 @@ func (e *Engine) ReconcileTaskCancellations(ctx context.Context) error {
 				// A call registered before Stop may have entered its concrete
 				// provider while the first inventory was read. Re-observe after
 				// every local launch path has joined and cannot create more work.
+				// A child the first inventory found unprovable may have launched
+				// since, so only this inventory's reasons count.
 				if attempt.err == nil {
+					attempt.unprovable = nil
 					for _, owned := range runs {
-						attempt.err = errors.Join(attempt.err, runtime.StopRun(stopCtx, owned.run, owned.reviews))
+						attempt.record(runtime.StopRun(stopCtx, owned.run, owned.reviews))
 					}
 				}
 			}()
@@ -291,12 +318,23 @@ func (e *Engine) ReconcileTaskCancellations(ctx context.Context) error {
 		select {
 		case <-attempt.done:
 			delete(e.cancellation.attempts, c.RequestID)
-			if err := e.acknowledgeTaskStop(ctx, retry, *c, attempt.err == nil); err != nil {
+			reasons := attempt.reasons()
+			if err := e.acknowledgeTaskStop(ctx, retry, *c, attempt.err == nil && reasons == ""); err != nil {
 				return err
 			}
 			// A refused acknowledgement settled the request above.
-			if attempt.err != nil && !retry.settled {
-				e.deferTaskStop(ctx, retry, *c, attempt.err)
+			switch {
+			case retry.settled:
+			case attempt.err != nil:
+				// Another attempt may still stop the clearable children.
+				failure := attempt.err
+				if reasons != "" {
+					failure = errors.Join(failure, errors.New(reasons))
+				}
+				e.deferTaskStop(ctx, retry, *c, failure)
+			case reasons != "":
+				e.settleTaskStop(retry, "task stop cannot be proven; not retrying",
+					"request", c.RequestID, "reason", reasons)
 			}
 		default:
 			// A refusal at the deadline settled the request, so later passes
@@ -382,6 +420,133 @@ func (e *Engine) cancellationRuns(ctx context.Context, cancellation domain.TaskC
 		return nil
 	})
 	return runs, err
+}
+
+// retireStoppedInvocations ends each attempt that a confirmed Stop proved
+// never launched: it was admitted, its intent is undispatched, and the driver
+// doesn't know it. A confirmed Stop closes no workflow, so nothing else retires
+// such an intent or ever records a terminal for it.
+//
+// It runs inside the engine's pass, before dispatch lists any intent, rather
+// than with the confirmation: the cancellation coordinator runs beside the
+// pass, and an outcome or retirement it wrote could land between a dispatch's
+// reads and fail the pass. A crash before it runs costs nothing, because the
+// next pass decides the same thing from the same records.
+func (e *Engine) retireStoppedInvocations(ctx context.Context) error {
+	for _, kind := range invocationIntentKinds {
+		var stopped []store.QueueEntry
+		if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
+			pending, err := tx.ListPendingOutbox(ctx, kind)
+			if err != nil {
+				return err
+			}
+			for _, entry := range pending {
+				_, ok, err := stoppedAdmission(ctx, tx, domain.InvocationID(entry.IdempotencyKey))
+				if err != nil {
+					return err
+				}
+				if ok {
+					stopped = append(stopped, entry)
+				}
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		for _, entry := range stopped {
+			id := domain.InvocationID(entry.IdempotencyKey)
+			// Any other answer, a refused inspection included, leaves the
+			// invocation to its ordinary path.
+			if _, err := e.driver.Inspect(ctx, id); !errors.Is(err, exec.ErrUnknownInvocation) {
+				continue
+			}
+			binding, err := e.pendingIntentBinding(ctx, entry)
+			if err != nil || binding.run.ID == "" {
+				continue
+			}
+			err = e.store.Write(ctx, func(tx *store.WriteTx) error {
+				admission, ok, err := stoppedAdmission(ctx, &tx.ReadTx, id)
+				if err != nil {
+					return err
+				}
+				if !ok || admission.RunID != binding.run.ID {
+					return errReplay
+				}
+				if err := cancelUnlaunchedAttempt(ctx, tx, admission); err != nil {
+					return err
+				}
+				return retireInvocationIntent(ctx, tx, entry, binding.run.ID, binding.invocation.ConversationID)
+			})
+			if err != nil && !errors.Is(err, errReplay) {
+				return fmt.Errorf("retire stopped invocation %q: %w", id, err)
+			}
+		}
+	}
+	return nil
+}
+
+// stoppedAdmission returns id's admission, and ok only when it has one, holds
+// no export, and its task's Stop is confirmed.
+func stoppedAdmission(
+	ctx context.Context, tx *store.ReadTx, id domain.InvocationID,
+) (admission domain.ExecutionAdmission, ok bool, err error) {
+	admission, err = tx.GetExecutionAdmissionRecord(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return admission, false, nil
+	}
+	if err != nil {
+		return admission, false, err
+	}
+	if _, err := tx.GetExecutionExportRecord(ctx, id); !errors.Is(err, store.ErrNotFound) {
+		return admission, false, err
+	}
+	run, err := tx.GetRun(ctx, admission.RunID)
+	if err != nil || run.TaskID == "" {
+		return admission, false, err
+	}
+	task, err := tx.GetTask(ctx, run.TaskID)
+	if err != nil {
+		return admission, false, err
+	}
+	c := task.Cancellation
+	return admission, c != nil && c.State == domain.TaskCancellationConfirmed, nil
+}
+
+// cancelUnlaunchedAttempt records the canceled outcome the driver records for
+// an attempt it launched, unless a refused Start already recorded one. A
+// retired intent counts as dispatched, so without an outcome the attempt would
+// hold its usage-pool slot and its memory, and block restart readiness, for
+// good.
+func cancelUnlaunchedAttempt(ctx context.Context, tx *store.WriteTx, admission domain.ExecutionAdmission) error {
+	if _, err := tx.GetExecutionOutcomeRecord(ctx, admission.InvocationID); !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	at := time.Now().UTC()
+	// A clock set back since the admission must not refuse the outcome.
+	if at.Before(admission.AdmittedAt) {
+		at = admission.AdmittedAt
+	}
+	return tx.RecordExecutionOutcome(ctx, domain.ExecutionOutcome{
+		InvocationID: admission.InvocationID, AdmissionID: admission.ID,
+		Status:  domain.ExecutionOutcomeCanceled,
+		Summary: "Stopped before it launched.", RecordedAt: at,
+	})
+}
+
+// endedUnderStop reports whether id holds an outcome and its run's task has a
+// Stop. A retired intent of an invocation the driver doesn't know reads as a
+// lost launch unless this says a Stop retired it. Any Stop state counts,
+// because a restore lets the operator stop the task again, and a task never
+// loses its Stop.
+func endedUnderStop(ctx context.Context, tx *store.ReadTx, runID domain.RunID, id domain.InvocationID) (bool, error) {
+	_, err := tx.GetExecutionOutcomeRecord(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return runTaskHasStop(ctx, tx, runID)
 }
 
 // acknowledgeTaskStop records an attempt's outcome. The store refuses it with

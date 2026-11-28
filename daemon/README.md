@@ -8680,8 +8680,25 @@ registered task work, fences new invocations and publication, and asks concrete
 stage, review, verification, and judgment adapters to prove quiescence. An
 attempt has a two-minute wait bound; a timeout records `failed_to_stop` and
 retains WIP. Retries never turn a missing local session into proof of exit.
-A failed attempt is retried with exponential backoff, from one second up to
-256, and its warning is logged again only when the error changes. The coverage
+
+An attempt with no stage intent, such as one held before its launch, confirms
+only when its stored admission names the warded class and the ward proves it
+launched nothing: the driver holds no intent, pipeline, or recovery of it, and
+the ward holds no handoff record and no container, volume, or network of it,
+its pre-job probe's container included. The proof changes nothing, and a read
+it can't finish is a refusal to retry, never a proof. The missing intent alone
+proves nothing. Every other class (cordoned, uncordoned, and host verification)
+and an attempt with no admission has no such proof, so it makes the Stop
+unprovable: the stop records `failed_to_stop`, logs one line that names the
+reason, and isn't retried in that process. A stop settles that way only when
+nothing left could still clear, judged on an inventory taken after the local
+launch paths ended; while another child's failure may clear, it keeps
+retrying. The engine's next pass after a confirmation retires the attempt's
+held intent and records its canceled outcome, which frees its usage-pool slot
+and memory.
+
+A failed stop attempt is retried with exponential backoff, from one second up
+to 256, and its warning is logged again only when the error changes. The coverage
 record (`task-runtime-coverage.json`) is the ownership checkpoint: the daemon
 writes it on its root's first start, listing the tasks then saved, and
 `freesided deputy` writes it before its composition check (Run Real Work With

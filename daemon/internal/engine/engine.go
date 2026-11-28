@@ -376,6 +376,9 @@ func (e *Engine) Reconcile(ctx context.Context) (ReconcileResult, error) {
 	if err := e.reconcileWorkflowClosures(ctx); err != nil {
 		return ReconcileResult{}, err
 	}
+	if err := e.retireStoppedInvocations(ctx); err != nil {
+		return ReconcileResult{}, err
+	}
 	if err := e.reconcileCompletedTaskItems(ctx); err != nil {
 		return ReconcileResult{}, err
 	}

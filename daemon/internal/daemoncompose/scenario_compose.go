@@ -240,7 +240,7 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 		},
 		Cancellation: engine.TaskCancellationRuntime{
 			Timeout: time.Minute,
-			StopRun: func(stopCtx context.Context, run domain.Run, requests []domain.ReviewRequestRecord) error {
+			StopRun: func(stopCtx context.Context, run domain.Run, requests []domain.ReviewRequestRecord) ([]string, error) {
 				var joined error
 				for _, stage := range run.Stages {
 					for _, attempt := range stage.Attempts {
@@ -256,7 +256,7 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 				for _, request := range requests {
 					joined = errors.Join(joined, engine.StopTaskReviews(stopCtx, st, request, reviews, nil))
 				}
-				return errors.Join(joined, publisher.ReconcileCancelledRun(stopCtx, run.ID))
+				return nil, errors.Join(joined, publisher.ReconcileCancelledRun(stopCtx, run.ID))
 			},
 			Unprovable: func(context.Context, domain.TaskID) (string, error) { return "", nil },
 		},

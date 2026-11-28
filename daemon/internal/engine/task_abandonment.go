@@ -132,15 +132,65 @@ func (e *Engine) reconcileWorkflowClosures(ctx context.Context) error {
 	return nil
 }
 
+// invocationIntentKinds is every outbox kind that asks for an invocation.
+var invocationIntentKinds = []string{
+	KindProductionInvocationRequested, KindSpecificationInvocationRequested,
+	KindSpecificationDiscussionRequested, KindRemediationInvocationRequested,
+	KindOperatorFeedbackInvocationRequested, kindAgentInvocationRequested,
+}
+
+// pendingIntentBinding authenticates a pending intent's owning run. An empty
+// run means the intent's kind names none here.
+func (e *Engine) pendingIntentBinding(ctx context.Context, entry store.QueueEntry) (invocationBinding, error) {
+	var binding invocationBinding
+	var err error
+	switch entry.Kind {
+	case KindProductionInvocationRequested:
+		runID, _ := productionRunIDFromInvocationID(domain.InvocationID(entry.IdempotencyKey))
+		var request productionInvocationRequest
+		request, err = authenticateProductionMarker(entry, runID)
+		if err == nil {
+			binding, err = e.loadProductionBinding(ctx, request)
+		}
+	case KindSpecificationInvocationRequested:
+		_, binding, err = e.loadSpecificationBinding(ctx, entry)
+	case KindSpecificationDiscussionRequested:
+		_, binding, err = e.loadSpecificationDiscussionBinding(ctx, entry)
+	case KindRemediationInvocationRequested:
+		var request remediationInvocationRequest
+		request, err = decodeRemediationRequest(entry)
+		if err == nil {
+			binding, err = e.loadRemediationBinding(ctx, request)
+		}
+	case KindOperatorFeedbackInvocationRequested:
+		_, binding, err = e.loadOperatorFeedbackBinding(ctx, entry)
+	case kindAgentInvocationRequested:
+		var discussion *attentionDiscussion
+		discussion, err = e.loadAttentionDiscussion(ctx, entry)
+		if err == nil && discussion != nil {
+			binding.invocation = discussion.invocation
+			err = e.store.Read(ctx, func(tx *store.ReadTx) error {
+				taskID, ordinal, err := tx.AttentionItemWorkflowEpisode(ctx, discussion.item)
+				if err != nil || ordinal == 0 {
+					return err
+				}
+				closure, err := tx.GetTaskWorkflowClosure(ctx, taskID, ordinal)
+				if err != nil {
+					return err
+				}
+				binding.run, err = tx.GetRun(ctx, closure.StartRunID)
+				return err
+			})
+		}
+	}
+	return binding, err
+}
+
 // Retirement runs before admission/health holds. Loaders authenticate each
 // request's owning run; unreadable requests remain for their ordinary
 // quarantine path and can never gain closure authority from guessed fields.
 func (e *Engine) retireClosedWorkflowIntents(ctx context.Context) error {
-	for _, kind := range []string{
-		KindProductionInvocationRequested, KindSpecificationInvocationRequested,
-		KindSpecificationDiscussionRequested, KindRemediationInvocationRequested,
-		KindOperatorFeedbackInvocationRequested, kindAgentInvocationRequested,
-	} {
+	for _, kind := range invocationIntentKinds {
 		var pending []store.QueueEntry
 		if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
 			var err error
@@ -150,47 +200,7 @@ func (e *Engine) retireClosedWorkflowIntents(ctx context.Context) error {
 			return err
 		}
 		for _, entry := range pending {
-			var binding invocationBinding
-			var err error
-			switch kind {
-			case KindProductionInvocationRequested:
-				runID, _ := productionRunIDFromInvocationID(domain.InvocationID(entry.IdempotencyKey))
-				var request productionInvocationRequest
-				request, err = authenticateProductionMarker(entry, runID)
-				if err == nil {
-					binding, err = e.loadProductionBinding(ctx, request)
-				}
-			case KindSpecificationInvocationRequested:
-				_, binding, err = e.loadSpecificationBinding(ctx, entry)
-			case KindSpecificationDiscussionRequested:
-				_, binding, err = e.loadSpecificationDiscussionBinding(ctx, entry)
-			case KindRemediationInvocationRequested:
-				var request remediationInvocationRequest
-				request, err = decodeRemediationRequest(entry)
-				if err == nil {
-					binding, err = e.loadRemediationBinding(ctx, request)
-				}
-			case KindOperatorFeedbackInvocationRequested:
-				_, binding, err = e.loadOperatorFeedbackBinding(ctx, entry)
-			case kindAgentInvocationRequested:
-				var discussion *attentionDiscussion
-				discussion, err = e.loadAttentionDiscussion(ctx, entry)
-				if err == nil && discussion != nil {
-					binding.invocation = discussion.invocation
-					err = e.store.Read(ctx, func(tx *store.ReadTx) error {
-						taskID, ordinal, err := tx.AttentionItemWorkflowEpisode(ctx, discussion.item)
-						if err != nil || ordinal == 0 {
-							return err
-						}
-						closure, err := tx.GetTaskWorkflowClosure(ctx, taskID, ordinal)
-						if err != nil {
-							return err
-						}
-						binding.run, err = tx.GetRun(ctx, closure.StartRunID)
-						return err
-					})
-				}
-			}
+			binding, err := e.pendingIntentBinding(ctx, entry)
 			if err != nil || binding.run.ID == "" {
 				continue
 			}
@@ -212,51 +222,60 @@ func (e *Engine) retireClosedInvocationIntent(ctx context.Context, entry store.Q
 		if !errors.Is(err, store.ErrTaskWorkflowClosed) {
 			return err
 		}
-		current, err := tx.GetOutbox(ctx, entry.IdempotencyKey)
-		if err != nil {
-			return err
-		}
-		if current.Kind != entry.Kind || !bytes.Equal(current.Payload, entry.Payload) {
-			return domain.ErrParentKeyMismatch
-		}
 		retired = true
-		if current.Dispatched() {
-			return errReplay
-		}
-		if entry.Kind == KindSpecificationDiscussionRequested {
-			request, err := decodeSpecificationDiscussionRequest(current)
-			if err != nil {
-				return err
-			}
-			verified, err := verifySpecificationDiscussionBinding(ctx, &tx.ReadTx, request)
-			if err != nil {
-				return err
-			}
-			if verified.binding.run.ID != runID {
-				return domain.ErrParentKeyMismatch
-			}
-			if err := tx.MarkOutboxDispatched(ctx, string(request.DiscussInvocationID)); err != nil {
-				return err
-			}
-		}
-		if conversationID != nil {
-			conversation, err := tx.GetConversation(ctx, *conversationID)
-			if err != nil {
-				return err
-			}
-			if conversation.Status == domain.ConversationAwaitingAgent {
-				conversation.Status = domain.ConversationIdle
-				if err := tx.PutConversation(ctx, conversation); err != nil {
-					return err
-				}
-			}
-		}
-		return tx.MarkOutboxDispatched(ctx, entry.IdempotencyKey)
+		return retireInvocationIntent(ctx, tx, entry, runID, conversationID)
 	})
 	if errors.Is(err, errReplay) {
 		err = nil
 	}
 	return retired, err
+}
+
+// retireInvocationIntent marks entry dispatched without a launch, with the
+// discussion intent it pairs, and idles the conversation that waited on it. An
+// intent already dispatched returns errReplay.
+func retireInvocationIntent(
+	ctx context.Context, tx *store.WriteTx, entry store.QueueEntry, runID domain.RunID, conversationID *domain.ConversationID,
+) error {
+	current, err := tx.GetOutbox(ctx, entry.IdempotencyKey)
+	if err != nil {
+		return err
+	}
+	if current.Kind != entry.Kind || !bytes.Equal(current.Payload, entry.Payload) {
+		return domain.ErrParentKeyMismatch
+	}
+	if current.Dispatched() {
+		return errReplay
+	}
+	if entry.Kind == KindSpecificationDiscussionRequested {
+		request, err := decodeSpecificationDiscussionRequest(current)
+		if err != nil {
+			return err
+		}
+		verified, err := verifySpecificationDiscussionBinding(ctx, &tx.ReadTx, request)
+		if err != nil {
+			return err
+		}
+		if verified.binding.run.ID != runID {
+			return domain.ErrParentKeyMismatch
+		}
+		if err := tx.MarkOutboxDispatched(ctx, string(request.DiscussInvocationID)); err != nil {
+			return err
+		}
+	}
+	if conversationID != nil {
+		conversation, err := tx.GetConversation(ctx, *conversationID)
+		if err != nil {
+			return err
+		}
+		if conversation.Status == domain.ConversationAwaitingAgent {
+			conversation.Status = domain.ConversationIdle
+			if err := tx.PutConversation(ctx, conversation); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.MarkOutboxDispatched(ctx, entry.IdempotencyKey)
 }
 
 // closedWorkflowResultKey is the inbox key of an attempt's settled result in

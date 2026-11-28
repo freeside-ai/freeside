@@ -737,9 +737,11 @@ lists only the names resolved against it. All under `daemon/`:
   what restart recovery holds, quarantines, or adopts),
   `internal/exec/stage/driver.go` (decides when recovery may follow the
   current-authority re-check, and runs that re-check off the driver's
-  lock), and `internal/exec/stage/cordon.go` (routes a start by its runner
+  lock), `internal/exec/stage/cordon.go` (routes a start by its runner
   class, holds a cordoned launch to its intent, and decides what a
-  cordoned run's end or recovery commits).
+  cordoned run's end or recovery commits), and
+  `internal/daemoncompose/task_stop.go` (decides by runner class whether a
+  never-launched proof may confirm a task Stop).
 - **Live writer transcript:** the display-only read of a running
   writer's transcript (#1926). `internal/ward/` reads it from the running
   container; `internal/exec/stage/live_transcript.go` scans it as it grows

@@ -457,29 +457,29 @@ func TestPublicMetadataHoldRecoveryStopsAndResubmits(t *testing.T) {
 				}
 				coordinator, err := engine.New(p.store, service, p.driver, engine.WithTaskCancellationRuntime(engine.TaskCancellationRuntime{
 					Timeout: time.Second,
-					StopRun: func(ctx context.Context, run domain.Run, reviews []domain.ReviewRequestRecord) error {
+					StopRun: func(ctx context.Context, run domain.Run, reviews []domain.ReviewRequestRecord) ([]string, error) {
 						// These fake adapters own no OS processes. Cancel and collect
 						// their durable terminals to prove specification/implementation settled;
 						// the fixture's synchronous verification room has already returned.
 						for _, stage := range run.Stages {
 							for _, attempt := range stage.Attempts {
 								if err := p.driver.Cancel(ctx, attempt.InvocationID); err != nil {
-									return err
+									return nil, err
 								}
 								result, err := p.driver.Collect(ctx, attempt.InvocationID)
 								if err != nil || (result.Status != exec.StatusCompleted && result.Status != exec.StatusCanceled) {
 									t.Errorf("owned %s stage %s: status=%s, error=%v", stage.Name, attempt.InvocationID, result.Status, err)
-									return errors.New("owned fake stage lacks a durable completion")
+									return nil, errors.New("owned fake stage lacks a durable completion")
 								}
 							}
 						}
 						for _, review := range reviews {
 							if _, err := p.reviewer.Poll(ctx, review.InvocationID); err != nil {
 								t.Errorf("owned review %s: %v", review.InvocationID, err)
-								return err
+								return nil, err
 							}
 						}
-						return nil
+						return nil, nil
 					},
 				}))
 				if err != nil {
