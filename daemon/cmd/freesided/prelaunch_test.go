@@ -909,10 +909,12 @@ func TestPrelaunchUsage(t *testing.T) {
 	t.Parallel()
 	f := newPrelaunchFixture(t)
 	for name, args := range map[string][]string{
-		"no root":       {"-task", f.task, "-policy", f.policy, "-publication", f.publication},
-		"relative root": {"-root", "root", "-task", f.task, "-policy", f.policy, "-publication", f.publication},
-		"no task":       {"-root", f.root, "-policy", f.policy, "-publication", f.publication},
-		"extra":         append(f.args(), "extra"),
+		"no root":                   {"-task", f.task, "-policy", f.policy, "-publication", f.publication},
+		"relative root":             {"-root", "root", "-task", f.task, "-policy", f.policy, "-publication", f.publication},
+		"no task":                   {"-root", f.root, "-policy", f.policy, "-publication", f.publication},
+		"extra":                     append(f.args(), "extra"),
+		"until not RFC 3339":        f.args("-until", "tomorrow 02:00"),
+		"until not after the clock": f.args("-until", prelaunchTestNow.Format(time.RFC3339)),
 	} {
 		if _, _, _, err := f.run(t, args); !errors.Is(err, errPrelaunchUsage) {
 			t.Fatalf("%s: %v, want a usage error", name, err)
@@ -1008,12 +1010,15 @@ func TestPrelaunchEnumRegistration(t *testing.T) {
 		prelaunchPrerequisite("").valid() || prelaunchPrerequisite("unknown").valid() {
 		t.Fatal("an unregistered value passed validation")
 	}
-	// Every check the command records belongs to a registered group.
+	// Every check the command records, with the window and without,
+	// belongs to a registered group.
 	f := newPrelaunchFixture(t)
-	record, _, _, _ := f.run(t, f.args())
-	for _, check := range record.Checks {
-		if !groups[check.Group] || !check.Status.valid() {
-			t.Fatalf("check %+v has an unregistered group or status", check)
+	for _, args := range [][]string{f.args(), f.windowArgs()} {
+		record, _, _, _ := f.run(t, args)
+		for _, check := range record.Checks {
+			if !groups[check.Group] || !check.Status.valid() {
+				t.Fatalf("check %+v has an unregistered group or status", check)
+			}
 		}
 	}
 }

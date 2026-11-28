@@ -25,6 +25,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
+	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -80,19 +81,20 @@ const (
 	prelaunchGroupRig         prelaunchGroup = "rig"
 	prelaunchGroupComposition prelaunchGroup = "composition"
 	prelaunchGroupLive        prelaunchGroup = "live"
+	prelaunchGroupWindow      prelaunchGroup = "window" // only with -until
 )
 
 // AllPrelaunchGroups is the single registration point for prelaunchGroup,
 // in the order the checks run.
 var AllPrelaunchGroups = []prelaunchGroup{
 	prelaunchGroupSettings, prelaunchGroupImages, prelaunchGroupAgentTree, prelaunchGroupInputs, prelaunchGroupState,
-	prelaunchGroupRig, prelaunchGroupComposition, prelaunchGroupLive,
+	prelaunchGroupWindow, prelaunchGroupRig, prelaunchGroupComposition, prelaunchGroupLive,
 }
 
 func (g prelaunchGroup) valid() bool {
 	switch g {
 	case prelaunchGroupSettings, prelaunchGroupImages, prelaunchGroupInputs, prelaunchGroupAgentTree, prelaunchGroupState,
-		prelaunchGroupRig, prelaunchGroupComposition, prelaunchGroupLive:
+		prelaunchGroupWindow, prelaunchGroupRig, prelaunchGroupComposition, prelaunchGroupLive:
 		return true
 	default:
 		return false
@@ -129,12 +131,15 @@ func (p prelaunchPrerequisite) valid() bool {
 // composition did not run; LineupProbe is null when the probe did not run;
 // Issue is null when the target-issue read did not run. RoutingPolicy is the
 // current routing revision as `freesided routing show` prints it, null when
-// none is set or the database was not read.
+// none is set or the database was not read. Until is the window's end,
+// absent without -until: omitempty keeps an unwindowed record's bytes what
+// they were before the flag, so the version stays.
 type prelaunchRecord struct {
 	Version        string                `json:"version"`
 	SettingsDigest *domain.Digest        `json:"settings_digest"`
 	DaemonBuild    string                `json:"daemon_build"`
 	CheckedAt      time.Time             `json:"checked_at"`
+	Until          *time.Time            `json:"until,omitempty"`
 	Passed         bool                  `json:"passed"`
 	ManifestDigest *domain.Digest        `json:"manifest_digest"`
 	FirstMissing   *prelaunchMissing     `json:"first_missing"`
@@ -250,6 +255,9 @@ type prelaunchHost struct {
 	inspectImage func(ctx context.Context, ref string) error
 	// readIssue reads one issue of cfg.Repo through the App's issue-read grant.
 	readIssue func(ctx context.Context, cfg preflightConfig, now time.Time, number int) (prelaunchIssueObservation, error)
+	// inspectExecutor is the read-only `freesided macverify check` of the
+	// macOS executor install, for the window's macos_executor check.
+	inspectExecutor func(macverify.InstallSpec) ([]macverify.Finding, error)
 }
 
 // prelaunchIssueObservation is GitHub's answer to the target-issue read. Only
@@ -283,7 +291,8 @@ func productionPrelaunchHost() prelaunchHost {
 		inspectImage: func(ctx context.Context, ref string) error {
 			return daemoncompose.CheckImageInStore(ctx, deputyContainerBin, ref)
 		},
-		readIssue: readPrelaunchIssue,
+		readIssue:       readPrelaunchIssue,
+		inspectExecutor: inspectPrelaunchExecutor,
 	}
 }
 
@@ -291,6 +300,8 @@ type prelaunchConfig struct {
 	Root, TaskPath, PolicyPath, PublicationPath, WorkUnitPath string
 	TaskLines                                                 taskLineFlag
 	NoLive                                                    bool
+	// Until is the unattended window's end, in UTC; nil without -until.
+	Until *time.Time
 }
 
 func parsePrelaunchConfig(args []string, stderr io.Writer) (prelaunchConfig, error) {
@@ -304,6 +315,15 @@ func parsePrelaunchConfig(args []string, stderr io.Writer) (prelaunchConfig, err
 	flags.StringVar(&cfg.WorkUnitPath, "work-unit", "", "the work-unit declaration the run will submit")
 	flags.Var(&cfg.TaskLines, "task-line", "a task line the run will submit, as role=enrollment/model/effort (repeatable)")
 	flags.BoolVar(&cfg.NoLive, "no-live", false, "skip the live checks: the target-issue read and the lineup probe")
+	flags.Func("until", "the end of the unattended window, as an RFC 3339 time; adds the window checks", func(text string) error {
+		until, err := time.Parse(time.RFC3339, text)
+		if err != nil {
+			return err
+		}
+		until = until.UTC()
+		cfg.Until = &until
+		return nil
+	})
 	if err := flags.Parse(args); err != nil {
 		return prelaunchConfig{}, fmt.Errorf("%w: %w", errPrelaunchUsage, err)
 	}
@@ -332,6 +352,9 @@ func runPrelaunchCommand(
 	cfg, err := parsePrelaunchConfig(args, stderr)
 	if err != nil {
 		return err
+	}
+	if cfg.Until != nil && !cfg.Until.After(host.now()) {
+		return fmt.Errorf("%w: -until %s is not after the check's clock", errPrelaunchUsage, cfg.Until.Format(time.RFC3339))
 	}
 	stateRoot, err := filepath.EvalSymlinks(filepath.Join(cfg.Root, "daemon"))
 	if err != nil {
@@ -392,8 +415,12 @@ type prelaunchState struct {
 func evaluatePrelaunch(ctx context.Context, cfg prelaunchConfig, paths deputyPaths, host prelaunchHost) prelaunchRecord {
 	now := host.now()
 	record := prelaunchRecord{
-		Version: prelaunchRecordVersion, DaemonBuild: host.build, CheckedAt: now,
+		Version: prelaunchRecordVersion, DaemonBuild: host.build, CheckedAt: now, Until: cfg.Until,
 		Checks: []prelaunchCheck{}, HealthItems: []prelaunchHealthItem{},
+	}
+	var window *prelaunchWindow
+	if cfg.Until != nil {
+		window = &prelaunchWindow{now: now, until: *cfg.Until, inspectExecutor: host.inspectExecutor}
 	}
 	settings, err := loadDeputySettings(paths.Settings)
 	if err != nil {
@@ -408,6 +435,7 @@ func evaluatePrelaunch(ctx context.Context, cfg prelaunchConfig, paths deputyPat
 		for _, name := range []string{"state_database", "system_health", "routing_policy", "identities"} {
 			record.skip(prelaunchGroupState, name, "the settings must load first")
 		}
+		skipWindow(&record, window, "the settings must load first")
 		skipLeaseBound(&record, "the settings must load first", cfg.NoLive)
 		return record
 	}
@@ -425,7 +453,7 @@ func evaluatePrelaunch(ctx context.Context, cfg prelaunchConfig, paths deputyPat
 
 	tree, treeMissing, treeErr := checkPrelaunchAgentTree(ctx, &record, settings, paths)
 	inputs := checkPrelaunchInputs(ctx, &record, cfg, settings)
-	state := checkPrelaunchState(ctx, &record, settings, paths, inputs, prelaunchTaskLines{cfg.TaskLines, tree, treeErr})
+	state := checkPrelaunchState(ctx, &record, settings, paths, inputs, prelaunchTaskLines{cfg.TaskLines, tree, treeErr}, window)
 
 	var manifest *compositionManifest
 	if preLeaseErr != nil {
@@ -679,10 +707,11 @@ func checkPrelaunchTaskLines(ctx context.Context, record *prelaunchRecord, st *s
 }
 
 // checkPrelaunchState reads the root's database read-only, never migrating
-// it, under the daemon lock so no daemon writes it meanwhile.
+// it, under the daemon lock so no daemon writes it meanwhile. With a
+// window, the window checks read the same read-only open.
 func checkPrelaunchState(
 	ctx context.Context, record *prelaunchRecord, settings loadedDeputySettings, paths deputyPaths,
-	inputs *prelaunchInputs, taskLines prelaunchTaskLines,
+	inputs *prelaunchInputs, taskLines prelaunchTaskLines, window *prelaunchWindow,
 ) prelaunchState {
 	skipState := func(why string) {
 		record.skip(prelaunchGroupState, "system_health", why)
@@ -702,6 +731,7 @@ func checkPrelaunchState(
 			checkPrelaunchTaskLines(ctx, record, nil, taskLines)
 		}
 		skipState(why)
+		skipWindow(record, window, "the database must open first")
 	}
 	if _, err := os.Stat(paths.DB); errors.Is(err, fs.ErrNotExist) {
 		record.skip(prelaunchGroupState, "state_database", "fresh root; the deputy's first start creates the database")
@@ -709,6 +739,7 @@ func checkPrelaunchState(
 		// the lineup the deputy's start adopts.
 		checkPrelaunchTaskLines(ctx, record, nil, taskLines)
 		skipState("fresh root; no task holds the source")
+		skipWindow(record, window, "fresh root; the deputy's first start creates the database")
 		return prelaunchState{}
 	}
 	state := prelaunchState{present: true}
@@ -744,6 +775,9 @@ func checkPrelaunchState(
 	checkPrelaunchRouting(ctx, record, st)
 	checkPrelaunchIdentities(ctx, record, st, settings, &state)
 	checkPrelaunchDuplicateSource(ctx, record, st, settings.Repository.Project, inputs)
+	if window != nil {
+		checkPrelaunchWindow(ctx, record, st, settings, taskLines, *window)
+	}
 	return state
 }
 
