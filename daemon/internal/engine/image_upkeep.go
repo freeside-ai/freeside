@@ -113,6 +113,11 @@ type ImageUpkeep struct {
 // harness the daemon composes.
 const imageUpkeepHarness = domain.HarnessClientClaudeCode
 
+// ImageUpkeepScratchPrefix is the name prefix ImageUpkeep uses for each
+// pass's temporary directory under WorkDir. Exported so the startup sweep
+// deletes leftover directories by the same prefix.
+const ImageUpkeepScratchPrefix = "image-upkeep-"
+
 // imageUpkeepOutcome is what one pass decided. The zero value is no decision:
 // no pointer yet, or another pass moved the pointer under this one.
 type imageUpkeepOutcome struct {
@@ -304,7 +309,7 @@ func (u *ImageUpkeep) pass(ctx context.Context, tipSHA string, reuseVerdict bool
 			return imageUpkeepOutcome{tipSHA: tipSHA, refusal: &recorded}, err
 		}
 	}
-	scratch, err := os.MkdirTemp(u.WorkDir, "image-upkeep-")
+	scratch, err := os.MkdirTemp(u.WorkDir, ImageUpkeepScratchPrefix)
 	if err != nil {
 		return imageUpkeepOutcome{}, fmt.Errorf("create upkeep scratch: %w", err)
 	}
