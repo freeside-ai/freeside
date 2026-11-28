@@ -5,9 +5,10 @@ post-merge tracker reconciliation. It writes `snapshot.json` and `report.md`;
 it never writes to the forge and does not decide wave state, path overlap,
 startability, or mergeability. Its `contracts` subcommand reports contract
 occupancy instead, its `unit` subcommand reports one issue's relationships
-and claim state, and its `schedule` subcommand reports issues that escape
-scheduling; see Contract Occupancy, Unit Coordination Evidence, and
-Scheduling State below.
+and claim state, its `schedule` subcommand reports issues that escape
+scheduling, and its `claims` subcommand reports claim states a tracker's
+text can't show; see Contract Occupancy, Unit Coordination Evidence,
+Scheduling State, and Tracker Claims below.
 
 The runtime requires Go 1.27.4 and an authenticated `gh` CLI with access to the
 target repository. Run it from this module:
@@ -273,3 +274,63 @@ Known limits:
   runs to the next heading at its level or above.
 - Closed issues are not read. A merged unit still listed on a tracker is no
   entry.
+
+## Tracker Claims
+
+`trackercollect claims` reports, for each open `tracker` issue, the claim
+states its text can't show. It is read-only and repairs nothing; a status
+session runs it beside merge cleanup's `tracker-refresh.sh`, which checks
+**Startable now** drift (`docs/coordination.md`, Tracking Issues). It
+decides no authorization or startability, so claims are still queried live
+before claiming.
+
+```sh
+/tmp/trackercollect claims --repo github.com/freeside-ai/freeside --out /tmp/claims
+```
+
+The command writes `claims.json` and `claims.md`. It reads the open-issue
+inventory and open PRs once, then each open listed unit's comments once,
+however many trackers list it. A tracker's units are every entry in its
+Units section, Owner-run included. Its fences come from the Status
+section's one Mermaid block, the way `tracker-refresh.sh` reads them: a
+node on its own line, `id["label"]` or `id[["label"]]`, maps to the first
+`#N` in its label, and a `class <ids> fenced` line marks it. The
+**Fenced:** bullet is prose and is not read. Claim state comes from the
+same code as the `unit` and `contracts` subcommands, so the claim,
+release, lease, and marker-author rules match theirs.
+
+| Finding | Rule |
+| --- | --- |
+| `fenced-but-claimed` | A unit the diagram fences is `active-pr`, `active-lease`, or `active-pr-legacy`. Someone is working on it anyway, which often means a fence was lifted somewhere the tracker doesn't record. |
+| `stale-claim` | A unit has a claim whose 48-hour lease ran out, no live or PR-backed claim, and no open PR closing it. The finding names each expired claim's comment ID, branch, and `created_at`. |
+
+An expired claim behind a newer live one is no finding: the unit is
+occupied.
+
+These are `UNKNOWN` entries, never findings, for what they affect:
+
+- **A unit:** an unreadable comment or PR page, a page cap reached, a
+  malformed or untrusted marker, or truncated labels.
+- **A whole tracker:** a repeated Units section, an invalid unit number, a
+  task-list line in Units that isn't `- [ ] #N`, a missing or repeated
+  Status section or Mermaid block on a tracker that lists units, a
+  `class` line that doesn't parse, a listed unit with no node line of its
+  own, or a node ID labeled with two units. A fence or a unit could hide
+  in any of these. `tracker-refresh.sh` also rejects the unit-line,
+  `class`-line, and node-line cases.
+- **A listed unit missing from an open-issue inventory that stopped at the
+  page cap.**
+
+Exit codes: 0 for complete evidence with no findings, 3 for complete
+evidence with findings, 2 when any `UNKNOWN` entry exists (it wins over 3;
+the findings retained evidence supports are still listed), and 1 for a
+hard failure: a usage error, a failed open-issue inventory read, or an
+artifact write failure. With any `UNKNOWN` entry the report states no
+finding count or verdict and `claims.json` carries `complete: false`.
+
+Known limits:
+
+- A tracker with no Units section lists nothing and is skipped, as the
+  wave tracker is before Close Out.
+- A claim the Freeside App posts reads as an untrusted marker author, an
+  `UNKNOWN` entry, until #1738 lands.
