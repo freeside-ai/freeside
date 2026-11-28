@@ -28,11 +28,20 @@ An exit run is this runbook from start to finish. The exit-run skill
 whether a step counts, and what to record; each step's procedure is in the
 section it links.
 
-1. Pause `prod` when it executes, before any command that takes the App
-   authority: the pre-spend checks, the first `exit-root.sh` pass, or the
-   deputy
+1. Rehearse the real configuration on an `ephemeral` root of its own, on
+   the build the real run will use, before the operator is booked and
+   before `prod` pauses: `bash scripts/exit-root.sh --rehearse --pass
+   <label> --template <dir> --build <sha> <name>` builds the real project's
+   image, runs its recipe proof, and probes the real lineup on that image
+   ([Rehearse Before The Real Run](#rehearse-before-the-real-run), **The
+   real configuration**). It needs no App authority, so `prod` needs no
+   pause, but its build and probe VMs run outside `prod`'s memory budget:
+   run it while the host has that headroom, or with `prod` idle.
+2. Pause `prod` when it executes, before any command that takes the App
+   authority: the pre-spend checks, the first `exit-root.sh` pass after
+   the rehearsal, or the deputy
    ([Pause Execution For A Deputy Run](../daemon/README.md#pause-execution-for-a-deputy-run)).
-2. Write the real run's settings and inputs
+3. Write the real run's settings and inputs
    ([The Inputs And What Refuses Them](#the-inputs-and-what-refuses-them)),
    with the writer lineup chosen under
    [Choose The Real Run's Writers](#choose-the-real-runs-writers), then run
@@ -42,14 +51,14 @@ section it links.
    ([Rehearse Before The Real Run](#rehearse-before-the-real-run)); that
    template leaves `repository.base_sha` out, so every run renders the tip
    of `main` it fetches.
-3. Stand up a fresh root for the fixture pass with `bash
+4. Stand up a fresh root for the fixture pass with `bash
    scripts/exit-root.sh --pass fixture` on the build the real run will use
    and run the pass, then any seeded pass the exit contract names that needs
    no device ([Rehearse Before The Real Run](#rehearse-before-the-real-run)).
-4. Prepare the operator's devices
+5. Prepare the operator's devices
    ([Prepare The Operator's Devices](#prepare-the-operators-devices)),
    then run any seeded pass the operator checks on a device.
-5. Enroll the reviewer when the real root's review store doesn't exist yet
+6. Enroll the reviewer when the real root's review store doesn't exist yet
    ([Enroll The Reviewer Before The First Start](#enroll-the-reviewer-before-the-first-start)),
    then start the deputy on the real root, pair both clients, set up and test
    the iPhone's notifications when a gate names one, and resolve a retained
@@ -57,19 +66,19 @@ section it links.
    ([Start And Verify](#start-and-verify)). When the exit contract routes,
    set the routing policy and read it back once the deputy's self-check
    has passed, before the submit (same section).
-6. Submit the target from the CLI ([Start And Verify](#start-and-verify)),
+7. Submit the target from the CLI ([Start And Verify](#start-and-verify)),
    or, in client-target mode, the visibility seed and then the composer's
    task ([Submit A New Task From A Client](#submit-a-new-task-from-a-client)).
-7. Follow the task record through the specification approval to
+8. Follow the task record through the specification approval to
    publication ([Start And Verify](#start-and-verify)); a client-composed
    task follows [The Exercise](#the-exercise).
-8. Decide the closure card, walk through the ready card, and merge
+9. Decide the closure card, walk through the ready card, and merge
    ([Walk Through, Merge, And Raise The Alerts](#walk-through-merge-and-raise-the-alerts)).
-9. Wait for the completion fact and raise the alerts (same section).
-10. Apply the record checks to the final task record
+10. Wait for the completion fact and raise the alerts (same section).
+11. Apply the record checks to the final task record
     ([Start And Verify](#start-and-verify)).
-11. End the deputy ([Complete Deliberately](#complete-deliberately)).
-12. Resume `prod` once the last deputy pass has ended and released its lease
+12. End the deputy ([Complete Deliberately](#complete-deliberately)).
+13. Resume `prod` once the last deputy pass has ended and released its lease
     ([Pause Execution For A Deputy Run](../daemon/README.md#pause-execution-for-a-deputy-run)).
 
 ## Start And Verify
@@ -498,7 +507,8 @@ default and reviewer `devlog/2026-11-16-1500-real-run-lineup-high.md`.
 
 ## Rehearse Before The Real Run
 
-An exit run starts with a fixture pass: the real run's daemon runs the whole
+An exit run starts with a real-configuration rehearsal and a fixture pass.
+In the fixture pass, the real run's daemon runs the whole
 pipeline once, unattended, on Freeside's fixture repository and its
 canonical issue, so a launch, input, publication, completion, or alert
 problem shows up before the operator is involved. The pass proves the
@@ -507,6 +517,60 @@ profile; preflight checks those against the real project (#2222, #2208).
 The exit-run skill (`.claude/skills/exit-run/SKILL.md`, Rehearse Before The
 Operator) says when a pass counts; this section is the procedure. Decision
 record: `devlog/2026-10-23-1321-fixture-pass.md`.
+
+**The real configuration.** The fixture pass uses other models, images,
+and trust settings by design, so a defect in the real run's own
+configuration reaches the operator unless something rehearses it first:
+on the #2382 rerun and the 2026-11-26 #3208 attempt, root-only and
+`HOME`-dependent tests in the verification recipe (#3543, #3546, #3576)
+and the `auth add` probe stall (#3718) could all have been found without
+the operator. Before the operator is booked, run
+
+```sh
+bash scripts/exit-root.sh --rehearse --pass <label> --template <real-run template> --build <sha> <name>
+```
+
+on the SHA the fixture pass and the real run use, with the real run's
+template. On a new root it fetches the template's `repository.base_ref`,
+builds `freesided` and `freeside-project-image` at `<sha>`, reads
+`.freeside/verify.json` at the fetched tip, and builds the project image
+with the same builder `freesided onboard -approve` runs, which runs every
+recipe command in the image as root. It then renders the root's settings
+with that image as `images.agent` and runs `freesided probe-lineup` with
+the real writer, reviewer, and judgment lineup and no rig token. A writer
+call copies the setup token into a probe container and exports it, the
+path `auth add` probes a new token on. Stdout carries `root=`, `image=`,
+`probe=` (the path of `lineup-probe.json`), and `rehearsal=passed` last;
+it exits 0 only when the build and the probe both pass, and 1 when either
+fails, with the failure's log tail. A Codex reviewer whose
+`review.auth_snapshot` doesn't exist stops it before the probe with
+`approval=codex_enrollment` and exit 3, as the other passes do.
+
+- **The machine key.** The build pushes into its own loopback registry,
+  `exit_root.rehearsal.local_registry_port` in the machine file, so it
+  never pushes into the registry the real roots' images come from. The
+  script refuses (exit 2) a machine file without it, or with it equal to a
+  `-local-registry-port` in `onboard_args`. The builder gets only the image
+  flags from `onboard_args` (`-base-image`, `-base-build-ref`, `-dns`,
+  `-build-proxy`, `-image-name`, `-go-module-dir`, `-swift-package-dir`,
+  `-ref-tag`, `-git`, `-container`, `-temp-dir`); no App flag and no
+  `-registry` reaches it.
+- **What it never touches.** It runs no `onboard`, `prelaunch`, `deputy`,
+  `submit`, `routing`, `set-pool-limit`, or `auth add`, holds no new setup
+  token, and reads and writes nothing under the `prod` root. It uses the
+  writer volume and review snapshot the machine file already names for
+  fixture passes; the probe reads the token inside its container. Its root
+  is single-use: a rerun names a new root, and no deputy pass resumes it.
+- **Its limits.** The builder has no token source, so it clones the
+  repository anonymously and a private repository's build fails; that
+  project's recipe is proven at onboarding as before. It screens the SHA
+  before booking and isn't a proof at the run's tip: when `main` moves
+  before the real root onboards, onboarding's recipe proof checks the new
+  tip at preflight.
+
+An owner-run proof such as #3208 runs the same command first, with a
+template naming its project and lineup. The exit-run skill (Rehearse The
+Real Configuration) says what a failure stops and how it is recorded.
 
 **Root and build.** Use a fresh root and a `freesided` built from a clean
 checkout of the SHA the real run will use, with the version flag in

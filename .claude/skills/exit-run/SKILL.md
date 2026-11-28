@@ -57,9 +57,12 @@ no target and no operator (A Mid-Wave Rehearsal).
 Every run has two passes on the same `freesided` build SHA, or on a
 newer one `scripts/runtime-diff.sh` carries the pass to: a fixture pass on
 Freeside's fixture repository (Rehearse Before The Operator), then the real
-run. A contract with a seeded-condition row can add a pass for it (A
-Seeded Pass). Derive the exit contract (below), then state the derived mode, its
-reason, the expected spend of every pass, every gate the contract leaves
+run. Before either, a real-configuration rehearsal on that SHA screens the
+real run's own image, recipe, and lineup (Rehearse The Real
+Configuration). A contract with a seeded-condition row can add a pass for
+it (A Seeded Pass). Derive the exit contract (below), then state the
+derived mode, its reason, the expected spend of every pass (the
+rehearsal's is one probe call per distinct launch), every gate the contract leaves
 without a trigger, and the real run's lineup: each writer role's model and
 effort (specifier, the escalated specifier when set, implementer,
 remediator), judgment's, and review's, and whether it came from the
@@ -130,7 +133,9 @@ and still advances. Its header holds the flags, defaults, output lines,
 and exit codes.
 
 - **Start it** as a tracked background task once a pass's root exists
-  (after `exit-root.sh` prints `root=`): `bash
+  (after `exit-root.sh` prints `root=`), but not on a `--rehearse`
+  root: it has no database yet when it prints `root=`, and it runs in
+  the foreground with nothing waiting on it. Run `bash
   scripts/exit-run-watchdog.sh watch --root <root> --for 6000`. Keep
   `--for` under the host's background-task limit (two hours in Claude
   Code). Once the submit returns a task id, stop it and re-arm it with
@@ -266,11 +271,14 @@ Through, Merge, And Raise The Alerts).
 ## Hand Over From `prod`
 
 Every command that takes the App authority writer lock refuses while the
-installed `prod` executes: `prelaunch`, `onboard`, each `exit-root.sh` pass,
-and the deputy (daemon/README.md, Run An Unreleased Build With The Deputy).
+installed `prod` executes: `prelaunch`, `onboard`, each `exit-root.sh` pass
+but a rehearsal, and the deputy (daemon/README.md, Run An Unreleased Build
+With The Deputy).
 So before Preflight's first `prelaunch`, send the operator the Hand Over
 From `prod` list in `references/checkpoints.md` as one message, with a
-blocked notice (When The Run Waits On A Person). Its
+blocked notice (When The Run Waits On A Person). It is the run's first
+operator checkpoint, so send it only once a real-configuration
+rehearsal has passed (Rehearse The Real Configuration). Its
 commands are the operator's (plan §10): never run a command against
 `prod`'s database yourself, here or at Close Out. The read-only report
 the go-ahead message cites (Inputs) is the one `prod` read you run, and
@@ -487,6 +495,52 @@ and run ids, `billable_cost`, and the result of the record checks, the
 alerts, and the lease release. A pass that fails is an Exit Preparation
 comment on the tracker with the defect filed, and no operator step happens
 until a later pass completes.
+
+### Rehearse The Real Configuration
+
+The fixture pass uses other models, images, and trust settings by design,
+so it can't find a defect in the real run's own configuration. Most of the
+#2382 rerun's findings and of the 2026-11-26 #3208 attempt's were of that
+kind (root-only and `HOME`-dependent recipe tests, the `auth add` probe
+stall), and an agent could have found them without the operator. A
+real-configuration rehearsal finds them first. docs/production-walkthrough.md
+(Rehearse Before The Real Run, **The real configuration**) holds the
+command and the machine key.
+
+- **When:** after the go-ahead, on the build SHA the fixture pass and the
+  real run use, with the real run's `--template`, and before the Hand Over
+  From `prod` list. No operator checkpoint is sent until one passes. An
+  owner-run proof such as #3208 runs the same rehearsal first, with a
+  template naming its project and lineup.
+- **What it covers:** `bash scripts/exit-root.sh --rehearse --pass <label>
+  --template <dir> --build <sha> <name>` builds the real project's image
+  at the base ref's fetched tip, which runs every command of its
+  `.freeside/verify.json` in the image as root, then runs `freesided
+  probe-lineup` on that image with the real writer, reviewer, and judgment
+  lineup. A writer call takes the probe path `auth add` takes for a new
+  token. It exits 0 and prints `rehearsal=passed` only when both pass.
+- **Where it stops short:** everything that needs the `prod` App's
+  authority stays on the real root after the hand-over: onboarding's
+  review and approval, `prelaunch`, the deputy, and the submit. It needs
+  no hand-over, since it takes no App lock and reads nothing from `prod`,
+  but its build and probe VMs run outside `prod`'s memory budget, so run
+  it while the host has that headroom, or with `prod` idle.
+  A private repository's image can't build without the App's token, so
+  its recipe is proven at onboarding as before.
+- **Credentials:** only the machine file's existing writer volume and
+  Codex review snapshot, the ones fixture passes use. It never runs `auth
+  add`, never mints or holds a setup token, and never reads one itself:
+  the probe reads the token inside its container.
+- **A failure:** file each finding as its own issue (File Findings), post
+  an Exit Preparation comment on the tracker naming them, and send no
+  operator checkpoint until a rehearsal on a new root passes; each root is
+  single-use, so each attempt keeps its own record. An
+  `approval=codex_enrollment` stop is handed to the operator on its own,
+  as a revoked Codex chain is, before the Hand Over list.
+- **Record it** as the Configuration rehearsal row of the run record
+  (`references/tracker-comment.md`). It screens the SHA before booking; it
+  isn't a proof at the run's tip. When `main` moves before the real root
+  onboards, onboarding's own recipe proof checks the new tip.
 
 ### A Seeded Pass
 
