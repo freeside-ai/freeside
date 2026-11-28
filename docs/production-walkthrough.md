@@ -942,6 +942,11 @@ composition preflight:
 The deputy never writes to the agent-tree checkout. It applies the patch only
 in a scratch repository under its root.
 
+For the installed `prod` daemon, `freesided auth prepare` runs these three
+steps on a stopped `prod` from the same settings file, and
+`scripts/prod-onboard.sh` runs it as part of onboarding prod with one command
+([Run The Installed Daemon From Its Settings](../daemon/README.md#run-the-installed-daemon-from-its-settings)).
+
 ### The Stop On A Tree Mismatch
 
 When the trees differ, or the checkout doesn't hold the configured commit, the

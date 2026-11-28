@@ -14,6 +14,9 @@ import (
 // enrolls one harness client for an identity, `auth list` shows identities
 // and their enrollments, and `auth adopt` enrolls the flag-selected identities
 // over the stores they already hold and emits the tree patch selecting them.
+// `auth prepare` records the identities a deputy settings file binds over
+// their existing stores on a stopped daemon, adopts the tree, and prints the
+// review configuration digest prod's start requires (#3711).
 // `auth migrate-tree` prints the patch that moves a committed tree off agent
 // and offer documents (#2599). `auth refresh-usage` refreshes a pool's usage
 // record through the running daemon, and `auth set-collector` reassigns the
@@ -31,7 +34,7 @@ func runAuthMain(args []string) {
 
 func runAuthCommand(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: freesided auth add|adopt|list|migrate-tree|refresh-usage|seed-exhausted|set-collector [flags]")
+		return errors.New("usage: freesided auth add|adopt|list|migrate-tree|prepare|refresh-usage|seed-exhausted|set-collector [flags]")
 	}
 	switch args[0] {
 	case "add":
@@ -42,6 +45,8 @@ func runAuthCommand(ctx context.Context, args []string, stdin io.Reader, stdout,
 		return runAuthListCommand(ctx, args[1:], stdout, stderr)
 	case "migrate-tree":
 		return runAuthMigrateTreeCommand(ctx, args[1:], stdout, stderr)
+	case "prepare":
+		return runAuthPrepareCommand(ctx, args[1:], stdout, stderr, productionAuthPrepareDeps())
 	case "refresh-usage":
 		return runAuthRefreshUsageCommand(ctx, args[1:], stdout, stderr)
 	case "seed-exhausted":
@@ -49,5 +54,5 @@ func runAuthCommand(ctx context.Context, args []string, stdin io.Reader, stdout,
 	case "set-collector":
 		return runAuthSetCollectorCommand(ctx, args[1:], stdout, stderr)
 	}
-	return fmt.Errorf("unknown auth command %q (want add, adopt, list, migrate-tree, refresh-usage, seed-exhausted, or set-collector)", args[0])
+	return fmt.Errorf("unknown auth command %q (want add, adopt, list, migrate-tree, prepare, refresh-usage, seed-exhausted, or set-collector)", args[0])
 }

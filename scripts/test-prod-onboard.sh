@@ -1,0 +1,524 @@
+#!/usr/bin/env bash
+# test-prod-onboard.sh — regression suite for prod-onboard.sh.
+#
+# Builds a synthetic repository under a temp directory holding
+# prod-onboard.sh, the helper it sources, and a commit with
+# prompts/phase-1a, which a stand-in `plutil` names as the installed app's
+# build commit. A fake installed freesided, whose subcommands agree with
+# each other, stands in for prod: `drain -status` answers while a case marks
+# prod running; `auth prepare` refuses a held database, emits a tree patch
+# derived from the settings' project, and prints a digest once
+# agent_tree.commit holds that tree; `onboard` refuses a -commit that isn't
+# the fetched tip of the repository checkout's origin, stops at an
+# installation intent or a review, and completes on -approve or when a case
+# carries the approval forward; `settings import` refuses a second import;
+# `execution status` and `inspect health` print what the case sets. Every
+# call is logged, and the stand-in FreesideMac only logs, so a case can
+# assert the script never stops, starts, pauses, or resumes prod. No real
+# daemon, credential, or network is used.
+#
+# The cases cover a fresh store taken to executing across its stops (the
+# tree commit on its own branch, the review approval, the start, the
+# confirmation), a rerun of a finished onboarding changing nothing, the stop
+# for a running daemon, a held-database refusal read as that stop, the
+# reviewer-enrollment stop, the installation-intent stop and its resume, a
+# review that carries the approval forward, the resume approval for a
+# driverless prod, the failure that names each blocking card, and the
+# refusals that create nothing.
+#
+# Exit code: 0 when every assertion passes, 1 otherwise.
+set -euo pipefail
+
+# The script under test commits the adopted tree with the operator's own
+# identity, so pin one rather than rely on the runner's git config.
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
+export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+TMP=$(cd -P "$TMP" && pwd -P)
+
+pass=0
+fail=0
+CASE=''
+CASE_DIR=''
+OUT=''
+STDOUT=''
+RC=0
+case_n=0
+
+report_failure() {
+  fail=$((fail + 1))
+  echo "FAIL [$CASE]: $*"
+  printf '%s\n' "$OUT" | sed 's/^/    | /'
+}
+
+ok() { pass=$((pass + 1)); }
+
+assert_rc() {
+  if [ "$RC" -eq "$1" ]; then ok; else report_failure "expected rc=$1, got rc=$RC"; fi
+}
+
+assert_contains() {
+  case "$OUT" in
+  *"$1"*) ok ;;
+  *) report_failure "output does not contain: $1" ;;
+  esac
+}
+
+assert_not_contains() {
+  case "$OUT" in
+  *"$1"*) report_failure "output contains: $1" ;;
+  *) ok ;;
+  esac
+}
+
+assert_eq() { # <actual> <expected> <what>
+  if [[ "$1" == "$2" ]]; then ok; else report_failure "$3: expected '$2', got '$1'"; fi
+}
+
+assert_not_exists() {
+  if [ -e "$1" ]; then report_failure "unexpected path exists: $1"; else ok; fi
+}
+
+# calls <pattern>: how many logged freesided calls match the pattern.
+calls() {
+  [[ -e "$FAKE/calls.log" ]] || { echo 0; return; }
+  grep -c -E -- "$1" "$FAKE/calls.log" || true
+}
+
+# ------------------------------------------------------------ the repository
+REPO=$TMP/repo
+mkdir -p "$REPO/scripts" "$REPO/prompts/phase-1a"
+cp "$SCRIPT_DIR/prod-onboard.sh" "$SCRIPT_DIR/supervised-paths.sh" "$REPO/scripts/"
+for package in implementer specifier remediator; do
+  echo "# $package prompt" >"$REPO/prompts/phase-1a/$package.md"
+done
+git_quiet() { git "$@" >/dev/null; }
+git_quiet -C "$REPO" init -q
+git_quiet -C "$REPO" add .
+git_quiet -C "$REPO" commit -q -m fixture
+BUILD_COMMIT=$(git -C "$REPO" rev-parse HEAD)
+# A commit with no prompts, so copying them fails inside git.
+PROMPTLESS_COMMIT=$(git -C "$REPO" commit-tree "$(git -C "$REPO" hash-object -t tree -w /dev/null)" -m empty)
+export BUILD_COMMIT
+
+# ---------------------------------------------------------------- stand-ins
+STUB_BIN=$TMP/bin
+mkdir -p "$STUB_BIN"
+cat >"$STUB_BIN/plutil" <<'PLUTIL_STUB'
+#!/usr/bin/env bash
+[[ "$1 $2 $3" == '-extract FreesideBuildCommit raw' ]] || exit 1
+printf '%s\n' "${FAKE_PLIST_COMMIT:-$BUILD_COMMIT}"
+PLUTIL_STUB
+chmod +x "$STUB_BIN/plutil"
+
+FAKE_IMAGE="registry.test/project@sha256:$(printf 'b%.0s' $(seq 1 64))"
+FAKE_RECIPE="sha256:$(printf 'c%.0s' $(seq 1 64))"
+REVIEW_DIGEST="sha256:$(printf 'd%.0s' $(seq 1 64))"
+APPROVAL_DIGEST="sha256:$(printf 'a%.0s' $(seq 1 64))"
+export FAKE_IMAGE FAKE_RECIPE REVIEW_DIGEST APPROVAL_DIGEST
+
+# The fake freesided reads its case's state from $FAKE.
+FAKE_FREESIDED=$TMP/freesided
+cat >"$FAKE_FREESIDED" <<'FREESIDED_STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >>"${FAKE:?}/calls.log"
+flag() { # flag <name> <args...>: the value after -name
+  local name=$1
+  shift
+  while [[ $# -gt 0 ]]; do
+    [[ "$1" != "$name" ]] || { printf '%s\n' "$2"; return 0; }
+    shift
+  done
+  return 1
+}
+held() {
+  if [[ -e "$FAKE/running" || -e "$FAKE/locked" ]]; then
+    echo "freesided: $1: stop the daemon first ($(flag -db "$@").daemon.lock is held)" >&2
+    exit 1
+  fi
+}
+case "$1 ${2:-}" in
+'drain -db')
+  [[ ! -e "$FAKE/running" ]] || { echo '{"draining":false}'; exit 0; }
+  echo "freesided: no daemon is running on $3" >&2
+  exit 1
+  ;;
+'auth prepare')
+  held 'auth prepare' "$@"
+  [[ ! -e "$FAKE/require-container" ]] || command -v container >/dev/null ||
+    { echo 'exporter_image failed: no container on PATH' >&2; exit 1; }
+  settings=$(flag -settings "$@")
+  out=$(flag -out "$@")
+  [[ "$(stat -c %a "$settings" 2>/dev/null || stat -f %Lp "$settings")" == 600 ]] ||
+    { echo 'settings must be mode 0600' >&2; exit 1; }
+  project=$(jq -r .repository.project "$settings")
+  checkout=$(jq -r .agent_tree.checkout "$settings")
+  commit=$(jq -r .agent_tree.commit "$settings")
+  {
+    echo 'diff --git a/policy/lineup/fixture.json b/policy/lineup/fixture.json'
+    echo 'new file mode 100644'
+    echo '--- /dev/null'
+    echo '+++ b/policy/lineup/fixture.json'
+    echo '@@ -0,0 +1 @@'
+    printf '+{"project":"%s"}\n' "$project"
+  } >"$out/agent-tree.patch"
+  matches=false
+  [[ "$(git -C "$checkout" cat-file -p "$commit:policy/lineup/fixture.json" 2>/dev/null)" != \
+    "{\"project\":\"$project\"}" ]] || matches=true
+  [[ ! -e "$FAKE/garbled" ]] || { echo 'not json'; exit 0; }
+  jq -n --arg out "$out" --argjson m "$matches" --arg d "$REVIEW_DIGEST" '{recorded_identities: ["claude-1"],
+    agent_tree_matches: $m, patch: ($out + "/agent-tree.patch"), adopt_report: ($out + "/auth-adopt.json"),
+    adopt_log: ($out + "/auth-adopt.log")} + (if $m then {review_configuration_digest: $d} else {} end)'
+  ;;
+onboard*)
+  held onboard "$@"
+  source=$(flag -source "$@")
+  [[ "$(flag -commit "$@")" == "$(git -C "$source" rev-parse FETCH_HEAD)" ]] ||
+    { echo 'onboard: -commit is not the fetched tip of the base ref' >&2; exit 1; }
+  [[ "$(flag -review-config-digest "$@")" == "$REVIEW_DIGEST" ]] || { echo 'onboard: wrong digest' >&2; exit 1; }
+  complete() { jq -n --arg i "$FAKE_IMAGE" --arg r "$FAKE_RECIPE" '{status: "complete",
+    project_image: {image_ref: $i, recipe_digest: $r}}'; }
+  if flag -approve "$@" >/dev/null; then
+    [[ "$(flag -approve "$@")" == "$APPROVAL_DIGEST" ]] || { echo 'onboard: stale approval' >&2; exit 1; }
+    complete
+  elif [[ -e "$FAKE/installation" ]]; then
+    rm "$FAKE/installation"
+    echo '{"status":"installation_pending","installation_url":"https://github.test/apps/install"}'
+  elif [[ -e "$FAKE/forward" ]]; then
+    complete
+  else
+    jq -n --arg d "$APPROVAL_DIGEST" '{status: "review_required", approval_digest: $d}'
+  fi
+  ;;
+'settings import')
+  [[ ! -e "$FAKE/imported" ]] || { echo 'settings import: the store already has revisions' >&2; exit 1; }
+  cp "$(flag -settings "$@")" "$FAKE/imported"
+  echo '{}'
+  ;;
+'settings set')
+  if [[ -e "$FAKE/fail-set" ]]; then
+    rm "$FAKE/fail-set"
+    echo 'settings set: fixture failure' >&2
+    exit 1
+  fi
+  echo '{}'
+  ;;
+'execution status') jq -n --argjson e "$(cat "$FAKE/executes" 2>/dev/null || echo false)" '{executes: $e}' ;;
+'inspect health') cat "$FAKE/health" 2>/dev/null || echo '{"items":[]}' ;;
+*)
+  echo "fake freesided: unexpected call: $*" >&2
+  exit 1
+  ;;
+esac
+FREESIDED_STUB
+chmod +x "$FAKE_FREESIDED"
+
+# ------------------------------------------------------------------ a case
+# begin_case <name>: a fresh fake prod, app, repository checkout, agent-tree
+# checkout, and config built from the example, so the example's shape is the
+# one every case runs on.
+begin_case() {
+  CASE=$1
+  case_n=$((case_n + 1))
+  CASE_DIR=$TMP/case-$case_n
+  FAKE=$CASE_DIR/fake
+  APP=$CASE_DIR/Freeside.app
+  DIR=$CASE_DIR/onboard
+  CONFIG=$CASE_DIR/config.json
+  mkdir -p "$FAKE" "$APP/Contents/MacOS" "$CASE_DIR/state" "$CASE_DIR/review-input"
+  export FAKE
+  touch "$APP/Contents/Info.plist"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>%q\n' "$FAKE/freeside-mac.log" >"$APP/Contents/MacOS/FreesideMac"
+  chmod +x "$APP/Contents/MacOS/FreesideMac"
+  echo '{}' >"$CASE_DIR/review-input/auth.json"
+  git_quiet init -q --bare -b main "$CASE_DIR/upstream.git"
+  git_quiet clone -q "$CASE_DIR/upstream.git" "$CASE_DIR/checkout" 2>/dev/null
+  git_quiet -C "$CASE_DIR/checkout" commit -q --allow-empty -m base
+  git_quiet -C "$CASE_DIR/checkout" push -q origin HEAD:main
+  git_quiet init -q "$CASE_DIR/agent-tree"
+  git_quiet -C "$CASE_DIR/agent-tree" commit -q --allow-empty -m 'agent tree'
+  TREE_HEAD=$(git -C "$CASE_DIR/agent-tree" rev-parse HEAD)
+  jq --arg c "$CASE_DIR" --arg app "$APP" --arg d "$FAKE_FREESIDED" '
+    .prod_onboard.app = $app |
+    .prod_onboard.placeholder = {image: "registry.test/placeholder@sha256:\("e" * 64)", recipe: "sha256:\("f" * 64)"} |
+    .prod_onboard.base_build_ref = "freeside-agent-base:fixture" |
+    .prod_onboard.dns = ["192.0.2.53"] |
+    .prod_onboard.onboard_args = ["-state-dir", ($c + "/state"), "-base-image", "registry.test/base@sha256:\("1" * 64)"] |
+    .settings.repository = {repo: "owner/fixture", repository_id: "42", base_ref: "main",
+      allowed_paths: ["**"], checkout: ($c + "/checkout"), project: "fixture"} |
+    .settings.agent_tree.checkout = ($c + "/agent-tree") |
+    .settings.review.input_root = ($c + "/review-input") |
+    .settings.review.auth_snapshot = ($c + "/review-input/auth.json") |
+    .settings.prod = {app_state_dir: ($c + "/state"), app_credentials_dir: ($c + "/credentials"), installed_daemon: $d}
+  ' "$SCRIPT_DIR/prod-onboard/config.example.json" >"$CONFIG"
+  echo "case: $CASE"
+}
+
+# edit_config <jq filter>: changes this case's config.
+edit_config() {
+  jq "$1" "$CONFIG" >"$CONFIG.tmp"
+  mv "$CONFIG.tmp" "$CONFIG"
+}
+
+# onboard_run [env...]: runs the script on this case; OUT is stderr and
+# stdout, STDOUT only stdout.
+onboard_run() {
+  RC=0
+  env PATH="$STUB_BIN:$PATH" PROD_ONBOARD_TEMP_ROOTS='' PROD_ONBOARD_STATUS_WAIT_SECONDS=0 "$@" \
+    bash "$REPO/scripts/prod-onboard.sh" --config "$CONFIG" "$DIR" >"$CASE_DIR/stdout" 2>"$CASE_DIR/stderr" || RC=$?
+  STDOUT=$(cat "$CASE_DIR/stdout")
+  OUT="$(cat "$CASE_DIR/stderr")
+$STDOUT"
+}
+
+approval() { sed -n 's/^approval=//p' "$CASE_DIR/stdout"; }
+
+# assert_lifecycle_untouched: the script never ran FreesideMac or a command
+# that pauses or resumes execution.
+assert_lifecycle_untouched() {
+  assert_not_exists "$FAKE/freeside-mac.log"
+  assert_eq "$(calls '^execution (pause|resume)')" 0 'execution pause or resume calls'
+}
+
+# ------------------------------------------------------------------- cases
+begin_case 'a fresh store reaches executing across its stops'
+onboard_run
+assert_rc 3
+assert_contains 'committed'
+assert_eq "$(approval | grep -c -- "-approve $APPROVAL_DIGEST")" 1 'approval command'
+assert_eq "$(calls '^auth prepare')" 2 'auth prepare runs (mismatch, then match)'
+settings=$DIR/settings.json
+assert_eq "$(stat -c %a "$settings" 2>/dev/null || stat -f %Lp "$settings")" 600 'settings mode'
+assert_eq "$(jq -r .seed_root "$settings")" "$DIR/seed" 'seed_root'
+assert_eq "$(jq -r .prompts.specification_prompt_package "$settings")" "$DIR/prompts/$BUILD_COMMIT/specifier.md" 'prompt path'
+assert_eq "$(cat "$DIR/prompts/$BUILD_COMMIT/remediator.md")" '# remediator prompt' 'copied prompt'
+assert_eq "$(jq -r .build.base_build_ref "$settings")" 'freeside-agent-base:fixture' 'build.base_build_ref'
+assert_eq "$(jq -c .build.dns "$settings")" '["192.0.2.53"]' 'build.dns'
+assert_eq "$(calls '-base-build-ref freeside-agent-base:fixture -dns 192.0.2.53')" 1 'onboard gets the same build values'
+branch=$(git -C "$CASE_DIR/agent-tree" rev-parse refs/heads/prod-onboard/fixture)
+assert_eq "$(jq -r .agent_tree.commit "$settings")" "$branch" 'agent_tree.commit'
+assert_eq "$(git -C "$CASE_DIR/agent-tree" show "$branch:policy/lineup/fixture.json")" '{"project":"fixture"}' 'adopted tree'
+assert_eq "$(git -C "$CASE_DIR/agent-tree" rev-parse HEAD)" "$TREE_HEAD" 'agent-tree checkout HEAD'
+assert_eq "$(git -C "$CASE_DIR/agent-tree" status --porcelain)" '' 'agent-tree working tree'
+onboard_run
+assert_rc 3
+assert_eq "$(calls '^onboard')" 1 'a printed approval that has not run stops again without a review'
+(cd "$CASE_DIR" && PATH="$STUB_BIN:$PATH" bash -c "$(approval)")
+onboard_run
+assert_rc 3
+assert_contains "FreesideMac daemon start --timeout 30"
+assert_eq "$(jq -r '.images.agent' "$FAKE/imported")" "$FAKE_IMAGE" 'imported images.agent'
+assert_eq "$(jq -r '.approved_recipe' "$FAKE/imported")" "$FAKE_RECIPE" 'imported approved_recipe'
+assert_eq "$(calls '^settings set .* -section cordoned_launches -value \{"max_concurrent":1\}$')" 1 'cordoned_launches set'
+assert_eq "$(calls '^settings set .* -section execution -value \{"enabled":true\}$')" 1 'execution switch'
+assert_eq "$(calls '^settings set .* -project fixture -section enabled -value \{"enabled":true\}$')" 1 'project switch'
+onboard_run
+assert_rc 3
+assert_contains "FreesideMac daemon start --timeout 30"
+touch "$FAKE/running"
+echo true >"$FAKE/executes"
+onboard_run
+assert_rc 0
+assert_contains 'next=submit work'
+onboard_run
+assert_rc 0
+assert_eq "$(calls '^settings import')" 1 'imports'
+assert_eq "$(calls '^settings set')" 3 'settings sets'
+assert_eq "$(calls '^auth prepare')" 2 'auth prepare runs'
+assert_lifecycle_untouched
+
+begin_case 'a running daemon stops the run before any stopped-only step'
+touch "$FAKE/running"
+onboard_run
+assert_rc 3
+assert_eq "$STDOUT" "approval=$APP/Contents/MacOS/FreesideMac daemon stop" 'stop approval'
+assert_eq "$(calls '^auth prepare')" 0 'auth prepare runs'
+assert_lifecycle_untouched
+
+begin_case 'a held-database refusal is the stop, printed on stdout'
+touch "$FAKE/locked"
+onboard_run
+assert_rc 3
+assert_eq "$STDOUT" "approval=$APP/Contents/MacOS/FreesideMac daemon stop" 'stop approval'
+
+begin_case 'a Codex reviewer with no store stops for enrollment'
+rm "$CASE_DIR/review-input/auth.json"
+onboard_run
+assert_rc 3
+assert_contains 'approval=codex_enrollment: '
+assert_contains "enroll-codex -db $CASE_DIR/state/freeside.db -project fixture"
+assert_eq "$(calls '^auth prepare')" 0 'auth prepare runs'
+
+begin_case 'an installation intent stops, and the rerun resumes it'
+touch "$FAKE/installation"
+onboard_run
+assert_rc 3
+assert_contains 'approval=complete the GitHub App installation for owner/fixture at https://github.test/apps/install'
+onboard_run
+assert_rc 3
+assert_eq "$(calls '^onboard .* -resume$')" 1 'resumed review'
+assert_contains "-approve $APPROVAL_DIGEST"
+
+begin_case 'a review that carries the approval forward needs no approval stop'
+touch "$FAKE/forward"
+onboard_run
+assert_rc 3
+assert_contains "FreesideMac daemon start --timeout 30"
+assert_eq "$(calls '^settings import')" 1 'imports'
+
+begin_case 'a prod started before the switches gets the resume approval'
+touch "$FAKE/forward" "$FAKE/fail-set"
+onboard_run
+assert_rc 1
+assert_eq "$(calls '^settings import')" 1 'imports'
+touch "$FAKE/running"
+onboard_run
+assert_rc 3
+assert_eq "$(calls '^settings import')" 1 'imports after the rerun'
+assert_eq "$(calls '^settings set .* -section cordoned_launches')" 2 'cordoned_launches attempts' 
+assert_eq "$STDOUT" "approval=$FAKE_FREESIDED execution resume -db $CASE_DIR/state/freeside.db" 'resume approval'
+assert_lifecycle_untouched
+
+begin_case 'prod that does not execute fails naming each blocking card'
+touch "$FAKE/forward"
+onboard_run
+touch "$FAKE/running"
+echo '{"items":[{"id":"item-1","posture":"blocking","admission":"holds","health_diagnostic":{"code":"writer_image_missing"}},
+  {"id":"item-2","posture":"advisory","admission":"advisory","health_diagnostic":{"code":"usage_stale"}},
+  {"id":"item-3","posture":"blocking","admission":null,"health_diagnostic":{"code":"settings_refused"}}]}' >"$FAKE/health"
+onboard_run
+assert_rc 1
+assert_contains 'item-1: writer_image_missing'
+assert_contains 'item-3: settings_refused (admission unknown)'
+assert_not_contains 'item-2'
+assert_contains '"executes":false'
+
+begin_case 'a blocking card that no longer holds admission does not fail an executing prod'
+touch "$FAKE/forward"
+onboard_run
+touch "$FAKE/running"
+echo true >"$FAKE/executes"
+echo '{"items":[{"id":"item-1","posture":"blocking","admission":"superseded","health_diagnostic":{"code":"writer_image_missing"}},
+  {"id":"item-2","posture":"blocking","admission":"workflow_closed","health_diagnostic":{"code":"settings_refused"}}]}' >"$FAKE/health"
+onboard_run
+assert_rc 0
+assert_contains 'next=submit work'
+
+begin_case 'settings changed after auth prepare are prepared and reviewed again'
+onboard_run
+assert_rc 3
+assert_eq "$(calls '^auth prepare')" 2 'auth prepare runs before the edit'
+edit_config '.settings.review.model = "another-review-model"'
+onboard_run
+assert_rc 3
+assert_contains 'changed since auth prepare'
+assert_eq "$(calls '^auth prepare')" 3 'auth prepare runs after the edit'
+assert_eq "$(calls '^onboard')" 2 'reviews'
+onboard_run
+assert_rc 3
+assert_eq "$(calls '^auth prepare')" 3 'auth prepare runs on an unchanged rerun'
+
+begin_case 'a configured container CLI is on PATH for auth prepare'
+mkdir -p "$CASE_DIR/tools"
+printf '#!/usr/bin/env bash\n' >"$CASE_DIR/tools/container"
+chmod +x "$CASE_DIR/tools/container"
+touch "$FAKE/require-container"
+edit_config ".prod_onboard.container_bin = \"$CASE_DIR/tools/container\""
+onboard_run
+assert_rc 3
+assert_contains "-approve $APPROVAL_DIGEST"
+
+begin_case 'a failure no step names exits 1'
+edit_config ".prod_onboard.prompt_commit = \"$PROMPTLESS_COMMIT\""
+onboard_run
+assert_rc 1
+assert_contains 'could not copy prompts/phase-1a'
+
+begin_case 'a malformed auth prepare result exits 1'
+touch "$FAKE/garbled"
+onboard_run
+assert_rc 1
+
+# ----------------------------------------------------------------- refusals
+# assert_refused: exit 2, nothing created, and no freesided call.
+assert_refused() {
+  assert_rc 2
+  assert_not_exists "$DIR"
+  assert_eq "$(calls .)" 0 'freesided calls'
+}
+
+begin_case 'a relative DIR is refused'
+DIR=relative/onboard
+onboard_run
+assert_rc 2
+assert_contains 'must be an absolute, clean path'
+
+begin_case 'a DIR under a temporary root is refused'
+onboard_run PROD_ONBOARD_TEMP_ROOTS="$TMP"
+assert_refused
+assert_contains 'temporary root'
+
+begin_case 'a non-empty DIR without a state file is refused'
+mkdir -p "$DIR"
+touch "$DIR/other"
+onboard_run
+assert_rc 2
+assert_contains 'holds files but no prod-onboard.json'
+
+begin_case 'a config that sets a computed key is refused'
+edit_config '.settings.build.dns = ["192.0.2.1"]'
+onboard_run
+assert_refused
+assert_contains 'set keys this script computes: build.dns'
+
+begin_case 'onboard_args carrying -approve is refused'
+edit_config '.prod_onboard.onboard_args += ["-approve", "sha256:x"]'
+onboard_run
+assert_refused
+assert_contains 'onboard_args'
+
+begin_case 'instance_sections without cordoned_launches is refused'
+edit_config '.prod_onboard.instance_sections = {image_builds: {max_concurrent: 1}}'
+onboard_run
+assert_refused
+assert_contains 'cordoned_launches'
+
+begin_case 'a container_bin not named container is refused'
+edit_config '.prod_onboard.container_bin = "/opt/tools/podman"'
+onboard_run
+assert_refused
+
+begin_case 'a project that is not a ref segment is refused'
+edit_config '.settings.repository.project = "a/b"'
+onboard_run
+assert_refused
+
+begin_case 'a -dirty app build is refused without prompt_commit'
+onboard_run FAKE_PLIST_COMMIT="$BUILD_COMMIT-dirty"
+assert_rc 2
+assert_contains 'is not a clean full commit'
+assert_not_exists "$DIR/prompts/$BUILD_COMMIT"
+assert_eq "$(calls .)" 0 'freesided calls'
+
+begin_case 'prompt_commit overrides a -dirty app build'
+edit_config ".prod_onboard.prompt_commit = \"$BUILD_COMMIT\""
+onboard_run FAKE_PLIST_COMMIT="$BUILD_COMMIT-dirty"
+assert_rc 3
+assert_eq "$(jq -r .prompt_commit "$DIR/prod-onboard.json")" "$BUILD_COMMIT" 'prompt commit'
+
+begin_case 'a checked-out prod-onboard branch is never moved'
+git_quiet -C "$CASE_DIR/agent-tree" worktree add -q -b prod-onboard/fixture "$CASE_DIR/tree-worktree"
+before=$(git -C "$CASE_DIR/agent-tree" rev-parse refs/heads/prod-onboard/fixture)
+onboard_run
+assert_rc 2
+assert_contains 'is checked out in a worktree'
+assert_eq "$(git -C "$CASE_DIR/agent-tree" rev-parse refs/heads/prod-onboard/fixture)" "$before" 'branch tip'
+
+echo
+echo "passed: $pass, failed: $fail"
+[ "$fail" -eq 0 ]
