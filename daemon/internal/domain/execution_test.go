@@ -829,6 +829,22 @@ func TestRequiredCapabilitiesPerClass(t *testing.T) {
 			nil,
 		},
 		{
+			"unattended uncordoned simulator", domain.ModeUnattended, domain.BackendUncordonedSimulatorHostProcess,
+			[]domain.RunnerCapability{
+				domain.CapCordonedDaemonProtection, domain.CapCordonedLaunchDenialOutsideSimulator,
+				domain.CapCordonedRunEndProof, domain.CapCordonedSecretDenial,
+			},
+			nil,
+		},
+		{
+			"unattended uncordoned desktop", domain.ModeUnattended, domain.BackendUncordonedDesktopHostProcess,
+			[]domain.RunnerCapability{
+				domain.CapCordonedDaemonProtection, domain.CapCordonedLaunchDenial,
+				domain.CapCordonedRunEndProof, domain.CapCordonedSecretDenial,
+			},
+			nil,
+		},
+		{
 			"unattended unregistered class", domain.ModeUnattended, "fake-runner",
 			nil, domain.ErrInvalidRunnerBackendClass,
 		},
@@ -846,6 +862,10 @@ func TestRequiredCapabilitiesPerClass(t *testing.T) {
 		},
 		{
 			"attended cordoned", domain.ModeAttendedDev, domain.BackendCordonedHostProcess,
+			nil, nil,
+		},
+		{
+			"attended uncordoned", domain.ModeAttendedDev, domain.BackendUncordonedSimulatorDesktopHostProcess,
 			nil, nil,
 		},
 		{
@@ -946,6 +966,35 @@ func TestAdmittedUnderCordoned(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), string(cordon[3])) {
 		t.Errorf("refusal %q does not name the missing capability", err)
+	}
+}
+
+// TestUncordonedAdmissionNeverOnTheDaemonsHost pins the record's half of
+// keeping an uncordoned launch off the daemon's host: an uncordoned admission
+// that names the daemon's host, or names none and so reads as it, is
+// refused, and one on another host is accepted. Whether that host's run
+// account is the daemon owner's is the store's check, against its record.
+func TestUncordonedAdmissionNeverOnTheDaemonsHost(t *testing.T) {
+	uncordoned := func(host domain.ExecutionHostID) domain.ExecutionAdmissionInput {
+		in := admissionInput()
+		in.Backend = string(domain.BackendUncordonedSimulatorHostProcess)
+		in.EgressProfile = domain.EgressHostOpen
+		in.ExecutionHostID = host
+		return in
+	}
+	for _, host := range []domain.ExecutionHostID{domain.DaemonHostID, ""} {
+		if _, err := domain.NewExecutionAdmission(uncordoned(host)); !errors.Is(err, domain.ErrUncordonedOnDaemonOwnerHost) {
+			t.Errorf("uncordoned admission on host %q = %v, want ErrUncordonedOnDaemonOwnerHost", host, err)
+		}
+	}
+	if _, err := domain.NewExecutionAdmission(uncordoned("studio")); err != nil {
+		t.Errorf("uncordoned admission on another host = %v, want accepted", err)
+	}
+	// An uncordoned writer has the host's network, as a cordoned one does.
+	ward := uncordoned("studio")
+	ward.EgressProfile = domain.EgressProviderOnly
+	if _, err := domain.NewExecutionAdmission(ward); !errors.Is(err, domain.ErrInvalidEgressProfile) {
+		t.Errorf("uncordoned admission under provider_only = %v, want ErrInvalidEgressProfile", err)
 	}
 }
 

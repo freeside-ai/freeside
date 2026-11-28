@@ -37,6 +37,7 @@ func TestRunnerBackendCapabilityCheck(t *testing.T) {
 	wantMissing := []exec.Capability{
 		exec.CapCordonedDaemonProtection,
 		exec.CapCordonedLaunchDenial,
+		exec.CapCordonedLaunchDenialOutsideSimulator,
 		exec.CapCordonedRunEndProof,
 		exec.CapCordonedSecretDenial,
 		exec.CapCredentialFreeHostVerification,

@@ -1365,6 +1365,16 @@ func TestGolden(t *testing.T) {
 		in.ExecutionHostID = domain.DaemonHostID
 	})
 
+	// An uncordoned writer (#3629): a Simulator project's cordoned launch,
+	// on a host whose run account isn't the daemon owner's.
+	uncordonedAdmission := domaintest.ExecutionAdmission(func(in *domain.ExecutionAdmissionInput) {
+		in.Backend = string(domain.BackendUncordonedSimulatorHostProcess)
+		in.Capabilities = nil
+		in.EgressProfile = domain.EgressHostOpen
+		in.SettingsRevisions = &domain.SettingsRevisions{Instance: 3, Project: 2}
+		in.ExecutionHostID = "studio"
+	})
+
 	// The provider_registry variant: the profile is the only field that
 	// differs from the base admission. The declared registry set is not a
 	// field here; policy_digest binds it.
@@ -1859,6 +1869,7 @@ func TestGolden(t *testing.T) {
 	// differs from the implementer and has no remediator to compare with.
 	writerFacts := domain.AdmittedFactsOfExecution(recordedFactsAdmission, domain.RoleImplementer)
 	preFactsWriterFacts := domain.AdmittedFactsOfExecution(claudeAdmission, domain.RoleImplementer)
+	uncordonedWriterFacts := domain.AdmittedFactsOfExecution(uncordonedAdmission, domain.RoleImplementer)
 	legacyWriterFacts := domain.AdmittedFactsOfExecution(admission, "")
 	// A writer admitted since #2596 also carries its selection; every facts
 	// fixture above predates it and keeps the four selection fields null.
@@ -3028,6 +3039,7 @@ func TestGolden(t *testing.T) {
 		{"execution_admission_settings_revisions", settingsAdmission},
 		{"execution_admission_recipe_binding", recipeBindingAdmission},
 		{"execution_admission_execution_host", executionHostAdmission},
+		{"execution_admission_uncordoned", uncordonedAdmission},
 		{"project_readiness_not_ready", notReady},
 		{"project_readiness_file_settings", ready},
 		{"execution_admission_agent_explicit_model", selectedClaudeAdmission},
@@ -3039,6 +3051,7 @@ func TestGolden(t *testing.T) {
 		{"invocation_admission_facts_execution_pre_facts", preFactsWriterFacts},
 		{"invocation_admission_facts_execution_legacy", legacyWriterFacts},
 		{"invocation_admission_facts_execution_selected", selectedWriterFacts},
+		{"invocation_admission_facts_execution_uncordoned", uncordonedWriterFacts},
 		{"invocation_admission_facts_review", reviewerFacts},
 		{"attention_item_execution_failure_admitted", admittedFailureItem},
 		{"adapter_conformance", adapterConformance},

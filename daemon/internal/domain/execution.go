@@ -772,6 +772,14 @@ func (a ExecutionAdmission) Validate() error {
 	if err := a.validateEgressClass(); err != nil {
 		return err
 	}
+	// The daemon's host runs as the daemon owner, so it never honors the
+	// Simulator or desktop-control setting (§5.7, "How an uncordoned run is
+	// admitted"). The store checks a named host's run account against its
+	// record on write; this refuses the case the record alone decides.
+	if RunnerBackendClass(a.Backend).Uncordoned() && a.Host() == DaemonHostID {
+		return fmt.Errorf("execution admission %s backend %q: %w",
+			a.InvocationID, a.Backend, ErrUncordonedOnDaemonOwnerHost)
+	}
 	if err := a.ImageRef.Validate(); err != nil {
 		return fmt.Errorf("execution admission %s: %w", a.InvocationID, err)
 	}
@@ -886,12 +894,13 @@ func cloneStageInputSnapshot(in *StageInputSnapshot) *StageInputSnapshot {
 }
 
 // validateEgressClass binds the egress profile to the runner class, in every
-// operating mode: a host_ profile is recorded only on the cordoned class, and
-// a cordoned admission always records one, because a cordoned writer has the
-// host's network and the ward enforces none of the host_ profiles (§5.4).
+// operating mode: a host_ profile is recorded only on a class that runs under
+// the cordon, and such an admission always records one, because a cordoned
+// or uncordoned writer has the host's network and the ward enforces none of
+// the host_ profiles (§5.4).
 func (a ExecutionAdmission) validateEgressClass() error {
-	cordoned := a.Backend == string(BackendCordonedHostProcess)
-	if a.EgressProfile.hostNetwork() != cordoned {
+	underCordon := RunnerBackendClass(a.Backend).RunsUnderCordon()
+	if a.EgressProfile.hostNetwork() != underCordon {
 		return fmt.Errorf("execution admission %s egress_profile %q on backend %q: %w",
 			a.InvocationID, a.EgressProfile, a.Backend, ErrInvalidEgressProfile)
 	}
@@ -1069,11 +1078,12 @@ func waiverConfiguredFor(repositoryID int64, policy AdmissionPolicy) bool {
 // Under unattended the ward class must clear the configured floor plus the
 // networkless-export and enforced provider-egress proofs, so a misconfigured
 // floor cannot admit an unattended record without them; the executor class
-// must clear exactly its own declaration and the cordoned class exactly its
-// four, since the configured floor is the ward's; and any other class is
+// must clear exactly its own declaration, the cordoned class exactly its
+// four, and each uncordoned class exactly its UncordonedCapabilities, since
+// the configured floor is the ward's; and any other class is
 // refused, so an unregistered backend can never run unattended. Under
 // attended_dev the configured floor applies as it always has, except that the
-// executor and cordoned classes have none: §5.7 lets that mode use a weaker
+// executor, cordoned, and uncordoned classes have none: §5.7 lets that mode use a weaker
 // class, and the admission records what was declared.
 //
 // The switches omit default so a new mode or a new class decides its own
@@ -1088,6 +1098,9 @@ func RequiredCapabilities(mode OperatingMode, class RunnerBackendClass, floor Ca
 			return []RunnerCapability{CapCredentialFreeHostVerification}, nil
 		case BackendCordonedHostProcess:
 			return CordonedCapabilities(), nil
+		case BackendUncordonedSimulatorHostProcess, BackendUncordonedDesktopHostProcess,
+			BackendUncordonedSimulatorDesktopHostProcess:
+			return UncordonedCapabilities(class), nil
 		}
 		return nil, fmt.Errorf("unattended backend class %q: %w", class, ErrInvalidRunnerBackendClass)
 	case ModeAttendedDev:
@@ -1095,7 +1108,9 @@ func RequiredCapabilities(mode OperatingMode, class RunnerBackendClass, floor Ca
 		// classes, which no conformance gate reads, so they keep the
 		// configured floor rather than failing.
 		switch class {
-		case BackendCredentialFreeHostVerification, BackendCordonedHostProcess:
+		case BackendCredentialFreeHostVerification, BackendCordonedHostProcess,
+			BackendUncordonedSimulatorHostProcess, BackendUncordonedDesktopHostProcess,
+			BackendUncordonedSimulatorDesktopHostProcess:
 			return nil, nil
 		case BackendFreshVMReadOnlyVolumeHandoff:
 			return floor, nil

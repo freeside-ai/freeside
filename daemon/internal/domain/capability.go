@@ -59,6 +59,12 @@ const (
 	// started, ends any still alive, and shows that none remains before
 	// export.
 	CapCordonedRunEndProof RunnerCapability = "supports_cordoned_run_end_proof"
+	// CapCordonedLaunchDenialOutsideSimulator proves a run can't start
+	// anything outside the cordon through launchd or Launch Services or as a
+	// launchd job that loads later. It says nothing about a Simulator
+	// device: it is the launch denial left once the Simulator setting lifts
+	// that part, so only the two Simulator classes can earn it.
+	CapCordonedLaunchDenialOutsideSimulator RunnerCapability = "supports_cordoned_launch_denial_outside_simulator"
 )
 
 // AllRunnerCapabilities lists every valid RunnerCapability; it drives
@@ -76,6 +82,7 @@ var AllRunnerCapabilities = []RunnerCapability{
 	CapCordonedLaunchDenial,
 	CapCordonedDaemonProtection,
 	CapCordonedRunEndProof,
+	CapCordonedLaunchDenialOutsideSimulator,
 }
 
 func (c RunnerCapability) valid() bool {
@@ -84,7 +91,8 @@ func (c RunnerCapability) valid() bool {
 		CapCredentialVolumeDetach, CapWorkspaceSnapshot, CapNetworklessExport,
 		CapEnforcedProviderEgress, CapCredentialFreeHostVerification,
 		CapCordonedSecretDenial, CapCordonedLaunchDenial,
-		CapCordonedDaemonProtection, CapCordonedRunEndProof:
+		CapCordonedDaemonProtection, CapCordonedRunEndProof,
+		CapCordonedLaunchDenialOutsideSimulator:
 		return true
 	default:
 		return false

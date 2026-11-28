@@ -202,6 +202,40 @@ func TestCordonedConformanceCeiling(t *testing.T) {
 	}
 }
 
+// TestUncordonedConformanceCeiling pins that an uncordoned proof is refused
+// when it claims a denial its settings lift: a Simulator class can't claim the
+// cordoned launch denial, which covers Simulator devices, and neither the
+// desktop class nor the cordoned class can claim the narrower one.
+func TestUncordonedConformanceCeiling(t *testing.T) {
+	cases := []struct {
+		class domain.RunnerBackendClass
+		extra domain.RunnerCapability
+	}{
+		{domain.BackendUncordonedSimulatorHostProcess, domain.CapCordonedLaunchDenial},
+		{domain.BackendUncordonedDesktopHostProcess, domain.CapCordonedLaunchDenialOutsideSimulator},
+		{domain.BackendCordonedHostProcess, domain.CapCordonedLaunchDenialOutsideSimulator},
+	}
+	for _, tc := range cases {
+		t.Run(string(tc.class), func(t *testing.T) {
+			ceiling, _ := domain.ProvableCapabilities(tc.class)
+			input := domain.BackendConformanceInput{
+				Backend:             tc.class,
+				Outcome:             domain.ConformancePassed,
+				ConfigurationDigest: "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+				Capabilities:        ceiling,
+				ProvedAt:            provedAt,
+			}
+			if _, err := domain.NewBackendConformance(input); err != nil {
+				t.Fatalf("passed record at the ceiling: %v", err)
+			}
+			input.Capabilities = domain.NewCapabilitySnapshot(append(ceiling.Clone(), tc.extra)...)
+			if _, err := domain.NewBackendConformance(input); !errors.Is(err, domain.ErrConformanceOverclaim) {
+				t.Errorf("record claiming %q = %v, want ErrConformanceOverclaim", tc.extra, err)
+			}
+		})
+	}
+}
+
 // TestProvableCapabilities pins each registered class's ceiling: every member
 // is registered vocabulary, the refuted capabilities are excluded, and an
 // unregistered class has no ceiling at all.
@@ -250,6 +284,25 @@ func TestProvableCapabilities(t *testing.T) {
 	)
 	if !slices.Equal(cordoned, wantCordoned) {
 		t.Errorf("cordoned ceiling = %v, want %v", cordoned, wantCordoned)
+	}
+
+	// The two Simulator classes share a ceiling: the cordoned launch denial
+	// gives way to the one that says nothing about a Simulator device. The
+	// desktop class keeps the cordoned four (#3602).
+	wantSimulator := domain.NewCapabilitySnapshot(
+		domain.CapCordonedSecretDenial,
+		domain.CapCordonedLaunchDenialOutsideSimulator,
+		domain.CapCordonedDaemonProtection,
+		domain.CapCordonedRunEndProof,
+	)
+	for class, want := range map[domain.RunnerBackendClass]domain.CapabilitySnapshot{
+		domain.BackendUncordonedSimulatorHostProcess:        wantSimulator,
+		domain.BackendUncordonedSimulatorDesktopHostProcess: wantSimulator,
+		domain.BackendUncordonedDesktopHostProcess:          wantCordoned,
+	} {
+		if got, _ := domain.ProvableCapabilities(class); !slices.Equal(got, want) {
+			t.Errorf("%s ceiling = %v, want %v", class, got, want)
+		}
 	}
 
 	if ceiling, ok := domain.ProvableCapabilities("no_such_class"); ok || ceiling != nil {
