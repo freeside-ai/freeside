@@ -210,8 +210,9 @@ func ManualInitiatorLookup(
 }
 
 // ErrNoProjectImage refuses to compose a driver for a project with no
-// project image (#3620): its settings bind a recipe_binding, and composing
-// its runs is #3621's work.
+// project image (#3620): its settings bind a recipe_binding, whose
+// candidates no room can verify until #3627 gives it one. The composition
+// itself is ready (ClaudeDriverConfig.RecipeBinding).
 var ErrNoProjectImage = errors.New("the project has no project image, and the daemon can't run a project without one yet")
 
 // storedDriverConfig composes the driver configuration from the loaded
@@ -223,10 +224,11 @@ var ErrNoProjectImage = errors.New("the project has no project image, and the da
 func storedDriverConfig(settings RunSettings, launch RunLaunch) (ClaudeDriverConfig, error) {
 	if settings.Project.AgentImage == nil {
 		return ClaudeDriverConfig{}, &HostCheckError{
-			Check:    "project_image",
-			Evidence: fmt.Sprintf("project %q binds its recipe with recipe_binding and has no agent_image", settings.ProjectID),
-			Fix: "set the project's image with freesided settings set -section agent_image after clearing " +
-				"recipe_binding, or enable a project that has one",
+			Check: "project_image",
+			Evidence: fmt.Sprintf("project %q binds its recipe with recipe_binding and has no agent_image, "+
+				"so nothing can verify its candidates until #3627 lands", settings.ProjectID),
+			Fix: "enable a project that has an image, or set this project's with freesided settings set " +
+				"-section agent_image after clearing recipe_binding",
 			Err: ErrNoProjectImage,
 		}
 	}

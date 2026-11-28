@@ -84,6 +84,11 @@ func projectAuthoritySource(cfg ClaudeDriverConfig) engine.ProjectAuthoritySourc
 }
 
 func fixedProjectAuthority(cfg ClaudeDriverConfig) engine.ProjectAuthority {
+	var binding *domain.RecipeBinding
+	if cfg.RecipeBinding != nil {
+		copied := *cfg.RecipeBinding
+		binding = &copied
+	}
 	return engine.ProjectAuthority{
 		ProjectID:      cfg.ProjectID,
 		Repo:           cfg.Repo,
@@ -93,6 +98,7 @@ func fixedProjectAuthority(cfg ClaudeDriverConfig) engine.ProjectAuthority {
 		ApprovedRecipe: cfg.ApprovedRecipe,
 		HandBackLabel:  cfg.HandBackLabel,
 		WriterClass:    cfg.WriterClass,
+		RecipeBinding:  binding,
 	}
 }
 

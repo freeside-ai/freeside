@@ -111,7 +111,7 @@ func newModelCatalogRefresh(
 		Store: st, ReadSetupToken: ProductionSetupTokenReader(runtime, cfg.ExporterImage, authorize), Now: utcNow,
 	}
 	refresh := modelCatalogRefresh{
-		store: st, readToken: reader.Read, discover: discover, image: string(cfg.AgentImage),
+		store: st, readToken: reader.Read, discover: discover, image: string(cfg.wardImage()),
 		discoverCodex: discoverCodex, now: utcNow, logger: logger,
 	}
 	if codexReviewerConfigured(cfg) {

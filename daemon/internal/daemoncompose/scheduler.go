@@ -293,14 +293,14 @@ func newClaudeScheduler(
 		}},
 	}
 	// The bump kind registers even when this start composed no bump (no
-	// manual project), because a schedule an earlier start armed persists
+	// manual project, or no project image), because a schedule an earlier start armed persists
 	// and still fires; that fire opens nothing.
 	bump := wiring.agentBaseBump
 	kinds[domain.ScheduleAgentBaseBump] = scheduler.Registration{Handle: func(
 		ctx context.Context, event domain.ScheduleEvent, _ domain.Schedule,
 	) (scheduler.Consumption, error) {
 		if bump == nil {
-			upkeepLogger.Info("agent base bump: no project takes manual submissions; opened no task")
+			upkeepLogger.Info("agent base bump: this start composed no bump; opened no task")
 			return failures.consumption(domain.ScheduleAgentBaseBump, nil)
 		}
 		// As with upkeep, a failed fire is logged and the next retries;

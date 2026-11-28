@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -521,6 +522,58 @@ func (f onboardIntentFixture) revision(t *testing.T) int64 {
 		return 0
 	}
 	return snapshot.Pending.DurableIntentRevision
+}
+
+// TestOnboardNoImageRefusesBeforeAnInstallationRequest: a project the binding
+// cannot join is refused before the command records an installation intent,
+// so no account is asked to grant the App anything for it.
+func TestOnboardNoImageRefusesBeforeAnInstallationRequest(t *testing.T) {
+	t.Parallel()
+	fixture := newOnboardIntentFixture(t)
+	source := filepath.Join(t.TempDir(), "source")
+	if err := os.MkdirAll(filepath.Join(source, ".freeside"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, ".freeside", "verify.json"),
+		[]byte(`{"commands":[["go","test","./..."]],"capture":"none"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deputyTestGit(t, source, "init", "-q")
+	deputyTestGit(t, source, "add", ".")
+	deputyTestGit(t, source, "commit", "-qm", "recipe")
+	commit := strings.TrimSpace(deputyTestGit(t, source, "rev-parse", "HEAD"))
+	dbPath := fixture.args[slices.Index(fixture.args, "-db")+1]
+	st, err := store.Open(t.Context(), dbPath, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+		_, err := tx.AppendProjectSettingsRevision(t.Context(), domain.ProjectSettingsInput{
+			ProjectID: "project-x", Section: domain.ProjectSectionAgentImage,
+			Value: json.RawMessage(`"ghcr.io/example/project@sha256:` + strings.Repeat("a", 64) + `"`),
+			SetBy: "cli:test",
+		}, time.Now().UTC())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{
+		"example/repo", "-db", dbPath, "-no-image", "-project", "project-x", "-source", source,
+		"-commit", commit, "-base-ref", "main", "-review-config-digest", "sha256:review",
+		"-registration-id", "91", "-repository-id", "55", "-account", "example", "-account-id", "42", "-installation-id", "0",
+	}
+	for _, flag := range []string{"-state-dir", "-credentials-dir"} {
+		args = append(args, flag, fixture.args[slices.Index(fixture.args, flag)+1])
+	}
+	var output bytes.Buffer
+	err = runOnboardCommand(t.Context(), args, &output, io.Discard)
+	if !errors.Is(err, domain.ErrProjectRecipeSourceAmbiguous) || fixture.revision(t) != 0 {
+		t.Fatalf("onboard = %v (output %s, intent revision %d), want a refusal before any intent",
+			err, output.String(), fixture.revision(t))
+	}
 }
 
 // TestInstallationPollExpiryNamesTheIntentAndWhatTheJanitorListed covers

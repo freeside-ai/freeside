@@ -512,6 +512,11 @@ func TestProjectReadinessWriterImage(t *testing.T) {
 			}
 			e.github.baseInputs = readBase(selectorBaseInputs("a", errors.New("fetch exact base: unreachable")))
 		}, domain.ProjectReadinessUnavailable},
+		// The recorded image would fail: its recipe is not the approved one.
+		{"no project image", func(f *readinessFixture, e *projectReadinessEvaluator) {
+			f.authority.ApprovedRecipe = domain.Digest("sha256:" + strings.Repeat("2", 64))
+			e.agentImage = ""
+		}, domain.ProjectReadinessPassed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newReadinessFixture(t)

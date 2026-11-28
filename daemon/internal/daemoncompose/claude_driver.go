@@ -55,15 +55,18 @@ type ClaudeDriverConfig struct {
 	AgentImage domain.ImageRef
 	// AgentBaseImage is the images.agent_base setting: the Freeside Claude
 	// agent base a project with no project image runs its warded specifier
-	// on (#3705). It is empty when the setting is unset. Nothing reads it
-	// until that specifier composes on it (#3621), so Validate has no rule
-	// for it.
+	// on (#3705). It is empty when the setting is unset, which Validate
+	// refuses for such a project. A project with an image never reads it.
 	AgentBaseImage domain.ImageRef
-	ExporterImage  string
-	ContainerBin   string
-	SeedRoot       string
-	StateDir       string
-	RigTokenFile   string
+	// RecipeBinding is the recipe_binding of a project with no project image
+	// (plan §5.7), nil for a project with one. It takes AgentImage's place:
+	// Validate accepts exactly one of the two.
+	RecipeBinding *domain.RecipeBinding
+	ExporterImage string
+	ContainerBin  string
+	SeedRoot      string
+	StateDir      string
+	RigTokenFile  string
 	// WriterStopTimeout bounds how long the implementation writer container may
 	// run before it must reach observed "stopped" (ward's writer-termination
 	// handoff check). Zero keeps ward's built-in default (10m). Production sets
@@ -181,9 +184,10 @@ func (c ClaudeDriverConfig) Validate() error {
 	} else if err := c.Rebuild.Validate(); err != nil {
 		return fmt.Errorf("project-image rebuild flags: %w", err)
 	}
+	if err := c.validateWriterImage(); err != nil {
+		return err
+	}
 	switch {
-	case c.AgentImage == "":
-		return fmt.Errorf("-agent-image is required in claude driver mode")
 	case c.ExporterImage == "":
 		return fmt.Errorf("-exporter-image is required in claude driver mode")
 	case c.SeedRoot == "":
@@ -255,6 +259,56 @@ func (c ClaudeDriverConfig) Validate() error {
 		return fmt.Errorf("project %q: approved recipe %q is not a digest", c.ProjectID, c.ApprovedRecipe)
 	}
 	return nil
+}
+
+// validateWriterImage checks that the configuration names one image source:
+// a project image, or a recipe binding beside the agent base its wards run
+// on. A binding's repository and recipe are re-checked against the
+// configuration it is composed into, so a stored binding gone stale under a
+// changed repository or recipe composes nothing. Admission refuses a warded
+// writer for one.
+func (c ClaudeDriverConfig) validateWriterImage() error {
+	binding := c.RecipeBinding
+	switch {
+	case binding == nil && c.AgentImage == "":
+		return fmt.Errorf("-agent-image is required in claude driver mode")
+	case binding == nil:
+		return nil
+	case c.AgentImage != "":
+		return fmt.Errorf("a recipe binding and an agent image are both set: %w", domain.ErrProjectRecipeSourceAmbiguous)
+	case c.OperatingMode != domain.ModeUnattended:
+		return fmt.Errorf("a project with no project image runs only in unattended mode")
+	case c.AgentBaseImage == "":
+		return fmt.Errorf("a project with no project image needs the images.agent_base setting, which is unset")
+	}
+	if err := c.AgentBaseImage.Validate(); err != nil {
+		return fmt.Errorf("images.agent_base: %w", err)
+	}
+	if err := binding.Validate(); err != nil {
+		return err
+	}
+	if binding.Repository != c.Repo || binding.RepositoryID != c.RepositoryID {
+		return fmt.Errorf("recipe_binding names repository %s (%d), not the project's %s (%d)",
+			binding.Repository, binding.RepositoryID, c.Repo, c.RepositoryID)
+	}
+	if binding.RecipeDigest != c.ApprovedRecipe {
+		return fmt.Errorf("recipe_binding binds recipe %s, which is not the approved_recipe %s",
+			binding.RecipeDigest, c.ApprovedRecipe)
+	}
+	return nil
+}
+
+// noProjectImage reports whether the configured project has no project image.
+func (c ClaudeDriverConfig) noProjectImage() bool { return c.RecipeBinding != nil }
+
+// wardImage is the image the composition's wards run when no per-attempt
+// selection names one: the project image, or the agent base of a project
+// with none.
+func (c ClaudeDriverConfig) wardImage() domain.ImageRef {
+	if c.noProjectImage() {
+		return c.AgentBaseImage
+	}
+	return c.AgentImage
 }
 
 // AdmissionCapabilitySnapshot is the selected mode's engine floor as a
@@ -735,9 +789,13 @@ type ClaudeComposition struct {
 	// selectImage selects each unattended writer attempt's image from the
 	// admitted-image pointer, and bindImageUpkeep gives it image upkeep's
 	// pending-resolution lookup once upkeep is composed. Both are nil for
-	// an attended composition, which runs no project image.
+	// an attended composition, which runs no project image, and for a
+	// project with none, whose attempts all name env's agent base.
 	selectImage     engine.ImageSelection
 	bindImageUpkeep func(func(context.Context, int64) (*domain.ImageUpkeepHold, error))
+	// loops are the served repositories' loop entries, which image upkeep and
+	// the tip watches run over; ComposeClaudeWorkflow sets them.
+	loops []repositoryLoop
 	// agentBaseBump handles the agent_base_bump schedule, nil when no
 	// project takes its task; ComposeClaudeWorkflow sets it beside upkeep.
 	agentBaseBump  *agentBaseBump
@@ -804,6 +862,30 @@ type ClaudeComposition struct {
 	// same read-only issue grant, never on the publication token; nil when
 	// no App transport is composed.
 	openIssues *publish.OpenIssueLister
+}
+
+// resolveProjectImage reads the configured agent image's project-image record
+// and the preparation command its launches run. Only the unattended path runs
+// a project image; the attended conversation-turn path carries no preparation
+// and stays unchanged. A project with no image has no record to read: its
+// launches carry no preparation, so the agent's own turn installs what it
+// needs (plan §5.7).
+func resolveProjectImage(
+	ctx context.Context, st *store.Store, cfg ClaudeDriverConfig,
+) (image domain.ProjectImage, preparation []string, err error) {
+	if cfg.OperatingMode != domain.ModeUnattended || cfg.noProjectImage() {
+		return domain.ProjectImage{}, nil, nil
+	}
+	var found bool
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		image, found, err = tx.GetProjectImageByRef(ctx, cfg.AgentImage)
+		return err
+	}); err != nil {
+		return domain.ProjectImage{}, nil, fmt.Errorf("resolve project image: %w", err)
+	}
+	preparation, err = projectimage.ResolvePreparation(image, found, cfg.AgentImage, cfg.Repo, cfg.RepositoryID)
+	return image, preparation, err
 }
 
 // seedAdmittedImagePointer makes the configured agent image the pointer's
@@ -940,25 +1022,10 @@ func composeClaudeDriver(
 	}
 	// Resolve the workspace-hydration command before any network-touching
 	// composition, so an image the record alone rules out fails at startup
-	// without a network round trip. Only the unattended path runs a project
-	// image; the attended conversation-turn path carries no preparation and
-	// stays unchanged.
-	var (
-		preparation []string
-		image       domain.ProjectImage
-	)
-	if cfg.OperatingMode == domain.ModeUnattended {
-		var found bool
-		if readErr := st.Read(ctx, func(tx *store.ReadTx) error {
-			var err error
-			image, found, err = tx.GetProjectImageByRef(ctx, cfg.AgentImage)
-			return err
-		}); readErr != nil {
-			return nil, fmt.Errorf("resolve project image: %w", readErr)
-		}
-		if preparation, err = projectimage.ResolvePreparation(image, found, cfg.AgentImage, cfg.Repo, cfg.RepositoryID); err != nil {
-			return nil, err
-		}
+	// without a network round trip.
+	image, preparation, err := resolveProjectImage(ctx, st, cfg)
+	if err != nil {
+		return nil, err
 	}
 	if err := cfg.AuthorityLock.Covers(cfg.StateRoot); err != nil {
 		return nil, fmt.Errorf("open the App authority: %w", err)
@@ -997,7 +1064,7 @@ func composeClaudeDriver(
 				return checkout.RepositoryID(), nil
 			}, cfg.RepositoryID, baseSHA, layout)
 	}, logger)
-	if cfg.OperatingMode == domain.ModeUnattended {
+	if cfg.OperatingMode == domain.ModeUnattended && !cfg.noProjectImage() {
 		if err := seedAdmittedImagePointer(ctx, st, image, utcNow(), logger); err != nil {
 			return nil, err
 		}
@@ -1009,7 +1076,7 @@ func composeClaudeDriver(
 	runtime := ward.NewCLIRuntime(cfg.ContainerBin)
 	conformanceLeaser := &AdapterConformanceLeaser{Leaser: adapters.Leaser, Store: st}
 	wardConfig := ward.Config{
-		AgentImage:    string(cfg.AgentImage),
+		AgentImage:    string(cfg.wardImage()),
 		ExporterImage: cfg.ExporterImage,
 		// The trusted in-image helper's fixed argv, from the gauntlet lane's
 		// own contract rather than a string repeated here: the daemon and the
@@ -1315,8 +1382,9 @@ func composeClaudeDriver(
 		EgressProfile:             domain.EgressProviderOnly,
 		EnforceableEgressProfiles: wardEnforceableEgressProfiles(),
 		// An unattended attempt's image is selected per attempt
-		// (selectImage below); this is the attended composition's.
-		ImageRef:                  cfg.AgentImage,
+		// (selectImage below); this is the attended composition's, and the
+		// agent base of a project with no project image.
+		ImageRef:                  cfg.wardImage(),
 		PromptPackageDigest:       promptPackage,
 		ReviewConfigurationDigest: reviewConfigurationDigest,
 		VendorInstructions: engine.VendorInstructionConfig{
@@ -1365,7 +1433,7 @@ func composeClaudeDriver(
 		selectImage     engine.ImageSelection
 		bindImageUpkeep func(func(context.Context, int64) (*domain.ImageUpkeepHold, error))
 	)
-	if cfg.OperatingMode == domain.ModeUnattended {
+	if cfg.OperatingMode == domain.ModeUnattended && !cfg.noProjectImage() {
 		selector := &claudeImageSelector{
 			store: st, backend: backend, base: baseInputs, follower: follower,
 		}
@@ -1529,7 +1597,9 @@ type startupProofs interface {
 // mode cfg.AgentImage. The start's image is, unattended, the image selection
 // picks at tipSHA among the restored proofs, or the pointed-to image when
 // none serves the tip, so attempts hold until upkeep acts; attended, it is
-// cfg.AgentImage. seed is the image the start seeded the pointer from, used
+// cfg.AgentImage. A project with no image restores and proves only its agent
+// base, and reads no pointer and no recorded image, even ones an earlier
+// onboarding left. seed is the image the start seeded the pointer from, used
 // when no pointer exists. A base the start cannot read fails the start, as
 // reading it always has; a base no image serves does not. An unattended
 // start that neither proves nor restores any proof fails with
@@ -1543,8 +1613,8 @@ func startClaudeConformance(
 	tipSHA string, base *baseInputsMemo, seed domain.ImageRef,
 	prove func(context.Context, domain.ImageRef) error, logger *slog.Logger,
 ) (startImage domain.ImageRef, overran bool, err error) {
-	startImage = cfg.AgentImage
-	if cfg.OperatingMode == domain.ModeUnattended {
+	startImage = cfg.wardImage()
+	if cfg.OperatingMode == domain.ModeUnattended && !cfg.noProjectImage() {
 		var (
 			pointed     domain.ProjectImage
 			images      []domain.ProjectImage

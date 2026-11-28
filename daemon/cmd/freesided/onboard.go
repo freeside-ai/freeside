@@ -76,6 +76,15 @@ type onboardConfig struct {
 	BuildProxy            string
 	GoModuleDir           string
 	SwiftPackageDir       string
+	NoImage               bool
+	Project               domain.ProjectID
+}
+
+// onboardImageFlags are the flags that shape or place a project image, which
+// -no-image refuses rather than ignore.
+var onboardImageFlags = []string{
+	"base-image", "base-build-ref", "registry", "local-registry-port", "image-name", "ref-tag",
+	"dns", "build-proxy", "go-module-dir", "swift-package-dir", "container", "temp-dir",
 }
 
 type stringList []string
@@ -190,6 +199,8 @@ func runOnboardCommand(
 		return err
 	}
 	defer func() { err = withIntentRecovery(err, args) }()
+	// -no-image needs the recipe the commit holds, since a binding has no
+	// image to carry other bytes; parse refuses -recipe with it.
 	var recipe []byte
 	if cfg.RecipePath == "" {
 		recipe, err = detectRecipe(ctx, cfg.GitPath, cfg.SourceDir, cfg.Commit)
@@ -212,6 +223,15 @@ func runOnboardCommand(
 		return err
 	}
 	defer func() { err = errors.Join(err, st.Close()) }()
+	// A project the binding cannot join is refused before the installation
+	// step asks an account to grant the App anything.
+	if cfg.NoImage {
+		if err := operations.CheckNoImageProject(
+			ctx, st, cfg.Project, cfg.Repository, cfg.RepositoryID, cfg.BaseRef,
+		); err != nil {
+			return err
+		}
+	}
 	// One App authority writer lock for every open below: a deputy run or
 	// another holder refuses onboarding before anything opens the authority.
 	authorityLock, err := acquireAppAuthority(cfg.StateDir)
@@ -356,55 +376,36 @@ func runOnboardCommand(
 			minter, authority, gate,
 			cfg.RegistrationID, cfg.RepositoryID, time.Now,
 		)
-		builder, builderErr := projectimage.New(projectimage.Options{
-			GitPath: cfg.GitPath, ContainerPath: cfg.ContainerPath,
-			TempDir: cfg.TempDir, Log: stderr, Tokens: tokens,
-			// The clone's token header file sits in the App credentials
-			// directory, which the cordon denies and checkpoints exclude.
-			CredentialDir: daemoncompose.GitCredentialDir(cfg.CredentialsDir),
-			// An onboarding build can run for most of an hour: narrate it and
-			// keep every step's whole output for the operator (#3442).
-			LogDir:    filepath.Join(cfg.StateDir, "project-image-logs"),
-			Heartbeat: time.Minute,
-			Record: func(recordCtx context.Context, image domain.ProjectImage) error {
-				return st.WriteInternal(recordCtx, func(tx *store.InternalTx) error {
-					return tx.RecordProjectImage(recordCtx, image)
-				})
-			},
-			LookupRecordedRef: func(
-				lookupCtx context.Context, ref string,
-			) (bool, error) {
-				recorded := false
-				err := st.Read(lookupCtx, func(tx *store.ReadTx) error {
-					var lookupErr error
-					recorded, lookupErr = tx.ProjectImageRefRecorded(
-						lookupCtx, domain.ImageRef(ref))
-					return lookupErr
-				})
-				return recorded, err
-			},
-		})
-		if builderErr != nil {
-			return builderErr
-		}
 		auditor, auditorErr := publish.NewGitHubWorkflowAuditor(
 			tokens, client, daemoncompose.DefaultGitHubAPIBase, time.Now,
 		)
 		if auditorErr != nil {
 			return auditorErr
 		}
-		result, runErr := (operations.Onboard{
-			Store: st, Builder: builder, Auditor: auditor, Authority: authority,
+		onboard := operations.Onboard{
+			Store: st, Auditor: auditor, Authority: authority,
 			Documents: authority, Gate: gate, Now: time.Now,
-			BaseInputs: onboardBaseInputs(cfg.GitPath, cfg.SourceDir),
-			Recipe:     onboardRecipe(cfg, recipe),
-		}).Run(ctx, operations.OnboardRequest{
+			Recipe: onboardRecipe(cfg, recipe),
+		}
+		request := operations.OnboardRequest{
 			Repository: cfg.Repository, RepositoryID: cfg.RepositoryID,
 			RegistrationID: cfg.RegistrationID,
 			BaseRef:        cfg.BaseRef,
 			ApprovalDigest: domain.Digest(cfg.Approval),
 			Policy:         onboardPolicy(cfg),
-			Image: projectimage.Request{
+		}
+		if cfg.NoImage {
+			onboard.Bindings = writeRecipeBinding
+			request.NoImage = &operations.NoImageRequest{
+				ProjectID: cfg.Project, CommitSHA: cfg.Commit, Recipe: recipe,
+			}
+		} else {
+			builder, builderErr := newOnboardBuilder(cfg, st, tokens, stderr)
+			if builderErr != nil {
+				return builderErr
+			}
+			onboard.Builder, onboard.BaseInputs = builder, onboardBaseInputs(cfg.GitPath, cfg.SourceDir)
+			request.Image = projectimage.Request{
 				Repository: cfg.Repository, RepositoryID: cfg.RepositoryID,
 				CommitSHA: cfg.Commit, Recipe: recipe,
 				BaseImageRef: domain.ImageRef(cfg.BaseImage), BaseBuildRef: cfg.BaseBuildRef,
@@ -412,8 +413,9 @@ func runOnboardCommand(
 				ImageName: cfg.ImageName, RefTag: cfg.RefTag,
 				DNS: cfg.DNS, BuildProxy: cfg.BuildProxy, GoModuleDir: cfg.GoModuleDir,
 				SwiftPackageDir: cfg.SwiftPackageDir,
-			},
-		})
+			}
+		}
+		result, runErr := onboard.Run(ctx, request)
 		var moved *operations.MovedTipError
 		if errors.As(runErr, &moved) {
 			printOnboardChanges(stderr, moved.Changes)
@@ -446,6 +448,62 @@ func runOnboardCommand(
 	return withDurableInstallationPoll(
 		ctx, st, authority, authorityLock, cfg.CredentialsDir, cfg.RegistrationID, stderr, runOnboard,
 	)
+}
+
+// newOnboardBuilder is the project-image builder an image onboarding builds
+// with.
+func newOnboardBuilder(
+	cfg onboardConfig, st *store.Store, tokens publish.TokenSource, stderr io.Writer,
+) (*projectimage.Builder, error) {
+	return projectimage.New(projectimage.Options{
+		GitPath: cfg.GitPath, ContainerPath: cfg.ContainerPath,
+		TempDir: cfg.TempDir, Log: stderr, Tokens: tokens,
+		// The clone's token header file sits in the App credentials
+		// directory, which the cordon denies and checkpoints exclude.
+		CredentialDir: daemoncompose.GitCredentialDir(cfg.CredentialsDir),
+		// An onboarding build can run for most of an hour: narrate it and
+		// keep every step's whole output for the operator (#3442).
+		LogDir:    filepath.Join(cfg.StateDir, "project-image-logs"),
+		Heartbeat: time.Minute,
+		Record: func(recordCtx context.Context, image domain.ProjectImage) error {
+			return st.WriteInternal(recordCtx, func(tx *store.InternalTx) error {
+				return tx.RecordProjectImage(recordCtx, image)
+			})
+		},
+		LookupRecordedRef: func(
+			lookupCtx context.Context, ref string,
+		) (bool, error) {
+			recorded := false
+			err := st.Read(lookupCtx, func(tx *store.ReadTx) error {
+				var lookupErr error
+				recorded, lookupErr = tx.ProjectImageRefRecorded(
+					lookupCtx, domain.ImageRef(ref))
+				return lookupErr
+			})
+			return recorded, err
+		},
+	})
+}
+
+// writeRecipeBinding appends a no-image project's recipe binding with the
+// write freesided settings set makes, so onboarding passes the same gate.
+func writeRecipeBinding(
+	ctx context.Context, tx *store.InternalTx, project domain.ProjectID, binding domain.RecipeBinding,
+) error {
+	value, err := json.Marshal(binding)
+	if err != nil {
+		return err
+	}
+	write, err := settingsSetWrite(project, string(domain.ProjectSectionRecipeBinding), value)
+	if err != nil {
+		return err
+	}
+	setBy, err := settingsSetBy()
+	if err != nil {
+		return err
+	}
+	_, err = write(ctx, tx, setBy, time.Now().UTC())
+	return err
 }
 
 // printOnboardChanges writes one onboard: line per change: its reason, or
@@ -681,7 +739,7 @@ func parseOnboardConfig(args []string, output io.Writer) (onboardConfig, error) 
 	flags.SetOutput(output)
 	configureOnboardUsage(flags)
 	var cfg onboardConfig
-	var commitPlan, automationChanges string
+	var commitPlan, automationChanges, project string
 	var dns stringList
 	var externalReviewers externalReviewerList
 	var protectedPaths protectedPathList
@@ -710,11 +768,11 @@ func parseOnboardConfig(args []string, output io.Writer) (onboardConfig, error) 
 		"GitHub App credentials directory (defaults beside the state directory)")
 	flags.StringVar(&cfg.Commit, "commit", "", "exact full lowercase repository commit (required)")
 	flags.StringVar(&cfg.BaseRef, "base-ref", "", "branch whose live workflow authority is reviewed (required)")
-	flags.StringVar(&cfg.RecipePath, "recipe", "", "detected trusted verification recipe (required)")
+	flags.StringVar(&cfg.RecipePath, "recipe", "", "detected trusted verification recipe (required without -source; refused with -no-image)")
 	flags.StringVar(&cfg.SourceDir, "source", "",
-		"repository checkout used to detect .freeside/verify.json when -recipe is omitted")
-	flags.StringVar(&cfg.BaseImage, "base-image", "", "digest-pinned approved agent base (required)")
-	flags.StringVar(&cfg.BaseBuildRef, "base-build-ref", "", "local base tag matching -base-image (required)")
+		"repository checkout used to detect .freeside/verify.json when -recipe is omitted (required with -no-image)")
+	flags.StringVar(&cfg.BaseImage, "base-image", "", "digest-pinned approved agent base (required without -no-image)")
+	flags.StringVar(&cfg.BaseBuildRef, "base-build-ref", "", "local base tag matching -base-image (required without -no-image)")
 	flags.StringVar(&cfg.ReviewConfig, "review-config-digest", "", "digest of the reviewed automated-review configuration (required)")
 	flags.StringVar(&commitPlan,
 		"commit-plan", string(domain.CommitPlanSingleCommit),
@@ -750,6 +808,9 @@ func parseOnboardConfig(args []string, output io.Writer) (onboardConfig, error) 
 		"repository-relative Swift package directory to build a Swift image for; with -go-module-dir, "+
 			"one image bakes both toolchains "+
 			"(default: Swift at the root when it holds Package.swift and no package.json or go.mod)")
+	flags.BoolVar(&cfg.NoImage, "no-image", false,
+		"onboard a project with no project image: bind the recipe at -commit in -project's settings and build nothing")
+	flags.StringVar(&project, "project", "", "project whose settings -no-image writes (required with -no-image)")
 	// The repository may come first or after the flags. A repository name
 	// never starts with "-", so a leading flag means the flags-first form.
 	flagArgs := args
@@ -770,23 +831,41 @@ func parseOnboardConfig(args []string, output io.Writer) (onboardConfig, error) 
 		return onboardConfig{}, errors.New("repository owner/name is required (run freesided onboard -h for usage)")
 	}
 	cfg.DNS = append([]string(nil), dns...)
+	cfg.Project = domain.ProjectID(project)
 	cfg.ExternalReviewers = slices.Clone([]domain.ExternalReviewer(externalReviewers))
 	cfg.ProtectedPaths = domain.ProtectedPathConfig(protectedPaths)
 	if err := cfg.ProtectedPaths.Validate(); err != nil {
 		return onboardConfig{}, fmt.Errorf("-protected-path: %w", err)
 	}
-	for _, required := range []struct {
-		name  string
-		value string
-	}{
+	if !cfg.NoImage && project != "" {
+		return onboardConfig{}, errors.New(
+			"-project names the project -no-image binds; pass both, or neither to build a project image")
+	}
+	type requiredFlag struct{ name, value string }
+	modeFlags := []requiredFlag{{"-base-image", cfg.BaseImage}, {"-base-build-ref", cfg.BaseBuildRef}}
+	if cfg.NoImage {
+		modeFlags = []requiredFlag{{"-project", project}, {"-source", cfg.SourceDir}}
+		if cfg.RecipePath != "" {
+			return onboardConfig{}, errors.New(
+				"-no-image binds the recipe at -commit in the -source checkout; drop -recipe")
+		}
+		var refused []string
+		flags.Visit(func(f *flag.Flag) {
+			if slices.Contains(onboardImageFlags, f.Name) {
+				refused = append(refused, "-"+f.Name)
+			}
+		})
+		if len(refused) != 0 {
+			return onboardConfig{}, fmt.Errorf("-no-image builds no project image; drop %s", strings.Join(refused, ", "))
+		}
+	}
+	for _, required := range append([]requiredFlag{
 		{"-db", cfg.DBPath},
 		{"-state-dir", cfg.StateDir},
 		{"-commit", cfg.Commit},
 		{"-base-ref", cfg.BaseRef},
-		{"-base-image", cfg.BaseImage},
-		{"-base-build-ref", cfg.BaseBuildRef},
 		{"-review-config-digest", cfg.ReviewConfig},
-	} {
+	}, modeFlags...) {
 		if required.value == "" {
 			return onboardConfig{}, fmt.Errorf("%s is required", required.name)
 		}

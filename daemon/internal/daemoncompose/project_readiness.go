@@ -632,8 +632,13 @@ func (e *projectReadinessEvaluator) publicationAuthority(ctx context.Context, re
 // writerImage runs CheckWriterImage at tip, the tip repositoryBase read, or
 // the stored tip when it read none. A base it cannot read, or no tip at all,
 // is unavailable; any other refusal is failed. No image serving the base is
-// a pass: attempts hold on that under image_upkeep_pending.
+// a pass: attempts hold on that under image_upkeep_pending. A project with no
+// project image passes and reads none: its writers run no image, and the
+// images an earlier onboarding recorded aren't its own.
 func (e *projectReadinessEvaluator) writerImage(ctx context.Context, in readinessInputs, tip string) (checkOutcome, error) {
+	if e.agentImage == "" {
+		return passed(), nil
+	}
 	r := in.repository
 	var check WriterImageCheck
 	var stored domain.RepositoryTipObservation

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -56,7 +57,8 @@ type OnboardPolicy struct {
 
 // OnboardRequest binds the review and image build to one repository identity.
 // ApprovalDigest is empty on the review pass and must exactly match the
-// returned review digest on the applying pass.
+// returned review digest on the applying pass. Exactly one of Image and
+// NoImage is set.
 type OnboardRequest struct {
 	Repository     string
 	RepositoryID   int64
@@ -65,6 +67,17 @@ type OnboardRequest struct {
 	Policy         OnboardPolicy
 	ApprovalDigest domain.Digest
 	Image          projectimage.Request
+	NoImage        *NoImageRequest
+}
+
+// NoImageRequest onboards a project that has no project image (plan §5.7, "A
+// project may have no project image"). Approving it binds Recipe, read at
+// CommitSHA, in the project's recipe_binding settings section, and builds
+// nothing.
+type NoImageRequest struct {
+	ProjectID domain.ProjectID
+	CommitSHA string
+	Recipe    []byte
 }
 
 // InstallationReview is the non-secret selected-installation identity bound
@@ -114,8 +127,27 @@ type ProjectImageReview struct {
 	SwiftPackageDir string `json:"swift_package_dir,omitempty"`
 }
 
+// RecipeBindingReview is what a no-image approval binds: the project, and
+// the recipe at the reviewed commit of its repository.
+type RecipeBindingReview struct {
+	ProjectID    domain.ProjectID `json:"project_id"`
+	Repository   string           `json:"repository"`
+	RepositoryID int64            `json:"repository_id"`
+	CommitSHA    string           `json:"commit_sha"`
+	RecipeDigest domain.Digest    `json:"recipe_digest"`
+}
+
+func (r RecipeBindingReview) binding() domain.RecipeBinding {
+	return domain.RecipeBinding{
+		Repository: r.Repository, RepositoryID: r.RepositoryID,
+		CommitSHA: r.CommitSHA, RecipeDigest: r.RecipeDigest,
+	}
+}
+
 // OnboardResult is either a review-required projection or a completed,
-// activated profile plus its durable project image.
+// activated profile plus its durable project image, or, for a project with
+// none, the recipe binding in its settings. RecipeBinding is set only for a
+// no-image request, which leaves ImageRequest and ProjectImage unset.
 //
 // Carried marks a review pass that completed without an approval because
 // nothing the active approval trusts changed (Onboard.Run). Changes lists,
@@ -124,9 +156,10 @@ type ProjectImageReview struct {
 //
 // ReviewedCommitSHA is set only when an approval applied at a base-ref tip
 // that moved after the review: it names the reviewed commit, which the
-// approval digest binds, while ImageRequest names the live tip the image
-// serves. ApprovalDigest is then the owner's digest, computed over
-// ImageRequest with the reviewed commit in place of the tip.
+// approval digest binds, while ImageRequest or RecipeBinding names the live
+// tip the image serves or the recipe is bound at. ApprovalDigest is then the
+// owner's digest, computed over that with the reviewed commit in place of the
+// tip.
 type OnboardResult struct {
 	Status            string                        `json:"status"`
 	ApprovalDigest    domain.Digest                 `json:"approval_digest"`
@@ -136,8 +169,9 @@ type OnboardResult struct {
 	Profile           domain.AutomationTrustProfile `json:"profile"`
 	Review            store.WorkflowAuditReview     `json:"review"`
 	Installation      InstallationReview            `json:"installation"`
-	ImageRequest      ProjectImageReview            `json:"image_request"`
+	ImageRequest      ProjectImageReview            `json:"image_request,omitzero"`
 	ProjectImage      *domain.ProjectImage          `json:"project_image,omitempty"`
+	RecipeBinding     *RecipeBindingReview          `json:"recipe_binding,omitempty"`
 	OperatingMode     domain.OperatingMode          `json:"operating_mode"`
 	IsolationClass    string                        `json:"isolation_class"`
 }
@@ -229,12 +263,20 @@ type BaseInputsReader func(
 // commit bakes.
 type RecipeReader func(ctx context.Context, commitSHA string) ([]byte, error)
 
+// RecipeBindingWriter appends binding to project's settings as a
+// recipe_binding revision, through the settings gate, in tx.
+type RecipeBindingWriter func(
+	ctx context.Context, tx *store.InternalTx, project domain.ProjectID, binding domain.RecipeBinding,
+) error
+
 // Onboard composes a fresh workflow audit, owner policy, and the reusable
 // project-image builder. It deliberately carries no second audit or image
-// implementation.
+// implementation. Builder and BaseInputs serve only an image request, and
+// Bindings only a no-image one.
 type Onboard struct {
 	Store     *store.Store
 	Builder   ProjectImageBuilder
+	Bindings  RecipeBindingWriter
 	Auditor   publish.WorkflowAuditor
 	Authority publish.InstallationAuthoritySource
 	Documents AuthorityDocumentStore
@@ -284,9 +326,16 @@ type Onboard struct {
 // tip's recipe to match the reviewed ones. It then reuses or builds the
 // image at the tip. Otherwise it returns MovedTipError naming what differs
 // (devlog/2026-11-21-0756-onboard-approval-at-moved-tip.md).
+//
+// A no-image request follows the same review, promotion, moved-tip, and
+// activation rules, with the recipe binding in the image's place: the
+// applying pass records the profile and the binding together, before
+// activation, and builds nothing. Its approval is never carried forward.
+// See devlog/2026-11-28-1911-onboard-no-image.md.
 func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, error) {
-	if o.Store == nil || o.Builder == nil || o.Auditor == nil ||
-		o.Authority == nil || o.BaseInputs == nil || o.Recipe == nil || o.Now == nil {
+	if o.Store == nil || o.Auditor == nil || o.Authority == nil || o.Recipe == nil || o.Now == nil ||
+		(req.NoImage == nil && (o.Builder == nil || o.BaseInputs == nil)) ||
+		(req.NoImage != nil && o.Bindings == nil) {
 		return OnboardResult{}, errors.New("onboard: nil dependency")
 	}
 	if req.Repository == "" || req.RepositoryID <= 0 ||
@@ -294,10 +343,25 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 		return OnboardResult{}, errors.New(
 			"onboard: repository, repository ID, registration ID, and base ref are required")
 	}
-	approvedImageRequest := projectimage.NormalizeRequest(cloneProjectImageRequest(req.Image))
-	if approvedImageRequest.Repository != req.Repository ||
-		approvedImageRequest.RepositoryID != req.RepositoryID {
-		return OnboardResult{}, errors.New("onboard: project image repository binding differs")
+	var approvedImageRequest projectimage.Request
+	var binding *RecipeBindingReview
+	var reviewCommit string
+	if req.NoImage != nil {
+		if !reflect.ValueOf(req.Image).IsZero() {
+			return OnboardResult{}, errors.New("onboard: a no-image request names a project image")
+		}
+		review, err := o.reviewRecipeBinding(ctx, req)
+		if err != nil {
+			return OnboardResult{}, err
+		}
+		binding, reviewCommit = &review, review.CommitSHA
+	} else {
+		approvedImageRequest = projectimage.NormalizeRequest(cloneProjectImageRequest(req.Image))
+		if approvedImageRequest.Repository != req.Repository ||
+			approvedImageRequest.RepositoryID != req.RepositoryID {
+			return OnboardResult{}, errors.New("onboard: project image repository binding differs")
+		}
+		reviewCommit = approvedImageRequest.CommitSHA
 	}
 	owner, _, ok := strings.Cut(req.Repository, "/")
 	if !ok || owner == "" {
@@ -384,11 +448,9 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 	if err != nil {
 		return OnboardResult{}, fmt.Errorf("onboard: audit workflow authority: %w", err)
 	}
-	movedTip := audit.AuditedCommitSHA != approvedImageRequest.CommitSHA
+	movedTip := audit.AuditedCommitSHA != reviewCommit
 	if movedTip && req.ApprovalDigest == "" {
-		return OnboardResult{}, &MovedTipError{
-			Tip: audit.AuditedCommitSHA, Commit: approvedImageRequest.CommitSHA,
-		}
+		return OnboardResult{}, &MovedTipError{Tip: audit.AuditedCommitSHA, Commit: reviewCommit}
 	}
 	profile, err := proposedProfile(req, audit)
 	if err != nil {
@@ -397,23 +459,36 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 	// The approval digest binds the request as reviewed, commit included, so
 	// an approval reviewed at another commit is checked against exactly what
 	// the owner saw.
-	approvalDigest, err := onboardApprovalDigest(
-		profile.ProfileDigest, installation, projectImageReview(approvedImageRequest),
-	)
+	var approvalDigest domain.Digest
+	if binding != nil {
+		approvalDigest, err = noImageApprovalDigest(profile.ProfileDigest, installation, *binding)
+	} else {
+		approvalDigest, err = onboardApprovalDigest(
+			profile.ProfileDigest, installation, projectImageReview(approvedImageRequest))
+	}
 	if err != nil {
 		return OnboardResult{}, err
 	}
 	// imageRequest is what the image serves: the approved request, or, at a
-	// moved tip, the same request at the tip with the tip's recipe bytes.
+	// moved tip, the same request at the tip with the tip's recipe bytes. A
+	// recipe binding moves to the tip the same way, its recipe unchanged.
 	imageRequest := approvedImageRequest
 	var reviewedCommit string
 	if movedTip {
-		imageRequest, err = o.movedTipRequest(
-			ctx, req, audit, approvedImageRequest, profile, approvalDigest)
-		if err != nil {
-			return OnboardResult{}, err
+		if binding != nil {
+			if _, err := o.movedTipRecipe(ctx, req, audit, reviewCommit, "recipe_binding.recipe_digest",
+				binding.RecipeDigest, profile, approvalDigest); err != nil {
+				return OnboardResult{}, err
+			}
+			binding.CommitSHA = audit.AuditedCommitSHA
+		} else {
+			imageRequest, err = o.movedTipRequest(
+				ctx, req, audit, approvedImageRequest, profile, approvalDigest)
+			if err != nil {
+				return OnboardResult{}, err
+			}
 		}
-		reviewedCommit = approvedImageRequest.CommitSHA
+		reviewedCommit = reviewCommit
 	}
 	if err := o.Store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		_, err := tx.RecordWorkflowAudit(ctx, audit)
@@ -434,13 +509,23 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 		ApprovalDigest:    approvalDigest,
 		ReviewedCommitSHA: reviewedCommit,
 		Installation:      installation,
-		ImageRequest:      projectImageReview(imageRequest),
+		RecipeBinding:     binding,
 		OperatingMode:     domain.ModeAttendedDev,
 		IsolationClass:    "process_local",
 	}
-	reusable, imageChanges, err := o.servingImage(ctx, imageRequest)
-	if err != nil {
-		return OnboardResult{}, err
+	var reusable *domain.ProjectImage
+	var imageChanges []OnboardChange
+	if binding != nil {
+		imageChanges, err = o.recipeBindingChanges(ctx, *binding)
+		if err != nil {
+			return OnboardResult{}, err
+		}
+	} else {
+		result.ImageRequest = projectImageReview(imageRequest)
+		reusable, imageChanges, err = o.servingImage(ctx, imageRequest)
+		if err != nil {
+			return OnboardResult{}, err
+		}
 	}
 	if req.ApprovalDigest == "" {
 		active, found, activeChange, err := o.activeProfile(ctx, req.Repository)
@@ -448,6 +533,11 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 			return OnboardResult{}, err
 		}
 		if !found {
+			// A first onboarding shows no changes, except a recipe a stored
+			// binding (one whose activation failed, or one settings set) names.
+			if binding != nil && imageChanges[0].Field != "" {
+				result.Changes = imageChanges
+			}
 			return result, nil
 		}
 		if !pending && activeChange == nil &&
@@ -507,7 +597,12 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 		}
 	}
 	var image domain.ProjectImage
-	if reusable != nil {
+	switch {
+	case binding != nil:
+		if err := o.bindRecipe(ctx, *binding, profile); err != nil {
+			return OnboardResult{}, err
+		}
+	case reusable != nil:
 		// The admitted image already serves the approved request, so the
 		// pointer stays where it is and only the profile is recorded.
 		image = *reusable
@@ -516,7 +611,7 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 		}); err != nil {
 			return OnboardResult{}, fmt.Errorf("onboard: record inactive trust profile: %w", err)
 		}
-	} else {
+	default:
 		image, err = o.buildAndAdmit(ctx, req, imageRequest, profile)
 		if err != nil {
 			return OnboardResult{}, err
@@ -536,8 +631,141 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 		return OnboardResult{}, err
 	}
 	result.Status = "complete"
-	result.ProjectImage = &image
+	if binding == nil {
+		result.ProjectImage = &image
+	}
 	return result, nil
+}
+
+// reviewRecipeBinding is the binding req's no-image request proposes, for a
+// project CheckNoImageProject accepts.
+func (o Onboard) reviewRecipeBinding(ctx context.Context, req OnboardRequest) (RecipeBindingReview, error) {
+	project := req.NoImage.ProjectID
+	if project == "" {
+		return RecipeBindingReview{}, errors.New("onboard: a no-image request needs a project")
+	}
+	review := RecipeBindingReview{
+		ProjectID: project, Repository: req.Repository, RepositoryID: req.RepositoryID,
+		CommitSHA: req.NoImage.CommitSHA, RecipeDigest: verify.RecipeDigest(req.NoImage.Recipe),
+	}
+	if err := review.binding().Validate(); err != nil {
+		return RecipeBindingReview{}, fmt.Errorf("onboard: %w", err)
+	}
+	if err := CheckNoImageProject(
+		ctx, o.Store, project, req.Repository, req.RepositoryID, req.BaseRef,
+	); err != nil {
+		return RecipeBindingReview{}, err
+	}
+	return review, nil
+}
+
+// CheckNoImageProject refuses a project whose stored settings rule a recipe
+// binding of repository out: an agent_image (onboarding converts no image
+// project), a projects row naming another repository, a repository section
+// naming another repository or another base ref than the review's, or a
+// warded writer_class, which needs a project image. Run
+// checks it before it reviews, and the command before it asks for an
+// installation. The store's append refuses these only once the installation
+// may have been promoted, and a mismatched repository section not at all.
+func CheckNoImageProject(
+	ctx context.Context, st *store.Store, project domain.ProjectID,
+	repository string, repositoryID int64, baseRef string,
+) error {
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		if err := tx.CheckProjectRepositoryBinding(ctx, project, repositoryID); err != nil {
+			return err
+		}
+		record, err := tx.ProjectSettingsRecord(ctx, project)
+		if err != nil {
+			return err
+		}
+		return checkNoImageSettings(record, repository, repositoryID, baseRef)
+	}); err != nil {
+		return fmt.Errorf("onboard: %w", err)
+	}
+	return nil
+}
+
+func checkNoImageSettings(
+	record domain.ProjectSettingsRecord, repository string, repositoryID int64, baseRef string,
+) error {
+	for _, revision := range record.Sections {
+		if revision.Section != domain.ProjectSectionAgentImage &&
+			revision.Section != domain.ProjectSectionRepository &&
+			revision.Section != domain.ProjectSectionWriterClass {
+			continue
+		}
+		settings, _, err := domain.DecodeProjectSection(revision.Section, revision.Value)
+		if err != nil {
+			return fmt.Errorf("project %q settings revision %d: %w", record.ProjectID, revision.Revision, err)
+		}
+		if settings.AgentImage != nil {
+			return fmt.Errorf("project %q has a project image, %s; onboarding does not convert it: %w",
+				record.ProjectID, *settings.AgentImage, domain.ErrProjectRecipeSourceAmbiguous)
+		}
+		if revision.Section == domain.ProjectSectionRepository &&
+			(settings.Repository.Repo != repository || settings.Repository.RepositoryID != repositoryID ||
+				settings.Repository.BaseRef != baseRef) {
+			return fmt.Errorf("project %q settings name repository %s (%d) base ref %s, not %s (%d) base ref %s: %w",
+				record.ProjectID, settings.Repository.Repo, settings.Repository.RepositoryID, settings.Repository.BaseRef,
+				repository, repositoryID, baseRef, store.ErrProjectRepositoryMismatch)
+		}
+		if settings.WriterClass != nil && *settings.WriterClass == domain.BackendFreshVMReadOnlyVolumeHandoff {
+			return fmt.Errorf("project %q writer_class %q: %w",
+				record.ProjectID, *settings.WriterClass, domain.ErrWardedWithoutProjectImage)
+		}
+	}
+	return nil
+}
+
+// recipeBindingChanges is why a review of binding asks for an approval: the
+// recipe digest it changes, or that no approval of a binding is carried.
+func (o Onboard) recipeBindingChanges(ctx context.Context, binding RecipeBindingReview) ([]OnboardChange, error) {
+	var current *domain.RecipeBinding
+	if err := o.Store.Read(ctx, func(tx *store.ReadTx) error {
+		record, err := tx.ProjectSettingsRecord(ctx, binding.ProjectID)
+		if err != nil {
+			return err
+		}
+		current, err = record.RecipeBinding()
+		return err
+	}); err != nil {
+		return nil, fmt.Errorf("onboard: %w", err)
+	}
+	if current == nil || current.RecipeDigest == binding.RecipeDigest {
+		return []OnboardChange{{Reason: "a review of a project with no project image always needs an approval"}}, nil
+	}
+	change, err := fieldChange("recipe_binding.recipe_digest", current.RecipeDigest, binding.RecipeDigest)
+	return []OnboardChange{change}, err
+}
+
+// bindRecipe records profile inactive and the recipe binding in one write,
+// so a failure leaves neither. A project already bound to exactly this
+// recipe and commit keeps its revision, so a rerun after a failed activation
+// appends nothing.
+func (o Onboard) bindRecipe(
+	ctx context.Context, review RecipeBindingReview, profile domain.AutomationTrustProfile,
+) error {
+	if err := o.Store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		if err := tx.RecordInactiveTrustProfile(ctx, profile, o.Now().UTC()); err != nil {
+			return err
+		}
+		record, err := tx.ProjectSettingsRecord(ctx, review.ProjectID)
+		if err != nil {
+			return err
+		}
+		current, err := record.RecipeBinding()
+		if err != nil {
+			return err
+		}
+		if current != nil && *current == review.binding() {
+			return nil
+		}
+		return o.Bindings(ctx, tx, review.ProjectID, review.binding())
+	}); err != nil {
+		return fmt.Errorf("onboard: record inactive trust profile and recipe binding: %w", err)
+	}
+	return nil
 }
 
 // proposedProfile is the trust profile req's policy and audit propose. The
@@ -583,15 +811,6 @@ func proposedProfile(
 // movedTipRequest decides whether req's approval, of a review at reviewed's
 // commit, applies at the live tip audit covers, and returns the request the
 // image then serves: reviewed at the tip, with the tip's recipe bytes.
-//
-// It accepts only when approvalDigest, which Run recomputed from the tip's
-// audit with the reviewed commit and recipe, equals the owner's digest, and
-// the tip's recipe digest equals the reviewed one. The first covers the
-// profile, the installation, and every image field but the commit and the
-// recipe; the second covers the recipe, which the digest took from the
-// reviewed commit. Otherwise it returns MovedTipError naming the
-// differences. The audit recorded at the reviewed commit only names them;
-// acceptance never reads it.
 func (o Onboard) movedTipRequest(
 	ctx context.Context,
 	req OnboardRequest,
@@ -600,29 +819,60 @@ func (o Onboard) movedTipRequest(
 	profile domain.AutomationTrustProfile,
 	approvalDigest domain.Digest,
 ) (projectimage.Request, error) {
+	recipe, err := o.movedTipRecipe(ctx, req, audit, reviewed.CommitSHA, "image.recipe_digest",
+		verify.RecipeDigest(reviewed.Recipe), profile, approvalDigest)
+	if err != nil {
+		return projectimage.Request{}, err
+	}
+	live := cloneProjectImageRequest(reviewed)
+	live.CommitSHA = audit.AuditedCommitSHA
+	live.Recipe = recipe
+	return live, nil
+}
+
+// movedTipRecipe decides whether req's approval, of a review at
+// reviewedCommit, applies at the live tip audit covers, and returns the
+// tip's recipe bytes.
+//
+// It accepts only when approvalDigest, which Run recomputed from the tip's
+// audit with the reviewed commit and recipe, equals the owner's digest, and
+// the tip's recipe digest equals the reviewed one. The first covers the
+// profile, the installation, and every reviewed image or binding field but
+// the commit and the recipe; the second covers the recipe, which the digest
+// took from the reviewed commit. Otherwise it returns MovedTipError naming
+// the differences, the recipe's under recipeField. The audit recorded at the
+// reviewed commit only names them; acceptance never reads it.
+func (o Onboard) movedTipRecipe(
+	ctx context.Context,
+	req OnboardRequest,
+	audit domain.WorkflowAudit,
+	reviewedCommit, recipeField string,
+	reviewedRecipe domain.Digest,
+	profile domain.AutomationTrustProfile,
+	approvalDigest domain.Digest,
+) ([]byte, error) {
 	tip := audit.AuditedCommitSHA
 	refuse := func(changes []OnboardChange) error {
-		return &MovedTipError{Tip: tip, Commit: reviewed.CommitSHA, Changes: changes}
+		return &MovedTipError{Tip: tip, Commit: reviewedCommit, Changes: changes}
 	}
 	recipe, err := o.Recipe(ctx, tip)
 	if err != nil {
-		return projectimage.Request{}, refuse([]OnboardChange{{
+		return nil, refuse([]OnboardChange{{
 			Reason: fmt.Sprintf("cannot read the verification recipe at the tip %s: %v", tip, err),
 		}})
 	}
 	var changes []OnboardChange
-	reviewedRecipe, tipRecipe := verify.RecipeDigest(reviewed.Recipe), verify.RecipeDigest(recipe)
-	if tipRecipe != reviewedRecipe {
-		change, err := fieldChange("image.recipe_digest", reviewedRecipe, tipRecipe)
+	if tipRecipe := verify.RecipeDigest(recipe); tipRecipe != reviewedRecipe {
+		change, err := fieldChange(recipeField, reviewedRecipe, tipRecipe)
 		if err != nil {
-			return projectimage.Request{}, err
+			return nil, err
 		}
 		changes = append(changes, change)
 	}
 	if approvalDigest != req.ApprovalDigest {
-		named, err := o.reviewedProfileChanges(ctx, req, reviewed.CommitSHA, profile)
+		named, err := o.reviewedProfileChanges(ctx, req, reviewedCommit, profile)
 		if err != nil {
-			return projectimage.Request{}, err
+			return nil, err
 		}
 		if len(named) == 0 {
 			named = []OnboardChange{{Reason: fmt.Sprintf(
@@ -633,12 +883,9 @@ func (o Onboard) movedTipRequest(
 		changes = append(changes, named...)
 	}
 	if len(changes) != 0 {
-		return projectimage.Request{}, refuse(changes)
+		return nil, refuse(changes)
 	}
-	live := cloneProjectImageRequest(reviewed)
-	live.CommitSHA = tip
-	live.Recipe = recipe
-	return live, nil
+	return recipe, nil
 }
 
 // reviewedProfileChanges names the profile fields that differ between the
@@ -1063,6 +1310,31 @@ func onboardApprovalDigest(
 	})
 	if err != nil {
 		return "", fmt.Errorf("onboard: encode approval review: %w", err)
+	}
+	return domain.Digest(contentaddr.Sum(body)), nil
+}
+
+// noImageApprovalDigest is the approval digest of a no-image review. Its
+// version and shape differ from onboardApprovalDigest's, so an approval of
+// one kind never applies to the other.
+func noImageApprovalDigest(
+	profileDigest domain.Digest,
+	installation InstallationReview,
+	binding RecipeBindingReview,
+) (domain.Digest, error) {
+	body, err := json.Marshal(struct {
+		Version       string              `json:"version"`
+		ProfileDigest domain.Digest       `json:"profile_digest"`
+		Installation  InstallationReview  `json:"installation"`
+		RecipeBinding RecipeBindingReview `json:"recipe_binding"`
+	}{
+		Version:       "freeside.onboard-approval-no-image/v1",
+		ProfileDigest: profileDigest,
+		Installation:  installation,
+		RecipeBinding: binding,
+	})
+	if err != nil {
+		return "", fmt.Errorf("onboard: encode no-image approval review: %w", err)
 	}
 	return domain.Digest(contentaddr.Sum(body)), nil
 }

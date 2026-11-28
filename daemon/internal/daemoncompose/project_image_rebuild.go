@@ -90,15 +90,6 @@ type repositoryUpkeep struct {
 // the build limit and the builder VM turn.
 type imageUpkeeps []repositoryUpkeep
 
-// loops lists the upkeeps' loop entries in loop order.
-func (u imageUpkeeps) loops() []repositoryLoop {
-	loops := make([]repositoryLoop, 0, len(u))
-	for _, served := range u {
-		loops = append(loops, served.loop)
-	}
-	return loops
-}
-
 // all lists the upkeeps in loop order.
 func (u imageUpkeeps) all() []*engine.ImageUpkeep {
 	upkeeps := make([]*engine.ImageUpkeep, 0, len(u))
@@ -146,32 +137,23 @@ func (u imageUpkeeps) runScheduled(ctx context.Context, logger *slog.Logger) err
 }
 
 // composeImageUpkeeps composes one image-upkeep job (plan §5.7,
-// Project-image upkeep) per repository the daemon serves. They share
+// Project-image upkeep) per served repository. They share
 // rebuild with the publication lane, so all of them take one build gate; a
 // nil rebuild leaves upkeep able to keep a current image and record what it
 // cannot rebuild. Each repository's host-fault item converges under the
 // doctor's lock, as every doctor convergence does.
 func composeImageUpkeeps(
-	ctx context.Context,
 	st *store.Store,
 	attention *signet.Service,
 	blobs signet.EvidenceBlobWriter,
 	cfg ClaudeStartupConfig,
 	wiring *ClaudeComposition,
 	rebuild *engine.ProjectImageRebuild,
-	manualProjects map[domain.ProjectID]engine.ManualInitiator,
+	loops []repositoryLoop,
 	doctorLock *sync.Mutex,
 ) (imageUpkeeps, error) {
-	bound, err := bindManualProjects(ctx, st, manualProjects)
-	if err != nil {
-		return nil, err
-	}
-	loops, err := repositoryLoops([]loopRepository{{
-		Repo: cfg.Claude.Repo, RepositoryID: cfg.Claude.RepositoryID, BaseRef: cfg.Claude.BaseRef,
-		Project: cfg.Claude.ProjectID,
-	}}, cfg.IntakeInitiators, bound)
-	if err != nil {
-		return nil, err
+	if cfg.Claude.noProjectImage() {
+		return nil, nil
 	}
 	workDir := filepath.Join(cfg.Claude.SeedRoot, "image-upkeep")
 	if err := os.MkdirAll(workDir, 0o700); err != nil {

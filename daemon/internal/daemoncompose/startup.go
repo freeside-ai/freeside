@@ -387,9 +387,13 @@ func ComposeClaudeWorkflow(
 			return UnprovableTaskStop(ctx, st, coverage, task)
 		},
 	}
+	claudeWiring.loops, err = servedLoops(ctx, st, cfg, manualProjects)
+	if err != nil {
+		return nil, err
+	}
 	// Every repository's upkeep shares the lane's rebuild, and with it the
 	// one build gate.
-	upkeeps, err = composeImageUpkeeps(ctx, st, attention, blobs, cfg, claudeWiring, rebuild, manualProjects,
+	upkeeps, err = composeImageUpkeeps(st, attention, blobs, cfg, claudeWiring, rebuild, claudeWiring.loops,
 		doctorConvergenceLock)
 	if err != nil {
 		return nil, err
@@ -577,9 +581,9 @@ func ComposeClaudeLoops(
 		handBackLabels:   claudeWiring.handBackLabels,
 		mergeBase:        claudeWiring.mergeBase,
 		evictConcluded:   claudeWiring.evictConcluded,
-		tipWatches:       tipWatches(upkeeps.loops()),
+		tipWatches:       tipWatches(claudeWiring.loops),
 		observeTip:       claudeWiring.observeRepositoryTip,
-		upkeepTipAdvance: upkeepTrigger.tipAdvanced,
+		upkeepTipAdvance: upkeepTipAdvance(*cfg.Claude, upkeepTrigger),
 		readinessGate:    claudeWiring.ReadinessGate(),
 		Now:              func() time.Time { return time.Now().UTC() },
 	}
