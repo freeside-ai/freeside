@@ -264,6 +264,7 @@ func (p *pairingControl) registerControlRoutes(
 	command(releaseVerificationMemoryRoute, runReleaseVerificationMemoryCommand)
 	command("/tasks/lines", runTaskLineCommand)
 	command(taskWriterClassRoute, runTaskWriterClassCommand)
+	command(executionHostRoute, runExecutionHostCommand)
 	command(routingPolicyRoute, runRoutingCommand)
 	command(settingsRoute, runSettingsCommand)
 	command("/auth/list", runAuthListCommand)

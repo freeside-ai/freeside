@@ -50,6 +50,13 @@ func daemonKeyPath(stateDir string) string {
 	return filepath.Join(stateDir, executionHostsDir, daemonKeyDir, cordonhost.DaemonKeyName)
 }
 
+// DaemonPublicKey makes the daemon's SSH key under stateDir if it has none
+// and returns its public half, the line the operator installs in each named
+// host's /etc/ssh/authorized_keys/<account>.
+func DaemonPublicKey(ctx context.Context, stateDir string) (string, error) {
+	return cordonhost.EnsureDaemonKey(ctx, cordonhost.SSHKeygen, filepath.Dir(daemonKeyPath(stateDir)))
+}
+
 // daemonSecrets are the daemon's files and socket directories that reach
 // named hosts, for the cordon suite to prove out of a launch's reach. It
 // creates the socket directory, so the probe never depends on a live
@@ -139,8 +146,7 @@ func composeNamedHosts(
 	}
 	// The forward reads the private file; the public half is the
 	// operator's to install (freesided execution-host public-key).
-	if _, err := cordonhost.EnsureDaemonKey(ctx, cordonhost.SSHKeygen,
-		filepath.Dir(daemonKeyPath(cfg.StateDir))); err != nil {
+	if _, err := DaemonPublicKey(ctx, cfg.StateDir); err != nil {
 		for _, host := range named {
 			refuse(host, err)
 		}
