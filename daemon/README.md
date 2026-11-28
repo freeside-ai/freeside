@@ -7794,11 +7794,18 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   admission's host's records, so a pass on one host admits nothing on
   another. `internal/daemoncompose/cordon_proofs.go` holds a suite per
   host: it runs the full pass when the host joins, on the doctor schedule,
-  and before a job when the host's configuration digest changed since its
-  last pass, and the pre-job probe runs on the job's own host. After each
-  full pass and each failed probe it sets `proof_not_current` on the host
-  exactly when the host's newest cordoned record isn't a pass, writing only
-  when that changes; a recheck under way leaves it as it is until the pass
+  after a named host's hello names another configuration digest or another
+  launcher process, and before a cordoned job when the digest changed since
+  its last pass, and the pre-job probe runs on the job's own host. A pass
+  the host's connection cut short runs again after its next hello. An
+  uncordoned job waits on its host for none of these: it is refused while a
+  pass runs, while the digest isn't the last pass's, and when its probe
+  takes over a minute. A probe that goes unanswered, or finds the launcher
+  no longer declares what its last pass proved, also has the class proved
+  again after the next hello. After each full pass and each failed probe it
+  sets `proof_not_current` on the host exactly when the host's newest
+  cordoned record isn't a pass, writing only when that changes; a recheck
+  under way leaves it as it is until the pass
   ends. A named host joins when the daemon composes it at start (Name An
   Execution Host below).
 - **What the suite touches.** It reads the account's secret paths only to
@@ -7914,13 +7921,63 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   whose open hosts are all full, or that has an older cordoned launch
   waiting ahead, holds the same way. Neither joins the cordoned launch
   order, so it holds back no cordoned launch, and a later pass admits it.
-- **No uncordoned launch runs yet.** The uncordoned classes have no rule
-  file until #3630 and #3631 add them, so the composed daemon yields no
-  uncordoned configuration (every `unattended` uncordoned launch holds on
-  `proof_not_current`), the cordon gate refuses an uncordoned admission
-  before it reads its token, the backend refuses the class
-  (`cordon.ErrUncordonedClass`) before any process starts, and the stage
-  driver refuses an uncordoned start on the daemon's host.
+- **Only the Simulator class runs, and only on a named host.** The daemon's
+  host yields no configuration for it and runs no suite of it. The desktop
+  class and the combined one have no rule file until #3631 adds theirs, so
+  the composed daemon yields no configuration for them (every `unattended`
+  one holds on `proof_not_current`), the cordon gate refuses them before it
+  reads a token, the backend refuses them (`cordon.ErrUncordonedClass`)
+  before any process starts, and the stage driver refuses every uncordoned
+  start on the daemon's host.
+- **A Simulator run's rules are the cordon's without the CoreSimulator
+  denial.** The container services stay denied with the rest. The class has
+  its own configuration digest and its own suite, which fails when the
+  Simulator is refused as well as when any other denial doesn't hold, so a
+  proof of one class admits nothing of the other.
+- **A Simulator run names its devices with a prefix.** It is
+  `freeside-<16 hex digits>-`, derived from the run's id. The agent gets it
+  in `FREESIDE_SIMULATOR_DEVICE_PREFIX`, and its instructions say to start
+  the name of each device it creates with it.
+- **A Simulator run's end waits on its devices** (`internal/cordon/simend.go`).
+  The supervisor records the devices and device processes there are before
+  the program starts, and starts nothing when it can't. At the end, whatever
+  the outcome, it shuts down and deletes each device that wasn't there
+  before and carries the prefix, and shows that device's processes gone. It
+  never shuts down or deletes another. The end holds, with no timeout, while
+  one of the run's devices is still there (`delete_failed`), any other
+  device that wasn't running before is running, in any device set
+  (`running_device`), or the devices or records can't be read
+  (`unreadable`). The hold survives a restart of the daemon, the launcher,
+  or the supervisor, and a reboot.
+- **To clear a hold, stop the device it names.** One `simulator_devices_held`
+  health notice per held run names the host, the run, and each device by its
+  identifier. On that host, as the run account, look the identifier up with
+  `xcrun simctl list devices`, or in the arguments of a `launchd_sim` process
+  when the device is in another set, such as a clone XCTest made (that its
+  arguments name the device's data path hasn't been measured on a host yet;
+  if they don't, the notice names no device). Stop it
+  with `xcrun simctl shutdown <identifier>`, adding `--set <path>` for another
+  set; delete it too when the reason is `delete_failed`. The run's end is
+  then recorded within seconds, and the notice resolves. A notice that names no
+  device has an unreadable list or record, or a process whose device can't
+  be told: `supervisor.stderr` in the run's `ctl/` says why, while the run's
+  supervisor lives.
+- **Two limits are accepted** (`docs/plan.md` §5.7): a stopped device without
+  the prefix stays, with whatever the run put in it, so a run can stop one
+  before it ends and avoid the hold; and a device already running at launch
+  isn't covered, so a run could use one of the owner's and leave its app
+  there.
+- **Device records outlive the run.** They are under the host's
+  `cordon-runs/.simulator-devices/<run id>/`: `baseline.json`, one
+  `<identifier>.json` for each device the host began to delete, and
+  `ended.json`, which lists the devices it deleted and each new device
+  without the prefix it left stopped. A directory with a baseline and no
+  `ended.json` means devices of that run may remain.
+- **One Simulator run per host at a time.** A second one waits until the
+  first's export or outcome is recorded, and a held run counts. Placement
+  passes over a host another run holds, and the admitting write refuses one
+  there (`store.WriteTx.RequireSimulatorFree`). The wait is the hold above,
+  with the host closed under `cordoned_count_full`, 1 of 1 running.
 - **Only the operator's host instructions reach a cordoned writer.** The
   Claude provider passes them with `--append-system-prompt`, refused over
   256 KiB; the repository's `CLAUDE.md` files the ward composes from the
@@ -7986,6 +8043,26 @@ the run.
 FREESIDE_CORDON_LIVE_TEST=1 bash scripts/check.sh daemon test -- ./internal/cordon/... -run Live
 ```
 
+The Simulator live test, `TestLiveSimulatorRun`, has its own opt-in, because
+it boots a real device. Run it on an extra host, as its run account, with
+Xcode and an iOS Simulator runtime installed and no other device starting
+meanwhile. A launch of the Simulator class builds a small app, creates a
+device with its run's prefix, boots it, installs and opens the app, and takes a
+screenshot; the test passes when the launch ends with that device deleted,
+its records written, and every device that was there before still there. It
+deletes only the device it named. Like the other launch tests, it skips
+inside a sandbox, so run it with a bare `go test`:
+
+```sh
+cd daemon && FREESIDE_CORDON_SIMULATOR_LIVE_TEST=1 \
+  go test ./internal/cordon -run LiveSimulator -v -timeout 30m
+```
+
+On its first run, check what the log prints for the booted device's
+`launchd_sim`, and record here whether its arguments name the device's data
+path. If they don't, drop the path match from `simdevices_darwin.go`: the
+rule that a `launchd_sim` from before the run doesn't hold it stays.
+
 The credential live suite, `TestLiveCredentialLaunchAuthenticates`, has its
 own opt-in, because it reads a real token and spends one short turn of its
 identity's quota. It reads the token from an enrolled identity's credential
@@ -8023,8 +8100,9 @@ under `ClientConfig.ExportRoot`, which the composition sets to the stage
 driver's `CordonRunsRoot`. A launch's frame names its runner class in
 `runner_class`, omitted for `cordoned_host_process`, so a cordoned
 launch's frame is unchanged; a launcher that predates the field refuses a
-frame that carries it, and the backend refuses an uncordoned class. The
-protocol and its rules are in
+frame that carries it. The launcher holds a backend and a suite for each
+class that has a rule file, names each class's configuration digest in its
+hello, and refuses a launch of any other class. The protocol and its rules are in
 `internal/cordonhost`'s doc comments; the decision records are
 `devlog/2026-11-26-0409-cordon-host-launcher.md` and
 `devlog/2026-11-26-0848-cordon-host-export.md`.
@@ -8113,9 +8191,11 @@ forward goes up or down. It sets `unreachable` while the forward is down,
 the hello fails, or the launcher runs another build, which the client
 refuses before anything else crosses (#3112 gives that its own
 condition), and `no_desktop_session` when the hello reports no desktop
-session. The first hello adds the host to the conformance runner, which
-runs its full pass. Until placement lands (#2166), admission names only
-the daemon's host, so a named host is proved but runs no launch. A start
+session. The first hello adds each class it names a digest for to the
+conformance runner, which runs that class's full pass on the host; only the
+cordoned class's result sets the host's `proof_not_current`. Until placement
+lands (#2166), admission puts cordoned launches on the daemon's host alone,
+so a named host is proved for them but runs only Simulator launches. A start
 naming a host with no composed gate is refused. A launch whose forward drops mid-run records no outcome: its run
 keeps going on the host, and recovery reaches it once the forward is back.
 
