@@ -250,6 +250,8 @@
 //     runtime ownership journaling
 //   - task_judgments.go TaskJudgments, the task-owned journal under advisory
 //     inference calls
+//   - never_launched.go NeverLaunched, the proof that a warded invocation a
+//     task Stop covers never reached the runtime
 //   - recover.go       restart-safe recovery: adopt-or-loss, the orphan
 //     audit, and the committed outcome
 //   - runtime_release.go releasing a closed run's rig names once the runtime
