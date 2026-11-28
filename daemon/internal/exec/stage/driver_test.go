@@ -234,6 +234,7 @@ type stubGate struct {
 	handoffStarted func(string) (bool, error)
 	cancelFn       func(string) error
 	quiescentFn    func(string) error
+	neverLaunched  func(string, domain.InvocationID) error
 	recoverFn      func(string, ward.HandoffSpec) (*ward.RecoveryResult, error)
 	authenticateFn func(string, string) error
 	liveReadFn     func(context.Context, string, int64, int) ([]byte, error)
@@ -273,6 +274,13 @@ func (g *stubGate) HandoffQuiescent(_ context.Context, runID string) error {
 		return nil
 	}
 	return g.quiescentFn(runID)
+}
+
+func (g *stubGate) NeverLaunched(_ context.Context, runID string, id domain.InvocationID) error {
+	if g.neverLaunched == nil {
+		return nil
+	}
+	return g.neverLaunched(runID, id)
 }
 
 func (g *stubGate) Recover(_ context.Context, runID string, hs ward.HandoffSpec) (*ward.RecoveryResult, error) {
