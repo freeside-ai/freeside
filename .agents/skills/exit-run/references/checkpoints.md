@@ -6,7 +6,8 @@ when a seeded pass has a row that needs a device, and the hand back to
 `prod` that closes a run that paused it.
 SKILL.md says when each is used; this file fixes their shape so every run
 asks the same way. Replace every bracketed placeholder and delete rows the
-contract doesn't need. Send each list as one message and wait for all of
+contract doesn't need, then run `scripts/check-checkpoint.py` on the
+filled list (SKILL.md says when). Send each list as one message and wait for all of
 its answers; between lists, ask the operator nothing. A row marked
 "(after my step)" waits for something you do mid-list, such as a test
 notification; the row says what to watch for, and you say when you sent
