@@ -1,6 +1,6 @@
 ---
 title: Freeside Project Plan
-revision: 142
+revision: 143
 status: active
 updated: 2026-11-28
 ---
@@ -4856,10 +4856,11 @@ Additional rules:
   never send them. The Tasks screen has a separate Unconfirmed submissions
   view for reviewing saved requests and explicitly choosing Retry. The New
   Task form only composes new work; it never doubles as recovery. Retry
-  resolves uncertainty about acceptance; it never restarts execution. The composer offers the
-  projects the client already knows from synced entities. A project's first
-  task comes from `freesided submit` on the host until the configured-project
-  list lands in `/sync/bootstrap` (#1332). A submission may carry
+  resolves uncertainty about acceptance; it never restarts execution. A paired
+  client learns which projects the daemon accepts client submissions for,
+  including projects that have no tasks yet, so a project's first task can come
+  from the client composer rather than the host CLI (revision 143). A
+  submission may carry
   attachments the client uploaded first, keyed by digest (#2587); the
   composer's upload is #2590.
 - **The daemon may submit a maintenance task.** When project-image upkeep
@@ -8757,37 +8758,26 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 142 ("Landing Queue"):
+Revision 143 ("Paired Clients Learn Configured Projects Without a Seed Task"):
 
-1. **Landing owner-approved PRs is a deferred capability** (Section [5.19](#519-deferred-subsystems-provisional-contracts),
-   [Landing Queue](#landing-queue-deferred)), placed in Phase 2 (Section [11](#11-roadmap-build-order-and-coordination)).
-   A new component is the sole lander for a repository. It lands one PR at a
-   time in approval order, holds a PR behind its recorded prerequisites, and
-   cleans up after each merge. An approval binds to the exact head and the
-   current work-unit binding. It carries to the queue's own clean rebase of
-   that head and to no other push, and the required checks on the rebased head
-   replace re-verification and re-review.
-2. **A human decision on each PR stays the checkpoint** (Section [2](#2-goals-and-non-goals), Non-Goal
-   1). Today that decision is the merge. For a head the owner approved, the
-   merge step may be delegated to the queue once a phase builds it. Whether
-   any class of change earns automatic merge stays open.
-3. **The queue hands back and reworks nothing** (Sections [5.19](#519-deferred-subsystems-provisional-contracts) and [7](#7-review-policy)).
-   Section [7](#7-review-policy)'s hand-back cycle does the rework. Its named gap after the ready
-   card closes now links the contract and stays a gap.
-4. **A target-branch advance alone still starts nothing** (Sections [5.16](#516-the-durable-scheduler) and
-   [7](#7-review-policy)). Landing is neither a schedule kind nor a scan. The queue reads a PR
-   against the tip only when it selects that PR.
+1. **A paired client learns configured projects before any task exists**
+   (Section [5.11](#511-github-integration-reconciliation-plus-intake)): a
+   paired client learns the projects the client-task policy file configures,
+   even when a project has no tasks yet, so a project's first task can come
+   from the client composer rather than `freesided submit` on the host.
+2. **Only client-submission projects are offered, additively** (same section):
+   the offered set is the projects the client-task policy file configures
+   rather than every onboarded project, and the contract extension stays
+   additive so newer clients keep syncing with older daemons.
 
-Rejected: a periodic landing sweep, since reconciliation can already observe
-approvals; a scan initiator in `propose` mode, since it would ask the owner to
-approve what they already approved; the label alone, since it can't bind a
-head; a reconciler hook, since it can't order PRs or hold a lock; the queue
-reworking PRs, since the hand-back cycle already does; and the queue editing
-tracker issues, since they are this repository's convention and the recompute
-replaces the edit.
+Rejected: listing every onboarded project, which would offer projects client
+submission refuses; bumping the sync revision on every daemon restart, which
+would force a full resync on unrelated restarts; and carrying only a digest on
+the heartbeat, which adds a second representation for a small list already in
+memory.
 
-(Owner decisions of 2026-10-20, 2026-11-11, and 2026-11-28 on #2079;
-[decision note](../devlog/2026-11-28-2155-landing-queue.md).)
+(Proposed in #1332; the owner accepts it by merging its pull request;
+[decision note](../devlog/2026-11-28-2050-bootstrap-project-list.md).)
 
 ## 14. Risks
 

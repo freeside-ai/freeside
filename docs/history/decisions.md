@@ -4702,3 +4702,24 @@ replaces the edit.
 
 (Owner decisions of 2026-10-20, 2026-11-11, and 2026-11-28 on #2079;
 [decision note](../../devlog/2026-11-28-2155-landing-queue.md).)
+
+## Revision 143 ("Paired Clients Learn Configured Projects Without a Seed Task"):
+
+1. **A paired client learns configured projects before any task exists**
+   (Section [5.11](../plan.md#511-github-integration-reconciliation-plus-intake)):
+   a paired client learns the projects the client-task policy file configures,
+   even when a project has no tasks yet, so a project's first task can come
+   from the client composer rather than `freesided submit` on the host.
+2. **Only client-submission projects are offered, additively** (same section):
+   the offered set is the projects the client-task policy file configures
+   rather than every onboarded project, and the contract extension stays
+   additive so newer clients keep syncing with older daemons.
+
+Rejected: listing every onboarded project, which would offer projects client
+submission refuses; bumping the sync revision on every daemon restart, which
+would force a full resync on unrelated restarts; and carrying only a digest on
+the heartbeat, which adds a second representation for a small list already in
+memory.
+
+(Proposed in #1332; the owner accepts it by merging its pull request;
+[decision note](../../devlog/2026-11-28-2050-bootstrap-project-list.md).)
