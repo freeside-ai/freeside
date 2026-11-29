@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	execfake "github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
@@ -25,11 +28,12 @@ type fakeCheckPort struct {
 	end      CordonedCheckEnd
 	ends     map[string]CordonedCheckEnd
 	unproven map[string]bool
-	// err is what RecoverCheck returns of every run.
-	err       error
-	checks    []CordonedCheck
-	recovered []string
-	released  []string
+	// err is what RecoverCheck returns of every run, and checkErr what Check
+	// does, starting nothing.
+	err, checkErr error
+	checks        []CordonedCheck
+	recovered     []string
+	released      []string
 	// events is every call in order, as "check", "recover", or "release"
 	// and the run's name.
 	events []string
@@ -40,6 +44,9 @@ func (p *fakeCheckPort) Check(_ context.Context, check CordonedCheck) (CordonedC
 	defer p.mu.Unlock()
 	p.checks = append(p.checks, check)
 	p.events = append(p.events, "check "+check.RunID)
+	if p.checkErr != nil {
+		return CordonedCheckEnd{}, p.checkErr
+	}
 	return p.end, nil
 }
 
@@ -510,6 +517,446 @@ func TestChecksAreReleasedByTheirOwnHost(t *testing.T) {
 	}
 	if want := []string{cordonedCheckRunID(admission.InvocationID, 0)}; !slices.Equal(studio.released, want) {
 		t.Fatalf("released %v on the admission's host, want %v", studio.released, want)
+	}
+}
+
+// cordonedCandidate is a candidate a cordoned run wrote on a named host, the
+// first of hosts in id order, under attended_dev. The daemon has no cordon of
+// its own, and each named host has a check port.
+type cordonedCandidate struct {
+	checkCandidate
+	ports map[domain.ExecutionHostID]*fakeCheckPort
+}
+
+func newCordonedCandidate(t *testing.T, hosts ...domain.ExecutionHostID) cordonedCandidate {
+	t.Helper()
+	f := newInputFilesFixture(t)
+	f.setProjectWriterClass(nil)
+	if err := WithNamedHosts(hosts)(f.engine); err != nil {
+		t.Fatal(err)
+	}
+	c := cordonedCandidate{ports: make(map[domain.ExecutionHostID]*fakeCheckPort)}
+	ports := make(CordonedCheckPorts)
+	for _, host := range hosts {
+		addRunnerHost(t, f.store, host)
+		c.ports[host] = exitedPort()
+		ports[host] = c.ports[host]
+	}
+	writer, admitted, err := f.admitAs(t, domain.RoleImplementer)
+	if err != nil || !admitted || writer.ExecutionHostID != slices.Min(hosts) {
+		t.Fatalf("writer admitted %t on %q, %v; want %s", admitted, writer.ExecutionHostID, err, slices.Min(hosts))
+	}
+	c.checkCandidate = newCheckCandidate(f.recordFirstWriter(t, writer), writer, ports)
+	return c
+}
+
+// setCondition records that condition holds on host.
+func (c cordonedCandidate) setCondition(
+	t *testing.T, host domain.ExecutionHostID, condition domain.ExecutionHostCondition,
+) {
+	t.Helper()
+	if err := c.store.Write(t.Context(), func(tx *store.WriteTx) error {
+		_, err := tx.SetExecutionHostCondition(t.Context(), host, condition, agentTestAt)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// otherTask is a second task's verification.
+func (c cordonedCandidate) otherTask(t *testing.T) productionPublicationTask {
+	t.Helper()
+	run := seedRunPolicy(t, c.store, domain.Run{
+		ID: "run-other", ProjectID: c.run.ProjectID, SpecDigest: agentTestDigest("9"),
+	}, nil)
+	return verificationTask(run.ID, productionInvocationID(run.ID))
+}
+
+// TestCordonedCandidateIsCheckedOnANamedHost: a daemon with a named host and
+// no cordon of its own runs a cordoned candidate's macos_host command as a
+// cordoned check there, and the room's placement, which the verdict records,
+// names the class and that host. An attended offer binds no configuration. A
+// probe the host refuses before the check starts is retryable, and another
+// task's check on the host still runs.
+func TestCordonedCandidateIsCheckedOnANamedHost(t *testing.T) {
+	t.Parallel()
+	c := newCordonedCandidate(t, "studio")
+	set, err := c.rooms(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := verify.Placement{IsolationClass: domain.BackendCordonedHostProcess, ExecutionHostID: "studio"}
+	room, ok := set.rooms[verify.ClassMacOSHost].(*cordonedCheckRoom)
+	if !ok || room.Placement() != want {
+		t.Fatalf("macos_host room = %+v, want a check room at %+v", set.rooms[verify.ClassMacOSHost], want)
+	}
+	if placed, ok := set.rooms[verify.ClassProjectImage].(verify.PlacedRoom); !ok || placed.Placement() != wardPlacement {
+		t.Fatalf("project_image room = %T, want the ward's", set.rooms[verify.ClassProjectImage])
+	}
+	if held := c.held(t); held == nil || held.ExecutionHostID != "studio" ||
+		held.BackendConfigurationDigest != domain.UnboundBackendConfigurationDigest {
+		t.Fatalf("held = %+v, want studio with no configuration bound", held)
+	}
+
+	port := c.ports["studio"]
+	port.checkErr = errors.Join(ErrCordonNotConformant, store.ErrBackendNotConformant)
+	if _, err := room.Run(t.Context(), "/work/step", []string{"/usr/bin/make", "test"}); err == nil ||
+		!productionPublicationRetryableFailure(productionPublicationRetryableError(err)) {
+		t.Fatalf("a check the host refused to start = %v, want a retryable refusal", err)
+	}
+	port.checkErr = nil
+	other, err := c.engine.admitCordonedCheck(t.Context(), c.otherTask(t), 1)
+	if err != nil {
+		t.Fatalf("another task's check after the refusal = %v", err)
+	}
+	otherRoom := &cordonedCheckRoom{port: port, admission: other, ordinals: []int{0}}
+	if _, err := otherRoom.Run(t.Context(), "/work/step", []string{"/usr/bin/true"}); err != nil {
+		t.Fatalf("another task's check on the host = %v", err)
+	}
+}
+
+// TestCordonedCheckTakesTheWorktreeHostThenTheLeastLoaded: the store's rule
+// places a check among the named hosts the gate offers.
+func TestCordonedCheckTakesTheWorktreeHostThenTheLeastLoaded(t *testing.T) {
+	t.Parallel()
+	c := newCordonedCandidate(t, "attic", "loft", "studio")
+	admit := func(task productionPublicationTask, want domain.ExecutionHostID) {
+		t.Helper()
+		admission, err := c.engine.admitCordonedCheck(t.Context(), task, 1)
+		if err != nil || admission.ExecutionHostID != want {
+			t.Fatalf("admitted on %q, %v; want %s", admission.ExecutionHostID, err, want)
+		}
+	}
+	// attic holds the candidate's worktree and its writer's place. The other
+	// task has no worktree, and loft is the first host with no launch.
+	admit(c.task, "attic")
+	admit(c.otherTask(t), "loft")
+}
+
+// TestUnattendedCheckIsOfferedOnEachProvenNamedHost: under unattended
+// operation a named host is offered only on a current passed proof of the
+// configuration its launcher last named that declares the class's floor. A
+// host without one is closed alone, and one with one takes the check.
+func TestUnattendedCheckIsOfferedOnEachProvenNamedHost(t *testing.T) {
+	t.Parallel()
+	const class = domain.BackendCordonedHostProcess
+	named, moved := agentTestDigest("5"), agentTestDigest("6")
+	floor := domain.CordonedCapabilities()
+	prove := func(digest domain.Digest, capabilities domain.CapabilitySnapshot) func(*testing.T, *store.Store) {
+		return func(t *testing.T, st *store.Store) { proveHost(t, st, "attic", class, digest, capabilities) }
+	}
+	for name, seed := range map[string]func(*testing.T, *store.Store){
+		"no proof":              func(*testing.T, *store.Store) {},
+		"below the floor":       prove(named, domain.NewCapabilitySnapshot(floor[1:]...)),
+		"another configuration": prove(moved, floor),
+		"failed": func(t *testing.T, st *store.Store) {
+			proveHost(t, st, "attic", class, named, floor)
+			failed, err := domain.NewBackendConformance(domain.BackendConformanceInput{
+				Backend: class, Outcome: domain.ConformanceFailed, ConfigurationDigest: named,
+				ProvedAt: unattendedExportEpoch,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+				_, err := tx.RecordBackendConformance(t.Context(), "attic", failed)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			// The worktree's host is the one that isn't proven, so only its
+			// closing sends the check to studio.
+			c := newCordonedCandidate(t, "attic", "studio")
+			c.engine.admission.environment.OperatingMode = domain.ModeUnattended
+			c.engine.admission.hostConfiguration = func(
+				_ domain.ExecutionHostID, got domain.RunnerBackendClass,
+			) domain.Digest {
+				if got != class {
+					return ""
+				}
+				return named
+			}
+			seed(t, c.store)
+			unproven := closedHost("attic", domain.ExecutionHostProofNotCurrent)
+			_, err := c.rooms(t)
+			hold := c.requireHold(t, err, domain.HoldCordonedLaunchCap)
+			want := &domain.CordonedLaunchHold{Hosts: []domain.CordonedLaunchHost{
+				unproven,
+				closedHost(domain.DaemonHostID, domain.ExecutionHostUnreachable),
+				closedHost("studio", domain.ExecutionHostProofNotCurrent),
+			}}
+			if !reflect.DeepEqual(hold.CordonedLaunch, want) {
+				t.Fatalf("hold fact = %+v, want %+v", hold.CordonedLaunch, want)
+			}
+
+			proveHost(t, c.store, "studio", class, named, floor)
+			if _, err := c.rooms(t); err != nil {
+				t.Fatal(err)
+			}
+			held := c.held(t)
+			if held == nil || held.ExecutionHostID != "studio" || held.BackendConfigurationDigest != named {
+				t.Fatalf("held = %+v, want studio on %s", held, named)
+			}
+			if hold := storedRunHold(t, c.store, c.run.ID); hold != nil {
+				t.Fatalf("hold after the grant = %+v", hold)
+			}
+		})
+	}
+}
+
+// TestCordonedCheckWaitsForANamedHost: on a daemon that composes named hosts,
+// a verification no host can take holds under the cordoned launch cap's
+// reason, naming every recorded host and what closes it, joins no launch
+// order, and admits nothing, whatever closed each host. A host that is only
+// full, or under memory pressure, leaves it in the order as before.
+func TestCordonedCheckWaitsForANamedHost(t *testing.T) {
+	t.Parallel()
+	const class = domain.BackendCordonedHostProcess
+	floor := domain.CordonedCapabilities()
+	backend := execfake.RunnerBackend{BackendName: string(class), Caps: exec.NewCapabilitySet(floor...)}
+	unreachable := []domain.ExecutionHostCondition{domain.ExecutionHostUnreachable}
+	unproven := []domain.ExecutionHostCondition{domain.ExecutionHostProofNotCurrent}
+	for _, tc := range []struct {
+		name   string
+		mode   domain.OperatingMode
+		cordon exec.ConfigurationBoundBackend
+		// ported gives the daemon's host a check port.
+		ported bool
+		// daemonRecorded are conditions the daemon host's record carries.
+		daemonRecorded []domain.ExecutionHostCondition
+		daemon, studio []domain.ExecutionHostCondition
+	}{
+		{name: "no daemon cordon", daemon: unreachable, studio: unreachable},
+		{
+			name: "daemon cordon below the floor", mode: domain.ModeUnattended, ported: true,
+			cordon: execfake.RunnerBackend{BackendName: string(class)},
+			daemon: unproven, studio: unproven,
+		},
+		{name: "daemon cordon with no port", cordon: backend, daemon: unreachable, studio: unreachable},
+		{
+			name: "daemon host closed on its record", cordon: backend, ported: true,
+			daemonRecorded: []domain.ExecutionHostCondition{domain.ExecutionHostNoDesktopSession},
+			daemon:         []domain.ExecutionHostCondition{domain.ExecutionHostNoDesktopSession}, studio: unreachable,
+		},
+		{
+			name: "daemon host's durable proof missing", mode: domain.ModeUnattended, cordon: backend, ported: true,
+			daemon: unproven, studio: unproven,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := newCordonedCandidate(t, "studio")
+			addRunnerHost(t, c.store, "attic", domain.ExecutionHostOtherBuild)
+			if tc.mode != "" {
+				c.engine.admission.environment.OperatingMode = tc.mode
+			} else {
+				delete(c.engine.cordonedChecks, "studio")
+			}
+			if tc.cordon != nil {
+				c.engine.admission.cordons = daemonCordon(tc.cordon)
+			}
+			if tc.ported {
+				c.engine.cordonedChecks[domain.DaemonHostID] = exitedPort()
+			}
+			for _, condition := range tc.daemonRecorded {
+				c.setCondition(t, domain.DaemonHostID, condition)
+			}
+			_, err := c.rooms(t)
+			hold := c.requireHold(t, err, domain.HoldCordonedLaunchCap)
+			want := &domain.CordonedLaunchHold{Hosts: []domain.CordonedLaunchHost{
+				closedHost("attic", domain.ExecutionHostOtherBuild),
+				closedHost(domain.DaemonHostID, tc.daemon...),
+				closedHost("studio", tc.studio...),
+			}}
+			if !reflect.DeepEqual(hold.CordonedLaunch, want) {
+				t.Fatalf("hold fact = %+v, want %+v", hold.CordonedLaunch, want)
+			}
+			if launchWaiting(t, c.store, c.task.verificationInvocationID()) {
+				t.Fatal("a check no host can take joined the cordoned launch order")
+			}
+			if held := c.held(t); held != nil {
+				t.Fatalf("the refused verification holds %+v", held)
+			}
+		})
+	}
+
+	// Memory pressure closes no host for good: the store's refusal waits in
+	// the order.
+	c := newCordonedCandidate(t, "studio")
+	c.setCondition(t, "studio", domain.ExecutionHostMemoryPressure)
+	_, err := c.rooms(t)
+	c.requireHold(t, err, domain.HoldCordonedLaunchCap)
+	if !launchWaiting(t, c.store, c.task.verificationInvocationID()) {
+		t.Fatal("a check waiting for memory is not in the cordoned launch order")
+	}
+}
+
+// TestDaemonCordonBelowTheFloorLeavesNamedHostsOpen: the daemon host's own
+// cordon refuses nothing on a named host.
+func TestDaemonCordonBelowTheFloorLeavesNamedHostsOpen(t *testing.T) {
+	t.Parallel()
+	const class = domain.BackendCordonedHostProcess
+	c := newCordonedCandidate(t, "studio")
+	c.engine.admission.environment.OperatingMode = domain.ModeUnattended
+	c.engine.admission.cordons = daemonCordon(execfake.RunnerBackend{BackendName: string(class)})
+	c.engine.cordonedChecks[domain.DaemonHostID] = exitedPort()
+	c.engine.admission.hostConfiguration = func(domain.ExecutionHostID, domain.RunnerBackendClass) domain.Digest {
+		return agentTestDigest("5")
+	}
+	proveHost(t, c.store, "studio", class, agentTestDigest("5"), domain.CordonedCapabilities())
+	// While the named host waits for memory, the store's hold still says what
+	// closes the daemon's.
+	setPressure := func(on bool) {
+		t.Helper()
+		if err := c.store.Write(t.Context(), func(tx *store.WriteTx) error {
+			var err error
+			if on {
+				_, err = tx.SetExecutionHostCondition(
+					t.Context(), "studio", domain.ExecutionHostMemoryPressure, agentTestAt)
+			} else {
+				_, err = tx.ClearExecutionHostCondition(
+					t.Context(), "studio", domain.ExecutionHostMemoryPressure)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setPressure(true)
+	_, err := c.rooms(t)
+	hold := c.requireHold(t, err, domain.HoldCordonedLaunchCap)
+	want := &domain.CordonedLaunchHold{Hosts: []domain.CordonedLaunchHost{
+		closedHost(domain.DaemonHostID, domain.ExecutionHostProofNotCurrent),
+		closedHost("studio", domain.ExecutionHostMemoryPressure),
+	}}
+	if !reflect.DeepEqual(hold.CordonedLaunch, want) {
+		t.Fatalf("hold fact = %+v, want %+v", hold.CordonedLaunch, want)
+	}
+	setPressure(false)
+	if _, err := c.rooms(t); err != nil {
+		t.Fatal(err)
+	}
+	if held := c.held(t); held == nil || held.ExecutionHostID != "studio" {
+		t.Fatalf("held = %+v, want studio", held)
+	}
+}
+
+// TestAnUnprovenNamedHostLeavesTheDaemonsOpen: under unattended operation the
+// daemon's host takes the check on its own durable proof, with its cordon's
+// configuration bound, whatever closes the named hosts.
+func TestAnUnprovenNamedHostLeavesTheDaemonsOpen(t *testing.T) {
+	t.Parallel()
+	const class = domain.BackendCordonedHostProcess
+	c := newCordonedCandidate(t, "studio")
+	c.engine.admission.environment.OperatingMode = domain.ModeUnattended
+	cordon := execfake.RunnerBackend{
+		BackendName: string(class), Caps: exec.NewCapabilitySet(domain.CordonedCapabilities()...),
+	}
+	c.engine.admission.cordons = daemonCordon(cordon)
+	c.engine.cordonedChecks[domain.DaemonHostID] = exitedPort()
+	proveHost(t, c.store, domain.DaemonHostID, class, cordon.ConfigurationDigest(), domain.CordonedCapabilities())
+	if _, err := c.rooms(t); err != nil {
+		t.Fatal(err)
+	}
+	if held := c.held(t); held == nil || held.ExecutionHostID != domain.DaemonHostID ||
+		held.BackendConfigurationDigest != cordon.ConfigurationDigest() {
+		t.Fatalf("held = %+v, want the daemon's host on its cordon's configuration", held)
+	}
+}
+
+// TestAHeldCordonedPlaceWaitsForItsHost: once a verification holds a place on
+// a named host, it waits for that host while it is closed, unproven since the
+// daemon went unattended, or not composed here, and never moves to an open one. Its place stays
+// held, and the open host is never asked about its checks.
+func TestAHeldCordonedPlaceWaitsForItsHost(t *testing.T) {
+	t.Parallel()
+	for name, close := range map[string]func(*testing.T, cordonedCandidate) domain.ExecutionHostCondition{
+		"closed on its record": func(t *testing.T, c cordonedCandidate) domain.ExecutionHostCondition {
+			c.setCondition(t, "attic", domain.ExecutionHostUnreachable)
+			return domain.ExecutionHostUnreachable
+		},
+		"no port": func(_ *testing.T, c cordonedCandidate) domain.ExecutionHostCondition {
+			delete(c.engine.cordonedChecks, "attic")
+			return domain.ExecutionHostUnreachable
+		},
+		"not composed": func(_ *testing.T, c cordonedCandidate) domain.ExecutionHostCondition {
+			c.engine.admission.namedHosts = []domain.ExecutionHostID{"studio"}
+			return domain.ExecutionHostUnreachable
+		},
+		"unattended without a proof": func(t *testing.T, c cordonedCandidate) domain.ExecutionHostCondition {
+			named := agentTestDigest("5")
+			c.engine.admission.environment.OperatingMode = domain.ModeUnattended
+			c.engine.admission.hostConfiguration = func(
+				domain.ExecutionHostID, domain.RunnerBackendClass,
+			) domain.Digest {
+				return named
+			}
+			proveHost(t, c.store, "studio", domain.BackendCordonedHostProcess, named, domain.CordonedCapabilities())
+			return domain.ExecutionHostProofNotCurrent
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newCordonedCandidate(t, "attic", "studio")
+			if _, err := c.rooms(t); err != nil {
+				t.Fatal(err)
+			}
+			before := c.held(t)
+			if before == nil || before.ExecutionHostID != "attic" {
+				t.Fatalf("held = %+v, want attic", before)
+			}
+			closed := close(t, c)
+			_, err := c.rooms(t)
+			hold := c.requireHold(t, err, domain.HoldCordonedLaunchCap)
+			want := &domain.CordonedLaunchHold{Hosts: []domain.CordonedLaunchHost{closedHost("attic", closed)}}
+			if !reflect.DeepEqual(hold.CordonedLaunch, want) {
+				t.Fatalf("hold fact = %+v, want %+v", hold.CordonedLaunch, want)
+			}
+			if after := c.held(t); !reflect.DeepEqual(after, before) {
+				t.Fatalf("held = %+v, want %+v unchanged", after, before)
+			}
+			if asked := c.ports["studio"].events; len(asked) != 0 {
+				t.Fatalf("another host was asked: %v", asked)
+			}
+		})
+	}
+}
+
+// TestARemovedHostHoldsTheCheck: an offered host with no record by the write
+// that places the check is a retryable hold and admits nothing, where a run
+// with no record is still a contradiction.
+func TestARemovedHostHoldsTheCheck(t *testing.T) {
+	t.Parallel()
+	c := newCordonedCandidate(t, "studio")
+	offers := func(run domain.RunID, hosts ...domain.ExecutionHostID) store.CordonedCheckOffers {
+		var offers store.CordonedCheckOffers
+		for _, host := range hosts {
+			offers.Offers = append(offers.Offers, store.CordonedCheckOffer{Admission: domain.CordonedCheckAdmission{
+				InvocationID: c.task.verificationInvocationID(), RunID: run,
+				IsolationClass: domain.BackendCordonedHostProcess, ExecutionHostID: host,
+				BackendConfigurationDigest: domain.UnboundBackendConfigurationDigest,
+				OperatingMode:              domain.ModeAttendedDev, Commands: 1, AdmittedAt: agentTestAt,
+			}})
+		}
+		return offers
+	}
+	_, err := c.engine.admitCheckOffers(t.Context(), c.task, offers(c.run.ID, "removed", "studio"))
+	if !errors.Is(err, errCordonedCheckUnavailable) {
+		t.Fatalf("an offered host with no record = %v, want errCordonedCheckUnavailable", err)
+	}
+	c.requireHold(t, verificationGateError(t.Context(), err), domain.HoldBackendNotConformant)
+	if held := c.held(t); held != nil {
+		t.Fatalf("the refused verification holds %+v", held)
+	}
+	unknown := c.task
+	unknown.RunID = "run-unknown"
+	if _, err := c.engine.admitCheckOffers(t.Context(), unknown, offers("run-unknown", "studio")); !errors.Is(err, store.ErrNotFound) ||
+		productionPublicationRetryableFailure(verificationGateError(t.Context(), err)) {
+		t.Fatalf("a run with no record = %v, want it loud", err)
 	}
 }
 

@@ -305,10 +305,10 @@ func WithHostConfigurations(configuration HostConfiguration) Option {
 }
 
 // WithNamedHosts gives the admitter the named hosts this daemon composed a
-// gate for, so a cordoned writer is offered on each of them beside the
-// daemon's own host (#3784). A named host left out is never offered a
-// cordoned launch, because nothing here could start one on it. It applies
-// after WithAdmission.
+// gate for, so a cordoned writer (#3784) and a cordoned check (#3863) are
+// offered on each of them beside the daemon's own host. A named host left out
+// is never offered a cordoned launch, because nothing here could start one on
+// it. It applies after WithAdmission.
 func WithNamedHosts(hosts []domain.ExecutionHostID) Option {
 	return func(e *Engine) error {
 		if e.admission == nil {
