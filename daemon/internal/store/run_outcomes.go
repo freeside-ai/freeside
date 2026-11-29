@@ -62,3 +62,50 @@ func (tx *ReadTx) IssueCommentPolicyApproved(ctx context.Context, instanceID dom
 	}
 	return n > 0, nil
 }
+
+// FollowUpFilingWaitingForFiler reports whether a follow-up filing instance
+// with no intent is waiting for the follow-up filer rather than withdrawn:
+// either it carries a policy approval row, or it has no card and no decision
+// under a run whose pinned policy turns gates.follow_up_filing off and whose
+// source is still current (waiting for the filer's first issues-workflow
+// recheck). A pending filing whose source went stale returns false so the run
+// outcome list shows it withdrawn. It grants nothing: the filer re-gates
+// through ApprovedFollowUpFiling and RecordPolicyFollowUpFilingApproval.
+func (tx *ReadTx) FollowUpFilingWaitingForFiler(ctx context.Context, instanceID domain.ProposalInstanceID) (bool, error) {
+	policies, err := tx.countFollowUpFilingPolicyApprovals(ctx, instanceID)
+	if err != nil {
+		return false, fmt.Errorf("policy approval for filing %q: %w", instanceID, err)
+	}
+	if policies > 0 {
+		return true, nil
+	}
+	cards, err := tx.countProposalItems(ctx, instanceID)
+	if err != nil {
+		return false, fmt.Errorf("cards for filing %q: %w", instanceID, err)
+	}
+	if cards > 0 {
+		return false, nil
+	}
+	decisions, err := tx.countProposalDecisions(ctx, instanceID)
+	if err != nil {
+		return false, fmt.Errorf("decisions for filing %q: %w", instanceID, err)
+	}
+	if decisions > 0 {
+		return false, nil
+	}
+	instance, declaration, policy, err := tx.followUpFilingPolicyBinding(ctx, instanceID)
+	if err != nil {
+		return false, fmt.Errorf("binding for filing %q: %w", instanceID, err)
+	}
+	if domain.EffectGateOn(policy, domain.WorkflowGateFollowUpFiling) {
+		return false, nil
+	}
+	err = tx.gateFollowUpFilingSourceCurrent(ctx, declaration, instance.Proposal.FilingProposal.Source)
+	if errors.Is(err, domain.ErrFollowUpFilingSourceStale) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("source for filing %q: %w", instanceID, err)
+	}
+	return true, nil
+}

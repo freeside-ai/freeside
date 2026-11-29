@@ -1031,7 +1031,7 @@ func composeClaudeDriver(
 	if err != nil {
 		return nil, err
 	}
-	transport, publisher, commitAuthors, posters, janitor, onboardAuth, reconciler, reviewReplier, sweepers, issueReadTokens, err := claudeTransport(ctx, st, cfg, authority)
+	transport, publisher, commitAuthors, posters, janitor, onboardAuth, reconciler, reviewReplier, sweepers, issueReadTokens, err := claudeTransport(ctx, st, blobs, cfg, authority)
 	if err != nil {
 		return nil, err
 	}
@@ -2355,6 +2355,7 @@ type claudeOnboardAuthority struct {
 func claudeTransport(
 	ctx context.Context,
 	st *store.Store,
+	blobs *signet.BlobStore,
 	cfg ClaudeDriverConfig,
 	authority *publish.InstallationAuthorityStore,
 ) (*publish.Transport, *publish.Publisher, *publish.GitHubAppBotIdentityResolver, followUpPosters, *janitorSession, claudeOnboardAuthority, *publish.Reconciler, *publish.ExternalReviewReplier, forgeSweepers, publish.TokenSource, error) {
@@ -2422,7 +2423,7 @@ func claudeTransport(
 	if err != nil {
 		return nil, nil, nil, followUpPosters{}, nil, claudeOnboardAuthority{}, nil, nil, forgeSweepers{}, nil, err
 	}
-	posters, err := composeFollowUpFiler(st, minter, keystore, client, DefaultGitHubAPIBase, auditor)
+	posters, err := composeFollowUpFiler(st, blobs, minter, keystore, client, DefaultGitHubAPIBase, auditor)
 	if err != nil {
 		return nil, nil, nil, followUpPosters{}, nil, claudeOnboardAuthority{}, nil, nil, forgeSweepers{}, nil, err
 	}
@@ -2481,17 +2482,24 @@ type followUpPosters struct {
 // composeFollowUpFiler keeps both dispatchers' issue calls and bot identity
 // reads on the filing grant. Sharing the publication resolver would widen this
 // path. auditor is the publisher's workflow auditor, which reads workflow
-// files for the comment dispatcher's issue_comment recheck on the publication
-// grant's contents read; the filing grant carries no contents permission.
-func composeFollowUpFiler(st *store.Store, minter *publish.Minter, keystore *publish.Keystore,
+// files for both dispatchers' workflow rechecks on the publication grant's
+// contents read; the filing grant carries no contents permission.
+func composeFollowUpFiler(st *store.Store, blobs *signet.BlobStore, minter *publish.Minter, keystore *publish.Keystore,
 	client *http.Client, baseURL string, auditor publish.WorkflowAuditor,
 ) (followUpPosters, error) {
+	if blobs == nil {
+		return followUpPosters{}, errors.New("compose follow-up filer: nil blob store")
+	}
 	tokens := publish.NewFollowUpFilingTokenSource(minter, time.Now)
 	identity, err := publish.NewGitHubAppBotIdentityResolver(tokens, keystore, client, baseURL, time.Now)
 	if err != nil {
 		return followUpPosters{}, err
 	}
-	filer, err := publish.NewFollowUpFiler(st, tokens, client, baseURL, identity, time.Now)
+	openCard := func(ctx context.Context, tx *store.WriteTx, instanceID domain.ProposalInstanceID, now time.Time) error {
+		_, err := signet.OpenFollowUpFilingItem(ctx, tx, blobs, instanceID, now)
+		return err
+	}
+	filer, err := publish.NewFollowUpFiler(st, tokens, client, baseURL, identity, auditor, openCard, time.Now)
 	if err != nil {
 		return followUpPosters{}, err
 	}

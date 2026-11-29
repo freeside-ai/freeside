@@ -294,3 +294,80 @@ func TestPolicyFollowUpFilingApprovalFailsClosed(t *testing.T) {
 		})
 	}
 }
+
+// TestListPendingFollowUpFilingsSkipsStaleSource: a pending filing whose
+// source went stale (its deferred finding was fixed in a later round) is
+// skipped by ListPendingFollowUpFilings and reports false from
+// FollowUpFilingWaitingForFiler. A current filing beside it stays listed, and
+// a non-stale source error (such as a missing duplicate search) is reported on
+// the entry's Err rather than skipped.
+func TestListPendingFollowUpFilingsSkipsStaleSource(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := seedPolicyFiling(t, ctx, nil)
+	parked, err := allocateFiling(ctx, f.st, f.fx.proposal(t, f.fx.input(f.fx.parkedSource())), "event-policy-parked")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Fix the deferred finding in round 2 so f.instance's source goes stale,
+	// while parked's separate-work source remains current.
+	deferred := f.fx.findings[0]
+	secondReview := adjudicationReviewRecord(
+		t, f.fx.runID, 2, []domain.FindingID{deferred.ID}, filingAt.Add(3*time.Hour))
+	remediation := dispositionReviewRecord(t, f.fx.runID, 3, nil, filingAt.Add(4*time.Hour))
+	if err := f.st.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.PutReviewRecord(ctx, secondReview, []domain.Finding{deferred}); err != nil {
+			return err
+		}
+		if err := tx.PutReviewRecord(ctx, remediation, nil); err != nil {
+			return err
+		}
+		return tx.PutFindingDisposition(ctx, domain.ReviewDispositionRecord{
+			FindingID: deferred.ID, RunID: f.fx.runID, Round: 2,
+			Disposition: domain.ReviewDispositionFixed, Reason: "fixed in round 2",
+			RemediationInvocationID: remediation.InvocationID, CreatedAt: filingAt.Add(5 * time.Hour),
+		})
+	}); err != nil {
+		t.Fatalf("record fix: %v", err)
+	}
+
+	pending, err := readLedger(ctx, f.st, func(tx *store.ReadTx) ([]store.PendingFollowUpFiling, error) {
+		return tx.ListPendingFollowUpFilings(ctx)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 || pending[0].InstanceID != parked.ID || pending[0].Err != nil {
+		t.Fatalf("pending after stale = %+v, want only current [%s]", pending, parked.ID)
+	}
+	for id, want := range map[domain.ProposalInstanceID]bool{f.instance.ID: false, parked.ID: true} {
+		waiting, err := readLedger(ctx, f.st, func(tx *store.ReadTx) (bool, error) {
+			return tx.FollowUpFilingWaitingForFiler(ctx, id)
+		})
+		if err != nil || waiting != want {
+			t.Fatalf("FollowUpFilingWaitingForFiler(%q) = %t, %v; want %t", id, waiting, err, want)
+		}
+	}
+
+	// A non-stale source failure (duplicate search missing) is reported on Err,
+	// not silently skipped.
+	f.raw(t, func(raw *sql.DB) {
+		res, err := raw.Exec(`DELETE FROM duplicate_searches WHERE finding_id = ?`, string(f.fx.findings[1].ID))
+		if err != nil {
+			t.Fatalf("delete duplicate search: %v", err)
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			t.Fatalf("deleted %d rows, %v", n, err)
+		}
+	})
+	pending, err = readLedger(ctx, f.st, func(tx *store.ReadTx) ([]store.PendingFollowUpFiling, error) {
+		return tx.ListPendingFollowUpFilings(ctx)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 || pending[0].InstanceID != parked.ID || !errors.Is(pending[0].Err, domain.ErrFollowUpFilingUnsearched) {
+		t.Fatalf("pending with missing search = %+v, want [%s] with ErrFollowUpFilingUnsearched", pending, parked.ID)
+	}
+}

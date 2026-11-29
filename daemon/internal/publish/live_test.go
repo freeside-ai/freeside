@@ -24,6 +24,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/publish/publishtest"
+	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
@@ -747,7 +748,11 @@ func TestLiveFollowUpFilingEffectivelyOnce(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "filing.db")
 	st := storetest.Open(t, path, store.Options{})
-	h := &filingHarness{t: t, store: st}
+	blobs, err := signet.NewBlobStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &filingHarness{t: t, store: st, blobs: blobs}
 	project := domain.Project{ID: "project-filing-live", Repo: repo, RepositoryID: profile.RepositoryID}
 	if err := st.Write(ctx, func(tx *store.WriteTx) error { return tx.RegisterProject(ctx, project) }); err != nil {
 		t.Fatal(err)
@@ -755,7 +760,12 @@ func TestLiveFollowUpFilingEffectivelyOnce(t *testing.T) {
 	run := seedFilingRun(t, st, project, "live-"+strconv.FormatInt(time.Now().UnixNano(), 10), nil, nil)
 	clock := time.Now().UTC()
 	compose := func() *publish.FollowUpFiler {
-		filer, err := publish.NewFollowUpFiler(h.store, tokens, filingClient, baseURL, resolver, func() time.Time { return clock })
+		filer, err := publish.NewFollowUpFiler(h.store, tokens, filingClient, baseURL, resolver, harnessAuditor{h},
+			func(ctx context.Context, tx *store.WriteTx, id domain.ProposalInstanceID, now time.Time) error {
+				_, err := signet.OpenFollowUpFilingItem(ctx, tx, h.blobs, id, now)
+				return err
+			},
+			func() time.Time { return clock })
 		if err != nil {
 			t.Fatal(err)
 		}
