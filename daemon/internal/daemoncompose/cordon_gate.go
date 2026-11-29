@@ -66,10 +66,16 @@ type cordonGate struct {
 	// newest record, after a launch of the class that required proof
 	// failed: the probe the launch runs again may have withdrawn the
 	// declaration.
-	settle func(context.Context, domain.RunnerBackendClass) error
+	settle func(context.Context, domain.RunnerBackendClass, error) error
 	// deviceHold shows what holds a run's end on host, or that nothing does
 	// (simulator_hold.go).
 	deviceHold func(ctx context.Context, runID string, hold *cordon.DeviceHold) error
+	// desktop is host's, which a desktop-control launch and a pass use one
+	// at a time.
+	desktop *hostDesktop
+	// facts reads the host's newest hello's, nil before one that had them.
+	// It is nil for the daemon's host, which sends no hello.
+	facts func() *cordon.HostFacts
 	// admission reads the attempt's durable admission.
 	admission func(context.Context, domain.InvocationID) (domain.ExecutionAdmission, error)
 	// readToken is wardstore.CredentialReader.Read.
@@ -111,10 +117,11 @@ func newCordonGate(
 		probe: func(ctx context.Context, class domain.RunnerBackendClass) error {
 			return proofs.PreJob(ctx, host, class)
 		},
-		settle: func(ctx context.Context, class domain.RunnerBackendClass) error {
-			return proofs.Settle(ctx, host, class)
+		settle: func(ctx context.Context, class domain.RunnerBackendClass, failed error) error {
+			return proofs.Settle(ctx, host, class, failed)
 		},
 		deviceHold: simulatorHoldNotice(cfg.store, host, func() time.Time { return time.Now().UTC() }),
+		desktop:    proofs.Desktop(host),
 		admission: func(ctx context.Context, id domain.InvocationID) (domain.ExecutionAdmission, error) {
 			var admission domain.ExecutionAdmission
 			err := cfg.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -159,15 +166,35 @@ func (g *cordonGate) Close(context.Context) error {
 // proof, so a class whose proof doesn't stand holds the attempt instead of
 // failing it. The launch runs it again under RequireProof, which closes
 // the gap between the two.
+//
+// Where proof isn't required, an attempt that needs desktop control is still
+// refused while a pass uses the host's desktop: passes run in every operating
+// mode. And an attempt the host's newest facts would have its launcher refuse
+// is refused here, where it waits, since the launcher's refusal fails it. A
+// host that has reported none can't be shown to grant desktop control.
 func (g *cordonGate) PreJob(ctx context.Context, id domain.InvocationID) error {
 	admission, err := g.admission(ctx, id)
 	if err != nil {
 		return fmt.Errorf("read the admission of %s: %w", id, err)
 	}
-	if !g.requiresProof(admission) {
+	class := domain.RunnerBackendClass(admission.Backend)
+	if g.requiresProof(admission) {
+		return g.probe(ctx, class)
+	}
+	if class.NeedsDesktopControl() && !g.desktop.free() {
+		return errDesktopPass(hostClass{g.host, class})
+	}
+	if g.facts == nil {
 		return nil
 	}
-	return g.probe(ctx, domain.RunnerBackendClass(admission.Backend))
+	facts := g.facts()
+	switch {
+	case facts != nil:
+		return facts.Refusal(class)
+	case class.NeedsDesktopControl():
+		return fmt.Errorf("cordon gate: host %q hasn't reported that it can grant desktop control", g.host)
+	}
+	return nil
 }
 
 // requiresProof reports whether a launch must run under the class's
@@ -192,6 +219,18 @@ func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (sta
 		}
 		return stage.CordonEnd{}, err
 	}
+	if class.NeedsDesktopControl() {
+		// A pass that began since PreJob holds the launch here, with nothing
+		// started, until it ends.
+		done, err := g.desktop.launch(ctx)
+		if err != nil {
+			if g.detaching.Load() {
+				return stage.CordonEnd{}, fmt.Errorf("%w: %w", stage.ErrCordonDetached, err)
+			}
+			return stage.CordonEnd{}, err
+		}
+		defer done()
+	}
 	// The launch's context is canceled with ctx only until Detach begins.
 	launchCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
@@ -214,7 +253,7 @@ func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (sta
 		if requireProof {
 			// The launch's own error is what the driver acts on; a
 			// condition left unsettled is repaired by the host's next pass.
-			if settleErr := g.settle(ctx, class); settleErr != nil {
+			if settleErr := g.settle(ctx, class, err); settleErr != nil {
 				g.logger.Warn("settle the host's proof condition after a failed launch", "error", settleErr)
 			}
 		}
@@ -252,18 +291,17 @@ func (g *cordonGate) launchCredential(
 	return class, token, g.requiresProof(admission), nil
 }
 
-// launchable reports whether host's cordon launches class. The Simulator
-// class runs only on a named host: the daemon's own account holds the
-// owner's devices and the daemon. The desktop classes have no rule file
-// until #3631.
+// launchable reports whether host's cordon launches class. An uncordoned
+// class runs only on a named host: the daemon's own account holds the owner's
+// devices and desktop, and the daemon.
 func launchable(class domain.RunnerBackendClass, host domain.ExecutionHostID) bool {
 	switch class {
 	case domain.BackendCordonedHostProcess:
 		return true
-	case domain.BackendUncordonedSimulatorHostProcess:
+	case domain.BackendUncordonedSimulatorHostProcess, domain.BackendUncordonedDesktopHostProcess,
+		domain.BackendUncordonedSimulatorDesktopHostProcess:
 		return host != domain.DaemonHostID
-	case domain.BackendUncordonedDesktopHostProcess, domain.BackendUncordonedSimulatorDesktopHostProcess,
-		domain.BackendFreshVMReadOnlyVolumeHandoff, domain.BackendCredentialFreeHostVerification:
+	case domain.BackendFreshVMReadOnlyVolumeHandoff, domain.BackendCredentialFreeHostVerification:
 	}
 	return false
 }

@@ -156,6 +156,9 @@ func TestRefusalsCrossAsTheBackendsErrors(t *testing.T) {
 			var scan *cordon.ScanRefusalError
 			return errors.As(e, &scan) && errors.Is(e, ward.ErrOutputScanRefused) && !strings.Contains(e.Error(), "secret-name")
 		}},
+		"desktop busy": {ErrDesktopBusy, func(e error) bool {
+			return errors.Is(e, ErrDesktopBusy) && errors.Is(e, ErrNoAnswer)
+		}},
 		"build":    {ErrBuildMismatch, func(e error) bool { return errors.Is(e, ErrBuildMismatch) }},
 		"record":   {fmt.Errorf("%w: disk", cordon.ErrConformanceRecord), func(e error) bool { return errors.Is(e, cordon.ErrConformanceRecord) }},
 		"internal": {errors.New("anything"), func(e error) bool { return strings.Contains(e.Error(), "anything") }},

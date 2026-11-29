@@ -1,0 +1,116 @@
+package cordonhost
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
+)
+
+// TestDesktopIsUsedOnceAtATime: the launcher itself keeps the host's desktop
+// to one pass or launch, whatever its clients know. A launch whose client has
+// left still refuses a pass of either desktop class, and a pass still under
+// way keeps a launch of either waiting. Classes that need no desktop are
+// never held.
+func TestDesktopIsUsedOnceAtATime(t *testing.T) {
+	t.Parallel()
+	desktop, combined := domain.BackendUncordonedDesktopHostProcess, domain.BackendUncordonedSimulatorDesktopHostProcess
+	type held struct{ began, release chan struct{} }
+	newHeld := func() held { return held{make(chan struct{}, 1), make(chan struct{})} }
+	launch, pass := newHeld(), newHeld()
+	wait := func(h held) {
+		h.began <- struct{}{}
+		<-h.release
+	}
+	fake := func(class domain.RunnerBackendClass) *fakeServed {
+		return &fakeServed{
+			class: class, digest: digestOf(string(class)),
+			launch: func(context.Context, cordon.LaunchRequest) (cordon.LaunchResult, error) {
+				return cordon.LaunchResult{EndedBy: cordon.EndedByExited}, nil
+			},
+			full: func(context.Context) error { return nil },
+		}
+	}
+	cordoned, first, second := fake(domain.BackendCordonedHostProcess), fake(desktop), fake(combined)
+	first.launch = func(context.Context, cordon.LaunchRequest) (cordon.LaunchResult, error) {
+		wait(launch)
+		return cordon.LaunchResult{EndedBy: cordon.EndedByExited}, nil
+	}
+	second.full = func(context.Context) error { wait(pass); return nil }
+	second.launch = func(_ context.Context, req cordon.LaunchRequest) (cordon.LaunchResult, error) {
+		t.Errorf("run %s started after its client left", req.RunID)
+		return cordon.LaunchResult{EndedBy: cordon.EndedByExited}, nil
+	}
+	s := serve(t, "build", cordoned, first, second)
+	start := func(c *Client, class domain.RunnerBackendClass, runID string) chan error {
+		done := make(chan error, 1)
+		go func() {
+			req := launchRequest(t, runID)
+			req.Class = class
+			_, err := c.Launch(t.Context(), req)
+			done <- err
+		}()
+		return done
+	}
+
+	leaving := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	left := start(leaving, desktop, "run-left")
+	<-launch.began
+	leaving.Detach()
+	if err := <-left; err == nil {
+		t.Fatal("a launch whose client left has an end")
+	}
+	c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	for _, class := range []domain.RunnerBackendClass{desktop, combined} {
+		if err := c.Suite(class).Full(t.Context()); !errors.Is(err, ErrDesktopBusy) || !errors.Is(err, ErrNoAnswer) {
+			t.Fatalf("a pass of %s beside a launch = %v, want it put off", class, err)
+		}
+	}
+	if err := c.Suite(domain.BackendCordonedHostProcess).Full(t.Context()); err != nil {
+		t.Fatalf("a cordoned pass beside a desktop launch = %v", err)
+	}
+	close(launch.release)
+
+	// The launch gives the desktop back once its run has ended.
+	passed := make(chan error, 1)
+	go func() {
+		for {
+			err := c.Suite(combined).Full(t.Context())
+			if !errors.Is(err, ErrDesktopBusy) {
+				passed <- err
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	<-pass.began
+	// A launch whose client leaves while it waits never starts.
+	abandoning := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	abandoned := start(abandoning, combined, "run-abandoned")
+	select {
+	case err := <-abandoned:
+		t.Fatalf("a launch beside a pass ended at once: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	abandoning.Detach()
+	if err := <-abandoned; err == nil {
+		t.Fatal("a launch whose client left has an end")
+	}
+	launched := start(c, desktop, "run-waits")
+	select {
+	case <-launch.began:
+		t.Fatal("a launch started beside a pass")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := <-start(c, domain.BackendCordonedHostProcess, "run-cordoned"); err != nil {
+		t.Fatalf("a cordoned launch beside a desktop pass = %v", err)
+	}
+	close(pass.release)
+	if err := errors.Join(<-passed, <-launched); err != nil {
+		t.Fatal(err)
+	}
+	<-launch.began
+}

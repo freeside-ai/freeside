@@ -110,8 +110,87 @@ func testHello(desktop bool) cordonhost.Hello {
 	normal := cordon.MemoryPressureNormal
 	return cordonhost.Hello{
 		Build: "build", Configurations: testConfigurations("config"),
-		Account: cordonhost.Account{Name: "agent", UID: 501}, Facts: &cordon.HostFacts{DesktopSession: desktop},
+		Account: cordonhost.Account{Name: "agent", UID: 501}, Facts: &cordon.HostFacts{
+			ScreenRecording: true, Accessibility: true, Console: true, DesktopSession: desktop,
+		},
 		MemoryPressure: &normal,
+	}
+}
+
+// TestHostObserverFollowsDesktopControl: the host carries no_desktop_control
+// exactly when a hello lacks either approval or the console, keeps it while
+// the host can't be reached, and has its desktop classes forgotten once, at
+// the first joins after it clears. A desktop class is joined only on a
+// hello that has desktop control.
+func TestHostObserverFollowsDesktopControl(t *testing.T) {
+	t.Parallel()
+	st := namedHostStore(t)
+	var (
+		hello cordonhost.Hello
+		err   error
+		calls []string
+	)
+	o := newHostObserver(namedTestHost, func(context.Context) (cordonhost.Hello, error) { return hello, err },
+		st, slog.New(slog.DiscardHandler), func() { calls = append(calls, "regained") },
+		func(_ context.Context, class domain.RunnerBackendClass, _ func() domain.Digest, _ string) {
+			calls = append(calls, string(class))
+		})
+	without := func(clear func(*cordon.HostFacts)) cordonhost.Hello {
+		h := testHello(true)
+		clear(h.Facts)
+		return h
+	}
+	withheld := []domain.ExecutionHostCondition{domain.ExecutionHostNoDesktopControl}
+	for _, step := range []struct {
+		name     string
+		hello    cordonhost.Hello
+		err      error
+		want     []domain.ExecutionHostCondition
+		regained bool
+	}{
+		{"approved at first", testHello(true), nil, nil, false},
+		{"no Screen Recording", without(func(f *cordon.HostFacts) { f.ScreenRecording = false }), nil, withheld, false},
+		{"approved again", testHello(true), nil, nil, true},
+		{"still approved", testHello(true), nil, nil, false},
+		{"no Accessibility", without(func(f *cordon.HostFacts) { f.Accessibility = false }), nil, withheld, false},
+		{"neither", without(func(f *cordon.HostFacts) { f.Accessibility, f.ScreenRecording = false, false }), nil, withheld, false},
+		{
+			"unreachable",
+			cordonhost.Hello{},
+			errors.New("refused"),
+			[]domain.ExecutionHostCondition{domain.ExecutionHostNoDesktopControl, domain.ExecutionHostUnreachable},
+			false,
+		},
+		{"back, approved", testHello(true), nil, nil, true},
+		{"another account at the console", without(func(f *cordon.HostFacts) { f.Console = false }), nil, withheld, false},
+		{"the console again", testHello(true), nil, nil, true},
+	} {
+		hello, err = step.hello, step.err
+		hello.Configurations = append(hello.Configurations, cordonhost.ClassConfiguration{
+			Class: domain.BackendUncordonedDesktopHostProcess, Digest: proofsDigest,
+		})
+		reached, observeErr := o.observe(t.Context())
+		if observeErr != nil || reached != (step.err == nil) {
+			t.Fatalf("%s: observe = %t, %v", step.name, reached, observeErr)
+		}
+		if got := hostConditions(t, st); !slices.Equal(got, step.want) {
+			t.Fatalf("%s: conditions = %v, want %v", step.name, got, step.want)
+		}
+		if !reached {
+			continue
+		}
+		calls = nil
+		o.joinClasses(t.Context())
+		want := []string{string(domain.BackendCordonedHostProcess), string(domain.BackendUncordonedSimulatorHostProcess)}
+		if len(step.want) == 0 {
+			want = append(want, string(domain.BackendUncordonedDesktopHostProcess))
+		}
+		if step.regained {
+			want = append([]string{"regained"}, want...)
+		}
+		if !slices.Equal(calls, want) {
+			t.Fatalf("%s: the joins called %v, want %v", step.name, calls, want)
+		}
 	}
 }
 
@@ -126,7 +205,7 @@ func TestHostObserverRecordsTheHello(t *testing.T) {
 		err   error
 	)
 	o := newHostObserver(namedTestHost, func(context.Context) (cordonhost.Hello, error) { return hello, err },
-		st, slog.New(slog.DiscardHandler), nil)
+		st, slog.New(slog.DiscardHandler), nil, nil)
 	noFacts := testHello(true)
 	noFacts.Facts = nil
 	zero, warning := cordon.MemoryPressure(0), cordon.MemoryPressure(2)
@@ -263,7 +342,7 @@ func TestHostObserverJoinsAndStopsForARemovedHost(t *testing.T) {
 		on     string
 	}
 	joins := make(chan join, 8)
-	o := newHostObserver(namedTestHost, hello, st, slog.New(slog.DiscardHandler),
+	o := newHostObserver(namedTestHost, hello, st, slog.New(slog.DiscardHandler), func() {},
 		func(_ context.Context, class domain.RunnerBackendClass, digest func() domain.Digest, launcher string) {
 			joins <- join{class, digest, launcher}
 		})
@@ -330,6 +409,11 @@ func TestComposeNamedHostPinsTheRecordedKey(t *testing.T) {
 	}
 	if h.gate == nil || h.forward == nil || h.observer == nil {
 		t.Fatalf("composed %+v, want a gate, a forward, and an observer", h)
+	}
+	facts := &cordon.HostFacts{ScreenRecording: true}
+	h.observer.newest.Store(&cordonhost.Hello{Facts: facts})
+	if got := h.gate.facts(); got != facts {
+		t.Fatalf("the gate reads facts %+v, want its host's newest %+v", got, facts)
 	}
 	body, err := os.ReadFile(filepath.Join(state, executionHostsDir, string(namedTestHost), "known_hosts")) //nolint:gosec // G304: the test's state directory
 	if err != nil {

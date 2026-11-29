@@ -23,13 +23,28 @@ static int cordon_desktop_session(int *gui) {
 	*gui = (bits & sessionHasGraphicAccess) ? 1 : 0;
 	return 0;
 }
+
+// The console is the session whose windows the host's screen shows. A
+// session the window server doesn't know has no dictionary and doesn't hold
+// it. A locked screen still holds it.
+static int cordon_on_console(void) {
+	CFDictionaryRef session = CGSessionCopyCurrentDictionary();
+	if (session == NULL) {
+		return 0;
+	}
+	CFTypeRef on = CFDictionaryGetValue(session, kCGSessionOnConsoleKey);
+	int held = on != NULL && CFGetTypeID(on) == CFBooleanGetTypeID() && CFBooleanGetValue((CFBooleanRef)on);
+	CFRelease(session);
+	return held;
+}
 */
 import "C"
 
 import "fmt"
 
-// readHostFacts asks TCC about the two approvals and the security server
-// about this process's session.
+// readHostFacts asks TCC about the two approvals, the security server about
+// this process's session, and the window server whether that session holds
+// the console.
 func readHostFacts() (HostFacts, error) {
 	var gui C.int
 	if status := C.cordon_desktop_session(&gui); status != 0 {
@@ -39,5 +54,6 @@ func readHostFacts() (HostFacts, error) {
 		ScreenRecording: C.cordon_screen_recording() == 1,
 		Accessibility:   C.cordon_accessibility() == 1,
 		DesktopSession:  gui == 1,
+		Console:         C.cordon_on_console() == 1,
 	}, nil
 }

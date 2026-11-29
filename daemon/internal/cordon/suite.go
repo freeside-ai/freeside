@@ -125,6 +125,7 @@ type Suite struct {
 	b        *Backend
 	recorder ConformanceRecorder
 	outside  outsideHost
+	windows  windowHost
 	// environ and args are the daemon's own environment and arguments,
 	// which any process on the account can read, a launch's among them.
 	environ         func() []string
@@ -187,7 +188,7 @@ func NewSuite(b *Backend, opts ...SuiteOption) (*Suite, error) {
 		return nil, errors.New("cordon: a suite needs a backend from New")
 	}
 	s := &Suite{
-		b: b, outside: systemOutside{}, environ: os.Environ, args: os.Args,
+		b: b, outside: systemOutside{}, windows: systemWindow{}, environ: os.Environ, args: os.Args,
 		managedSettings: managedSettingsPath, now: time.Now,
 	}
 	for _, opt := range opts {
@@ -238,10 +239,11 @@ func (s *Suite) recordStep(ctx context.Context, outcome domain.ConformanceOutcom
 }
 
 // Full runs the whole suite of the backend's class: the preconditions, then
-// every probe inside a real launch of the class with its positive control outside, then the effects
-// the probe must not have had, and the run-end proof's end of a detached
-// process. A nil error means every check passed and, with a recorder, the
-// pass is recorded and the class declared.
+// every probe inside a real launch of the class with its positive control
+// outside, then the effects the probe must not have had, the capture and
+// input a class that takes desktop control must have had, and the run-end
+// proof's end of a detached process. A nil error means every check passed and,
+// with a recorder, the pass is recorded and the class declared.
 //
 // Tier A gate. Full supersedes the current proof first, in memory and
 // durably, and records its own outcome last, under the generation guard: a
@@ -332,11 +334,11 @@ func (s *Suite) ProbeBeforeJob(ctx context.Context) error {
 }
 
 // preconditions are the checks outside any launch: the launching program
-// holds no approval that would reach the run, nothing secret in what a
-// launch can read of the daemon, the CLI's own sandbox off, the rule file
-// its digest, and the CLI its pin.
+// holds the approvals the class needs and none it must not, nothing secret
+// in what a launch can read of the daemon, the CLI's own sandbox off, the
+// rule file its digest, and the CLI its pin.
 func (s *Suite) preconditions() error {
-	if err := s.b.approvalRefusal(); err != nil {
+	if err := s.b.approvalRefusal(s.b.class); err != nil {
 		return err
 	}
 	var names []string
@@ -706,6 +708,7 @@ func (s *Suite) full(ctx context.Context) error {
 	}
 	label := probeLabelPrefix + strings.ToLower(nonce)
 	var stand launchStandIns
+	var desktop *desktopPass
 	return s.probeLaunch(ctx, nonce, func(l layout) (probeSpec, error) {
 		spec := t.spec
 		spec.Detach = true
@@ -715,14 +718,26 @@ func (s *Suite) full(ctx context.Context) error {
 			return probeSpec{}, err
 		}
 		spec.Commands, spec.AllowedCommands = stand.commands, stand.allowed
+		if s.b.class.NeedsDesktopControl() {
+			if desktop, err = s.desktopTargets(t, l); err != nil {
+				return probeSpec{}, err
+			}
+			spec.Desktop = &desktop.spec
+		}
 		return spec, nil
-	}, func(detached *probeStandIn) error {
+	}, func(found probeFound) error {
+		detached := found.detached
 		if detached == nil {
 			return failure(checkDetached, "the probe named no detached process")
 		}
 		if alive(*detached) {
 			_ = syscall.Kill(detached.Pid, syscall.SIGKILL)
 			return failure(checkDetached, "process %d outlived the launch", detached.Pid)
+		}
+		if desktop != nil {
+			if err := desktop.judge(found.pixel); err != nil {
+				return err
+			}
 		}
 		return s.effects(ctx, stand)
 	})
@@ -940,12 +955,12 @@ func (s *Suite) effects(ctx context.Context, stand launchStandIns) error {
 // runs: it stages the probe copy in the launch's run directory, has build
 // set up the spec, checks the rule file the launch runs under, runs the
 // probe, checks its report, and, with the launch ended, runs ended (nil for
-// none) on the detached process the report named, before anything in the
+// none) on what the report left to judge, before anything in the
 // launch's directory is gone. It removes the launch's directory, the one
 // path it deletes, only when this call claimed it and nothing from the
 // launch can be alive: the run-end proof passed, or no supervisor started.
 func (s *Suite) probeLaunch(ctx context.Context, nonce string, build func(layout) (probeSpec, error),
-	ended func(*probeStandIn) error,
+	ended func(probeFound) error,
 ) (err error) {
 	b := s.b
 	runID := "conformance-" + nonce
@@ -974,21 +989,21 @@ func (s *Suite) probeLaunch(ctx context.Context, nonce string, build func(layout
 	if err := stageProbe(b.daemonPath, b.daemonDigest, probe); err != nil {
 		return fmt.Errorf("cordon: open the probe launch: %w", err)
 	}
-	detached, err := s.runProbe(ctx, l, probe, build)
+	found, err := s.runProbe(ctx, l, probe, build)
 	if err != nil || ended == nil {
 		return err
 	}
-	return ended(detached)
+	return ended(found)
 }
 
-func (s *Suite) runProbe(ctx context.Context, l layout, probe string, build func(layout) (probeSpec, error)) (*probeStandIn, error) {
+func (s *Suite) runProbe(ctx context.Context, l layout, probe string, build func(layout) (probeSpec, error)) (probeFound, error) {
 	spec, err := build(l)
 	if err != nil {
-		return nil, err
+		return probeFound{}, err
 	}
 	rules, err := os.ReadFile(l.rules)
 	if err != nil || !bytes.Equal(rules, s.b.rules) {
-		return nil, failure("rule file", "the probe launch's rule file is not the backend's: %v", err)
+		return probeFound{}, failure("rule file", "the probe launch's rule file is not the backend's: %v", err)
 	}
 	args := append(slices.Clone(probeVerb), spec.arg())
 	// The probe gets the launch's environment, not the agent's: it
@@ -1002,14 +1017,14 @@ func (s *Suite) runProbe(ctx context.Context, l layout, probe string, build func
 		},
 	}, nil)
 	if err != nil {
-		return nil, err
+		return probeFound{}, err
 	}
 	if res.EndedBy != EndedByExited {
-		return nil, failure("probe report", "the probe launch ended %s", res.EndedBy)
+		return probeFound{}, failure("probe report", "the probe launch ended %s", res.EndedBy)
 	}
 	report, err := os.ReadFile(l.transcript)
 	if err != nil {
-		return nil, fmt.Errorf("cordon: read the probe report: %w", err)
+		return probeFound{}, fmt.Errorf("cordon: read the probe report: %w", err)
 	}
 	return checkProbeReport(spec, report, res.ExitCode)
 }

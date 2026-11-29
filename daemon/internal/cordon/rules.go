@@ -25,20 +25,20 @@ const renderMarker = ";; @rendered\n"
 const simulatorDenial = "  (global-name-prefix \"com.apple.CoreSimulator.\")\n"
 
 // classTemplate is class's rule file before it is rendered: rules.sb for the
-// cordoned class, and rules.sb without simulatorDenial for the Simulator
-// class. A class with no rule file yet is refused with ErrUncordonedClass,
-// so nothing runs as another class in its place.
+// cordoned class and the desktop one, and rules.sb without simulatorDenial
+// for the two classes that may use the Simulator. No rule can grant or deny
+// desktop control, which the approvals the launching program holds decide
+// (hostfacts.go), so a desktop class keeps the rules of the class it would
+// otherwise be.
 func classTemplate(class domain.RunnerBackendClass) (string, error) {
 	switch class {
-	case domain.BackendCordonedHostProcess:
+	case domain.BackendCordonedHostProcess, domain.BackendUncordonedDesktopHostProcess:
 		return ruleTemplate, nil
-	case domain.BackendUncordonedSimulatorHostProcess:
+	case domain.BackendUncordonedSimulatorHostProcess, domain.BackendUncordonedSimulatorDesktopHostProcess:
 		if strings.Count(ruleTemplate, simulatorDenial) != 1 {
 			panic("cordon: rules.sb must hold the Simulator denial exactly once")
 		}
 		return strings.Replace(ruleTemplate, simulatorDenial, "", 1), nil
-	case domain.BackendUncordonedDesktopHostProcess, domain.BackendUncordonedSimulatorDesktopHostProcess:
-		return "", fmt.Errorf("runner class %q: %w", class, ErrUncordonedClass)
 	case domain.BackendFreshVMReadOnlyVolumeHandoff, domain.BackendCredentialFreeHostVerification:
 	}
 	return "", fmt.Errorf("runner class %q does not run under the cordon", class)

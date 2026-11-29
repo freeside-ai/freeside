@@ -20,10 +20,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// ErrUncordonedClass refuses a launch of an uncordoned class the backend has
-// no rule file for: a class it wasn't built for, or one no backend can be
-// built for until #3631 adds its rules. Nothing runs as another class in its
-// place.
+// ErrUncordonedClass refuses a launch of an uncordoned class the backend
+// wasn't built for, so it has no rule file for it. Nothing runs as another
+// class in its place.
 var ErrUncordonedClass = errors.New("cordon: the backend has no rule file for an uncordoned class")
 
 // SimulatorPrefixVariable names the environment variable that gives a
@@ -316,7 +315,7 @@ func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 	}
 	// Whatever RequireProof says: an approval the launching program holds
 	// reaches the run whether or not a pass declared the class.
-	if err := b.approvalRefusal(); err != nil {
+	if err := b.approvalRefusal(b.class); err != nil {
 		return LaunchResult{}, err
 	}
 	if req.RequireProof {

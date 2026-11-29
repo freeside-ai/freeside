@@ -340,12 +340,27 @@ func TestOwnTargetRefusesAnotherJob(t *testing.T) {
 
 // passingProbe is a fake probe that proves every check of its spec.
 func passingProbe(spec processSpec, p *fakeProcess) {
+	reportPassing(spec)
+	p.exit(0)
+}
+
+// reportPassing writes the report that proves every check of spec's probe,
+// and returns the probe's own spec.
+func reportPassing(spec processSpec) probeSpec {
 	var probe probeSpec
 	_ = json.Unmarshal([]byte(spec.argv[len(spec.argv)-1]), &probe)
+	var lines []string
 	for _, check := range probe.checks() {
-		_, _ = spec.stdout.Write([]byte("ok " + check + "\n"))
+		lines = append(lines, "ok "+check)
 	}
-	p.exit(0)
+	if probe.Desktop != nil {
+		lines = append(lines, pixelLine(standInColor))
+	}
+	if probe.Detach {
+		lines = append(lines, detachedLine(1<<30, 1))
+	}
+	_, _ = spec.stdout.Write([]byte(strings.Join(lines, "\n") + "\n"))
+	return probe
 }
 
 // TestProbeLaunchChecksEffectsBeforeItRemovesTheLaunch shows the effect
@@ -365,7 +380,7 @@ func TestProbeLaunchChecksEffectsBeforeItRemovesTheLaunch(t *testing.T) {
 		err := s.probeLaunch(t.Context(), "N0NCE", func(launched layout) (probeSpec, error) {
 			l = launched
 			return probeSpec{Reads: []probeRead{{Path: "/absent"}}}, nil
-		}, func(*probeStandIn) error {
+		}, func(probeFound) error {
 			if _, err := os.Stat(l.ctl); err != nil {
 				t.Errorf("the launch's directory is gone before the effects: %v", err)
 			}

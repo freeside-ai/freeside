@@ -79,11 +79,15 @@ func TestSimulatorRulesLiftOneDenial(t *testing.T) {
 	if !strings.Contains(string(simulator), "(deny mach-lookup\n  (global-name-prefix \"com.apple.container.\"))") {
 		t.Fatal("the Simulator rules lost the container runtime's denial")
 	}
-	for _, class := range []domain.RunnerBackendClass{
-		domain.BackendUncordonedDesktopHostProcess, domain.BackendUncordonedSimulatorDesktopHostProcess,
+	// Desktop control has no rule of its own, so each desktop class runs
+	// the rules of the class it would otherwise be.
+	for class, want := range map[domain.RunnerBackendClass][]byte{
+		domain.BackendUncordonedDesktopHostProcess:          cordonedRules(t, cfg),
+		domain.BackendUncordonedSimulatorDesktopHostProcess: simulator,
 	} {
-		if _, err := NewForClass(cfg, class, noSeeder{}); !errors.Is(err, ErrUncordonedClass) {
-			t.Errorf("NewForClass(%s) = %v, want ErrUncordonedClass", class, err)
+		b, err := NewForClass(cfg, class, noSeeder{})
+		if err != nil || !bytes.Equal(b.rules, want) {
+			t.Errorf("NewForClass(%s): %v, or rules other than its base class's", class, err)
 		}
 	}
 	if _, err := RenderRules(cfg, domain.BackendFreshVMReadOnlyVolumeHandoff); err == nil {
@@ -130,8 +134,19 @@ func TestCordonedConfigurationIsUnchanged(t *testing.T) {
 	if want := domain.Digest("sha256:6140cde22d018792f55775c8a5dfe5b8d65b2215e96031e8986e0a23483f7d70"); configuration != want {
 		t.Errorf("cordoned configuration = %s, want %s", configuration, want)
 	}
-	if simulatorRules, simulator := digests(domain.BackendUncordonedSimulatorHostProcess); simulatorRules == rules || simulator == configuration {
-		t.Errorf("the Simulator class shares a digest: rules %s, configuration %s", simulatorRules, simulator)
+	if simulatorRules, _ := digests(domain.BackendUncordonedSimulatorHostProcess); simulatorRules == rules {
+		t.Errorf("the Simulator class shares the cordoned rules' digest %s", simulatorRules)
+	}
+	seen := map[domain.Digest]domain.RunnerBackendClass{configuration: domain.BackendCordonedHostProcess}
+	for _, class := range []domain.RunnerBackendClass{
+		domain.BackendUncordonedSimulatorHostProcess, domain.BackendUncordonedDesktopHostProcess,
+		domain.BackendUncordonedSimulatorDesktopHostProcess,
+	} {
+		_, digest := digests(class)
+		if other, taken := seen[digest]; taken {
+			t.Errorf("%s and %s share the configuration digest %s", class, other, digest)
+		}
+		seen[digest] = class
 	}
 }
 

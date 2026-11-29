@@ -50,8 +50,13 @@ func TestMain(m *testing.M) {
 	if fixed := agentArgs(nil); len(args) >= len(fixed) && slices.Equal(args[:len(fixed)], fixed) {
 		args = args[len(fixed):]
 	}
+	// A desktop class's suite runs this binary as its stand-in.
+	if len(args) >= len(standInVerb) && slices.Equal(args[:len(standInVerb)], standInVerb) {
+		os.Exit(RunStandIn(args[len(standInVerb):], os.Stdin))
+	}
 	// A probe launch runs the staged copy of this binary as the daemon.
 	if len(args) > len(probeVerb) && slices.Equal(args[:len(probeVerb)], probeVerb) {
+		probeDesktopActions = newLaunchedActions()
 		os.Exit(RunProbe(args[len(probeVerb):], os.Stdout))
 	}
 	if len(args) > 0 && args[0] == fakeAgentArg {
@@ -119,6 +124,8 @@ func fakeAgent(args []string) int {
 			return 2
 		}
 		return 0
+	case "desktop":
+		return useDesktop([]byte(args[1]))
 	case "idle":
 		select {}
 	case "env":

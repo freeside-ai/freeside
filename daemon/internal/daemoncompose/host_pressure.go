@@ -104,7 +104,7 @@ func (w *hostPressureWatcher) observe(ctx context.Context) error {
 		return err
 	}
 	switch {
-	case !changed:
+	case len(changed) == 0:
 	case withhold:
 		w.logger.Warn("host takes no new cordoned launch: its memory pressure isn't normal",
 			"host", string(domain.DaemonHostID), "memory_pressure", pressureLevel(level), "error", readErr)

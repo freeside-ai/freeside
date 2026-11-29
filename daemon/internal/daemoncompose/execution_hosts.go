@@ -242,7 +242,9 @@ func composeNamedHost(
 	if err != nil {
 		return namedHost{}, err
 	}
+	proofs.Desktop(host.ID).started = client.Started
 	observer := newHostObserver(host.ID, client.Hello, gates.store, logger,
+		func() { proofs.ForgetDesktop(host.ID) },
 		func(ctx context.Context, class domain.RunnerBackendClass, digest func() domain.Digest, launcher string) {
 			err := proofs.Join(ctx, host.ID, class, client.Suite(class), digest, launcher)
 			if err != nil && ctx.Err() == nil {
@@ -258,9 +260,9 @@ func composeNamedHost(
 	if err != nil {
 		return namedHost{}, err
 	}
-	return namedHost{
-		gate: newCordonGate(client, host.ID, proofs, gates), forward: forward, observer: observer,
-	}, nil
+	gate := newCordonGate(client, host.ID, proofs, gates)
+	gate.facts = observer.facts
+	return namedHost{gate: gate, forward: forward, observer: observer}, nil
 }
 
 // cordonGates are every composed host's gate. Close detaches them all and
@@ -298,30 +300,39 @@ type hostConditionStore interface {
 // hostObserveInterval:
 //
 //   - A hello with host facts clears unreachable, sets or clears
-//     no_desktop_session from the facts, and sets or clears memory_pressure
-//     from the level: one that isn't normal, or none, sets it.
+//     no_desktop_session and no_desktop_control from the facts, the second
+//     being set unless the host holds both approvals and the console, and sets
+//     or clears memory_pressure from the level: one that isn't normal, or
+//     none, sets it.
 //   - A hello that fails, the forward being down, the launcher being on
 //     another build (until #3112 gives that its own state), or its facts
 //     unreadable (which refuses every launch), sets unreachable and leaves
-//     no_desktop_session and memory_pressure as they were. unreachable
-//     closes the host meanwhile, and the hello that clears it records the
-//     pressure in the same write.
+//     no_desktop_session, no_desktop_control, and memory_pressure as they
+//     were. unreachable closes the host meanwhile, and the hello that clears
+//     it records the others in the same write.
 //
 // It reads the host before it writes and opens a Write only on a change,
 // because every Write moves the server revision. After the first good
 // hello, and each one after, it calls join for each class that hello names,
 // in the hello's order, the cordoned class first, with a reader of the newest
 // hello's configuration digest for the class and the launcher process that
-// answered. join decides whether the class needs a pass.
+// answered. join decides whether the class needs a pass. When
+// no_desktop_control clears, it calls desktopRegained before those joins, so
+// the host's desktop classes are proved without waiting for the doctor.
 type hostObserver struct {
 	host   domain.ExecutionHostID
 	hello  func(context.Context) (cordonhost.Hello, error)
 	store  hostConditionStore
 	now    func() time.Time
 	logger *slog.Logger
-	join   hostJoin
-	newest atomic.Pointer[cordonhost.Hello]
-	wake   chan struct{}
+	// desktopRegained forgets what the host's desktop classes were proved
+	// under. It may wait out a pass, so only the joins' goroutine calls it.
+	desktopRegained func()
+	join            hostJoin
+	newest          atomic.Pointer[cordonhost.Hello]
+	// regained is set when no_desktop_control clears, for the next joins.
+	regained atomic.Bool
+	wake     chan struct{}
 }
 
 // hostJoin joins a class to its host's proofs: the class, a reader of its
@@ -330,11 +341,11 @@ type hostJoin func(context.Context, domain.RunnerBackendClass, func() domain.Dig
 
 func newHostObserver(
 	host domain.ExecutionHostID, hello func(context.Context) (cordonhost.Hello, error), st hostConditionStore,
-	logger *slog.Logger, join hostJoin,
+	logger *slog.Logger, desktopRegained func(), join hostJoin,
 ) *hostObserver {
 	return &hostObserver{
 		host: host, hello: hello, store: st, now: func() time.Time { return time.Now().UTC() },
-		logger: logger, join: join, wake: make(chan struct{}, 1),
+		logger: logger, desktopRegained: desktopRegained, join: join, wake: make(chan struct{}, 1),
 	}
 }
 
@@ -356,13 +367,30 @@ func (o *hostObserver) configurationDigest(class domain.RunnerBackendClass) doma
 	return ""
 }
 
-// joinClasses joins each class the newest hello names, one after another.
+// facts are the newest hello's, or nil.
+func (o *hostObserver) facts() *cordon.HostFacts {
+	if hello := o.newest.Load(); hello != nil {
+		return hello.Facts
+	}
+	return nil
+}
+
+// joinClasses first has the desktop classes proved again if the host regained
+// desktop control, then joins each class the newest hello names, one after
+// another, but a desktop class only while that hello has desktop control:
+// without it the pass would only record its refusal, at every hello.
 // A later pass of one class may overlap another's; each names its stand-ins
 // with a nonce of its own.
 func (o *hostObserver) joinClasses(ctx context.Context) {
+	if o.regained.Swap(false) {
+		o.desktopRegained()
+	}
 	hello := o.newest.Load()
 	for _, configuration := range hello.Configurations {
 		class := configuration.Class
+		if facts := o.facts(); class.NeedsDesktopControl() && (facts == nil || !facts.DesktopControl()) {
+			continue
+		}
 		o.join(ctx, class, func() domain.Digest { return o.configurationDigest(class) }, hello.Launcher)
 	}
 }
@@ -426,14 +454,18 @@ func (o *hostObserver) observe(ctx context.Context) (bool, error) {
 	if reached {
 		want = append(want,
 			hostConditionWant{domain.ExecutionHostNoDesktopSession, !hello.Facts.DesktopSession},
+			hostConditionWant{domain.ExecutionHostNoDesktopControl, !hello.Facts.DesktopControl()},
 			hostConditionWant{domain.ExecutionHostMemoryPressure, withholdsLaunches(hello.MemoryPressure)})
 	}
 	changed, writeErr := applyHostConditions(ctx, o.store, o.host, o.now(), want)
-	if changed {
+	if writeErr == nil && slices.Contains(changed, hostConditionWant{domain.ExecutionHostNoDesktopControl, false}) {
+		o.regained.Store(true)
+	}
+	if len(changed) > 0 {
 		switch {
 		case reached:
-			o.logger.Info("execution host reached", "host", string(o.host),
-				"desktop_session", hello.Facts.DesktopSession, "memory_pressure", pressureLevel(hello.MemoryPressure))
+			o.logger.Info("execution host reached", "host", string(o.host), "desktop_session", hello.Facts.DesktopSession,
+				"desktop_control", hello.Facts.DesktopControl(), "memory_pressure", pressureLevel(hello.MemoryPressure))
 		case err == nil:
 			o.logger.Warn("execution host unreachable: its launcher can't read its host facts", "host", string(o.host))
 		default:
@@ -449,17 +481,17 @@ type hostConditionWant struct {
 }
 
 // applyHostConditions brings the host's conditions to want, opening a
-// Write only when the host as read differs, and reports whether it wrote.
+// Write only when the host as read differs, and returns what it changed.
 func applyHostConditions(
 	ctx context.Context, st hostConditionStore, id domain.ExecutionHostID, now time.Time, want []hostConditionWant,
-) (bool, error) {
+) ([]hostConditionWant, error) {
 	var host domain.ExecutionHost
 	if err := st.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
 		host, err = tx.ExecutionHost(ctx, id)
 		return err
 	}); err != nil {
-		return false, err
+		return nil, err
 	}
 	var changes []hostConditionWant
 	for _, w := range want {
@@ -469,9 +501,9 @@ func applyHostConditions(
 		}
 	}
 	if len(changes) == 0 {
-		return false, nil
+		return nil, nil
 	}
-	return true, st.Write(ctx, func(tx *store.WriteTx) error {
+	return changes, st.Write(ctx, func(tx *store.WriteTx) error {
 		for _, c := range changes {
 			var err error
 			if c.in {

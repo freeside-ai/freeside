@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
 // CheckRequest is one check launch: one recipe command run in a fresh
@@ -73,8 +75,9 @@ func (b *Backend) Check(ctx context.Context, req CheckRequest) (CheckResult, err
 	}
 	// As for a writer, whatever RequireProof says: an approval the
 	// launching program holds reaches a check's command as it reaches an
-	// agent.
-	if err := b.approvalRefusal(); err != nil {
+	// agent. A check takes no desktop control, so it is held to the cordoned
+	// class's rule on every backend.
+	if err := b.approvalRefusal(domain.BackendCordonedHostProcess); err != nil {
 		return CheckResult{}, err
 	}
 	if req.RequireProof {

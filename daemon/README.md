@@ -8089,7 +8089,7 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   `unattended` where no host's cordon declares its four capabilities,
   holds its own invocation under `backend_not_conformant`
   (`ErrCordonNotConformant`) and records nothing. It never runs on the
-  ward. A host whose cordon's proof failed is closed to every launch, so an
+  ward. A host whose cordon's proof failed is closed to every cordoned launch, so an
   attended one whose only host is so closed waits under
   `cordoned_launch_cap` until the proof passes, though attended needs no
   proof. So a daemon with no `-cordon-agent-cli` holds every writer until a
@@ -8116,7 +8116,8 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
 - **An uncordoned launch never runs on the daemon owner's account.**
   Admission places it on a host (`engine.placeUncordoned`): it closes the
   daemon owner's host with the setting's own conditions (`no_simulator`,
-  `no_desktop_control`), any host in a condition that closes every launch,
+  `no_desktop_control`), any host in a condition that closes every launch
+  (other than the recorded `proof_not_current`, which is the cordoned class's),
   any host in a `no_simulator` or `no_desktop_control` the class needs, and
   under `unattended` any host where this daemon yields no configuration
   for the class or has no passed proof of it (`proof_not_current`), then
@@ -8133,14 +8134,47 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   whose open hosts are all full, or that has an older cordoned launch
   waiting ahead, holds the same way. Neither joins the cordoned launch
   order, so it holds back no cordoned launch, and a later pass admits it.
-- **Only the Simulator class runs, and only on a named host.** The daemon's
-  host yields no configuration for it and runs no suite of it. The desktop
-  class and the combined one have no rule file until #3631 adds theirs, so
-  the composed daemon yields no configuration for them (every `unattended`
-  one holds on `proof_not_current`), the cordon gate refuses them before it
-  reads a token, the backend refuses them (`cordon.ErrUncordonedClass`)
-  before any process starts, and the stage driver refuses every uncordoned
-  start on the daemon's host.
+- **The uncordoned classes run only on a named host.** The daemon's host
+  yields no configuration for them and runs no suite of them, the cordon
+  gate there refuses them before it reads a token, and the stage driver
+  refuses every uncordoned start there. The desktop class runs under the
+  cordon's rule file and the combined one under the Simulator class's.
+- **Under `unattended`, a class is admitted on its own proof.** An
+  uncordoned launch needs its own class's passed proof on the host and not
+  the cordoned one, so a host with a passed desktop proof and a failed
+  cordoned proof takes desktop launches and no cordoned ones. A cordoned
+  proof admits no uncordoned launch.
+- **Desktop control needs both approvals and the console.** Screen Recording
+  and Accessibility are macOS approvals of the launcher, and the console is
+  the host's screen and input (Serve Cordoned Launches From A Host). A host
+  that reports all three runs desktop and combined launches, and its
+  launcher refuses Simulator-only launches and checks. Cordoned launches are
+  refused there as well, whether or not the session holds the console. The
+  other hosts run all of those and refuse desktop and combined launches.
+- **One desktop-control run per host at a time.** Two would share one
+  console. A second one waits as a second Simulator run does (below), and
+  the admitting write refuses it
+  (`store.WriteTx.RequireDesktopControlFree`).
+- **A desktop class's proof reads what capture and input did.** Its full
+  pass adds two checks to the class's denials. Outside the launch, the suite
+  shows a small window of its own (`freesided cordon stand-in`) on the
+  host's console. The probe inside the launch captures that window, clicks
+  it only if the capture shows it, and types into it once the click has
+  arrived. The suite passes on the
+  captured color and the window's own log, never on either tool's exit
+  status. The pass fails while an approval or the console is missing, with
+  no launch started.
+- **A pass and a run never share the console.** The joining and scheduled
+  passes of a desktop class skip, and record nothing, while a desktop-control
+  run has started on the host, or may have because the host doesn't answer.
+  The class is proved after the run, at the next hello when it was due. The
+  passes of the two desktop classes never overlap on one host, a job of
+  either is refused while one runs, in every operating mode, and a launch
+  that began meanwhile waits for it. An admitted run that never started
+  skips no pass: after a launcher restart it waits for one. The launcher
+  keeps the two apart as well, for a pass or a launch whose connection
+  dropped: it refuses the pass, which records nothing and runs at a later
+  hello, and the launch waits for as long as its daemon stays connected.
 - **A Simulator run's rules are the cordon's without the CoreSimulator
   denial.** The container services stay denied with the rest. The class has
   its own configuration digest and its own suite, which fails when the
@@ -8274,6 +8308,21 @@ On its first run, check what the log prints for the booted device's
 `launchd_sim`, and record here whether its arguments name the device's data
 path. If they don't, drop the path match from `simdevices_darwin.go`: the
 rule that a `launchd_sim` from before the run doesn't hold it stays.
+
+The desktop live test, `TestLiveDesktopRun`, has its own opt-in, because it
+captures the screen and posts a click and keys. Run it on an extra host, as
+its run account, in a desktop session that holds the console, from an app
+that holds both approvals, such as a Terminal granted them for the test;
+take them away afterward. A launch of the desktop class captures a window
+the test shows, clicks it, and types into it, and the test passes on the
+captured color and the window's own log. Keep your hands off the keyboard
+and mouse while it runs. Like the other launch tests, it skips inside a
+sandbox, so run it with a bare `go test`:
+
+```sh
+cd daemon && FREESIDE_CORDON_DESKTOP_LIVE_TEST=1 \
+  go test ./internal/cordon -run LiveDesktop -v
+```
 
 The credential live suite, `TestLiveCredentialLaunchAuthenticates`, has its
 own opt-in, because it reads a real token and spends one short turn of its
@@ -8413,7 +8462,8 @@ writable by the run account, or when its socket sits outside every
 protected root. Its suite also proves a run can't connect to the socket
 or write the binary or plist. Any process holding the screen-recording or
 accessibility approval refuses every cordoned launch, and launchd charges
-a LaunchAgent's approvals to the launcher, so grant neither to it. The
+a LaunchAgent's approvals to the launcher, so grant neither to it unless the
+host is for desktop control (Approve A Host For Desktop Control). The
 launcher holds no forge credential: each launch's base arrives from the
 client as a tar of the daemon's own seed, `.git` included. A client that
 disconnects mid-launch leaves the run running; only its cancellation
@@ -8422,6 +8472,55 @@ kills the launcher directly; the opt-in live test
 (`internal/cordonhost/forward_live_test.go`, which lists its
 `FREESIDE_EXECUTION_HOST_*` settings) restarts it with `launchctl
 kickstart -k` over a real forward and recovers a check that outlived it.
+
+#### Approve A Host For Desktop Control
+
+A host runs desktop-control launches while its launcher holds both approvals
+and its run account holds the console. The approvals reach everything that
+launcher starts, so the host then runs nothing but desktop and combined
+launches. Nothing in Freeside grants an approval or asks for one.
+
+- **Approve a host that is running nothing.** A run already there gains the
+  approvals as soon as they are given, whatever its class.
+- **Restart the launcher after changing an approval.** Whether a launcher
+  that is already running sees the change hasn't been measured.
+- **The fleet repository approves the launcher at the console**, under
+  Screen Recording and under Accessibility, which recent macOS lists as
+  Device Control and Data Access. Each switch asks for an administrator's
+  name and password, so each needs a person at the host.
+- **The approvals survive a rebuild under the same signing identity.** macOS
+  keeps them while the binary's signing identity and identifier stay the
+  same, and through a restart. A changed identity or identifier, or an ad
+  hoc signature, needs both again.
+- **One prompt recurs, and needs a person there.** After the first capture,
+  macOS asks to let the launcher "bypass the system private window picker",
+  and asks again on its own schedule. Until a person at the host answers,
+  captures may fail.
+- **Screen lock stays off.** A locked session still holds the console as far
+  as the host reports, so a pass or a run behind the lock fails. A class
+  whose pass failed there is proved again when the doctor next runs.
+- **The run account stays logged in at the console.** After a restart, a
+  person logs it in. While another account holds the console, the host
+  carries `no_desktop_control`.
+
+The first hello that reports all three clears `no_desktop_control`, and both
+desktop classes are proved then, without waiting for the doctor. A host that
+couldn't grant desktop control for a moment between two hellos never carries
+the condition, so a check that failed on it in that moment has its class
+proved again too, at the next hello. Neither class is proved at a hello that
+lacks any of the three. A pass takes
+the console for a few seconds: it shows a window above every other, clicks
+it, and types into it.
+
+A host carries no condition that says it's approved. So under
+`attended_dev`, where admission needs no proof, a Simulator-only launch can
+be placed on an approved host. The cordon gate refuses it there before it
+starts, on what the host's newest hello reported. The held attempt keeps its
+place there, so it holds the host's one Simulator run and every combined
+launch waits for it, until its task is closed or the approvals are taken
+away. An approval that changes after that hello is caught by the launcher
+instead, and the attempt fails. Cordoned launches are kept away by the host's cordoned
+proof, which fails there and sets `proof_not_current`.
 
 #### Name An Execution Host
 
@@ -8468,14 +8567,15 @@ The daemon reads each host's hello every 30 seconds and whenever its
 forward goes up or down. It sets `unreachable` while the forward is down,
 the hello fails, or the launcher runs another build, which the client
 refuses before anything else crosses (#3112 gives that its own
-condition), and `no_desktop_session` when the hello reports no desktop
-session. It sets `memory_pressure` when the hello's level isn't normal or
+condition), `no_desktop_session` when the hello reports no desktop
+session, and `no_desktop_control` unless it reports both approvals and the
+console. It sets `memory_pressure` when the hello's level isn't normal or
 the hello carries none, and at each daemon start until that run's first
 hello (Cordoned Launches, The Pressure Hold). The first hello adds each class it names a digest for to the
 conformance runner, which runs that class's full pass on the host; only the
 cordoned class's result sets the host's `proof_not_current`. Until placement
 lands (#2166), admission puts cordoned launches on the daemon's host alone,
-so a named host is proved for them but runs only Simulator launches. A start
+so a named host is proved for them but runs only uncordoned launches. A start
 naming a host with no composed gate is refused. A launch whose forward drops mid-run records no outcome: its run
 keeps going on the host, and recovery reaches it once the forward is back.
 

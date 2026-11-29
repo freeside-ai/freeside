@@ -675,8 +675,8 @@ func TestLaunchRetriesAFailedCancellation(t *testing.T) {
 
 // TestLaunchRefusesAClassItsRulesArentFor: a backend launches only the class
 // its rule file was rendered for, so the cordoned backend starts no Simulator
-// or desktop run, the Simulator backend no cordoned one, and neither one a
-// launch that names no class. A refusal starts no process, seeds nothing, and
+// or desktop run, an uncordoned backend none of another class, and none of
+// them a launch that names no class. A refusal starts no process, seeds nothing, and
 // creates no directory, even with a proof required.
 func TestLaunchRefusesAClassItsRulesArentFor(t *testing.T) {
 	t.Parallel()
@@ -689,6 +689,9 @@ func TestLaunchRefusesAClassItsRulesArentFor(t *testing.T) {
 		{cordoned, domain.BackendUncordonedDesktopHostProcess, ErrUncordonedClass},
 		{simulator, domain.BackendUncordonedDesktopHostProcess, ErrUncordonedClass},
 		{simulator, domain.BackendUncordonedSimulatorDesktopHostProcess, ErrUncordonedClass},
+		{domain.BackendUncordonedSimulatorDesktopHostProcess, simulator, ErrUncordonedClass},
+		{domain.BackendUncordonedSimulatorDesktopHostProcess, domain.BackendUncordonedDesktopHostProcess, ErrUncordonedClass},
+		{domain.BackendUncordonedDesktopHostProcess, cordoned, nil},
 		{simulator, cordoned, nil},
 		{simulator, "", nil},
 		{cordoned, "", nil},

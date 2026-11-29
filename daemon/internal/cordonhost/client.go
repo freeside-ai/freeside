@@ -187,7 +187,8 @@ func (cc *clientConn) exchangeHellos() error {
 	}
 	if h.Facts != nil {
 		cc.hello.Facts = &cordon.HostFacts{
-			ScreenRecording: h.Facts.ScreenRecording, Accessibility: h.Facts.Accessibility, DesktopSession: h.Facts.DesktopSession,
+			ScreenRecording: h.Facts.ScreenRecording, Accessibility: h.Facts.Accessibility,
+			DesktopSession: h.Facts.DesktopSession, Console: h.Facts.Console,
 		}
 	}
 	if h.MemoryPressure != nil {

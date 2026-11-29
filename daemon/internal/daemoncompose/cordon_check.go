@@ -60,7 +60,7 @@ func (g *cordonGate) Check(ctx context.Context, check engine.CordonedCheck) (eng
 	})
 	if err != nil {
 		if requireProof {
-			if settleErr := g.settle(ctx, domain.BackendCordonedHostProcess); settleErr != nil {
+			if settleErr := g.settle(ctx, domain.BackendCordonedHostProcess, err); settleErr != nil {
 				g.logger.Warn("settle the host's proof condition after a failed check", "error", settleErr)
 			}
 		}

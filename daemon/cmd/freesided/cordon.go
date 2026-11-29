@@ -24,7 +24,8 @@ import (
 // runCordonMain answers the cordon's hidden verbs. probe is the
 // conformance probe a cordoned probe launch runs, from a copy of this
 // binary, so the probe is the build the conformance record names; it prints
-// only its report. supervise is the process that owns one cordoned launch:
+// only its report. stand-in is the window that probe captures and types
+// into, which the suite starts outside the launch. supervise is the process that owns one cordoned launch:
 // the daemon starts it in its own session so the launch outlives a daemon
 // restart. serve is the host launcher, run as a LaunchAgent in a run
 // account's desktop session: it serves the backend and its suite to
@@ -34,6 +35,8 @@ func runCordonMain(args []string) {
 		switch args[0] {
 		case "probe":
 			os.Exit(cordon.RunProbe(args[1:], os.Stdout))
+		case "stand-in":
+			os.Exit(cordon.RunStandIn(args[1:], os.Stdin))
 		case "supervise":
 			os.Exit(cordon.RunSupervisor(args[1:]))
 		case "serve":
@@ -41,6 +44,7 @@ func runCordonMain(args []string) {
 		}
 	}
 	fmt.Fprintln(os.Stderr, "usage: freesided cordon probe <spec-json>")
+	fmt.Fprintln(os.Stderr, "       freesided cordon stand-in <log>")
 	fmt.Fprintln(os.Stderr, "       freesided cordon supervise <runs-root> <run-id>")
 	fmt.Fprintln(os.Stderr, "       freesided cordon serve -control-root DIR -socket PATH -launch-agent-plist PATH [cordon flags]")
 	os.Exit(2)
@@ -152,10 +156,15 @@ func serveCordon(controlRoot, socket, plist string, backendConfig daemoncompose.
 }
 
 // servedClasses builds a backend and its suite for every class a launcher
-// launches, the cordoned one first. They share cfg, so one runs root.
+// launches, the cordoned one first. They share cfg, so one runs root. Every
+// launcher serves every class, whatever it holds: the approvals its program
+// holds decide which launches it refuses, and they change while it serves.
 func servedClasses(cfg cordon.Config, launcher cordon.Launcher) ([]cordonhost.ServedClass, error) {
 	var classes []cordonhost.ServedClass
-	for _, class := range []domain.RunnerBackendClass{domain.BackendCordonedHostProcess, domain.BackendUncordonedSimulatorHostProcess} {
+	for _, class := range []domain.RunnerBackendClass{
+		domain.BackendCordonedHostProcess, domain.BackendUncordonedSimulatorHostProcess,
+		domain.BackendUncordonedDesktopHostProcess, domain.BackendUncordonedSimulatorDesktopHostProcess,
+	} {
 		backend, err := cordon.NewForClass(cfg, class, cordonhost.NoForgeSeeder{})
 		if err != nil {
 			return nil, fmt.Errorf("the %s class: %w", class, err)

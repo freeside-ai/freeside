@@ -109,7 +109,9 @@ type cordonedPlacement struct {
 // host with room. A host is eligible when it was offered, its offer passes
 // the host's current proof (the mint conformance gate the admission then
 // passes again), it is in no condition that closes every launch, and it is
-// not under memory pressure. A host the caller closed reads as the conditions
+// not under memory pressure. For an uncordoned launch the recorded
+// proof_not_current closes no host: it is the cordoned class's proof, and the
+// offer's own proof decides. A host the caller closed reads as the conditions
 // it named, one with no offer as unreachable, and an offer its proof doesn't
 // cover as proof_not_current.
 // An uncordoned launch takes a place in its host's count like a cordoned
@@ -119,7 +121,9 @@ type cordonedPlacement struct {
 // export or outcome is recorded, which the cordon records only once the run's
 // end is proven on its host, so a place stays held while its host is
 // unreachable. A host whose Simulator another run holds is also full, at one
-// of one, to a launch that needs the Simulator (simulatorHolder). Among
+// of one, to a launch that needs the Simulator (simulatorHolder), and one
+// whose desktop another run holds to a launch that needs desktop control
+// (desktopControlHolder). Among
 // eligible hosts with room it prefers the host of the
 // task's latest launch under the cordon, which holds its worktree and warm caches,
 // then the one running fewest cordoned launches, then the lowest id. The
@@ -187,9 +191,15 @@ func (tx *WriteTx) placeAdmission(ctx context.Context, offers AdmissionOffers) (
 		open       []domain.ExecutionAdmission
 		proven     *domain.ExecutionAdmission
 	)
+	uncordoned := domain.RunnerBackendClass(first.Backend).Uncordoned()
 	for _, host := range hosts {
 		closed := make(map[domain.ExecutionHostCondition]bool)
 		for _, observed := range host.Conditions {
+			// The recorded proof_not_current is the cordoned class's. An
+			// uncordoned launch's own proof is checked on its offer below.
+			if observed.Condition == domain.ExecutionHostProofNotCurrent && uncordoned {
+				continue
+			}
 			if observed.Condition.ClosesEveryLaunch() {
 				closed[observed.Condition] = true
 			}
@@ -227,6 +237,16 @@ func (tx *WriteTx) placeAdmission(ctx context.Context, offers AdmissionOffers) (
 			if holder != "" {
 				closed[domain.ExecutionHostCordonedCountFull] = true
 				entry.CordonedCount = simulatorInUse()
+			}
+		}
+		if domain.RunnerBackendClass(first.Backend).NeedsDesktopControl() {
+			holder, err := tx.desktopControlHolder(ctx, host.ID, first.InvocationID)
+			if err != nil {
+				return cordonedPlacement{}, fmt.Errorf("place cordoned launch %q: %w", first.InvocationID, err)
+			}
+			if holder != "" {
+				closed[domain.ExecutionHostCordonedCountFull] = true
+				entry.CordonedCount = desktopControlInUse()
 			}
 		}
 		if host.ID == held && offered && len(closed) == 0 {
@@ -268,7 +288,7 @@ func (tx *WriteTx) placeAdmission(ctx context.Context, offers AdmissionOffers) (
 		var refusal error = &domain.CordonedLaunchCapError{
 			Hold: domain.CordonedLaunchHold{Hosts: considered, Ahead: ahead},
 		}
-		if domain.RunnerBackendClass(first.Backend).Uncordoned() {
+		if uncordoned {
 			refusal = errors.Join(ErrUncordonedUnplaced, refusal)
 		}
 		return cordonedPlacement{admission: *proven, capped: true, refusal: fmt.Errorf(
