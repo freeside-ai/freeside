@@ -369,7 +369,8 @@ stop you leave in force.
 **Record** the Delegation line on the tracker comment
 (`references/tracker-comment.md`): the owner's words, the date, then each
 delegated command and its result, with the backup recorded as taken and
-never its path.
+never its path. The hand back runs after the comment is posted, so Close
+Out's edit adds its commands to the line.
 
 ## Hand Over From `prod`
 
@@ -394,7 +395,8 @@ the operator only its last row, the screenshot of anything that looks
 wrong, with no blocked notice, since nothing waits on them.
 
 Check the answers against daemon/README.md (Pause Execution For A Deputy
-Run) and record them:
+Run) and record them in the Handover entry of the run's comment
+(`references/tracker-comment.md`), whoever ran the rows:
 
 - **`"executes":false` and `"pause":null`:** `prod` holds no lock and
   needs no pause. Record that the run didn't pause it.
@@ -1063,6 +1065,12 @@ note.
 - **Delegation line:** the owner's grant in their words and its date, then
   each delegated `prod` command and its result, or that the run had no
   delegation (Lifecycle Delegation).
+- **Handover entry:** the answers from Hand Over From `prod`, whoever ran
+  the commands, each deputy pass that ran under the pause and whether it
+  completed, and the hand-back marked pending. Close Out fills in the
+  hand-back. A run that never paused `prod` and didn't find it paused says
+  so, with no hand-back. An Exit Preparation comment carries the same
+  entry.
 - **Run record** as a table: the fixture pass, each seeded pass, state
   root, clients and their commit, each campaign and attempt with its
   result, review, task record, spend, PR, base and head.
@@ -1109,9 +1117,13 @@ then on the body is the live projection: merge cleanup (AGENTS.md, Merge
 Cleanup) refreshes the body, not this comment. The comment is the dated
 record of its run and is edited in place only for that run: recording the
 owner's adopted dispositions, or an owner decision that changes its order,
-goes in as a dated status revision at the top. A rerun posts its own
-comment under its own run label and leaves the earlier ones untouched, so
-the derivation step can read every prior run newest first.
+goes in as a dated status revision at the top, and Close Out's edit
+goes in the Handover entry and, for its delegated commands, the Delegation
+line. The hand-back carries its own date there, so it needs no status
+revision. A rerun posts its own comment under its own run label and leaves
+the earlier ones untouched, so the derivation step can read every prior run
+newest first; the one exception is a hand-back they left pending or not
+completed, which Close Out fills in.
 
 The exit-proof unit is the owner's to close. Leave its checkboxes and
 state alone when the comment is posted: the comment's Exit-proof unit
@@ -1138,8 +1150,8 @@ unit stays open.
   `"executes":false`; ask for the status once more a minute later before
   you treat it as a failed hand-back. A rig-lease warning means a deputy still holds
   or left its lease: end it, or have the operator run `freesided rig
-  recover` for a stale one, then ask for the list again. Record the
-  result. When the run never paused `prod`, skip this and record that.
+  recover` for a stale one, then ask for the list again. When the
+  run never paused `prod` and didn't find it paused, skip this.
 - **Under a delegation, hand back yourself.** Run the Hand Back To `prod`
   rows 1 and 2 instead of sending the list, with the same checks, when you
   ran the pause, and send the operator only the list's last row; a pause
@@ -1147,8 +1159,24 @@ unit stays open.
   operator's own. `rig recover` stays the operator's. Then confirm the
   daemon runs (`daemon status` exits 0 with `health=reachable`), starting
   it when a delegated stop left it down. Tell the owner the backup's path,
-  and name any pause or stop you leave in force. Recording Close Out ends
-  the delegation.
+  and name any pause or stop you leave in force. The grant ends when
+  Close Out is recorded, which is only after the edit below where one is
+  due; a resume retried after that is the operator's.
+- **Record the hand-back on the tracker.** In each exit-run or Exit
+  Preparation comment on the tracker whose Handover entry has the
+  hand-back of this pause pending or not completed, an earlier attempt's
+  included, edit the entry: add any of its deputy passes that ended since,
+  and replace its hand-back with the date, the `execution resume` result,
+  and the status after it, whoever ran the commands. A hand-back that
+  didn't complete, or didn't run though the entry says one is pending,
+  goes there too, with what is left to do, and the entry is edited again
+  if it completes later. An entry with no hand-back due needs no hand-back
+  edit: it already says why there is none, such as a run that never paused
+  `prod` and didn't find it paused. Under a delegation, the same edit adds
+  Close Out's delegated commands and their results, any path or secret
+  cut, to the Delegation line of the run's last comment that has one,
+  whether or not there was a hand-back. Read each comment first, change
+  only these parts, and verify the saved result (AGENTS.md, Forge Edits).
 - **End the watchdog** (The Watchdog) once the last pass's root needs no
   more watching, and don't re-arm it.
 - Open a PR for any in-run fix branch that is still local, and for a
@@ -1161,8 +1189,8 @@ unit stays open.
   status never goes in a note.
 - Report to the user: whether the tracker can close, the exit set with
   its critical path, what waits on the owner, and what waits on the
-  operator, including a hand-back to `prod` that didn't complete, since
-  nothing else records that `prod` was left paused. Name every exit-set unit whose Dependencies carry
+  operator, including a hand-back to `prod` that didn't complete, which
+  the Handover entry of the run's comment also records. Name every exit-set unit whose Dependencies carry
   `merges-after`, with its prerequisite: no tool reads that relation at
   landing, so it holds only through the order the owner approves or types
   (docs/coordination.md, Relationship Types). Do not claim, start, or plan
