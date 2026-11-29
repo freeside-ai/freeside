@@ -605,6 +605,9 @@ var (
 	ErrCodexReenrollmentBindingOutsideItem = errors.New("codex re-enrollment recovery binding is a system_health semantic")
 	ErrCodexReenrollmentBindingMissing     = errors.New("codex re-enrollment recovery item lacks its verified binding")
 	ErrCodexReenrollmentBindingMismatch    = errors.New("codex re-enrollment recovery binding disagrees with its verified operation")
+	ErrHostLossBindingOutsideItem          = errors.New("host loss binding is a system_health semantic")
+	ErrHostLossBindingMissing              = errors.New("host loss declaration lacks its binding")
+	ErrHostLossBindingInvalid              = errors.New("host loss binding is invalid")
 	ErrCodexReenrollmentMarkerMismatch     = errors.New("codex re-enrollment recovery disagrees with its revoked-identity marker")
 
 	ErrReviewConfigRecoveryBindingMissing     = errors.New("review configuration item lacks its recovery binding")

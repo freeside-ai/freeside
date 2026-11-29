@@ -193,12 +193,12 @@ func (tx *WriteTx) RemoveExecutionHost(ctx context.Context, id domain.ExecutionH
 	if id == domain.DaemonHostID {
 		return fmt.Errorf("remove execution host %q: %w", id, domain.ErrDaemonHostRemoval)
 	}
-	held, err := tx.hostLaunches(ctx, id)
+	held, err := tx.ExecutionHostLaunches(ctx, id)
 	if err != nil {
 		return fmt.Errorf("remove execution host %q: %w", id, err)
 	}
 	if len(held) > 0 {
-		return fmt.Errorf("remove execution host %q: %w: %s", id, ErrExecutionHostHoldsLaunch, held[0])
+		return fmt.Errorf("remove execution host %q: %w: %s", id, ErrExecutionHostHoldsLaunch, held[0].InvocationID)
 	}
 	if _, err := tx.tx.ExecContext(ctx, `DELETE FROM execution_host_conditions WHERE host_id = ?`, id); err != nil {
 		return fmt.Errorf("remove execution host %q: %w", id, err)
@@ -230,15 +230,17 @@ JOIN outbox AS dispatch
 WHERE admission.execution_host_id = ?
   AND dispatch.status IN ('pending', 'dispatching', 'dispatched')`
 
-// hostLaunches returns each launch the host holds: an admission whose stored
-// body names the host, queued or dispatched, with no export or outcome
-// recorded.
-func (tx *ReadTx) hostLaunches(ctx context.Context, id domain.ExecutionHostID) ([]domain.InvocationID, error) {
+// ExecutionHostLaunches returns the admission record of each launch the host
+// holds, ordered by invocation id: an admission whose stored body names the
+// host, queued or dispatched, with no export or outcome recorded.
+func (tx *ReadTx) ExecutionHostLaunches(
+	ctx context.Context, id domain.ExecutionHostID,
+) ([]domain.ExecutionAdmission, error) {
 	candidates, err := queryIDs[domain.InvocationID](ctx, tx, hostLaunchCandidatesSQL, id)
 	if err != nil {
 		return nil, fmt.Errorf("list the host's launches: %w", err)
 	}
-	var held []domain.InvocationID
+	var held []domain.ExecutionAdmission
 	for _, invocation := range candidates {
 		terminal, err := tx.executionTerminal(ctx, invocation)
 		if err != nil {
@@ -252,9 +254,12 @@ func (tx *ReadTx) hostLaunches(ctx context.Context, id domain.ExecutionHostID) (
 			return nil, err
 		}
 		if admission.Host() == id {
-			held = append(held, invocation)
+			held = append(held, admission)
 		}
 	}
+	slices.SortFunc(held, func(a, b domain.ExecutionAdmission) int {
+		return cmp.Compare(a.InvocationID, b.InvocationID)
+	})
 	return held, nil
 }
 

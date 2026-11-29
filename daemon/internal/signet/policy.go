@@ -59,6 +59,7 @@ var allowedActionsByType = map[domain.AttentionType]map[domain.Action]struct{}{
 	domain.AttentionSystemHealth: actionSet(
 		domain.ActionAcknowledge, domain.ActionRunDoctor, domain.ActionStopUnattended,
 		domain.ActionResumeUnattended, domain.ActionResolveReenrollment,
+		domain.ActionDeclareHostLost,
 	),
 	// blocked is retired (plan revision 84) and exists only closed. It was a
 	// read-only notice with no action; the shared domain/API contracts permit

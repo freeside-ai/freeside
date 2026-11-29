@@ -1196,6 +1196,8 @@ func isCommandAuthorityRejection(err error) bool {
 		ErrTaskStopped,
 		ErrProposalSnoozed,
 		ErrImagePolicyAdoptionStale,
+		// The host answered, was declared lost, or holds other launches now.
+		ErrHostLossStale,
 		domain.ErrReviewConfigAdoptionIneffective,
 		domain.ErrReviewConfigSupersessionInvalid,
 		domain.ErrReviewConfigRecoveryBindingMissing,

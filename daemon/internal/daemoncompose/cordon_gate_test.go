@@ -71,6 +71,10 @@ func (f *fakeCordonLauncher) SendMessage(context.Context, string, int64, string,
 	return f.err
 }
 
+func (f *fakeCordonLauncher) Leftovers(context.Context) (cordon.Leftovers, error) {
+	return cordon.Leftovers{}, f.err
+}
+
 func (f *fakeCordonLauncher) DeviceHold(context.Context, string) (*cordon.DeviceHold, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -133,6 +137,7 @@ func newTestCordonGate(t *testing.T, backend *fakeCordonLauncher, unattended boo
 		settle:     func(context.Context, domain.RunnerBackendClass, error) error { return nil },
 		deviceHold: func(context.Context, string, *cordon.DeviceHold) error { return nil },
 		desktop:    newHostDesktop(nil, domain.DaemonHostID),
+		lost:       func(context.Context) (bool, error) { return false, nil },
 		admission: func(_ context.Context, id domain.InvocationID) (domain.ExecutionAdmission, error) {
 			if id != testCordonInvocation {
 				return domain.ExecutionAdmission{}, fmt.Errorf("no admission for %s", id)

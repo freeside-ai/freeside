@@ -214,8 +214,8 @@ func (e *Engine) retireClosedWorkflowIntents(ctx context.Context, inPass bool) e
 }
 
 // retireClosedInvocationIntent retires entry when its run's workflow is
-// closed, and ends the Simulator or desktop-control launch it would have
-// started (unstartedHostHolder). Only the engine's own pass, which inPass names,
+// closed, and ends the launch it would have started when that holds its host
+// (unstartedHostLaunch). Only the engine's own pass, which inPass names,
 // calls Start, so only it knows that a launch the driver doesn't know isn't
 // starting: any other caller leaves that launch's intent to the pass.
 func (e *Engine) retireClosedInvocationIntent(
@@ -228,7 +228,7 @@ func (e *Engine) retireClosedInvocationIntent(
 	if !errors.Is(err, store.ErrTaskWorkflowClosed) {
 		return false, err
 	}
-	unstarted, err := e.unstartedHostHolder(ctx, domain.InvocationID(entry.IdempotencyKey))
+	unstarted, err := e.unstartedHostLaunch(ctx, domain.InvocationID(entry.IdempotencyKey))
 	if err != nil {
 		return false, err
 	}

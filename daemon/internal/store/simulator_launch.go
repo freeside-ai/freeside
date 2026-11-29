@@ -17,7 +17,7 @@ var ErrSimulatorInUse = fmt.Errorf("another simulator run holds the execution ho
 
 // SimulatorLaunches returns the Simulator runs on host: every admission of a
 // class that may use the Simulator there with no recorded export or outcome
-// (hostLaunches). A run whose end waits on its devices is one of them, since
+// (ExecutionHostLaunches). A run whose end waits on its devices is one of them, since
 // neither is recorded until the wait ends. So is an admitted launch that
 // hasn't started, whose dispatch reservation a refused start may have
 // released: it starts later under the admission it has, with no second
@@ -25,18 +25,14 @@ var ErrSimulatorInUse = fmt.Errorf("another simulator run holds the execution ho
 func (tx *ReadTx) SimulatorLaunches(
 	ctx context.Context, host domain.ExecutionHostID,
 ) ([]domain.InvocationID, error) {
-	held, err := tx.hostLaunches(ctx, host)
+	held, err := tx.ExecutionHostLaunches(ctx, host)
 	if err != nil {
 		return nil, err
 	}
 	var launches []domain.InvocationID
-	for _, id := range held {
-		admission, err := tx.GetExecutionAdmissionRecord(ctx, id)
-		if err != nil {
-			return nil, err
-		}
+	for _, admission := range held {
 		if domain.RunnerBackendClass(admission.Backend).NeedsSimulator() {
-			launches = append(launches, id)
+			launches = append(launches, admission.InvocationID)
 		}
 	}
 	return launches, nil

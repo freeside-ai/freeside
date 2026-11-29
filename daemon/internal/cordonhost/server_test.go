@@ -60,6 +60,7 @@ type fakeServed struct {
 	export       func(context.Context, cordon.ExportRequest) (cordon.ExportResult, error)
 	full         func(context.Context) error
 	hold         func(context.Context, string) (*cordon.DeviceHold, error)
+	leftovers    func(context.Context) (cordon.Leftovers, error)
 
 	mu       sync.Mutex
 	launches int
@@ -88,6 +89,10 @@ func (f *fakeServed) RecoverCheck(ctx context.Context, req cordon.CheckRecoverRe
 func (f *fakeServed) Started(context.Context, string) (bool, error) { return true, nil }
 func (f *fakeServed) DeviceHold(ctx context.Context, runID string) (*cordon.DeviceHold, error) {
 	return f.hold(ctx, runID)
+}
+
+func (f *fakeServed) Leftovers(ctx context.Context) (cordon.Leftovers, error) {
+	return f.leftovers(ctx)
 }
 func (f *fakeServed) RequestCancellation(context.Context, string) error { return nil }
 func (f *fakeServed) Recover(ctx context.Context, req cordon.RecoverRequest) (cordon.RecoveryResult, error) {
@@ -1203,5 +1208,170 @@ func TestDeviceHoldCrossesOnlyWellFormed(t *testing.T) {
 				t.Fatalf("DeviceHold = %+v, %v; want %+v", got, err, tc.hold)
 			}
 		})
+	}
+}
+
+// TestLeftoversCrossOnlyWellFormed shows what is left on a host returns as
+// the launcher's backend found it, with every staged seed's run added, and
+// that a malformed report is refused rather than read as nothing left.
+func TestLeftoversCrossOnlyWellFormed(t *testing.T) {
+	t.Parallel()
+	const device, other = "00000000-0000-0000-0000-00000000000A", "00000000-0000-0000-0000-00000000000B"
+	for _, tc := range []struct {
+		name   string
+		left   cordon.Leftovers
+		staged []string
+		want   cordon.Leftovers
+		ok     bool
+	}{
+		{"nothing", cordon.Leftovers{Complete: true}, nil, cordon.Leftovers{Complete: true, Runs: []string{}, Marked: []string{}, Running: []string{}}, true},
+		{
+			"runs and devices",
+			cordon.Leftovers{Complete: true, Runs: []string{"run-2"}, Marked: []string{device}, Running: []string{other}},
+			nil,
+			cordon.Leftovers{Complete: true, Runs: []string{"run-2"}, Marked: []string{device}, Running: []string{other}},
+			true,
+		},
+		{
+			"a staged seed, and one the backend names too",
+			cordon.Leftovers{Complete: true, Runs: []string{"run-2"}},
+			[]string{"run-2", "run-1", ".stale"},
+			cordon.Leftovers{Complete: true, Runs: []string{"run-1", "run-2"}, Marked: []string{}, Running: []string{}},
+			true,
+		},
+		{"a run ID that isn't one", cordon.Leftovers{Runs: []string{"../run"}}, nil, cordon.Leftovers{}, false},
+		{"a marked device's name", cordon.Leftovers{Marked: []string{"call this number"}}, nil, cordon.Leftovers{}, false},
+		{"a running device's name", cordon.Leftovers{Running: []string{"call this number"}}, nil, cordon.Leftovers{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			backend := &fakeServed{digest: digestOf("config"), leftovers: func(context.Context) (cordon.Leftovers, error) {
+				return tc.left, nil
+			}}
+			s := serve(t, "build", backend)
+			for _, name := range tc.staged {
+				if err := os.Mkdir(filepath.Join(s.seeds, name), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+			got, err := c.Leftovers(t.Context())
+			if !tc.ok {
+				if !errors.Is(err, ErrProtocol) {
+					t.Fatalf("Leftovers = %+v, %v; want ErrProtocol", got, err)
+				}
+				return
+			}
+			if err != nil || !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("Leftovers = %+v, %v; want %+v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+// TestLeftoversRefusedAreNeverNothingLeft shows a backend that can't read
+// everything gets an incomplete report of what it could, and a seed root that
+// can't be read refuses it.
+func TestLeftoversRefusedAreNeverNothingLeft(t *testing.T) {
+	t.Parallel()
+	backend := &fakeServed{digest: digestOf("config"), leftovers: func(context.Context) (cordon.Leftovers, error) {
+		return cordon.Leftovers{Complete: true, Runs: []string{"run-1"}}, errors.New("simctl failed")
+	}}
+	s := serve(t, "build", backend)
+	c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	got, err := c.Leftovers(t.Context())
+	want := cordon.Leftovers{Runs: []string{"run-1"}, Marked: []string{}, Running: []string{}}
+	if err != nil || !reflect.DeepEqual(got, want) || got.Empty() {
+		t.Fatalf("Leftovers of a host it can't read whole = %+v, %v; want %+v", got, err, want)
+	}
+	if err := os.Remove(s.seeds); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.Leftovers(t.Context()); err == nil {
+		t.Fatalf("Leftovers without a seed root = %+v, want it refused", got)
+	}
+}
+
+// TestLeftoversFromALauncherThatAnswersWrongly covers the replies no
+// launcher of this build sends: the client takes none of them as nothing
+// left.
+func TestLeftoversFromALauncherThatAnswersWrongly(t *testing.T) {
+	t.Parallel()
+	over := make([]string, 100)
+	for i := range over {
+		over[i] = fmt.Sprintf("run-%d", i)
+	}
+	none := []string{}
+	for name, reply := range map[string]*replyBody{
+		"no list":            {Leftovers: &leftoversBody{}},
+		"no running list":    {Leftovers: &leftoversBody{Runs: none, Marked: none}},
+		"no marked list":     {Leftovers: &leftoversBody{Runs: none, Running: none}},
+		"no runs list":       {Leftovers: &leftoversBody{Marked: none, Running: none}},
+		"no body":            {},
+		"another answer":     {DeviceHold: &deviceHoldBody{}},
+		"an answer besides":  {Leftovers: &leftoversBody{Runs: none, Marked: none, Running: none}, DeviceHold: &deviceHoldBody{}},
+		"more than its most": {Leftovers: &leftoversBody{Runs: over, Marked: none, Running: none}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			socket := filepath.Join(shortDir(t), "l.sock")
+			ln, err := net.Listen("unix", socket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = ln.Close() })
+			go func() {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				defer func() { _ = conn.Close() }()
+				if _, err := readFrame(conn, true); err != nil {
+					return
+				}
+				_ = writeFrame(conn, frame{Kind: kindHello, Hello: &helloBody{
+					Build: "build", Configurations: cordonedConfiguration(), Account: &Account{Name: "run", UID: 501},
+				}})
+				if _, err := readFrame(conn, false); err != nil {
+					return
+				}
+				_ = writeFrame(conn, frame{Kind: kindReply, Reply: reply})
+			}()
+			c := newTestClient(t, socket, "build", &countingSeeder{}, &collectingRecorder{})
+			if got, err := c.Leftovers(t.Context()); !errors.Is(err, ErrProtocol) {
+				t.Fatalf("Leftovers = %+v, %v; want ErrProtocol", got, err)
+			}
+		})
+	}
+}
+
+// TestStartingOutlastsTheWait shows a launch counts as on its way until the
+// client's operation returns, however long ago its caller gave up.
+func TestStartingOutlastsTheWait(t *testing.T) {
+	t.Parallel()
+	arrived, end := make(chan struct{}), make(chan struct{})
+	backend := &fakeServed{digest: digestOf("config"), launch: func(context.Context, cordon.LaunchRequest) (cordon.LaunchResult, error) {
+		close(arrived)
+		<-end
+		return cordon.LaunchResult{EndedBy: cordon.EndedByCanceled}, nil
+	}}
+	s := serve(t, "build", backend)
+	c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	req := launchRequest(t, "run-1")
+	ctx, cancel := context.WithCancel(t.Context())
+	returned := make(chan struct{})
+	go func() {
+		_, _ = c.Launch(ctx, req)
+		close(returned)
+	}()
+	<-arrived
+	cancel()
+	if !c.Starting() {
+		t.Error("a canceled launch the launcher hasn't ended isn't on its way")
+	}
+	close(end)
+	<-returned
+	if c.Starting() {
+		t.Error("a returned launch is still on its way")
 	}
 }

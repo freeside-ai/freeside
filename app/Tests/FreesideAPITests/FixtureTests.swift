@@ -45,7 +45,7 @@ import Testing
         .effect_proposal: [.approve, .approve_with_changes, .decline, .snooze],
         .system_health: [
             .acknowledge, .run_doctor, .stop_unattended, .resume_unattended,
-            .resolve_reenrollment,
+            .resolve_reenrollment, .declare_host_lost,
         ],
     ]
 
@@ -65,11 +65,11 @@ import Testing
     /// phase1Actions is the enumeration universe the cross-language policy
     /// parity suite walks; if it dropped an action, that action's cells would
     /// go unchecked. Pin it to exactly the union of the per-type sets (every
-    /// action is offered by at least one type) and to a duplicate-free 34.
+    /// action is offered by at least one type) and to a duplicate-free 35.
     @Test func phase1ActionsCoverEveryOfferedActionWithoutDuplicates() {
         let offered = Set(AttentionFixtures.phase1ActionSets.values.flatMap { $0 })
         #expect(Set(AttentionFixtures.phase1Actions) == offered)
-        #expect(AttentionFixtures.phase1Actions.count == 34)
+        #expect(AttentionFixtures.phase1Actions.count == 35)
         #expect(Set(AttentionFixtures.phase1Actions).count == AttentionFixtures.phase1Actions.count)
     }
 
@@ -404,10 +404,12 @@ import Testing
         let item = AttentionFixtures.fixture(type: type).item
         // The default hold predates publication: it carries no pull request
         // reference, so it offers its set without the conditional open_pr.
-        // The default failure's cause has no alternate agent to offer.
+        // The default failure's cause has no alternate agent to offer, and the
+        // default finding names no host to declare lost.
         let offered = AttentionFixtures.phase1ActionSets[type]?.filter {
             (type != .publish_blocked || $0 != .open_pr) && (type != .review_dispute || $0 != .adjudicate_findings)
                 && (type != .execution_failure || $0 != .retry_with_alternate_agent)
+                && (type != .system_health || $0 != .declare_host_lost)
         }
         #expect(item.requested_decision == offered)
         #expect(item.status == .open)

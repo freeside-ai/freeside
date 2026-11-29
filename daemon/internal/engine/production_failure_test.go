@@ -74,6 +74,7 @@ const failedImplementationSpecification = "# Specification\n\nImplement the boun
 
 func newFailedImplementationFixtureCore(
 	t *testing.T, script execfake.StageScript, campaign bool, specification string,
+	beforeAdmission ...func(specificationFixture, *Engine),
 ) failedImplementationFixture {
 	t.Helper()
 	f := newSpecificationFixture(t, false, 4)
@@ -104,6 +105,9 @@ func newFailedImplementationFixtureCore(
 	// implementation run, creating its invocation row and dispatch intent.
 	if result, err := engine.Reconcile(t.Context()); err != nil || result.ResultsAccepted != 1 {
 		t.Fatalf("specification reconcile = %+v, %v", result, err)
+	}
+	for _, prepare := range beforeAdmission {
+		prepare(f, engine)
 	}
 	// An attended engine holds production dispatch, so admit, record, and start
 	// the attempt the way dispatchIntent does; the caller's next pass collects

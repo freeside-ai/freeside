@@ -88,6 +88,8 @@ func outcomeKindName(t *testing.T, kind outcomeKind) string {
 		return "adopts_review_configuration"
 	case outcomeResolvesReenrollment:
 		return "resolves_reenrollment"
+	case outcomeDeclaresHostLost:
+		return "declares_host_lost"
 	case outcomeAcceptsRecommendedRoute:
 		return "accepts_recommended_route"
 	case outcomeChoosesAlternativeRoute:

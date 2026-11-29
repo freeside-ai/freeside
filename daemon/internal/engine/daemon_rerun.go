@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -26,6 +27,9 @@ import (
 // the process that started it sees that loss, and it keeps its card. A
 // process that dies after such a live loss but before recording it hands
 // the next process an ordinary restart loss, which the limit bounds.
+// A loss on a named execution host is never re-run: its runs outlive a
+// daemon restart, so the host lost it, not the restart, and after a declared
+// loss (#2167) the first writer may still be running there.
 // A canceled root invocation, on a task with no cancellation and an open
 // workflow, can only be the daemon's: a task Stop records the task's
 // cancellation before it cancels work.
@@ -59,8 +63,8 @@ func daemonRerunCandidate(run domain.Run, terminal productionTerminalRecord) boo
 // carries, or "" when the terminal keeps today's failure card. That is: not
 // a daemon re-run candidate, no attempt to allocate (a stopped or closed
 // task, a run outside a campaign or not its latest attempt), a loss of an
-// invocation this process started (startedHere), or a loss past the chain's
-// limit. A remediation round or operator-feedback invocation is
+// invocation this process started (startedHere) or that a named host ran, or
+// a loss past the chain's limit. A remediation round or operator-feedback invocation is
 // never a candidate: a fresh attempt starts from the run's base and would
 // discard the reviewed work, as the quota park decides.
 func daemonRerunReason(
@@ -71,6 +75,16 @@ func daemonRerunReason(
 	}
 	if terminal.Status == exec.StatusGone && startedHere {
 		return "", nil
+	}
+	if terminal.Status == exec.StatusGone {
+		admission, err := tx.GetExecutionAdmissionRecord(ctx, terminal.InvocationID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return "", err
+		}
+		// An attempt with no admission ran on no host.
+		if err == nil && admission.Host() != domain.DaemonHostID {
+			return "", nil
+		}
 	}
 	if allocatable, err := productionAttemptParkable(ctx, tx, run); err != nil || !allocatable {
 		return "", err

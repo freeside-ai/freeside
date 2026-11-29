@@ -215,7 +215,7 @@ import Testing
     @Test func confirmationsAreLimitedToConsequentialActions() {
         let item = AttentionFixtures.fixture(type: .execution_failure).item
         let confirmed: [Components.Schemas.Action] = [
-            .stop, .stop_unattended, .decline, .dismiss,
+            .stop, .stop_unattended, .decline, .dismiss, .declare_host_lost,
         ]
         for action in AttentionFixtures.phase1Actions {
             #expect(

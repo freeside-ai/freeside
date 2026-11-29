@@ -54,6 +54,7 @@
   "alternate_agents": null,
   "elapsed_deadlines": null,
   "required_check": null,
+  "host_loss_binding": null,
   "item_version": 2,
   "interruption_class": "exceptional",
   "conversation_id": null,

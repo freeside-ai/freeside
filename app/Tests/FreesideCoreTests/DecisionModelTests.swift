@@ -17,12 +17,14 @@ import Testing
         let store = await makeStore(server: MockServer())
         let model = DecisionModel(store: store, itemID: "item-\(type.rawValue)")
         // The default hold carries no pull request, so it cannot offer the
-        // conditional open_pr, and the default failure's cause has no
-        // alternate agent to offer.
+        // conditional open_pr, the default failure's cause has no alternate
+        // agent to offer, and the default finding names no host to declare
+        // lost.
         let offered = AttentionFixtures.phase1ActionSets[type]?.filter {
             (type != .publish_blocked || $0 != .open_pr)
                 && (type != .review_dispute || $0 != .adjudicate_findings)
                 && (type != .execution_failure || $0 != .retry_with_alternate_agent)
+                && (type != .system_health || $0 != .declare_host_lost)
         }
         #expect(model.offeredActions == offered)
     }

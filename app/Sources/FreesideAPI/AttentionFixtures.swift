@@ -91,9 +91,11 @@ public enum AttentionFixtures {
         ],
         .task_proposal: [.start, .start_with_changes, .decline, .snooze],
         .effect_proposal: [.approve, .approve_with_changes, .decline, .snooze],
+        // declare_host_lost is conditional: signet accepts it only on an item
+        // that carries its host_loss_binding.
         .system_health: [
             .acknowledge, .run_doctor, .stop_unattended, .resume_unattended,
-            .resolve_reenrollment,
+            .resolve_reenrollment, .declare_host_lost,
         ],
         .blocked: [],
     ]
@@ -114,7 +116,7 @@ public enum AttentionFixtures {
         .start, .start_with_changes, .approve_with_changes, .decline, .snooze,
         .acknowledge, .run_doctor, .stop_unattended,
         .resume_unattended, .recover_review, .adopt_review_configuration,
-        .resolve_reenrollment,
+        .resolve_reenrollment, .declare_host_lost,
         .accept_recommended_route, .choose_alternative_route, .adjudicate_findings,
     ]
 
@@ -1483,12 +1485,15 @@ public enum AttentionFixtures {
         // pull request reference and cannot offer open_pr.
         // The default failure's cause, an invalid configuration, is one no
         // other agent escapes, so it offers none (quotaFailure does).
+        // The default finding names no host, so it offers no declaration.
         let actions =
             type == .publish_blocked
             ? allowed.filter { $0 != .open_pr }
             : type == .review_dispute
                 ? allowed.filter { $0 != .adjudicate_findings }
-                : type == .execution_failure ? allowed.filter { $0 != .retry_with_alternate_agent } : allowed
+                : type == .execution_failure
+                    ? allowed.filter { $0 != .retry_with_alternate_agent }
+                    : type == .system_health ? allowed.filter { $0 != .declare_host_lost } : allowed
 
         // Every card keeps its referenced screenshot claim; cards whose type
         // carries §9's summary layer also get an inline text claim, whose

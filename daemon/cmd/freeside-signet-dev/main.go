@@ -612,6 +612,14 @@ func (c controlHandler) putItem(w http.ResponseWriter, r *http.Request) {
 			AccessTokenExpiresAt: expires.UTC(),
 		}
 	}
+	var hostLossBinding *domain.HostLossBinding
+	if itemType == domain.AttentionSystemHealth &&
+		slices.Contains(requested, domain.ActionDeclareHostLost) {
+		hostLossBinding = &domain.HostLossBinding{
+			HostID:   "host-convergence",
+			Launches: []domain.HostLossLaunch{{InvocationID: "invocation-convergence"}},
+		}
+	}
 	var prReference *domain.PRReference
 	if itemType == domain.AttentionReadyForFinalReview {
 		prReference = &domain.PRReference{Repo: "freeside-ai/demo", Number: 123}
@@ -630,6 +638,7 @@ func (c controlHandler) putItem(w http.ResponseWriter, r *http.Request) {
 		ReviewRecoveryBinding:            reviewRecoveryBinding,
 		CodexReenrollmentRecoveryBinding: codexReenrollmentRecoveryBinding,
 		ReviewConfigurationRecovery:      reviewConfigurationRecovery,
+		HostLossBinding:                  hostLossBinding,
 		FindingAdjudication:              findingAdjudication,
 		AgentQuestion:                    agentQuestion,
 		ItemVersion:                      req.ItemVersion,

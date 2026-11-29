@@ -38,6 +38,8 @@
 //     verification job onto the credential-free macOS executor (§5.7)
 //   - host_verification_slots.go the notice on a run whose macOS executor
 //     has every slot quarantined, and its retirement
+//   - lost_host.go    the dispatch of attempts recorded on a host the operator
+//     declared lost, which the driver ends without a launch (#2167)
 //   - cordoned_check_admission.go the port that runs a verification's
 //     commands as cordoned check launches on the daemon's host, and the
 //     admission that holds their place in its cordoned count (#3627)

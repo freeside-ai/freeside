@@ -950,6 +950,10 @@ func (s *Suite) effects(ctx context.Context, stand launchStandIns) error {
 	return nil
 }
 
+// probeRunPrefix starts the run ID of each of the suite's launches. No
+// invocation's run ID starts with it.
+const probeRunPrefix = "conformance-"
+
 // probeLaunch runs the probe once, in a cordoned launch of its own under
 // RunsRoot/conformance-<nonce>, through a supervisor as a writer's launch
 // runs: it stages the probe copy in the launch's run directory, has build
@@ -963,7 +967,7 @@ func (s *Suite) probeLaunch(ctx context.Context, nonce string, build func(layout
 	ended func(probeFound) error,
 ) (err error) {
 	b := s.b
-	runID := "conformance-" + nonce
+	runID := probeRunPrefix + nonce
 	if !plainRunID(runID) {
 		return fmt.Errorf("cordon: probe run id %q", runID)
 	}

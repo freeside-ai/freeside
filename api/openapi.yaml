@@ -9648,6 +9648,7 @@ components:
         - alternate_agents
         - elapsed_deadlines
         - required_check
+        - host_loss_binding
         - interpretation_failure
         - publish_block
         - diff_stats
@@ -9899,6 +9900,16 @@ components:
             ready_for_final_review; null until the daemon first reads it, and
             when the repository requires no check. Changes only while the
             item is open.
+        host_loss_binding:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/HostLossBinding"
+          description: >
+            What the item's declare_host_lost covers (issue #2167; mirrors
+            domain.AttentionItem.HostLossBinding). Present exactly when
+            requested_decision offers that action, and only on system_health.
+            It follows the host's launches while the item is open and stays
+            on the concluded item.
         interpretation_failure:
           nullable: true
           allOf:
@@ -10180,6 +10191,7 @@ components:
         alternate_agents: null
         elapsed_deadlines: null
         required_check: null
+        host_loss_binding: null
         interpretation_failure: null
         publish_block: null
         diff_stats:
@@ -11356,7 +11368,10 @@ components:
         A decision a client can take on an attention item (plan §4).
         answer_and_retry and answer_without_retry carry the answer in
         DecisionPayload.message; return_to_agent carries required feedback
-        there.
+        there. declare_host_lost is refused with 400, changing nothing, when
+        the host is reachable again, is already lost, or no longer holds
+        exactly the launches and enrollments the item's host_loss_binding
+        names.
       enum:
         - approve
         - request_changes
@@ -11392,6 +11407,7 @@ components:
         - accept_recommended_route
         - choose_alternative_route
         - adjudicate_findings
+        - declare_host_lost
         - unknown
 
     Priority:
@@ -12147,6 +12163,44 @@ components:
         lease_fence: 4
         auth_store_digest: "sha256:replacement-store"
         access_token_expires_at: "2026-08-12T03:04:05Z"
+
+    HostLossBinding:
+      type: object
+      description: >
+        Every launch an execution host held when its unreachable notice was
+        last written, and the enrollment each has a lease on (mirrors
+        domain.HostLossBinding). declare_host_lost ends exactly these
+        launches.
+      required: [host_id, launches]
+      properties:
+        host_id:
+          type: string
+          minLength: 1
+        launches:
+          type: array
+          minItems: 1
+          description: Ascending by invocation_id, no invocation repeated.
+          items:
+            $ref: "#/components/schemas/HostLossLaunch"
+      example:
+        host_id: "studio"
+        launches:
+          - {invocation_id: "inv-1", auth_identity_id: "claude-primary"}
+          - {invocation_id: "inv-2", auth_identity_id: null}
+
+    HostLossLaunch:
+      type: object
+      description: One launch a HostLossBinding covers; mirrors domain.HostLossLaunch.
+      required: [invocation_id, auth_identity_id]
+      properties:
+        invocation_id:
+          type: string
+          minLength: 1
+        auth_identity_id:
+          type: string
+          minLength: 1
+          nullable: true
+          description: Null for a launch admitted with no enrollment.
 
     BlockingSupersession:
       type: object

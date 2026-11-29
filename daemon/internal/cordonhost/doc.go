@@ -34,6 +34,12 @@
 //   - A device_hold frame asks what holds a Simulator run's end. The answer
 //     is a reason and device identifiers, which the client checks, and it
 //     decides nothing: the daemon's notice shows it.
+//   - A leftovers frame asks what is left on a host declared lost: run and
+//     device identifiers, which the client checks. A launch whose seed is
+//     staged counts as a run. A host that can't read everything says the
+//     report isn't complete and still names what it read, so the daemon can
+//     cancel it. A reply with a list missing is refused, since complete,
+//     empty reports clear lost.
 //   - A check crosses as a launch does, with no token. Its end carries the
 //     tail of the command's output, the command's own untrusted bytes, at
 //     most the request's bound, which is at most MaxCheckOutputBytes so it
@@ -123,8 +129,8 @@
 //
 // Tier A: the launcher carries a launch's token and reports the end the
 // daemon's gate trusts, and the client admits the export the importer
-// reads. The forward holds the daemon's SSH key and decides which host key
-// the daemon trusts.
+// reads, and the report that clears a lost host. The forward holds the
+// daemon's SSH key and decides which host key the daemon trusts.
 //
 // Rationale: devlog/2026-11-26-0409-cordon-host-launcher.md,
 // devlog/2026-11-26-0848-cordon-host-export.md, and

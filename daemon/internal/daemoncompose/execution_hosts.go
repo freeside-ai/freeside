@@ -243,7 +243,7 @@ func composeNamedHost(
 		return namedHost{}, err
 	}
 	proofs.Desktop(host.ID).started = client.Started
-	observer := newHostObserver(host.ID, client.Hello, gates.store, logger,
+	observer := newHostObserver(host.ID, client.Hello, client, gates.store, logger,
 		func() { proofs.ForgetDesktop(host.ID) },
 		func(ctx context.Context, class domain.RunnerBackendClass, digest func() domain.Digest, launcher string) {
 			err := proofs.Join(ctx, host.ID, class, client.Suite(class), digest, launcher)
@@ -251,6 +251,9 @@ func composeNamedHost(
 				logger.Error("execution host's conformance pass", "host", string(host.ID), "class", string(class), "error", err)
 			}
 		})
+	if gates.hostsChanged != nil {
+		observer.changed = gates.hostsChanged
+	}
 	forward, err := cordonhost.NewForward(cordonhost.ForwardConfig{
 		SSH: cordonhost.SSH, Address: host.Reach.Address, Account: *host.RunAccount.Name,
 		HostKeyAlias: string(host.ID), KnownHosts: knownHosts,
@@ -272,6 +275,7 @@ type cordonGates struct {
 	gates    []*cordonGate
 	named    *namedHosts
 	pressure *hostPressureWatcher
+	trouble  *hostTrouble
 }
 
 func (c cordonGates) detach() {
@@ -280,12 +284,13 @@ func (c cordonGates) detach() {
 	}
 }
 
-// Close detaches every gate and stops the named hosts and the pressure
-// watcher.
+// Close detaches every gate and stops the named hosts, the pressure watcher,
+// and the notices of the hosts' trouble.
 func (c cordonGates) Close(ctx context.Context) error {
 	c.detach()
 	err := c.named.Close(ctx)
 	c.pressure.Close()
+	c.trouble.stop()
 	return err
 }
 
@@ -310,6 +315,8 @@ type hostConditionStore interface {
 //     no_desktop_session, no_desktop_control, and memory_pressure as they
 //     were. unreachable closes the host meanwhile, and the hello that clears
 //     it records the others in the same write.
+//   - A hello with host facts from a host declared lost has the observer read
+//     what is left there, which is what clears lost (settleLost).
 //
 // It reads the host before it writes and opens a Write only on a change,
 // because every Write moves the server revision. After the first good
@@ -322,6 +329,7 @@ type hostConditionStore interface {
 type hostObserver struct {
 	host   domain.ExecutionHostID
 	hello  func(context.Context) (cordonhost.Hello, error)
+	left   hostLeftovers
 	store  hostConditionStore
 	now    func() time.Time
 	logger *slog.Logger
@@ -329,10 +337,17 @@ type hostObserver struct {
 	// under. It may wait out a pass, so only the joins' goroutine calls it.
 	desktopRegained func()
 	join            hostJoin
-	newest          atomic.Pointer[cordonhost.Hello]
+	// changed is told of each change to the host's conditions.
+	changed func()
+	newest  atomic.Pointer[cordonhost.Hello]
 	// regained is set when no_desktop_control clears, for the next joins.
 	regained atomic.Bool
 	wake     chan struct{}
+	// leftSaid is the last thing settleLost logged, so it repeats nothing.
+	leftSaid string
+	// leftEmpty is when the first of a lost host's unbroken empty reports was
+	// asked for, zero before one.
+	leftEmpty time.Time
 }
 
 // hostJoin joins a class to its host's proofs: the class, a reader of its
@@ -340,12 +355,12 @@ type hostObserver struct {
 type hostJoin func(context.Context, domain.RunnerBackendClass, func() domain.Digest, string)
 
 func newHostObserver(
-	host domain.ExecutionHostID, hello func(context.Context) (cordonhost.Hello, error), st hostConditionStore,
-	logger *slog.Logger, desktopRegained func(), join hostJoin,
+	host domain.ExecutionHostID, hello func(context.Context) (cordonhost.Hello, error), left hostLeftovers,
+	st hostConditionStore, logger *slog.Logger, desktopRegained func(), join hostJoin,
 ) *hostObserver {
 	return &hostObserver{
-		host: host, hello: hello, store: st, now: func() time.Time { return time.Now().UTC() },
-		logger: logger, desktopRegained: desktopRegained, join: join, wake: make(chan struct{}, 1),
+		host: host, hello: hello, left: left, store: st, now: func() time.Time { return time.Now().UTC() },
+		logger: logger, desktopRegained: desktopRegained, join: join, changed: func() {}, wake: make(chan struct{}, 1),
 	}
 }
 
@@ -462,6 +477,7 @@ func (o *hostObserver) observe(ctx context.Context) (bool, error) {
 		o.regained.Store(true)
 	}
 	if len(changed) > 0 {
+		o.changed()
 		switch {
 		case reached:
 			o.logger.Info("execution host reached", "host", string(o.host), "desktop_session", hello.Facts.DesktopSession,
@@ -472,7 +488,11 @@ func (o *hostObserver) observe(ctx context.Context) (bool, error) {
 			o.logger.Warn("execution host unreachable", "host", string(o.host), "error", err)
 		}
 	}
-	return reached, writeErr
+	if !reached || writeErr != nil {
+		o.leftEmpty = time.Time{}
+		return reached, writeErr
+	}
+	return reached, o.settleLost(ctx)
 }
 
 type hostConditionWant struct {

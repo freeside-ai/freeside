@@ -1844,10 +1844,16 @@ func (d *Driver) commitLost(ctx context.Context, id domain.InvocationID, check *
 	if check == nil && in.Phase == phaseRunning {
 		check = in.HandoffCheck
 	}
+	return d.commitLostLocked(ctx, in, check)
+}
+
+// commitLostLocked makes in's lost terminal durable while d.mu is held. The
+// caller read in under the same hold and decided its phase may be lost.
+func (d *Driver) commitLostLocked(ctx context.Context, in intent, check *domain.HandoffCheckFailure) error {
 	if err := d.recordLost(ctx, in, check); err != nil {
 		return err
 	}
-	delete(d.deferred, id)
+	delete(d.deferred, in.InvocationID)
 	in.Phase = phaseLost
 	if err := d.saveIntent(in); err != nil {
 		return err
@@ -2111,6 +2117,19 @@ func (d *Driver) Reconcile(ctx context.Context, held func(error) bool) (Recovery
 		_, live := d.running[in.InvocationID]
 		d.mu.Unlock()
 		if live {
+			continue
+		}
+		// Neither current policy nor the host has a say in how an attempt of
+		// a lost host ends, so it ends here. An unread answer holds it.
+		if lost, err := d.lostHostEnds(ctx, in); lost || err != nil {
+			if err == nil {
+				err = d.reconcileIntent(ctx, in)
+			}
+			if err != nil {
+				record(IntentFailure{
+					Entry: filepath.Base(d.intentPath(in.RunID)), Invocation: in.InvocationID, Err: err,
+				})
+			}
 			continue
 		}
 		// The current-policy check runs before the cordoned hold, so current
@@ -2475,6 +2494,11 @@ func (d *Driver) recordDeferredUsage(id domain.InvocationID, usage []exec.UsageM
 // durable intent, never from current policy: re-deriving would silently
 // retarget an in-flight invocation whose configuration has moved.
 func (d *Driver) recoverIntent(ctx context.Context, in intent) error {
+	if lost, err := d.lostHostEnds(ctx, in); err != nil {
+		return err
+	} else if lost {
+		return d.endOnLostHost(ctx, in.InvocationID)
+	}
 	switch in.Phase {
 	case phaseSeeding:
 		// The gate was never called, so no ward object and no journal record
@@ -2498,6 +2522,10 @@ func (d *Driver) recoverIntent(ctx context.Context, in intent) error {
 				ErrRecoveryRetryable, err)
 		}
 		if !started {
+			// An intent written before HandedOver existed was handed over too.
+			if cordoned, err := runnerClassOf(in.Spec); err == nil && cordoned {
+				in.HandedOver = true
+			}
 			if err := d.advance(&in, phaseSeeding, nil); err != nil {
 				return fmt.Errorf("%w: return pre-journal refusal to seeding: %w",
 					ErrRecoveryRetryable, err)

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
@@ -88,6 +89,9 @@ type Client struct {
 	mu       sync.Mutex
 	conns    map[net.Conn]struct{}
 	detached bool
+
+	// starting counts the launches and checks that haven't returned.
+	starting atomic.Int32
 }
 
 // NewClient checks cfg. It connects to nothing until an operation runs.
@@ -251,7 +255,8 @@ func (cc *clientConn) await(ctx context.Context) (*replyBody, error) {
 				return nil, err
 			}
 		case kindHello, kindLaunch, kindCheck, kindCancel, kindRecorded, kindStarted, kindRequestCancellation,
-			kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold:
+			kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold,
+			kindLeftovers:
 			return nil, fmt.Errorf("%w: the launcher sent a %s frame", ErrProtocol, f.Kind)
 		}
 	}
@@ -322,7 +327,7 @@ func expectEmpty(reply *replyBody, runID string) error {
 	if reply.Error != nil {
 		return decodeError(reply.Error, runID)
 	}
-	if reply.End != nil || reply.CheckEnd != nil || reply.Started != nil || reply.Export != nil || reply.DeviceHold != nil {
+	if reply.End != nil || reply.CheckEnd != nil || reply.Started != nil || reply.Export != nil || reply.DeviceHold != nil || reply.Leftovers != nil {
 		return fmt.Errorf("%w: an answer where none belongs", ErrProtocol)
 	}
 	return nil
@@ -422,6 +427,8 @@ func (c *Client) start(
 	ctx context.Context, class domain.RunnerBackendClass, seeder cordon.Seeder, runID, repository, baseRef, baseSHA string,
 	send func(*clientConn, string) error,
 ) (*replyBody, error) {
+	c.starting.Add(1)
+	defer c.starting.Add(-1)
 	cc, err := c.dial(ctx)
 	if err != nil {
 		return nil, err
@@ -522,7 +529,7 @@ func (c *Client) seed(ctx context.Context, seeder cordon.Seeder, runID, reposito
 // failure's transcript only with a failed end, within its bound.
 func checkEnd(reply *replyBody, recovery bool) (*endBody, error) {
 	end := reply.End
-	if end == nil || reply.CheckEnd != nil || reply.Started != nil || reply.DeviceHold != nil {
+	if end == nil || reply.CheckEnd != nil || reply.Started != nil || reply.DeviceHold != nil || reply.Leftovers != nil {
 		return nil, fmt.Errorf("%w: a reply with no end", ErrProtocol)
 	}
 	if !slices.Contains(cordon.AllEndedBy, end.EndedBy) || end.ExitCode < -1 || end.ExitCode > 255 || !shortText(end.Reason) {
@@ -560,7 +567,7 @@ func checkEnd(reply *replyBody, recovery bool) (*endBody, error) {
 // alone, and output within the bound the request set.
 func checkResult(reply *replyBody, recovery bool, maxBytes int64) (cordon.CheckResult, error) {
 	end := reply.CheckEnd
-	if end == nil || reply.End != nil || reply.Started != nil || reply.Export != nil || reply.DeviceHold != nil {
+	if end == nil || reply.End != nil || reply.Started != nil || reply.Export != nil || reply.DeviceHold != nil || reply.Leftovers != nil {
 		return cordon.CheckResult{}, fmt.Errorf("%w: a reply with no check end", ErrProtocol)
 	}
 	if !slices.Contains(cordon.AllEndedBy, end.EndedBy) || end.ExitCode < -1 || end.ExitCode > 255 || !shortText(end.Reason) {
@@ -643,7 +650,7 @@ func (c *Client) Export(ctx context.Context, req cordon.ExportRequest) (cordon.E
 		if reply.Error != nil {
 			return decodeError(reply.Error, req.RunID)
 		}
-		if reply.End != nil || reply.Started != nil || reply.DeviceHold != nil || reply.Export == nil {
+		if reply.End != nil || reply.Started != nil || reply.DeviceHold != nil || reply.Leftovers != nil || reply.Export == nil {
 			return fmt.Errorf("%w: an export reply with no export", ErrProtocol)
 		}
 		return nil
@@ -691,7 +698,7 @@ func (c *Client) Started(ctx context.Context, runID string) (bool, error) {
 	if reply.Error != nil {
 		return false, decodeError(reply.Error, runID)
 	}
-	if reply.Started == nil || reply.End != nil || reply.CheckEnd != nil || reply.Export != nil || reply.DeviceHold != nil {
+	if reply.Started == nil || reply.End != nil || reply.CheckEnd != nil || reply.Export != nil || reply.DeviceHold != nil || reply.Leftovers != nil {
 		return false, fmt.Errorf("%w: a Started reply with no answer", ErrProtocol)
 	}
 	return *reply.Started, nil
@@ -711,7 +718,7 @@ func (c *Client) DeviceHold(ctx context.Context, runID string) (*cordon.DeviceHo
 		return nil, decodeError(reply.Error, runID)
 	}
 	body := reply.DeviceHold
-	if body == nil || reply.End != nil || reply.CheckEnd != nil || reply.Started != nil || reply.Export != nil {
+	if body == nil || reply.End != nil || reply.CheckEnd != nil || reply.Started != nil || reply.Export != nil || reply.Leftovers != nil {
 		return nil, fmt.Errorf("%w: a device hold reply with no answer", ErrProtocol)
 	}
 	if body.Reason == "" && len(body.Devices) == 0 {
@@ -723,6 +730,32 @@ func (c *Client) DeviceHold(ctx context.Context, runID string) (*cordon.DeviceHo
 	}
 	return &hold, nil
 }
+
+// Leftovers is what is left on the launcher's host. What the launcher says
+// is checked, since a lost host gets launches again on an empty answer.
+func (c *Client) Leftovers(ctx context.Context) (cordon.Leftovers, error) {
+	reply, err := c.call(ctx, frame{Kind: kindLeftovers})
+	if err != nil {
+		return cordon.Leftovers{}, err
+	}
+	if reply.Error != nil {
+		return cordon.Leftovers{}, decodeError(reply.Error, "")
+	}
+	body := reply.Leftovers
+	if body == nil || reply.End != nil || reply.CheckEnd != nil || reply.Started != nil || reply.Export != nil || reply.DeviceHold != nil {
+		return cordon.Leftovers{}, fmt.Errorf("%w: a leftovers reply with no answer", ErrProtocol)
+	}
+	left := cordon.Leftovers{Complete: body.Complete, Runs: body.Runs, Marked: body.Marked, Running: body.Running}
+	if body.Runs == nil || body.Marked == nil || body.Running == nil || !left.Valid() {
+		return cordon.Leftovers{}, fmt.Errorf("%w: a malformed leftovers reply", ErrProtocol)
+	}
+	return left, nil
+}
+
+// Starting reports whether any launch or check of this client hasn't
+// returned: one the daemon gave up waiting for may still be on its way to
+// the launcher.
+func (c *Client) Starting() bool { return c.starting.Load() > 0 }
 
 // RequestCancellation makes runID end canceled and never export.
 func (c *Client) RequestCancellation(ctx context.Context, runID string) error {

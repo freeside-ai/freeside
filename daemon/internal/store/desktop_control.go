@@ -17,23 +17,19 @@ var ErrDesktopControlInUse = fmt.Errorf("another desktop-control run holds the e
 
 // DesktopControlLaunches returns the desktop-control runs on host: every
 // admission of a class that may control the desktop there with no recorded
-// export or outcome (hostLaunches). An admitted launch that hasn't started is
+// export or outcome (ExecutionHostLaunches). An admitted launch that hasn't started is
 // one of them, for the reason SimulatorLaunches gives.
 func (tx *ReadTx) DesktopControlLaunches(
 	ctx context.Context, host domain.ExecutionHostID,
 ) ([]domain.InvocationID, error) {
-	held, err := tx.hostLaunches(ctx, host)
+	held, err := tx.ExecutionHostLaunches(ctx, host)
 	if err != nil {
 		return nil, err
 	}
 	var launches []domain.InvocationID
-	for _, id := range held {
-		admission, err := tx.GetExecutionAdmissionRecord(ctx, id)
-		if err != nil {
-			return nil, err
-		}
+	for _, admission := range held {
 		if domain.RunnerBackendClass(admission.Backend).NeedsDesktopControl() {
-			launches = append(launches, id)
+			launches = append(launches, admission.InvocationID)
 		}
 	}
 	return launches, nil

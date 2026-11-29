@@ -16136,6 +16136,32 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AttentionItem/required_check`.
             public var required_check: Components.Schemas.AttentionItem.required_checkPayload?
+            /// What the item's declare_host_lost covers (issue #2167; mirrors domain.AttentionItem.HostLossBinding). Present exactly when requested_decision offers that action, and only on system_health. It follows the host's launches while the item is open and stays on the concluded item.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/AttentionItem/host_loss_binding`.
+            public struct host_loss_bindingPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/AttentionItem/host_loss_binding/value1`.
+                public var value1: Components.Schemas.HostLossBinding
+                /// Creates a new `host_loss_bindingPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                public init(value1: Components.Schemas.HostLossBinding) {
+                    self.value1 = value1
+                }
+                public init(from decoder: any Swift.Decoder) throws {
+                    self.value1 = try .init(from: decoder)
+                }
+                public func encode(to encoder: any Swift.Encoder) throws {
+                    try self.value1.encode(to: encoder)
+                }
+            }
+            /// What the item's declare_host_lost covers (issue #2167; mirrors domain.AttentionItem.HostLossBinding). Present exactly when requested_decision offers that action, and only on system_health. It follows the host's launches while the item is open and stays on the concluded item.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/AttentionItem/host_loss_binding`.
+            public var host_loss_binding: Components.Schemas.AttentionItem.host_loss_bindingPayload?
             /// - Remark: Generated from `#/components/schemas/AttentionItem/interpretation_failure`.
             public struct interpretation_failurePayload: Codable, Hashable, Sendable {
                 /// - Remark: Generated from `#/components/schemas/AttentionItem/interpretation_failure/value1`.
@@ -16534,6 +16560,7 @@ public enum Components {
             ///   - alternate_agents: The enrollments an execution_failure item offers to retry the implementer under, sorted by enrollment, after a quota, credential, or capacity failure (issue #869). Present exactly when the item offers retry_with_alternate_agent; null on every other item.
             ///   - elapsed_deadlines: Daemon facts about a publication deadline the item's publication watch armed (pr_checks_deadline, review_wait_threshold) that elapsed while the item stayed open, in firing order with no kind repeated (issue #2752). Present only on ready_for_final_review; null until a deadline elapses. Append-only: a later item version keeps every earlier entry as its prefix. A pr_checks_deadline entry is recorded only while required_check is still pending (issue #3598). The daemon reads no review state, so a review_wait_threshold entry records that the deadline passed, not what reviewers did.
             ///   - required_check: The daemon's latest reading of the published pull request's required check on the item's head (issue #3598). Present only on ready_for_final_review; null until the daemon first reads it, and when the repository requires no check. Changes only while the item is open.
+            ///   - host_loss_binding: What the item's declare_host_lost covers (issue #2167; mirrors domain.AttentionItem.HostLossBinding). Present exactly when requested_decision offers that action, and only on system_health. It follows the host's launches while the item is open and stays on the concluded item.
             ///   - interpretation_failure:
             ///   - publish_block:
             ///   - diff_stats:
@@ -16588,6 +16615,7 @@ public enum Components {
                 alternate_agents: [Components.Schemas.AlternateAgentOffer]? = nil,
                 elapsed_deadlines: [Components.Schemas.ElapsedDeadline]? = nil,
                 required_check: Components.Schemas.AttentionItem.required_checkPayload? = nil,
+                host_loss_binding: Components.Schemas.AttentionItem.host_loss_bindingPayload? = nil,
                 interpretation_failure: Components.Schemas.AttentionItem.interpretation_failurePayload? = nil,
                 publish_block: Components.Schemas.AttentionItem.publish_blockPayload? = nil,
                 diff_stats: Components.Schemas.AttentionItem.diff_statsPayload? = nil,
@@ -16642,6 +16670,7 @@ public enum Components {
                 self.alternate_agents = alternate_agents
                 self.elapsed_deadlines = elapsed_deadlines
                 self.required_check = required_check
+                self.host_loss_binding = host_loss_binding
                 self.interpretation_failure = interpretation_failure
                 self.publish_block = publish_block
                 self.diff_stats = diff_stats
@@ -16697,6 +16726,7 @@ public enum Components {
                 case alternate_agents
                 case elapsed_deadlines
                 case required_check
+                case host_loss_binding
                 case interpretation_failure
                 case publish_block
                 case diff_stats
@@ -18435,7 +18465,7 @@ public enum Components {
             case exceptional = "exceptional"
             case unknown = "unknown"
         }
-        /// A decision a client can take on an attention item (plan §4). answer_and_retry and answer_without_retry carry the answer in DecisionPayload.message; return_to_agent carries required feedback there.
+        /// A decision a client can take on an attention item (plan §4). answer_and_retry and answer_without_retry carry the answer in DecisionPayload.message; return_to_agent carries required feedback there. declare_host_lost is refused with 400, changing nothing, when the host is reachable again, is already lost, or no longer holds exactly the launches and enrollments the item's host_loss_binding names.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/Action`.
@@ -18474,6 +18504,7 @@ public enum Components {
             case accept_recommended_route = "accept_recommended_route"
             case choose_alternative_route = "choose_alternative_route"
             case adjudicate_findings = "adjudicate_findings"
+            case declare_host_lost = "declare_host_lost"
             case unknown = "unknown"
         }
         /// Item priority. Provisional vocabulary (domain enums.go).
@@ -19622,6 +19653,61 @@ public enum Components {
                 case lease_fence
                 case auth_store_digest
                 case access_token_expires_at
+            }
+        }
+        /// Every launch an execution host held when its unreachable notice was last written, and the enrollment each has a lease on (mirrors domain.HostLossBinding). declare_host_lost ends exactly these launches.
+        ///
+        ///
+        /// - Remark: Generated from `#/components/schemas/HostLossBinding`.
+        public struct HostLossBinding: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/HostLossBinding/host_id`.
+            public var host_id: Swift.String
+            /// Ascending by invocation_id, no invocation repeated.
+            ///
+            /// - Remark: Generated from `#/components/schemas/HostLossBinding/launches`.
+            public var launches: [Components.Schemas.HostLossLaunch]
+            /// Creates a new `HostLossBinding`.
+            ///
+            /// - Parameters:
+            ///   - host_id:
+            ///   - launches: Ascending by invocation_id, no invocation repeated.
+            public init(
+                host_id: Swift.String,
+                launches: [Components.Schemas.HostLossLaunch]
+            ) {
+                self.host_id = host_id
+                self.launches = launches
+            }
+            public enum CodingKeys: String, CodingKey {
+                case host_id
+                case launches
+            }
+        }
+        /// One launch a HostLossBinding covers; mirrors domain.HostLossLaunch.
+        ///
+        /// - Remark: Generated from `#/components/schemas/HostLossLaunch`.
+        public struct HostLossLaunch: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/HostLossLaunch/invocation_id`.
+            public var invocation_id: Swift.String
+            /// Null for a launch admitted with no enrollment.
+            ///
+            /// - Remark: Generated from `#/components/schemas/HostLossLaunch/auth_identity_id`.
+            public var auth_identity_id: Swift.String?
+            /// Creates a new `HostLossLaunch`.
+            ///
+            /// - Parameters:
+            ///   - invocation_id:
+            ///   - auth_identity_id: Null for a launch admitted with no enrollment.
+            public init(
+                invocation_id: Swift.String,
+                auth_identity_id: Swift.String? = nil
+            ) {
+                self.invocation_id = invocation_id
+                self.auth_identity_id = auth_identity_id
+            }
+            public enum CodingKeys: String, CodingKey {
+                case invocation_id
+                case auth_identity_id
             }
         }
         /// The typed §4 blocking-supersession condition (mirrors domain.BlockingSupersession). Daemon-derived and fixed at item creation; holding is re-derived against live policy at each admission, never read from this stored value.

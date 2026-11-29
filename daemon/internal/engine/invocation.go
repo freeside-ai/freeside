@@ -62,14 +62,10 @@ func (e *Engine) dispatchPendingInvocations(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 	var (
-		pending              []store.QueueEntry
-		pendingProduction    []store.QueueEntry
-		pendingSpecification []store.QueueEntry
-		pendingDiscussion    []store.QueueEntry
-		pendingRemediation   []store.QueueEntry
-		pendingFeedback      []store.QueueEntry
-		held                 bool
-		holdReason           domain.RunHoldReason
+		pending    pendingIntents
+		lost       pendingIntents
+		held       bool
+		holdReason domain.RunHoldReason
 	)
 	err := e.store.Read(ctx, func(tx *store.ReadTx) error {
 		// An engine that is not explicitly configured attended_dev honours
@@ -103,121 +99,137 @@ func (e *Engine) dispatchPendingInvocations(ctx context.Context) (int, error) {
 			}
 		}
 		var err error
-		pending, err = tx.ListPendingOutbox(ctx, kindAgentInvocationRequested)
+		pending.agent, err = tx.ListPendingOutbox(ctx, kindAgentInvocationRequested)
 		if err != nil {
 			return err
 		}
-		pendingProduction, err = tx.ListPendingOutbox(ctx, KindProductionInvocationRequested)
+		pending.production, err = tx.ListPendingOutbox(ctx, KindProductionInvocationRequested)
 		if err != nil {
 			return err
 		}
-		pendingSpecification, err = tx.ListPendingOutbox(ctx, KindSpecificationInvocationRequested)
+		pending.specification, err = tx.ListPendingOutbox(ctx, KindSpecificationInvocationRequested)
 		if err != nil {
 			return err
 		}
-		pendingDiscussion, err = tx.ListPendingOutbox(ctx, KindSpecificationDiscussionRequested)
+		pending.discussion, err = tx.ListPendingOutbox(ctx, KindSpecificationDiscussionRequested)
 		if err != nil {
 			return err
 		}
-		pendingRemediation, err = tx.ListPendingOutbox(ctx, KindRemediationInvocationRequested)
+		pending.remediation, err = tx.ListPendingOutbox(ctx, KindRemediationInvocationRequested)
 		if err != nil {
 			return err
 		}
-		pendingFeedback, err = tx.ListPendingOutbox(ctx, KindOperatorFeedbackInvocationRequested)
+		pending.feedback, err = tx.ListPendingOutbox(ctx, KindOperatorFeedbackInvocationRequested)
+		if err != nil {
+			return err
+		}
+		pending, lost, err = splitLostHostIntents(ctx, tx, pending)
 		return err
 	})
 	if err != nil {
 		return 0, err
 	}
+	// An attempt recorded on a host declared lost is ended here, not run, so
+	// no hold and no other intent's refusal keeps it (#2167).
+	ended, err := e.dispatchIntents(ctx, lost, true)
+	if err != nil {
+		return ended, err
+	}
 	if held {
-		for _, entry := range pendingProduction {
+		for _, entry := range pending.production {
 			invocationID := domain.InvocationID(entry.IdempotencyKey)
 			runID, attributable := productionRunIDFromInvocationID(invocationID)
 			if !attributable {
 				continue
 			}
 			if err := e.observeRunHold(ctx, runID, invocationID, holdReason, holdDetail{}); err != nil {
-				return 0, err
+				return ended, err
 			}
 		}
-		for _, entry := range pendingSpecification {
+		for _, entry := range pending.specification {
 			request, binding, err := e.loadSpecificationBinding(ctx, entry)
 			if err != nil {
 				quarantined, quarantineErr := e.quarantinePendingSpecificationMarker(ctx, entry, err)
 				if quarantineErr != nil {
-					return 0, quarantineErr
+					return ended, quarantineErr
 				}
 				if quarantined {
 					continue
 				}
-				return 0, err
+				return ended, err
 			}
 			if err := e.observeRunHold(ctx, binding.run.ID, request.InvocationID, holdReason, holdDetail{}); err != nil {
-				return 0, err
+				return ended, err
 			}
 		}
-		for _, entry := range pendingDiscussion {
+		for _, entry := range pending.discussion {
 			request, binding, err := e.loadSpecificationDiscussionBinding(ctx, entry)
 			if err != nil {
 				quarantined, quarantineErr := e.quarantinePendingSpecificationDiscussionMarker(ctx, entry, err)
 				if quarantineErr != nil {
-					return 0, quarantineErr
+					return ended, quarantineErr
 				}
 				if quarantined {
 					continue
 				}
-				return 0, err
+				return ended, err
 			}
 			if err := e.observeRunHold(ctx, binding.run.ID, request.InvocationID, holdReason, holdDetail{}); err != nil {
-				return 0, err
+				return ended, err
 			}
 		}
-		for _, entry := range pendingRemediation {
+		for _, entry := range pending.remediation {
 			request, err := decodeRemediationRequest(entry)
 			if err != nil {
 				quarantined, quarantineErr := e.quarantinePendingRemediationMarker(ctx, entry, err)
 				if quarantineErr != nil {
-					return 0, quarantineErr
+					return ended, quarantineErr
 				}
 				if quarantined {
 					continue
 				}
-				return 0, err
+				return ended, err
 			}
 			binding, err := e.loadRemediationBinding(ctx, request)
 			if err != nil {
 				quarantined, quarantineErr := e.quarantinePendingRemediationMarker(ctx, entry, err)
 				if quarantineErr != nil {
-					return 0, quarantineErr
+					return ended, quarantineErr
 				}
 				if quarantined {
 					continue
 				}
-				return 0, err
+				return ended, err
 			}
 			if err := e.observeRunHold(ctx, binding.run.ID, request.InvocationID, holdReason, holdDetail{}); err != nil {
-				return 0, err
+				return ended, err
 			}
 		}
-		for _, entry := range pendingFeedback {
+		for _, entry := range pending.feedback {
 			request, binding, err := e.loadOperatorFeedbackBinding(ctx, entry)
 			if err != nil {
 				quarantined, quarantineErr := e.quarantinePendingOperatorFeedbackMarker(ctx, entry, err)
 				if quarantineErr != nil {
-					return 0, quarantineErr
+					return ended, quarantineErr
 				}
 				if quarantined {
 					continue
 				}
-				return 0, err
+				return ended, err
 			}
 			if err := e.observeRunHold(ctx, binding.run.ID, request.InvocationID, holdReason, holdDetail{}); err != nil {
-				return 0, err
+				return ended, err
 			}
 		}
-		return 0, nil
+		return ended, nil
 	}
+	started, err := e.dispatchIntents(ctx, pending, false)
+	return ended + started, err
+}
 
+// dispatchIntents dispatches each pending intent in turn. onLostHost says
+// they are splitLostHostIntents' second part, whose dispatch starts nothing.
+func (e *Engine) dispatchIntents(ctx context.Context, pending pendingIntents, onLostHost bool) (int, error) {
 	started := 0
 	var namingRuns []domain.Run
 	defer func() {
@@ -227,7 +239,7 @@ func (e *Engine) dispatchPendingInvocations(ctx context.Context) (int, error) {
 			e.enqueueTaskName(run)
 		}
 	}()
-	for _, entry := range pending {
+	for _, entry := range pending.agent {
 		request, binding, err := e.loadInvocationRequest(ctx, entry)
 		if err != nil {
 			if errors.Is(err, errForeignWorkflow) {
@@ -260,7 +272,7 @@ func (e *Engine) dispatchPendingInvocations(ctx context.Context) (int, error) {
 			return started, nil
 		}
 	}
-	for _, entry := range pendingSpecification {
+	for _, entry := range pending.specification {
 		request, binding, err := e.loadSpecificationBinding(ctx, entry)
 		if err != nil {
 			quarantined, quarantineErr := e.quarantinePendingSpecificationMarker(ctx, entry, err)
@@ -378,7 +390,7 @@ func (e *Engine) dispatchPendingInvocations(ctx context.Context) (int, error) {
 			return started, nil
 		}
 	}
-	for _, entry := range pendingDiscussion {
+	for _, entry := range pending.discussion {
 		request, binding, err := e.loadSpecificationDiscussionBinding(ctx, entry)
 		if err != nil {
 			quarantined, quarantineErr := e.quarantinePendingSpecificationDiscussionMarker(ctx, entry, err)
@@ -463,7 +475,7 @@ func (e *Engine) dispatchPendingInvocations(ctx context.Context) (int, error) {
 			return started, nil
 		}
 	}
-	for _, entry := range pendingRemediation {
+	for _, entry := range pending.remediation {
 		request, err := decodeRemediationRequest(entry)
 		if err != nil {
 			quarantined, quarantineErr := e.quarantinePendingRemediationMarker(ctx, entry, err)
@@ -534,7 +546,7 @@ func (e *Engine) dispatchPendingInvocations(ctx context.Context) (int, error) {
 			return started, nil
 		}
 	}
-	for _, entry := range pendingProduction {
+	for _, entry := range pending.production {
 		// The production kind is engine-owned, so a malformed row is broken
 		// owned state, never another workflow's: it is quarantined behind an
 		// operator notice and skipped, never dispatched. Failing the pass
@@ -563,7 +575,7 @@ func (e *Engine) dispatchPendingInvocations(ctx context.Context) (int, error) {
 		// attended_dev's prohibition on automatic publication. Hold rather than
 		// fail so the daemon's other lanes remain healthy and an unattended
 		// composition can pick up the same row untouched.
-		if e.admission == nil || e.admission.environment.OperatingMode != domain.ModeUnattended {
+		if !onLostHost && (e.admission == nil || e.admission.environment.OperatingMode != domain.ModeUnattended) {
 			// Every queued production run is held by this composition, not
 			// just the entry that surfaced the condition, and the ordered
 			// outbox would stop each later pass on this same oldest row: so
@@ -576,7 +588,7 @@ func (e *Engine) dispatchPendingInvocations(ctx context.Context) (int, error) {
 				domain.HoldAttendedModeActive, holdDetail{}); err != nil {
 				return started, err
 			}
-			for _, held := range pendingProduction {
+			for _, held := range pending.production {
 				if held.IdempotencyKey == entry.IdempotencyKey {
 					continue
 				}
@@ -656,7 +668,7 @@ func (e *Engine) dispatchPendingInvocations(ctx context.Context) (int, error) {
 			return started, nil
 		}
 	}
-	for _, entry := range pendingFeedback {
+	for _, entry := range pending.feedback {
 		request, binding, err := e.loadOperatorFeedbackBinding(ctx, entry)
 		if err != nil {
 			quarantined, quarantineErr := e.quarantinePendingOperatorFeedbackMarker(ctx, entry, err)
@@ -865,6 +877,14 @@ func (e *Engine) dispatchAdmittedIntent(
 		if admitted {
 			fresh, admittedBase = &offers, base
 		}
+	} else if lost, err := e.lostHostAdmission(ctx, invocationID); err != nil {
+		return false, false, fmt.Errorf("intent %q: %w", entry.IdempotencyKey, err)
+	} else if lost != nil {
+		// The operator's word ends the attempt: the driver refuses the start
+		// and commits its failed outcome, which grants nothing, so nothing
+		// that decides whether it may run applies. Admitting it again would
+		// move it to another host instead (#2167).
+		return e.startRecorded(ctx, entry, binding, invocationID, exec.StartSpecFromAdmission(*lost), false)
 	} else if reserved, err := e.readmitStaleAdmission(ctx, binding, stage, invocationID); err != nil {
 		// A recorded attempt that never started and was admitted under a
 		// configuration this daemon no longer yields is admitted again here,
@@ -946,6 +966,15 @@ func (e *Engine) dispatchAdmittedIntent(
 			return false, false, e.refuseStart(ctx, entry, invocationID, reserved, err)
 		}
 	}
+	return e.startRecorded(ctx, entry, binding, invocationID, startSpec, reserved)
+}
+
+// startRecorded hands a recorded attempt to the driver and marks its intent
+// dispatched.
+func (e *Engine) startRecorded(
+	ctx context.Context, entry store.QueueEntry, binding invocationBinding,
+	invocationID domain.InvocationID, startSpec exec.StartSpec, reserved bool,
+) (bool, bool, error) {
 	startedNow := false
 	if err := e.launchTaskInvocation(ctx, binding.run, func(launchCtx context.Context) error {
 		return e.driver.Start(launchCtx, invocationID, startSpec)

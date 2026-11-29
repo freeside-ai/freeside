@@ -1,0 +1,85 @@
+{
+  "id": "item-host-loss",
+  "project_id": "project-system",
+  "subject": {
+    "subject_type": "system",
+    "subject_id": "daemon",
+    "run_id": null,
+    "task_id": null
+  },
+  "type": "system_health",
+  "priority": "high",
+  "reason": "Execution host studio (host-1) takes no new launches",
+  "requested_decision": [
+    "acknowledge",
+    "declare_host_lost"
+  ],
+  "recommendation": null,
+  "decision_surface": {
+    "epoch": 1,
+    "digest": "sha256:2e5abb719291beffb1fad0defdd45eabe91b00ac56dab603897b437da7aef5ab"
+  },
+  "evidence_snapshot": null,
+  "agent_claims": null,
+  "artifact_digests": [],
+  "pr_head_sha": "",
+  "pr_reference": null,
+  "readiness": null,
+  "readiness_detail": null,
+  "yield_history": null,
+  "commit_plan_notice": null,
+  "scope_decision": null,
+  "readiness_invalidation": null,
+  "review_recovery_binding": null,
+  "codex_reenrollment_recovery_binding": null,
+  "review_configuration_recovery": null,
+  "finding_adjudication": null,
+  "display_names": null,
+  "billable_cost_so_far": null,
+  "execution_failure": null,
+  "interpretation_failure": null,
+  "publish_block": null,
+  "diff_stats": null,
+  "blocked_on": null,
+  "health_diagnostic": null,
+  "review_dispute": null,
+  "spec_revision": null,
+  "agent_question": null,
+  "review_diminishing": null,
+  "review_guide": null,
+  "review_guide_notice": null,
+  "alternate_agents": null,
+  "elapsed_deadlines": null,
+  "required_check": null,
+  "host_loss_binding": {
+    "host_id": "host-1",
+    "launches": [
+      {
+        "invocation_id": "inv-1",
+        "auth_identity_id": "claude-primary"
+      },
+      {
+        "invocation_id": "inv-2",
+        "auth_identity_id": null
+      }
+    ]
+  },
+  "item_version": 1,
+  "interruption_class": "exceptional",
+  "conversation_id": null,
+  "timing": {
+    "delivery_count": 0,
+    "first_submitted_at": null,
+    "first_accepted_at": null,
+    "first_opened_at": null,
+    "submit_to_first_open": null
+  },
+  "created_at": null,
+  "expires_when": null,
+  "decided_at": null,
+  "surface_first_opened_at": null,
+  "conclusion": null,
+  "posture": "advisory",
+  "blocking_supersession": null,
+  "status": "open"
+}

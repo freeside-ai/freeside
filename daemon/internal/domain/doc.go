@@ -83,6 +83,7 @@
 //   - restart_readiness.go what a restart waits on, by blocker kind
 //   - execution_host.go the hosts that run cordoned launches: name, run
 //     account, reach, and the conditions that close one (§5.7)
+//   - host_loss.go    the binding of a declaration that a host is lost (#2167)
 //   - workflow.go     resolved workflow-definition initiators (§5.12)
 //   - run.go          run/stage/attempt and invocation identities (§5.3)
 //   - observation.go  run observations: milestones, holds, invocation

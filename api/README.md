@@ -258,6 +258,21 @@ A drain in force also shows on the sync surface as an `update_drain` entry in
 set to when the drain began. The daemon starts sending it in #3104, in the
 same change that makes it hold launches.
 
+## Host Loss Declaration Contract
+
+`declare_host_lost` is offered only on a `system_health` item that carries
+`host_loss_binding`, and the two always come together. The binding names the
+host, each launch it held when the item was last written, and the enrollment
+each launch runs under (`auth_identity_id`, null for none). A client shows
+what the declaration ends before it sends the command: every launch the
+binding names ends, whether or not it still runs on the machine.
+
+The command carries no payload of its own. The daemon compares the stored
+binding with the host when it accepts the command. A binding that no longer
+matches is refused with 400 and changes nothing; the item is rewritten or
+resolved on the daemon's next pass over its hosts. The concluded item keeps
+its binding.
+
 ## Settings Read Contract
 
 `GET /settings` returns the stored instance settings record and one record for

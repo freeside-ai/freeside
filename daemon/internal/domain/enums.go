@@ -1319,6 +1319,7 @@ const (
 	ActionChooseAlternativeRoute   Action = "choose_alternative_route"
 	ActionAdjudicateFindings       Action = "adjudicate_findings"
 	ActionRetryWithAlternateAgent  Action = "retry_with_alternate_agent"
+	ActionDeclareHostLost          Action = "declare_host_lost"
 )
 
 // AllActions lists every valid Action.
@@ -1333,7 +1334,7 @@ var AllActions = []Action{
 	ActionAcknowledge, ActionRunDoctor, ActionStopUnattended,
 	ActionResumeUnattended, ActionRecoverReview, ActionAdoptReviewConfiguration,
 	ActionResolveReenrollment, ActionAcceptRecommendedRoute, ActionChooseAlternativeRoute, ActionAdjudicateFindings,
-	ActionRetryWithAlternateAgent,
+	ActionRetryWithAlternateAgent, ActionDeclareHostLost,
 }
 
 func (a Action) valid() bool {
@@ -1348,7 +1349,7 @@ func (a Action) valid() bool {
 		ActionAcknowledge, ActionRunDoctor, ActionStopUnattended,
 		ActionResumeUnattended, ActionRecoverReview, ActionAdoptReviewConfiguration,
 		ActionResolveReenrollment, ActionAcceptRecommendedRoute, ActionChooseAlternativeRoute, ActionAdjudicateFindings,
-		ActionRetryWithAlternateAgent:
+		ActionRetryWithAlternateAgent, ActionDeclareHostLost:
 		return true
 	default:
 		return false

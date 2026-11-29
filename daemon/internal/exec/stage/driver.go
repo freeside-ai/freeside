@@ -74,6 +74,10 @@ type Config struct {
 	// with any cordon gate, and may be set without one so a cordoned
 	// intent's history stays readable after the cordon is unconfigured.
 	CordonRunsRoot string
+	// HostLost reports whether the operator declared an execution host lost.
+	// The attempts of a lost host end without asking it, whether or not
+	// Cordons has its gate (lost_host.go). Nil means no host is lost.
+	HostLost func(context.Context, domain.ExecutionHostID) (bool, error)
 	// PreJob is the production backend's lightweight fail-closed probe. It
 	// runs after duplicate arbitration and before materialization or intent
 	// persistence, so a refused probe starts no work and a duplicate replay
@@ -185,6 +189,7 @@ type Driver struct {
 	prepare           []string
 	now               func() time.Time
 	lifetime          context.Context
+	hostLost          func(context.Context, domain.ExecutionHostID) (bool, error)
 	logger            *slog.Logger
 	// recoveryGrace bounds retryable recovery of a released export before it is
 	// abandoned as failed (issue #1181); resolved from Config.RecoveryGrace or
@@ -724,7 +729,7 @@ func New(cfg Config) (*Driver, error) {
 		recoveryStall:   cfg.RecoveryStall,
 		adoptedHosts:    cfg.AdoptedRegistryHosts,
 		imports:         cfg.Import, prepare: slices.Clone(cfg.Preparation),
-		now: cfg.Now, lifetime: cfg.Lifetime,
+		now: cfg.Now, lifetime: cfg.Lifetime, hostLost: cfg.HostLost,
 		logger: pipelineLogger(
 			cfg.Logger, strings.ReplaceAll(cfg.ErrorPrefix, " ", "-"),
 		),
@@ -788,6 +793,11 @@ func (d *Driver) AuthenticateStart(ctx context.Context, id domain.InvocationID, 
 func (d *Driver) StartWithInputs(
 	ctx context.Context, id domain.InvocationID, spec exec.StartSpec, load exec.StageInputLoader,
 ) error {
+	if lost, err := d.onLostHost(ctx, spec); err != nil {
+		return err
+	} else if lost {
+		return d.refuseLostHostStart(ctx, id, spec, load)
+	}
 	// A new invocation's first current-authority check can reach GitHub
 	// through its commit-author authentication, so it runs before mu, which
 	// every session's commit and every Inspect also takes (#3215). Its
@@ -1377,6 +1387,11 @@ func (d *Driver) inspectIntent(
 		if err != nil {
 			return intent{}, false, false, err
 		}
+		// Current policy has no say in how an attempt of a lost host ends,
+		// and recovery ends it without loading it against that policy.
+		if lost, err := d.lostHostEnds(ctx, admitted); lost || err != nil {
+			return admitted, false, false, err
+		}
 		switch admitted.Phase {
 		case phaseSeeding, phaseRunning, phaseExported, phaseImportPending:
 			check, found := d.currentChecks[id]
@@ -1478,6 +1493,13 @@ func (d *Driver) Cancel(ctx context.Context, id domain.InvocationID) error {
 		if in.Phase == phaseExported || in.Phase == phaseImportPending {
 			return d.recoverIntent(ctx, in)
 		}
+		// A lost host is asked nothing, so recovery ends the attempt without
+		// a cancellation.
+		if lost, err := d.lostHostEnds(ctx, in); err != nil {
+			return err
+		} else if lost {
+			return d.recoverIntent(ctx, in)
+		}
 	}
 	cancelErr := d.requestCancellation(ctx, in)
 	// A cordoned run with no directory started nothing, as a ward handoff
@@ -1542,7 +1564,10 @@ func (d *Driver) CancelAndConfirm(ctx context.Context, id domain.InvocationID) e
 	// A cordoned run needs no separate quiescence proof: the stage seeds
 	// nothing on the host for it, and the cordon gives a run an end only
 	// after its run-end proof, so the terminal disposition required below
-	// already proves nothing from it is alive.
+	// already proves nothing from it is alive. The exception is a run on a
+	// host declared lost, where the operator's word stands in for that proof
+	// (lost_host.go): its Stop confirms though the run may still be alive
+	// there, and the host takes no launch until its report names nothing.
 	if cordoned, err := runnerClassOf(in.Spec); err != nil {
 		return err
 	} else if !cordoned {

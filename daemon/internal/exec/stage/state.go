@@ -118,6 +118,13 @@ type intent struct {
 	// nothing about recovery, and omitempty keeps every intent written
 	// without one byte-identical.
 	HandoffCheck *domain.HandoffCheckFailure `json:"handoff_check,omitempty"`
+	// HandedOver records that a cordoned launch of this intent was about to
+	// be handed to its host's gate. It is never cleared, even when recovery
+	// returns the intent to seeding because the host had no directory for
+	// the run: a host that answered that before the launch reached it may
+	// hold the run afterward. Only a host declared lost reads it, to end the
+	// attempt lost instead of refused (lost_host.go).
+	HandedOver bool `json:"handed_over,omitempty"`
 }
 
 type durableInputs struct {

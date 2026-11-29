@@ -188,14 +188,16 @@ func refusedForHost(err error) bool {
 	}, func(refusal error) bool { return errors.Is(err, refusal) })
 }
 
-// unstartedHostHolder returns the admission of a closed workflow's Simulator
-// or desktop-control launch which the driver never started, or nil. It holds
-// its host until it ends (store.ReadTx.SimulatorLaunches,
-// DesktopControlLaunches), and nothing else would ever end it. One the driver
-// knows, or can't answer for, keeps its host: the driver records how that one
-// ends, or Stop ends it when the driver had saved its intent and won't restart
-// it in a closed workflow (stage.ErrWorkflowClosed).
-func (e *Engine) unstartedHostHolder(
+// unstartedHostLaunch returns the admission of a closed workflow's launch
+// which the driver never started and which holds its host, or nil. A
+// Simulator launch holds any host (store.ReadTx.SimulatorLaunches), and every
+// launch holds a named one (store.ReadTx.ExecutionHostLaunches), which could
+// then never be removed or, once declared lost, return (#2167). Nothing else
+// would ever end it. One the driver knows, or can't answer for, keeps its host: the
+// driver records how that one ends, or Stop ends it when the driver had saved
+// its intent and won't restart it in a closed workflow
+// (stage.ErrWorkflowClosed).
+func (e *Engine) unstartedHostLaunch(
 	ctx context.Context, invocation domain.InvocationID,
 ) (*domain.ExecutionAdmission, error) {
 	var admission domain.ExecutionAdmission
@@ -209,7 +211,7 @@ func (e *Engine) unstartedHostHolder(
 	}); err != nil {
 		return nil, err
 	}
-	if class := domain.RunnerBackendClass(admission.Backend); !class.NeedsSimulator() && !class.NeedsDesktopControl() {
+	if !domain.RunnerBackendClass(admission.Backend).NeedsSimulator() && admission.Host() == domain.DaemonHostID {
 		return nil, nil
 	}
 	if _, err := e.driver.Inspect(ctx, invocation); !errors.Is(err, exec.ErrUnknownInvocation) {

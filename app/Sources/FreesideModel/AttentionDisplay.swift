@@ -1109,6 +1109,7 @@ package enum AttentionDisplay {
         case .recover_review: return "Recover Review"
         case .adopt_review_configuration: return "Adopt Review Configuration"
         case .resolve_reenrollment: return "Resolve Re-enrollment"
+        case .declare_host_lost: return "Declare Host Lost"
         case .accept_recommended_route: return "Accept Recommended Route"
         case .choose_alternative_route: return "Choose Another Route"
         case .adjudicate_findings: return "Apply Finding Routes"
@@ -1146,7 +1147,7 @@ package enum AttentionDisplay {
             .inspect_trust_failure, .mark_seen, .dismiss, .start,
             .start_with_changes, .approve_with_changes, .decline, .acknowledge, .run_doctor,
             .resume_unattended, .recover_review, .adopt_review_configuration,
-            .resolve_reenrollment, .accept_recommended_route,
+            .resolve_reenrollment, .declare_host_lost, .accept_recommended_route,
             .choose_alternative_route, .adjudicate_findings:
             return nil
         case .unknown: return nil
@@ -1188,6 +1189,8 @@ package enum AttentionDisplay {
             }
         case .dismiss:
             return "The item closes without taking the requested action."
+        case .declare_host_lost:
+            return "Every attempt this item names ends without asking the host. Unexported work on it is lost."
         case .approve, .request_changes, .discuss, .finish_now, .apply_then_finish,
             .continue_under_policy, .convert_to_policy, .retry,
             .retry_with_capabilities, .retry_with_alternate_agent, .answer_and_retry, .answer_without_retry,

@@ -622,7 +622,12 @@ type AttentionItem struct {
 	// RequiredCheck is the daemon's latest reading of the published pull
 	// request's required check on PRHeadSHA (issue #3598): nil until the
 	// reconciler first reads it, and on every other type.
-	RequiredCheck     *RequiredCheck    `json:"required_check"`
+	RequiredCheck *RequiredCheck `json:"required_check"`
+	// HostLossBinding is what the item's declare_host_lost covers: present
+	// exactly when the item offers that action, and only on a system_health
+	// item. It follows the host while the item is open and is fixed once the
+	// item concludes.
+	HostLossBinding   *HostLossBinding  `json:"host_loss_binding"`
 	ItemVersion       int               `json:"item_version"`
 	InterruptionClass InterruptionClass `json:"interruption_class"`
 	ConversationID    *ConversationID   `json:"conversation_id"`
@@ -712,6 +717,7 @@ type AttentionItemInput struct {
 	ReviewGuide                      *ReviewGuide
 	ReviewGuideNotice                *ReviewGuideNotice
 	AlternateAgents                  []AlternateAgentOffer
+	HostLossBinding                  *HostLossBinding
 	ItemVersion                      int
 	InterruptionClass                InterruptionClass
 	ConversationID                   *ConversationID
@@ -776,6 +782,7 @@ func NewAttentionItem(in AttentionItemInput, approvedRecipes map[Digest]bool) (A
 		ReviewGuide:                      cloneReviewGuide(in.ReviewGuide),
 		ReviewGuideNotice:                cloneReviewGuideNotice(in.ReviewGuideNotice),
 		AlternateAgents:                  slices.Clone(in.AlternateAgents),
+		HostLossBinding:                  in.HostLossBinding.clone(),
 		ItemVersion:                      in.ItemVersion,
 		InterruptionClass:                in.InterruptionClass,
 		ConversationID:                   clonePtr(in.ConversationID),
@@ -1264,6 +1271,9 @@ func (i AttentionItem) Validate() error {
 	} else if i.Type == AttentionSystemHealth && i.Offers(ActionResolveReenrollment) {
 		return fmt.Errorf("item %s offers codex re-enrollment recovery without a binding: %w",
 			i.ID, ErrCodexReenrollmentBindingMissing)
+	}
+	if err := i.validateHostLoss(); err != nil {
+		return err
 	}
 	if i.Posture == nil {
 		if i.Type == AttentionSystemHealth {
