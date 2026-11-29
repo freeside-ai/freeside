@@ -1036,6 +1036,7 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pullRequestChecks := true
 	workflowAudit := domain.WorkflowAudit{
 		Repo:                "freeside-ai/demo",
 		AuditedCommitSHA:    "cafebabe",
@@ -1052,6 +1053,7 @@ func TestGolden(t *testing.T) {
 		IssueWorkflows: []domain.IssueCommentWorkflow{
 			{Path: ".github/workflows/label.yml", Digest: "sha256:label-closure"},
 		},
+		PullRequestChecks: &pullRequestChecks,
 		ReviewDecisionRef: "decision-1",
 	}
 

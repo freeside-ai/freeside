@@ -116,7 +116,7 @@ func CheckProjectSettingsSection(settings domain.ProjectSettings, section domain
 			return errors.New("recipe_binding.repository is not owner/name")
 		}
 	case domain.ProjectSectionAgentImage, domain.ProjectSectionWriterClass, domain.ProjectSectionEnabled,
-		domain.ProjectSectionSimulator, domain.ProjectSectionDesktopControl:
+		domain.ProjectSectionSimulator, domain.ProjectSectionDesktopControl, domain.ProjectSectionSlotVerification:
 	}
 	return nil
 }
@@ -142,8 +142,8 @@ func CheckInstanceSettings(settings domain.InstanceSettings) error {
 // CheckProjectSettings runs the project gate on every section that is set,
 // then the rules that span sections. It re-checks:
 //   - the domain's cross-section rules (ProjectSettings.Validate): exactly
-//     one of agent_image and recipe_binding, and no warded writer_class
-//     without an image;
+//     one of agent_image and recipe_binding, and neither a warded
+//     writer_class nor slot_verification without an image;
 //   - a recipe binding against the repository section: the same repository
 //     and id, so a binding can't carry another repository's recipe;
 //   - a recipe binding's digest against approved_recipe, so no run composes

@@ -115,7 +115,7 @@ func TestVerificationRendersFindingMarkdownInert(t *testing.T) {
 			history.findings[i].Message = "see [docs](https://evil.example) **now**"
 		}
 	}
-	section, err := renderVerification(nil, &history)
+	section, err := renderVerification(nil, &history, false)
 	if err != nil {
 		t.Fatal(err)
 	}

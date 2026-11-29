@@ -271,3 +271,34 @@ func TestCordonGateWatchesOnlyRunsThatMayBeHeld(t *testing.T) {
 		})
 	}
 }
+
+// TestCordonGateShowsACheckHeldByItsDevices: a Simulator check's hold is
+// shown while the check waits, and no other check is watched.
+func TestCordonGateShowsACheckHeldByItsDevices(t *testing.T) {
+	t.Parallel()
+	for class, want := range map[domain.RunnerBackendClass][]*cordon.DeviceHold{
+		domain.BackendUncordonedSimulatorHostProcess: {heldByDevice, nil},
+		domain.BackendUncordonedDesktopHostProcess:   nil,
+		domain.BackendCordonedHostProcess:            nil,
+	} {
+		t.Run(string(class), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				gate, backend, _, shown := holdGate(t, "mini", class, nil)
+				backend.hold = heldByDevice
+				backend.checkFn = func(context.Context, cordon.CheckRequest) (cordon.CheckResult, error) {
+					time.Sleep(2 * deviceHoldInterval)
+					return cordon.CheckResult{EndedBy: cordon.EndedByExited}, nil
+				}
+				check := testCheck(t.TempDir(), domain.ModeAttendedDev)
+				check.Class, check.RunID = class, testGateLaunch().RunID
+				if _, err := gate.Check(t.Context(), check); err != nil {
+					t.Fatal(err)
+				}
+				if got := shown(); !reflect.DeepEqual(got, want) {
+					t.Fatalf("shown %v, want %v", got, want)
+				}
+			})
+		})
+	}
+}

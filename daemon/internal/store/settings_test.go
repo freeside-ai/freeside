@@ -305,6 +305,12 @@ func TestProjectSettingsAppendRefusesAConflictingRecipeSource(t *testing.T) {
 			domain.ProjectSectionWriterClass, domain.ProjectSectionRecipeBinding, warded, binding,
 			domain.ErrWardedWithoutProjectImage,
 		},
+		// The store runs the rules when either section changes; the domain
+		// test holds the rules themselves.
+		"slots over a binding": {
+			domain.ProjectSectionRecipeBinding, domain.ProjectSectionSlotVerification, binding, `{"enabled":true}`,
+			domain.ErrSlotVerificationWithoutProjectImage,
+		},
 	} {
 		s := openSettingsStore(t)
 		if _, err := appendProjectSettings(t, s, "project-a", tc.first, tc.firstValue); err != nil {

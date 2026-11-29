@@ -214,11 +214,14 @@ func TestNoImageHoldComesBeforeTheHistoryRefusal(t *testing.T) {
 	t.Parallel()
 	f := newInputFilesFixture(t)
 	f.composeCordon()
-	addRunnerHost(t, f.store, "studio")
-	setUncordoned(f.engine, true, false)
+	f.setProjectWriterClass(new(domain.BackendFreshVMReadOnlyVolumeHandoff))
 	admission, _, err := f.admitAs(t, domain.RoleImplementer)
-	if err != nil || admission.Backend != string(domain.BackendUncordonedSimulatorHostProcess) {
-		t.Fatalf("admit = %s, %v; want the uncordoned simulator class", admission.Backend, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admission.Backend = string(domain.BackendCredentialFreeHostVerification)
+	if admission.ID, err = admission.ComputeID(); err != nil {
+		t.Fatal(err)
 	}
 	f.recordFirstWriter(t, admission)
 	w := &productionPublicationWorkflow{store: f.store}

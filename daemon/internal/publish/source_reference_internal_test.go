@@ -242,7 +242,7 @@ func TestDesiredPRContentPlacesSourceReference(t *testing.T) {
 		},
 	} {
 		c.Title, c.Body = "Placement", tt.prose
-		_, body, err := desiredPRContent(identity, c, closes)
+		_, body, err := desiredPRContent(identity, c, closes, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -256,7 +256,7 @@ func TestDesiredPRContentPlacesSourceReference(t *testing.T) {
 		if verification < strings.Index(body, sourceReferenceCloseMarker) || verification > strings.Index(body, identity.Marker()) {
 			t.Fatalf("%s: sections out of order:\n%s", name, body)
 		}
-		_, plain, err := desiredPRContent(identity, c, closureResolution{})
+		_, plain, err := desiredPRContent(identity, c, closureResolution{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -282,7 +282,7 @@ func TestDesiredPRContentReferenceChangesOnlyTheSection(t *testing.T) {
 	}
 	split := func(res closureResolution) (section, rest string) {
 		t.Helper()
-		_, body, err := desiredPRContent(identity, c, res)
+		_, body, err := desiredPRContent(identity, c, res, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

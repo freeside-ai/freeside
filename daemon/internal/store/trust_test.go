@@ -438,6 +438,76 @@ func TestWorkflowAuditAppendOnly(t *testing.T) {
 	}
 }
 
+// TestPullRequestChecksReadsTheProfilesAudit: the fact comes from the newest
+// audit with the profile's own digest that carries it, and is nil when none
+// does.
+func TestPullRequestChecksReadsTheProfilesAudit(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := openStore(t, store.Options{})
+	approved := workflowAuditEvidenceFixture(t, "freeside-ai/candidate-repo", "approved")
+	another := workflowAuditEvidenceFixture(t, "freeside-ai/candidate-repo", "another")
+	base := trustProfileFixture(t)
+	profile, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
+		Repo: base.Repo, RepositoryID: base.RepositoryID, PRExecution: base.PRExecution,
+		CandidateAutomationChanges: base.CandidateAutomationChanges,
+		PRGitHubTokenPermissions:   base.PRGitHubTokenPermissions,
+		CommitPlan:                 base.CommitPlan, MessageRuleset: base.MessageRuleset,
+		WorkflowAuditDigest: approved.Digest(), Review: base.Review,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func() *bool {
+		t.Helper()
+		var checks *bool
+		if err := s.Read(ctx, func(tx *store.ReadTx) error {
+			var err error
+			checks, err = tx.PullRequestChecks(ctx, profile.Repo, profile.ProfileDigest)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return checks
+	}
+	record := func(evidence domain.WorkflowAuditEvidence, checks *bool) {
+		t.Helper()
+		if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+			_, err := tx.RecordWorkflowAudit(ctx, domain.WorkflowAudit{
+				Repo: profile.Repo, AuditedCommitSHA: "cafebabe",
+				AuditedAt:           time.Date(2026, 7, 18, 12, 0, 0, 0, time.UTC),
+				WorkflowAuditDigest: evidence.Digest(), Evidence: &evidence,
+				EffectiveTokenPerms: domain.TokenPermissionsReadOnly,
+				PullRequestChecks:   checks,
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	found, none := true, false
+	record(approved, &none)
+	if got := read(); got != nil {
+		t.Fatalf("a profile never activated answered %t", *got)
+	}
+	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return tx.RecordTrustProfile(ctx, profile, time.Date(2026, 7, 18, 12, 0, 0, 0, time.UTC))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Neither a later audit of another digest nor one without the fact
+	// replaces the profile's own answer.
+	record(another, &found)
+	record(approved, nil)
+	if got := read(); got == nil || *got {
+		t.Fatalf("checks = %v, want the profile's own audit to say none", got)
+	}
+	record(approved, &found)
+	if got := read(); got == nil || !*got {
+		t.Fatalf("checks = %v, want the newest audit's answer", got)
+	}
+}
+
 func TestWorkflowAuditReviewRetentionAndDeletion(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

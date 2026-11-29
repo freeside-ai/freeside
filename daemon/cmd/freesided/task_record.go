@@ -50,7 +50,18 @@ type taskRecord struct {
 	// class.
 	WriterClass      *taskRecordWriterClass `json:"writer_class"`
 	WriterClassError *taskRecordError       `json:"writer_class_error"`
-	Counts           taskRecordCounts       `json:"counts"`
+	// SlotVerification is the task's setting that the host executor's slots
+	// verify its cordoned candidates (#3628), null when it has none and its
+	// candidates take the project's.
+	SlotVerification      *taskRecordSlotVerification `json:"slot_verification"`
+	SlotVerificationError *taskRecordError            `json:"slot_verification_error"`
+	Counts                taskRecordCounts            `json:"counts"`
+}
+
+// taskRecordSlotVerification lists a task slot verification's fields.
+type taskRecordSlotVerification struct {
+	SetBy string    `json:"set_by"`
+	SetAt time.Time `json:"set_at"`
 }
 
 // taskRecordWriterClass lists a task writer class requirement's fields.
@@ -519,7 +530,9 @@ func newTaskRecordError(err error) *taskRecordError {
 // hasErrorKind reports whether any section of the record, or any item or
 // run in it, was left unread by an error of the given kind.
 func (r taskRecord) hasErrorKind(kind taskRecordErrorKind) bool {
-	for _, e := range []*taskRecordError{r.TaskError, r.TimelineError, r.ItemsError, r.TaskLinesError, r.WriterClassError} {
+	for _, e := range []*taskRecordError{
+		r.TaskError, r.TimelineError, r.ItemsError, r.TaskLinesError, r.WriterClassError, r.SlotVerificationError,
+	} {
 		if e != nil && e.Kind == kind {
 			return true
 		}
@@ -594,6 +607,11 @@ func readTaskRecord(ctx context.Context, tx *store.ReadTx, id domain.TaskID, asO
 		record.WriterClass = &taskRecordWriterClass{
 			Class: requirement.Class, SetBy: requirement.SetBy, SetAt: requirement.SetAt,
 		}
+	}
+	if setting, err := tx.TaskSlotVerification(ctx, id); err != nil {
+		record.SlotVerificationError = newTaskRecordError(err)
+	} else if setting != nil {
+		record.SlotVerification = &taskRecordSlotVerification{SetBy: setting.SetBy, SetAt: setting.SetAt}
 	}
 	var unattributed int
 	if record.Items, unattributed, err = readTaskRecordItems(ctx, tx, id, record.Runs); err != nil {

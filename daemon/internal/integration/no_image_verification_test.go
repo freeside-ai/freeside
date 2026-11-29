@@ -85,7 +85,7 @@ func newNoImageHarness(t *testing.T, recipe []byte) (*productionPublicationHarne
 				CommitSHA: p.baseSHA, RecipeDigest: p.recipeD,
 			},
 		})),
-		engine.WithCordonedChecks(port),
+		engine.WithCordonedChecks(engine.CordonedCheckPorts{domain.DaemonHostID: port}),
 	)
 	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
 	return p, port

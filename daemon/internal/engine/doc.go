@@ -43,6 +43,8 @@
 //   - cordoned_check_admission.go the port that runs a verification's
 //     commands as cordoned check launches on the daemon's host, and the
 //     admission that holds their place in its cordoned count (#3627)
+//   - uncordoned_check_admission.go the host an uncordoned candidate's checks
+//     are admitted on, and the notice when its settings are off (#3628)
 //   - candidate_writers.go which room verifies a candidate's commands,
 //     chosen from the runs that wrote it (#3627)
 //   - cordoned_check_room.go the room that runs each command as a check,

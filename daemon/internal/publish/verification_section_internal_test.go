@@ -79,11 +79,11 @@ func TestVerificationSectionGoldenAndDeterminism(t *testing.T) {
 	}
 	rep.Steps[1].ExitCode = 2
 	history := dispositionHistoryFixture(t)
-	first, err := renderVerification(&rep, &history)
+	first, err := renderVerification(&rep, &history, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := renderVerification(&rep, &history)
+	second, err := renderVerification(&rep, &history, false)
 	if err != nil || first != second {
 		t.Fatalf("render is not deterministic: %v", err)
 	}
@@ -133,7 +133,7 @@ func TestVerificationSectionShowsASkippedStepAsNotRun(t *testing.T) {
 			NotApplicable: &verify.NotApplicableProof{RuleDigest: digest, ChangesDigest: digest},
 		},
 	}
-	section, err := renderVerification(&rep, nil)
+	section, err := renderVerification(&rep, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestVerificationSectionStaysShortForACleanRun(t *testing.T) {
 	}
 	rep.Steps = []verify.Step{{Argv: []string{"npm", "ci"}}, {Argv: []string{"npm", "run", "lint"}}, {Argv: []string{"npm", "test"}}}
 	history := cleanDispositionHistory(t, rep.HeadSHA)
-	section, err := renderVerification(&rep, &history)
+	section, err := renderVerification(&rep, &history, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,13 +291,13 @@ func TestVerificationSectionBounds(t *testing.T) {
 	for range maxRenderedVerificationSteps + 3 {
 		rep.Steps = append(rep.Steps, verify.Step{Argv: []string{"true"}})
 	}
-	section, err := renderVerification(&rep, nil)
+	section, err := renderVerification(&rep, nil, false)
 	if err != nil || strings.Count(section, "- Passed: <code>true</code>") != maxRenderedVerificationSteps ||
 		!strings.Contains(section, "- Omitted 3 further recipe commands.") {
 		t.Fatalf("missing honest step cap: %s, %v", section, err)
 	}
 	rep.Steps = []verify.Step{{Argv: []string{"echo", strings.Repeat("<&", 1000)}}}
-	section, err = renderVerification(&rep, nil)
+	section, err = renderVerification(&rep, nil, false)
 	if err != nil || !strings.Contains(section, "</code> (truncated), run by Freeside") ||
 		strings.Contains(section, "content digest") {
 		t.Fatalf("unbounded argv: %s, %v", section, err)
@@ -309,10 +309,11 @@ func TestVerificationSectionBounds(t *testing.T) {
 		rep.Steps = append(rep.Steps, verify.Step{Argv: []string{strings.Repeat("&", 4096)}, ExitCode: -2147483648})
 	}
 	history := oversizedDispositionHistory(t, rep.HeadSHA)
-	if section, err = renderVerification(&rep, &history); err != nil {
+	if section, err = renderVerification(&rep, &history, true); err != nil {
 		t.Fatalf("worst-case section refused: %v", err)
 	}
-	if !strings.Contains(section, "more declined or deferred findings are recorded in Freeside.") ||
+	if !strings.Contains(section, verificationNoCILine) ||
+		!strings.Contains(section, "more declined or deferred findings are recorded in Freeside.") ||
 		!strings.HasSuffix(section, verificationClosingLine+"\n\n"+verificationCloseMarker) {
 		t.Fatalf("worst-case section lost its bound or closing line:\n%s", section)
 	}

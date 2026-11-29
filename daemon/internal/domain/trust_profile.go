@@ -701,6 +701,12 @@ type WorkflowAudit struct {
 	// not compare it; EvaluateIssueWorkflowDrift does. Audits recorded before
 	// the field existed decode with it nil.
 	IssueWorkflows []IssueCommentWorkflow `json:"issue_workflows"`
+	// PullRequestChecks is whether the repository has CI that would check a
+	// pull request: a workflow one starts, or a check one needs to merge. It
+	// decides only what the pull request's Verification section says, and
+	// EvaluateTrustDrift does not compare it. Audits recorded before the field
+	// existed decode with it nil, which means Freeside has not read it.
+	PullRequestChecks *bool `json:"pull_request_checks"`
 	// ReviewDecisionRef names the human decision record that reviewed this
 	// audit, when one exists; the audit itself is an observation and may
 	// precede review.
@@ -782,6 +788,10 @@ func (e *TrustDriftError) Is(target error) bool { return target == ErrTrustProfi
 // those sets instead. An edit to one of those workflows still drifts
 // publication here through workflow_audit_digest, because the file is part of
 // the audited surface.
+//
+// PullRequestChecks is not compared either: it attests no privilege, and it is
+// a pure function of the workflows, branch protection, and rulesets that
+// workflow_audit_digest already covers.
 //
 // Every attested privilege the audit carries has an explicit profile axis and
 // drifts when observed without approval. This one-to-one shape is deliberate:

@@ -17,8 +17,9 @@ var ErrDesktopControlInUse = fmt.Errorf("another desktop-control run holds the e
 
 // DesktopControlLaunches returns the desktop-control runs on host: every
 // admission of a class that may control the desktop there with no recorded
-// export or outcome (ExecutionHostLaunches). An admitted launch that hasn't started is
-// one of them, for the reason SimulatorLaunches gives.
+// export or outcome (ExecutionHostLaunches), and every check admission of one
+// that holds its place. An admitted launch that hasn't started is one of
+// them, for the reason SimulatorLaunches gives.
 func (tx *ReadTx) DesktopControlLaunches(
 	ctx context.Context, host domain.ExecutionHostID,
 ) ([]domain.InvocationID, error) {
@@ -30,6 +31,15 @@ func (tx *ReadTx) DesktopControlLaunches(
 	for _, admission := range held {
 		if domain.RunnerBackendClass(admission.Backend).NeedsDesktopControl() {
 			launches = append(launches, admission.InvocationID)
+		}
+	}
+	checks, err := tx.openCordonedChecks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, check := range checks {
+		if check.ExecutionHostID == host && check.IsolationClass.NeedsDesktopControl() {
+			launches = append(launches, check.InvocationID)
 		}
 	}
 	return launches, nil
@@ -60,25 +70,28 @@ func (tx *ReadTx) desktopControlHolder(
 // Tier A: placement passes over such a host already (placeAdmission); this is
 // the gate, on the admission that is written, whatever chose its host. What
 // it re-checks: that no other admission of a desktop-control class on the
-// host is without an export or an outcome. It ignores the launch's own
+// host is without an export or an outcome, and no other check admission of one
+// holds its place. It ignores the launch's own
 // invocation, as a supersession needs, and does nothing for a class that may
 // not control the desktop.
-func (tx *WriteTx) RequireDesktopControlFree(ctx context.Context, admission domain.ExecutionAdmission) error {
-	if !domain.RunnerBackendClass(admission.Backend).NeedsDesktopControl() {
+func (tx *WriteTx) RequireDesktopControlFree(
+	ctx context.Context, class domain.RunnerBackendClass, host domain.ExecutionHostID, invocation domain.InvocationID,
+) error {
+	if !class.NeedsDesktopControl() {
 		return nil
 	}
-	holder, err := tx.desktopControlHolder(ctx, admission.Host(), admission.InvocationID)
+	holder, err := tx.desktopControlHolder(ctx, host, invocation)
 	if err != nil {
-		return fmt.Errorf("desktop-control launch %q: %w", admission.InvocationID, err)
+		return fmt.Errorf("desktop-control launch %q: %w", invocation, err)
 	}
 	if holder == "" {
 		return nil
 	}
 	return fmt.Errorf("desktop-control launch %q on host %q, which %q holds: %w",
-		admission.InvocationID, admission.Host(), holder,
+		invocation, host, holder,
 		errors.Join(ErrDesktopControlInUse, &domain.CordonedLaunchCapError{Hold: domain.CordonedLaunchHold{
 			Hosts: []domain.CordonedLaunchHost{{
-				HostID:        admission.Host(),
+				HostID:        host,
 				Conditions:    []domain.ExecutionHostCondition{domain.ExecutionHostCordonedCountFull},
 				CordonedCount: desktopControlInUse(),
 			}},

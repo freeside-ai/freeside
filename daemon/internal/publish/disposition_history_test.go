@@ -158,7 +158,7 @@ func TestPublicationTextOmitsReviewCostOwner(t *testing.T) {
 		Title: "Publish the review record", Body: "Operator prose.",
 		RunID: history.runID, HeadSHA: history.headSHA, DispositionHistory: &history,
 		Advisories: []domain.CandidateFinding{advisoryFinding("")},
-	}, closureResolution{})
+	}, closureResolution{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

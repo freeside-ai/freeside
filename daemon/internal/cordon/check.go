@@ -16,6 +16,11 @@ import (
 // (docs/plan.md §5.7, Cordoned Verification). It has no token field, and
 // its run never exports.
 type CheckRequest struct {
+	// Class is the check's runner class, the class of the admission it runs
+	// under: cordoned_host_process, or the uncordoned class of a candidate an
+	// uncordoned run helped write. Any other value, the empty one included,
+	// is refused, as LaunchRequest.Class's is.
+	Class domain.RunnerBackendClass
 	// RunID names the launch's directory under Config.RunsRoot, as a
 	// writer's does; each check is one command in a run of its own.
 	RunID      string
@@ -60,24 +65,29 @@ type CheckRecoverRequest struct {
 
 // Check runs one check launch and returns once no process from it is
 // alive, as Launch does. It refuses while the launching program holds an
-// approval, as Launch does, before it claims anything. It seeds the
+// approval, as Launch does, before it claims anything, and a class the
+// backend doesn't launch before that. A Simulator class's check records the
+// device baseline and takes the device step, as a writer does. It seeds the
 // worktree as a writer's is seeded and starts the launch's supervisor,
 // which runs the command under the rule file with the worktree as its
 // working directory, the launch's environment, stdin on /dev/null, and no
 // descriptor 3. Every ending runs
 // the run-end proof, and a result comes back only once the end record
 // exists; a check whose end can't be proven returns a *BlockedError.
-// Canceling ctx cancels the run and keeps waiting for its end; the stall
+// Canceling ctx cancels the run and keeps waiting for its end, and a command
+// that exited before the cancellation keeps its exit; the stall
 // limit ends a silent command as it ends a silent agent.
 func (b *Backend) Check(ctx context.Context, req CheckRequest) (CheckResult, error) {
 	if err := req.validate(); err != nil {
 		return CheckResult{}, err
 	}
+	if err := b.classRefusal(req.Class); err != nil {
+		return CheckResult{}, err
+	}
 	// As for a writer, whatever RequireProof says: an approval the
 	// launching program holds reaches a check's command as it reaches an
-	// agent. A check takes no desktop control, so it is held to the cordoned
-	// class's rule on every backend.
-	if err := b.approvalRefusal(domain.BackendCordonedHostProcess); err != nil {
+	// agent.
+	if err := b.approvalRefusal(req.Class); err != nil {
 		return CheckResult{}, err
 	}
 	if req.RequireProof {
@@ -92,13 +102,14 @@ func (b *Backend) Check(ctx context.Context, req CheckRequest) (CheckResult, err
 	if err := b.seed(ctx, req.Seeder, req.Repository, req.BaseRef, req.BaseSHA, l); err != nil {
 		return CheckResult{}, err
 	}
+	sim, simEnv := b.simulatorPart(req.RunID)
 	res, err := b.supervise(ctx, l, supervisorRequest{
-		RunID: req.RunID, Kind: kindCheck,
+		RunID: req.RunID, Kind: kindCheck, Simulator: sim,
 		Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
 		Program: supervisedProcess{
 			Argv: confinedArgv(b.cfg, l, req.Argv[0], req.Argv[1:]...),
 			Dir:  l.worktree,
-			Env:  launchEnv(b.cfg, l),
+			Env:  append(launchEnv(b.cfg, l), simEnv...),
 		},
 	}, nil)
 	if err != nil {
@@ -108,6 +119,9 @@ func (b *Backend) Check(ctx context.Context, req CheckRequest) (CheckResult, err
 }
 
 func (r CheckRequest) validate() error {
+	if !r.Class.RunsUnderCordon() {
+		return fmt.Errorf("cordon: runner class %q doesn't run under the cordon", r.Class)
+	}
 	if !plainRunID(r.RunID) {
 		return fmt.Errorf("cordon: run id %q must be one plain path component", r.RunID)
 	}
@@ -132,7 +146,8 @@ func (r CheckRequest) validate() error {
 // while its supervisor is alive, through the states Recover handles: a run
 // no supervisor claimed ends lost, a run whose supervisor died ends lost
 // once the run-end proof passes, and a recorded end is returned as
-// recorded, a cancellation marker outranking a clean exit. It never
+// recorded, a cancellation marker outranking a clean exit, since a recovered
+// end is proof that the run is over and never a command's result. It never
 // exports, and it refuses a run whose supervisor request is another
 // kind's. Canceling ctx stops the wait and leaves the run running.
 func (b *Backend) RecoverCheck(ctx context.Context, req CheckRecoverRequest) (CheckResult, error) {

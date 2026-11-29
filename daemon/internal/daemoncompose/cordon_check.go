@@ -20,16 +20,23 @@ const maxCheckOutputBytes = cordonhost.MaxCheckOutputBytes
 
 var _ engine.CordonedCheckPort = (*cordonGate)(nil)
 
-// Check is the engine's cordoned self-check port over the gate's launcher
-// (#3627). Tier A: it decides what tree a check runs on and whether it runs
-// under the class's proof. What it re-checks on every call:
+// Check is the engine's check port over the gate's launcher (#3627, #3628).
+// Tier A: it decides what tree a check runs on and whether it runs under the
+// class's proof. What it re-checks on every call:
 //
+//   - the gate's host launches the check's class (launchable), so an
+//     uncordoned check never runs on the daemon's host;
 //   - the gate isn't detaching, and once Detach begins no cancellation
 //     reaches the check, as for a writer's Launch;
+//   - the host isn't declared lost (refuseLost), before its probe, after it,
+//     and once a desktop-control check holds the desktop, and a declaration
+//     during any wait ends it with no check's end;
 //   - under unattended operation now, or for an admission granted
 //     unattended, the host's pre-job probe passes and the backend runs its
-//     own probe first (RequireProof), so the check runs only under the
-//     cordoned class's standing proof;
+//     own probe first (RequireProof), so the check runs only under its
+//     class's standing proof;
+//   - a desktop-control check waits out a pass that uses the host's desktop,
+//     and keeps passes off it until the check has returned;
 //   - the worktree is a copy of check.Workspace that follows no symlink:
 //     a link is copied as a link, and anything but a directory, a regular
 //     file, or a link refuses the copy.
@@ -39,10 +46,23 @@ func (g *cordonGate) Check(ctx context.Context, check engine.CordonedCheck) (eng
 	if g.detaching.Load() {
 		return engine.CordonedCheckEnd{}, stage.ErrCordonDetached
 	}
+	if !launchable(check.Class, g.host) {
+		return engine.CordonedCheckEnd{}, fmt.Errorf(
+			"check %s is of class %q, which this host's cordon doesn't launch", check.RunID, check.Class)
+	}
+	if err := g.refuseLost(ctx); err != nil {
+		return engine.CordonedCheckEnd{}, err
+	}
 	requireProof := g.unattended || check.OperatingMode == domain.ModeUnattended
 	if requireProof {
-		if err := g.probe(ctx, domain.BackendCordonedHostProcess); err != nil {
+		if _, err := untilHostLost(ctx, g, func() (struct{}, error) {
+			return struct{}{}, g.probe(ctx, check.Class)
+		}); err != nil {
 			return engine.CordonedCheckEnd{}, fmt.Errorf("prove the host before check %s: %w", check.RunID, err)
+		}
+		// The probe may outlast a declaration that untilHostLost hasn't seen.
+		if err := g.refuseLost(ctx); err != nil {
+			return engine.CordonedCheckEnd{}, err
 		}
 	}
 	checkCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -53,29 +73,65 @@ func (g *cordonGate) Check(ctx context.Context, check engine.CordonedCheck) (eng
 		}
 	})
 	defer stop()
-	res, err := g.backend.Check(checkCtx, cordon.CheckRequest{
-		RunID: check.RunID, Repository: check.Repository, BaseRef: check.BaseRef, BaseSHA: check.BaseSHA,
-		Argv: check.Argv, MaxOutputBytes: maxCheckOutputBytes, RequireProof: requireProof,
-		Seeder: workspaceSeeder{workspace: check.Workspace},
-	})
-	if err != nil {
-		if requireProof {
-			if settleErr := g.settle(ctx, domain.BackendCordonedHostProcess, err); settleErr != nil {
+	// The wait for the desktop ends with ctx, and when the wait for the check
+	// is given up. Nothing has started by then.
+	waitCtx, giveUp := context.WithCancel(ctx)
+	defer giveUp()
+	res, err := untilHostLost(ctx, g, func() (cordon.CheckResult, error) {
+		if check.Class.NeedsDesktopControl() {
+			// A check given up on keeps passes off the desktop until it
+			// returns, since until then it may still reach the host.
+			done, err := g.takeDesktop(waitCtx)
+			if err != nil {
+				return cordon.CheckResult{}, err
+			}
+			defer done()
+		}
+		ended := func(error) {}
+		if check.Class.NeedsSimulator() {
+			ended = g.watchDeviceHold(ctx, check.RunID)
+		}
+		res, err := g.backend.Check(checkCtx, cordon.CheckRequest{
+			Class: check.Class, RunID: check.RunID, Repository: check.Repository, BaseRef: check.BaseRef, BaseSHA: check.BaseSHA,
+			Argv: check.Argv, MaxOutputBytes: maxCheckOutputBytes, RequireProof: requireProof,
+			Seeder: workspaceSeeder{workspace: check.Workspace},
+		})
+		ended(err)
+		// Settled before the desktop is let go, as a launch's failure is.
+		if err != nil && requireProof {
+			if settleErr := g.settle(ctx, check.Class, err); settleErr != nil {
 				g.logger.Warn("settle the host's proof condition after a failed check", "error", settleErr)
 			}
 		}
+		return res, err
+	})
+	if err != nil {
 		return engine.CordonedCheckEnd{}, cordonPortError(err)
 	}
 	return checkEnd(res)
 }
 
 // RecoverCheck is RecoverCheck of the engine's port: it refuses while the
-// gate detaches, as Recover does.
+// gate detaches and, on a host that may have run a Simulator check, shows what
+// holds the run's end, as Recover does. A host declared lost is not asked, and
+// the refusal is never ErrCordonNoRun or an end: unlike an attempt, a check on
+// such a host keeps its place until the host has returned and answered.
 func (g *cordonGate) RecoverCheck(ctx context.Context, runID string) (engine.CordonedCheckEnd, error) {
 	if g.detaching.Load() {
 		return engine.CordonedCheckEnd{}, stage.ErrCordonDetached
 	}
-	res, err := g.backend.RecoverCheck(ctx, cordon.CheckRecoverRequest{RunID: runID, MaxOutputBytes: maxCheckOutputBytes})
+	if err := g.refuseLost(ctx); err != nil {
+		return engine.CordonedCheckEnd{}, err
+	}
+	res, err := untilHostLost(ctx, g, func() (cordon.CheckResult, error) {
+		ended := func(error) {}
+		if g.host != domain.DaemonHostID {
+			ended = g.watchDeviceHold(ctx, runID)
+		}
+		res, err := g.backend.RecoverCheck(ctx, cordon.CheckRecoverRequest{RunID: runID, MaxOutputBytes: maxCheckOutputBytes})
+		ended(err)
+		return res, err
+	})
 	if err != nil {
 		return engine.CordonedCheckEnd{}, cordonPortError(err)
 	}
@@ -108,8 +164,13 @@ func checkEnd(res cordon.CheckResult) (engine.CordonedCheckEnd, error) {
 // base it is asked for; the workspace is the base.
 type workspaceSeeder struct{ workspace string }
 
-func (s workspaceSeeder) FetchBaseWorktree(_ context.Context, _, _, _, dir string) error {
-	return copyWorkspace(s.workspace, dir)
+func (s workspaceSeeder) FetchBaseWorktree(ctx context.Context, _, _, _, dir string) error {
+	if err := copyWorkspace(s.workspace, dir); err != nil {
+		return err
+	}
+	// A check given up on during the copy may have lost its workspace under
+	// it, so what was copied starts nothing.
+	return ctx.Err()
 }
 
 // copyWorkspace copies src into dst, which must not exist, without following

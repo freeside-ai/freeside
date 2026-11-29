@@ -390,6 +390,8 @@ func TestSettingsGateRefusesAnAmbiguousOrWardedNoImageProject(t *testing.T) {
 	}
 	warded := loaded.Project
 	warded.WriterClass = new(domain.BackendFreshVMReadOnlyVolumeHandoff)
+	slots := loaded.Project
+	slots.SlotVerification = &domain.EnabledSettings{Enabled: true}
 	both := loaded.Project
 	both.AgentImage = new(domain.ImageRef(runSettingsImage("agent")))
 	neither := loaded.Project
@@ -399,6 +401,7 @@ func TestSettingsGateRefusesAnAmbiguousOrWardedNoImageProject(t *testing.T) {
 		want     error
 	}{
 		"warded with no image":   {warded, domain.ErrWardedWithoutProjectImage},
+		"slots with no image":    {slots, domain.ErrSlotVerificationWithoutProjectImage},
 		"an image and a binding": {both, domain.ErrProjectRecipeSourceAmbiguous},
 		"neither":                {neither, domain.ErrSettingsSectionMissing},
 	} {

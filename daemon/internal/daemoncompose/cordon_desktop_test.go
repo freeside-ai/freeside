@@ -3,6 +3,8 @@ package daemoncompose
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -10,7 +12,9 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
+	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
 // desktopProofs is host B's two desktop classes, not yet proved, on a desktop
@@ -21,7 +25,7 @@ type desktopProofs struct {
 	suites  map[domain.RunnerBackendClass]*scriptedSuite
 	// launches are the admitted runs, and started and err what the host says
 	// of each.
-	launches []domain.InvocationID
+	launches []string
 	started  bool
 	err      error
 	// lost is whether the host was declared lost, and lostErr a failed read
@@ -37,7 +41,7 @@ var desktopClasses = []domain.RunnerBackendClass{
 func newDesktopProofs() *desktopProofs {
 	p := &desktopProofs{cordonProofs: newCordonProofs(nil, nil), suites: map[domain.RunnerBackendClass]*scriptedSuite{}}
 	p.desktop = p.Desktop(proofsHostB)
-	p.desktop.launches = func(context.Context) ([]domain.InvocationID, error) { return p.launches, nil }
+	p.desktop.launches = func(context.Context) ([]string, error) { return p.launches, nil }
 	p.desktop.started = func(context.Context, string) (bool, error) { return p.started, p.err }
 	p.desktop.lost = func(context.Context) (bool, error) { return p.lost, p.lostErr }
 	for _, class := range desktopClasses {
@@ -77,11 +81,11 @@ func TestDesktopPassesSkipWhileARunMayBeRunning(t *testing.T) {
 	t.Parallel()
 	for name, use := range map[string]func(*desktopProofs) (ended func()){
 		"a started run": func(p *desktopProofs) func() {
-			p.launches, p.started = []domain.InvocationID{"inv-desktop"}, true
+			p.launches, p.started = []string{"run-desktop"}, true
 			return func() { p.launches, p.started = nil, false }
 		},
 		"a host that doesn't say": func(p *desktopProofs) func() {
-			p.launches, p.err = []domain.InvocationID{"inv-desktop"}, errors.New("the forward is down")
+			p.launches, p.err = []string{"run-desktop"}, errors.New("the forward is down")
 			return func() { p.launches, p.err = nil, nil }
 		},
 		"a lost host that holds no attempt": func(p *desktopProofs) func() {
@@ -124,7 +128,7 @@ func TestDesktopPassesSkipWhileARunMayBeRunning(t *testing.T) {
 	t.Run("a declaration between the two reads", func(t *testing.T) {
 		t.Parallel()
 		p := newDesktopProofs()
-		p.desktop.launches = func(context.Context) ([]domain.InvocationID, error) {
+		p.desktop.launches = func(context.Context) ([]string, error) {
 			p.lost = true
 			return nil, nil
 		}
@@ -146,7 +150,7 @@ func TestDesktopPassesSkipWhileARunMayBeRunning(t *testing.T) {
 	t.Run("an admitted run that never started", func(t *testing.T) {
 		t.Parallel()
 		p := newDesktopProofs()
-		p.launches = []domain.InvocationID{"inv-desktop"}
+		p.launches = []string{"run-desktop"}
 		p.join(t, "launcher")
 		p.join(t, "restarted")
 		p.wantFulls(t, "a restarted launcher's join", 2)
@@ -334,6 +338,27 @@ func TestDesktopLaunchWaitingOnAPassEndsWithItsContext(t *testing.T) {
 	}
 }
 
+// desktopStarts are the gate calls that start a desktop run, each on a gate
+// whose own probe passes.
+var desktopStarts = map[string]func(context.Context, *cordonGate) error{
+	"launch": func(ctx context.Context, g *cordonGate) error {
+		_, err := g.Launch(ctx, testGateLaunch())
+		return err
+	},
+	"check": func(ctx context.Context, g *cordonGate) error {
+		g.probe = func(context.Context, domain.RunnerBackendClass) error { return nil }
+		check := testCheck("workspace", domain.ModeUnattended)
+		check.Class = domain.BackendUncordonedDesktopHostProcess
+		_, err := g.Check(ctx, check)
+		return err
+	},
+}
+
+// startedRuns counts the launches and checks the backend was sent.
+func startedRuns(backend *fakeCordonLauncher) int {
+	return len(backend.launched()) + len(backend.checked())
+}
+
 // TestDeclarationEndsTheWaitForTheDesktop: a pass hung on a host that stopped
 // answering doesn't hold a launch past the host's declaration, and the launch
 // that gave up starts nothing once the pass ends, even when lost has cleared
@@ -341,34 +366,39 @@ func TestDesktopLaunchWaitingOnAPassEndsWithItsContext(t *testing.T) {
 func TestDeclarationEndsTheWaitForTheDesktop(t *testing.T) {
 	t.Parallel()
 	for _, cleared := range []bool{false, true} {
-		synctest.Test(t, func(t *testing.T) {
-			p := newDesktopProofs()
-			if err := p.desktop.take(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			backend := newFakeCordonLauncher()
-			gate := desktopGate(t, p, domain.BackendUncordonedDesktopHostProcess, true)
-			gate.backend = backend
-			declared := time.Now().Add(time.Hour)
-			returned := declared.Add(time.Hour)
-			gate.lost = func(context.Context) (bool, error) {
-				now := time.Now()
-				return !now.Before(declared) && (!cleared || now.Before(returned)), nil
-			}
-			_, err := gate.Launch(t.Context(), testGateLaunch())
-			if !errors.Is(err, errHostLostMidWait) {
-				t.Errorf("Launch = %v, want %v", err, errHostLostMidWait)
-			}
-			if waited := time.Until(declared); waited > 0 || waited < -hostLostInterval {
-				t.Errorf("the launch ended %s after the declaration", -waited)
-			}
-			time.Sleep(2 * time.Hour)
-			p.desktop.release()
-			synctest.Wait()
-			if len(backend.launched()) != 0 || p.desktop.launching.Load() != 0 {
-				t.Error("a launch given up on started, or still holds the desktop")
-			}
-		})
+		for name, start := range desktopStarts {
+			t.Run(fmt.Sprintf("%s, cleared %t", name, cleared), func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					p := newDesktopProofs()
+					if err := p.desktop.take(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+					backend := newFakeCordonLauncher()
+					gate := desktopGate(t, p, domain.BackendUncordonedDesktopHostProcess, true)
+					gate.backend = backend
+					declared := time.Now().Add(time.Hour)
+					returned := declared.Add(time.Hour)
+					gate.lost = func(context.Context) (bool, error) {
+						now := time.Now()
+						return !now.Before(declared) && (!cleared || now.Before(returned)), nil
+					}
+					err := start(t.Context(), gate)
+					if !errors.Is(err, errHostLostMidWait) {
+						t.Errorf("start = %v, want %v", err, errHostLostMidWait)
+					}
+					if waited := time.Until(declared); waited > 0 || waited < -hostLostInterval {
+						t.Errorf("the launch ended %s after the declaration", -waited)
+					}
+					time.Sleep(2 * time.Hour)
+					p.desktop.release()
+					synctest.Wait()
+					if startedRuns(backend) != 0 || p.desktop.launching.Load() != 0 {
+						t.Error("a launch given up on started, or still holds the desktop")
+					}
+				})
+			})
+		}
 	}
 }
 
@@ -390,31 +420,36 @@ func TestEndedContextNeverGetsTheDesktop(t *testing.T) {
 // before its next look at the host is refused unsent.
 func TestDesktopGainedOnALostHostStartsNothing(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		p := newDesktopProofs()
-		if err := p.desktop.take(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		backend := newFakeCordonLauncher()
-		gate := desktopGate(t, p, domain.BackendUncordonedDesktopHostProcess, true)
-		gate.backend = backend
-		var lost atomic.Bool
-		gate.lost = func(context.Context) (bool, error) { return lost.Load(), nil }
-		launched := make(chan error, 1)
-		go func() {
-			_, err := gate.Launch(t.Context(), testGateLaunch())
-			launched <- err
-		}()
-		synctest.Wait()
-		lost.Store(true)
-		p.desktop.release()
-		if err := <-launched; !errors.Is(err, stage.ErrCordonHostLost) {
-			t.Errorf("Launch = %v, want %v", err, stage.ErrCordonHostLost)
-		}
-		if len(backend.launched()) != 0 || p.desktop.launching.Load() != 0 {
-			t.Error("the launch started, or still holds the desktop")
-		}
-	})
+	for name, start := range desktopStarts {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				p := newDesktopProofs()
+				if err := p.desktop.take(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				backend := newFakeCordonLauncher()
+				gate := desktopGate(t, p, domain.BackendUncordonedDesktopHostProcess, true)
+				gate.backend = backend
+				var lost atomic.Bool
+				gate.lost = func(context.Context) (bool, error) { return lost.Load(), nil }
+				launched := make(chan error, 1)
+				go func() {
+					err := start(t.Context(), gate)
+					launched <- err
+				}()
+				synctest.Wait()
+				lost.Store(true)
+				p.desktop.release()
+				if err := <-launched; !errors.Is(err, stage.ErrCordonHostLost) {
+					t.Errorf("start = %v, want %v", err, stage.ErrCordonHostLost)
+				}
+				if startedRuns(backend) != 0 || p.desktop.launching.Load() != 0 {
+					t.Error("the launch started, or still holds the desktop")
+				}
+			})
+		})
+	}
 }
 
 // TestAbandonedLaunchKeepsTheDesktop: a launch given up on when its host is
@@ -422,40 +457,45 @@ func TestDesktopGainedOnALostHostStartsNothing(t *testing.T) {
 // both have returned.
 func TestAbandonedLaunchKeepsTheDesktop(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		p := newDesktopProofs()
-		gate := desktopGate(t, p, domain.BackendUncordonedDesktopHostProcess, true)
-		launcher := stubbornLauncher{newFakeCordonLauncher(), make(chan struct{})}
-		gate.backend = launcher
-		declared := time.Now().Add(time.Minute)
-		gate.lost = func(context.Context) (bool, error) { return !time.Now().Before(declared), nil }
-		settling, settled := make(chan struct{}), make(chan struct{})
-		gate.settle = func(context.Context, domain.RunnerBackendClass, error) error {
-			close(settling)
-			<-settled
-			return nil
-		}
-		if _, err := gate.Launch(t.Context(), testGateLaunch()); !errors.Is(err, errHostLostMidWait) {
-			t.Fatalf("Launch = %v, want %v", err, errHostLostMidWait)
-		}
-		inUse := func(want bool, when string) {
-			t.Helper()
-			synctest.Wait()
-			if used, err := p.desktop.inUse(t.Context()); err != nil || used != want {
-				t.Errorf("%s: the desktop in use = %t, %v; want %t", when, used, err, want)
-			}
-		}
-		inUse(true, "before the launch returned")
-		close(launcher.release)
-		<-settling
-		inUse(true, "before its failure was settled")
-		close(settled)
-		inUse(false, "after both")
-	})
+	for name, start := range desktopStarts {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				p := newDesktopProofs()
+				gate := desktopGate(t, p, domain.BackendUncordonedDesktopHostProcess, true)
+				launcher := stubbornLauncher{newFakeCordonLauncher(), make(chan struct{})}
+				gate.backend = launcher
+				declared := time.Now().Add(time.Minute)
+				gate.lost = func(context.Context) (bool, error) { return !time.Now().Before(declared), nil }
+				settling, settled := make(chan struct{}), make(chan struct{})
+				gate.settle = func(context.Context, domain.RunnerBackendClass, error) error {
+					close(settling)
+					<-settled
+					return nil
+				}
+				if err := start(t.Context(), gate); !errors.Is(err, errHostLostMidWait) {
+					t.Fatalf("start = %v, want %v", err, errHostLostMidWait)
+				}
+				inUse := func(want bool, when string) {
+					t.Helper()
+					synctest.Wait()
+					if used, err := p.desktop.inUse(t.Context()); err != nil || used != want {
+						t.Errorf("%s: the desktop in use = %t, %v; want %t", when, used, err, want)
+					}
+				}
+				inUse(true, "before the launch returned")
+				close(launcher.release)
+				<-settling
+				inUse(true, "before its failure was settled")
+				close(settled)
+				inUse(false, "after both")
+			})
+		})
+	}
 }
 
-// stubbornLauncher's launch returns only on release, as one does that is
-// stuck on a connection its context doesn't end.
+// stubbornLauncher's launch or check returns only on release, as one does that
+// is stuck on a connection its context doesn't end.
 type stubbornLauncher struct {
 	*fakeCordonLauncher
 	release chan struct{}
@@ -464,6 +504,11 @@ type stubbornLauncher struct {
 func (s stubbornLauncher) Launch(context.Context, cordon.LaunchRequest) (cordon.LaunchResult, error) {
 	<-s.release
 	return cordon.LaunchResult{}, errors.New("connection reset")
+}
+
+func (s stubbornLauncher) Check(context.Context, cordon.CheckRequest) (cordon.CheckResult, error) {
+	<-s.release
+	return cordon.CheckResult{}, errors.New("connection reset")
 }
 
 // TestPreJobRefusesWhatTheLauncherWouldRefuse: without a proof to fail, an
@@ -511,4 +556,44 @@ func desktopGate(t *testing.T, p *desktopProofs, class domain.RunnerBackendClass
 		return admission, nil
 	}
 	return gate
+}
+
+// TestDesktopChecksRunsAreTheHostsLaunches: a pass asks the host about every
+// run an open desktop check can have started there, and about none once the
+// check has ended. A check on another host isn't this one's.
+func TestDesktopChecksRunsAreTheHostsLaunches(t *testing.T) {
+	t.Parallel()
+	st := namedHostStore(t)
+	seedCaptureRun(t, st, "run-desktop")
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+		_, err := tx.ClearExecutionHostCondition(t.Context(), namedTestHost, domain.ExecutionHostUnreachable)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	class, invocation := domain.BackendUncordonedDesktopHostProcess, domain.InvocationID("verify-desktop")
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+		_, err := tx.AdmitCordonedCheck(t.Context(), domain.CordonedCheckAdmission{
+			InvocationID: invocation, RunID: "run-desktop", IsolationClass: class, ExecutionHostID: namedTestHost,
+			BackendConfigurationDigest: proofsDigest, OperatingMode: domain.ModeAttendedDev, Commands: 2,
+			AdmittedAt: time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC),
+		}, domain.UncordonedCapabilities(class))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := func(host domain.ExecutionHostID, runs []string) {
+		t.Helper()
+		if got, err := newHostDesktop(st, host).launches(t.Context()); err != nil || !slices.Equal(got, runs) {
+			t.Fatalf("launches on %s = %v, %v; want %v", host, got, err, runs)
+		}
+	}
+	want(namedTestHost, engine.CordonedCheckRunIDs(invocation, 2))
+	want("other", nil)
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+		return tx.EndCordonedCheck(t.Context(), invocation, time.Date(2026, 11, 28, 13, 0, 0, 0, time.UTC))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want(namedTestHost, nil)
 }

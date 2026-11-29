@@ -200,6 +200,15 @@ func (tx *WriteTx) RemoveExecutionHost(ctx context.Context, id domain.ExecutionH
 	if len(held) > 0 {
 		return fmt.Errorf("remove execution host %q: %w: %s", id, ErrExecutionHostHoldsLaunch, held[0].InvocationID)
 	}
+	checks, err := tx.openCordonedChecks(ctx)
+	if err != nil {
+		return fmt.Errorf("remove execution host %q: %w", id, err)
+	}
+	for _, check := range checks {
+		if check.ExecutionHostID == id {
+			return fmt.Errorf("remove execution host %q: %w: %s", id, ErrExecutionHostHoldsLaunch, check.InvocationID)
+		}
+	}
 	if _, err := tx.tx.ExecContext(ctx, `DELETE FROM execution_host_conditions WHERE host_id = ?`, id); err != nil {
 		return fmt.Errorf("remove execution host %q: %w", id, err)
 	}

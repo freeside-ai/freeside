@@ -269,23 +269,26 @@ func TestSettingsSetImagesAgentBaseRoundTrips(t *testing.T) {
 }
 
 // TestSettingsSetUncordonedSectionsThroughTheGate: the operator sets and
-// clears the Simulator and desktop-control settings like any optional
-// section, each applies at the next admission, and a value that isn't
+// clears the Simulator, desktop-control, and slot-verification settings like
+// any optional section, each says when it applies, and a value that isn't
 // {"enabled": bool} is refused.
 func TestSettingsSetUncordonedSectionsThroughTheGate(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
 	seedTemplateStore(t, dbPath)
 	ctx := t.Context()
-	for _, section := range []string{"simulator", "desktop_control"} {
+	for section, takesEffect := range map[string]string{
+		"simulator": nextAdmissionTakeEffect, "desktop_control": nextAdmissionTakeEffect,
+		"slot_verification": nextVerificationTakeEffect,
+	} {
 		out, err := runSettings(t, ctx, "set", "-db", dbPath, "-project", "project-widgets",
 			"-section", section, "-value", `{"enabled":true}`)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var set settingsSetResult
-		if err := json.Unmarshal([]byte(out), &set); err != nil || set.TakesEffect != nextAdmissionTakeEffect {
-			t.Fatalf("%s set result %q (%v), want it to apply %s", section, out, err, nextAdmissionTakeEffect)
+		if err := json.Unmarshal([]byte(out), &set); err != nil || set.TakesEffect != takesEffect {
+			t.Fatalf("%s set result %q (%v), want it to apply %s", section, out, err, takesEffect)
 		}
 		if _, err := runSettings(t, ctx, "set", "-db", dbPath, "-project", "project-widgets",
 			"-section", section, "-value", `{"enabled":"yes"}`); err == nil || !strings.Contains(err.Error(), section) {

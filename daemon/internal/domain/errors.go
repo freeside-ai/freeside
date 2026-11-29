@@ -697,6 +697,10 @@ var (
 	// with no project image, or for one of its tasks (#3620): the warded
 	// writer runs in the project image.
 	ErrWardedWithoutProjectImage = errors.New("the warded writer class needs a project image, and the project has none")
+	// ErrSlotVerificationWithoutProjectImage refuses the operator's setting
+	// that the host executor's slots verify a project's cordoned candidates,
+	// or one of its tasks', when the project has no project image (#3628).
+	ErrSlotVerificationWithoutProjectImage = errors.New("the project has no project image, and so no slot to verify in")
 	// ErrUncordonedOnDaemonOwnerHost refuses an uncordoned admission on a
 	// host whose run account is the daemon owner's, the daemon's own host
 	// always among them, or on a host with no record (#3629).

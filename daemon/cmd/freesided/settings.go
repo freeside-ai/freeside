@@ -36,6 +36,11 @@ const settingsTakeEffect = "at the daemon's next start"
 // (#3209, #3629), and a host's cordoned count (execution-host-count).
 const nextAdmissionTakeEffect = "at the next admission"
 
+// nextVerificationTakeEffect is when the slot_verification setting applies:
+// each verification reads the project's current record when it picks where a
+// candidate's commands run (#3628).
+const nextVerificationTakeEffect = "at the next verification"
+
 // retiredTakeEffect is when a clear of the retired cordoned_launches section
 // applies: nothing reads it since each host's cordoned count replaced it
 // (#2166), so a clear only removes a stale value from the record.
@@ -86,6 +91,8 @@ func projectSectionTakesEffect(section domain.ProjectSettingsSection) string {
 		return recipeTakeEffect
 	case domain.ProjectSectionWriterClass, domain.ProjectSectionSimulator, domain.ProjectSectionDesktopControl:
 		return nextAdmissionTakeEffect
+	case domain.ProjectSectionSlotVerification:
+		return nextVerificationTakeEffect
 	case domain.ProjectSectionAgentImage, domain.ProjectSectionRecipeBinding, domain.ProjectSectionEnabled:
 		return settingsTakeEffect
 	}

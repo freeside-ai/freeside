@@ -64,6 +64,24 @@ func writeHeld(l layout, rec endRecord) error {
 // ending: a run whose cancellation was requested reads as canceled, even
 // when its agent exited cleanly first, so it is never exported.
 func readEndRecord(l layout, runID string) (endRecord, error) {
+	rec, err := readRecordedEnd(l, runID)
+	if err != nil {
+		return endRecord{}, err
+	}
+	canceled, err := cancellationRequested(l, runID)
+	if err != nil {
+		return endRecord{}, err
+	}
+	if canceled {
+		rec.EndedBy = EndedByCanceled
+	}
+	return rec, nil
+}
+
+// readRecordedEnd is readEndRecord without the cancellation marker: how the
+// supervisor saw the program end. A cancellation that ended the program is
+// recorded as one.
+func readRecordedEnd(l layout, runID string) (endRecord, error) {
 	var rec endRecord
 	if err := readRecord(l.ended, &rec); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -73,13 +91,6 @@ func readEndRecord(l layout, runID string) (endRecord, error) {
 	}
 	if rec.Version != endRecordVersion || rec.RunID != runID || !rec.EndedBy.valid() {
 		return endRecord{}, fmt.Errorf("cordon: end record for %s is not this run's", runID)
-	}
-	canceled, err := cancellationRequested(l, runID)
-	if err != nil {
-		return endRecord{}, err
-	}
-	if canceled {
-		rec.EndedBy = EndedByCanceled
 	}
 	return rec, nil
 }
@@ -148,8 +159,9 @@ type supervisorRequest struct {
 	StallLimit      int64             `json:"stall_limit_ns"`
 	EndGrace        int64             `json:"end_grace_ns"`
 	EndProofTimeout int64             `json:"end_proof_timeout_ns"`
-	// Simulator is set for a Simulator writer launch and null for every
-	// other: its program starts only over a recorded device baseline.
+	// Simulator is set for a writer's or a check's launch of a Simulator
+	// class and null for every other: its program starts only over a
+	// recorded device baseline.
 	Simulator *simulatorRequest `json:"simulator"`
 }
 
@@ -166,8 +178,9 @@ func (r supervisorRequest) check(runID string) error {
 	if r.StallLimit <= 0 || r.EndGrace <= 0 || r.EndProofTimeout <= 0 {
 		return errors.New("cordon: the supervisor request has a non-positive limit")
 	}
-	if s := r.Simulator; s != nil && (r.Kind != kindWriter || s.Prefix != simulatorPrefix(runID) || len(s.Env) == 0) {
-		return errors.New("cordon: the supervisor request's Simulator part is not this writer's")
+	if s := r.Simulator; s != nil &&
+		(r.Kind != kindWriter && r.Kind != kindCheck || s.Prefix != simulatorPrefix(runID) || len(s.Env) == 0) {
+		return errors.New("cordon: the supervisor request's Simulator part is not this launch's")
 	}
 	return nil
 }

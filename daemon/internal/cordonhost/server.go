@@ -74,10 +74,9 @@ type ServedClass struct {
 }
 
 // Server serves one backend and its suite for each class it launches, to
-// clients on the same host. A launch, a suite's pass, and a probe run on
-// their class's backend. A check runs as the cordoned class, and what a
-// client asks about a run that already started reads the run's records
-// alone, so both go to the cordoned backend.
+// clients on the same host. A launch, a check, a suite's pass, and a probe
+// run on their class's backend. What a client asks about a run that already
+// started reads the run's records alone, so it goes to the cordoned backend.
 //
 // Tier A: it receives a launch's token and hands it to the backend alone,
 // reports a run's end only once the backend proved it, and streams an
@@ -105,13 +104,14 @@ type Server struct {
 	// removes an export directory with no record, which is what an export
 	// still writing looks like.
 	exporting runLocks
-	// desktop is taken, by sending to it, while a pass or a launch of a
-	// class that needs desktop control runs. The daemon keeps the two apart
-	// as well, but a connection that drops ends its knowledge of both: a
-	// pass may go on until this process reads the drop, and a launch goes on
-	// past it. A run this launcher only recovered doesn't take it: the daemon
-	// skips the passes for a run its own store lists, and on a host declared
-	// lost, whose runs' attempts it ended while they may be alive.
+	// desktop is taken, by sending to it, while a pass, a launch, or a check
+	// of a class that needs desktop control runs. The daemon keeps the two
+	// apart as well, but a connection that drops ends its knowledge of both: a
+	// pass may go on until this process reads the drop, and a launch or a
+	// check goes on past it. A run this launcher only recovered doesn't take
+	// it: the daemon skips the passes for a run its own store lists, and on a
+	// host declared lost, whose runs' attempts it ended while they may be
+	// alive.
 	desktop chan struct{}
 	// onFrame, when set, sees each frame's kind as the server reads it.
 	// Only this package's tests set it.
@@ -505,10 +505,10 @@ func (s *Server) full(ctx context.Context, b served) error {
 	return b.Full(ctx)
 }
 
-// takeDesktop waits for the host's desktop for a launch that needs it, and
-// returns what gives it back. It ends once the client cancels or leaves: a
-// client that has left may already have been told by another connection that
-// its run never started.
+// takeDesktop waits for the host's desktop for a launch or a check that needs
+// it, and returns what gives it back. It ends once the client cancels or
+// leaves: a client that has left may already have been told by another
+// connection that its run never started.
 func (s *Server) takeDesktop(ctx context.Context, class domain.RunnerBackendClass) (release func(), err error) {
 	if !class.NeedsDesktopControl() {
 		return func() {}, nil
@@ -615,9 +615,12 @@ func (s *Server) receiveLaunch(r io.Reader, req *launchBody) (string, ward.Setup
 	return staged, token, nil
 }
 
-// receiveCheck refuses an output bound the reply can't carry, before the
-// seed is read, and stages the check's seed.
+// receiveCheck refuses a class the launcher doesn't serve and an output bound
+// the reply can't carry, before the seed is read, and stages the check's seed.
 func (s *Server) receiveCheck(r io.Reader, req *checkBody) (string, *replyBody) {
+	if _, err := s.serving(requestClass(req.RunnerClass)); err != nil {
+		return "", refuse(err)
+	}
 	if err := checkOutputBound(req.MaxOutputBytes); err != nil {
 		return "", refuse(err)
 	}
@@ -649,10 +652,7 @@ func (s *Server) stageSeed(r io.Reader, runID string) (string, *replyBody) {
 func (s *Server) launch(ctx context.Context, req *launchBody, staged string, token ward.SetupToken) *replyBody {
 	release := s.awake.hold()
 	defer release()
-	class := req.RunnerClass
-	if class == "" {
-		class = domain.BackendCordonedHostProcess
-	}
+	class := requestClass(req.RunnerClass)
 	s.logger.Info("cordon host: launch", "run", req.RunID, "class", class)
 	backend, err := s.serving(class)
 	if err != nil {
@@ -679,14 +679,25 @@ func (s *Server) launch(ctx context.Context, req *launchBody, staged string, tok
 	return &replyBody{End: failedEnd(endBody{EndedBy: res.EndedBy, ExitCode: res.ExitCode}, res.TranscriptPath, res.StderrPath)}
 }
 
-// check runs a check on the backend, seeded from its staged seed. The
-// command's argv is never logged.
+// check runs a check on its class's backend, seeded from its staged seed, with
+// the host's desktop held while one that needs it runs. The command's argv is
+// never logged.
 func (s *Server) check(ctx context.Context, req *checkBody, staged string) *replyBody {
 	release := s.awake.hold()
 	defer release()
-	s.logger.Info("cordon host: check", "run", req.RunID)
-	res, err := s.backend.Check(ctx, cordon.CheckRequest{
-		RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
+	class := requestClass(req.RunnerClass)
+	s.logger.Info("cordon host: check", "run", req.RunID, "class", class)
+	backend, err := s.serving(class)
+	if err != nil {
+		return refuse(err)
+	}
+	releaseDesktop, err := s.takeDesktop(ctx, class)
+	if err != nil {
+		return refuse(err)
+	}
+	defer releaseDesktop()
+	res, err := backend.Check(ctx, cordon.CheckRequest{
+		Class: class, RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
 		Argv: req.Argv, MaxOutputBytes: req.MaxOutputBytes, RequireProof: req.RequireProof,
 		Seeder: &stagedSeed{
 			tree: filepath.Join(staged, "tree"), repository: req.Repository, baseRef: req.BaseRef, baseSHA: req.BaseSHA,
@@ -701,7 +712,10 @@ func (s *Server) check(ctx context.Context, req *checkBody, staged string) *repl
 }
 
 // recoverCheck finds how a check ended on the backend. It never exports:
-// the backend's RecoverCheck has no export to run.
+// the backend's RecoverCheck has no export to run. A check this launcher has
+// received and whose run directory doesn't exist yet, because it is waiting
+// for the desktop or on its probe, may still start after its client has left,
+// so it is an end that isn't proven, never a run that doesn't exist.
 func (s *Server) recoverCheck(ctx context.Context, req *recoverCheckBody) *replyBody {
 	if err := checkOutputBound(req.MaxOutputBytes); err != nil {
 		return refuse(err)
@@ -709,6 +723,11 @@ func (s *Server) recoverCheck(ctx context.Context, req *recoverCheckBody) *reply
 	release := s.awake.hold()
 	defer release()
 	res, err := s.backend.RecoverCheck(ctx, cordon.CheckRecoverRequest{RunID: req.RunID, MaxOutputBytes: req.MaxOutputBytes})
+	if errors.Is(err, cordon.ErrNoRun) {
+		if _, statErr := os.Lstat(filepath.Join(s.seedRoot, req.RunID)); !errors.Is(statErr, os.ErrNotExist) {
+			err = fmt.Errorf("%w: %s was received and hasn't started", cordon.ErrRunEndUnproven, req.RunID)
+		}
+	}
 	if err != nil {
 		return refuse(err)
 	}

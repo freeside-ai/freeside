@@ -601,6 +601,10 @@ var storedRowKinds = []storedRowKind{
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard(tx.TaskWriterClass(ctx, domain.TaskID(k.s[0])))
 		})},
+	{"task slot verification", []string{"task_slot_verifications"}, eachKey(`SELECT task_id FROM task_slot_verifications`, "s",
+		func(ctx context.Context, tx *ReadTx, k rowKey) error {
+			return discard(tx.TaskSlotVerification(ctx, domain.TaskID(k.s[0])))
+		})},
 	{"execution host", []string{"execution_hosts", "execution_host_conditions"}, eachKey(`SELECT id FROM execution_hosts`, "s",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard(tx.ExecutionHost(ctx, domain.ExecutionHostID(k.s[0])))

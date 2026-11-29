@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 
@@ -16,7 +17,7 @@ import (
 
 func testCheck(workspace string, mode domain.OperatingMode) engine.CordonedCheck {
 	return engine.CordonedCheck{
-		RunID: "check-run-0", Workspace: workspace,
+		Class: domain.BackendCordonedHostProcess, RunID: "check-run-0", Workspace: workspace,
 		Repository: "owner/repo", BaseRef: "main", BaseSHA: "0123456789abcdef0123456789abcdef01234567",
 		Argv: []string{"make", "test"}, OperatingMode: mode,
 	}
@@ -183,5 +184,61 @@ func TestCordonCheckEnds(t *testing.T) {
 	}
 	if _, err := checkEnd(cordon.CheckResult{EndedBy: "vanished"}); err == nil {
 		t.Fatal("checkEnd accepted an end the cordon doesn't name")
+	}
+}
+
+// TestCordonCheckRunsItsClass: the gate probes, settles, and checks under the
+// check's own class, and refuses a class its host doesn't launch before it
+// asks the backend, so no uncordoned check runs on the daemon's host.
+func TestCordonCheckRunsItsClass(t *testing.T) {
+	t.Parallel()
+	classes := []domain.RunnerBackendClass{
+		domain.BackendCordonedHostProcess, domain.BackendUncordonedSimulatorHostProcess,
+		domain.BackendUncordonedDesktopHostProcess, domain.BackendUncordonedSimulatorDesktopHostProcess,
+		domain.BackendFreshVMReadOnlyVolumeHandoff, "",
+	}
+	for _, host := range []domain.ExecutionHostID{domain.DaemonHostID, "mini"} {
+		for _, class := range classes {
+			t.Run(string(host)+" "+string(class), func(t *testing.T) {
+				t.Parallel()
+				backend := newFakeCordonLauncher()
+				backend.err = errors.New("the check didn't start")
+				gate, _ := newTestCordonGate(t, backend, true)
+				gate.host = host
+				var probed, settled []domain.RunnerBackendClass
+				gate.probe = func(_ context.Context, class domain.RunnerBackendClass) error {
+					probed = append(probed, class)
+					return nil
+				}
+				gate.settle = func(_ context.Context, class domain.RunnerBackendClass, _ error) error {
+					settled = append(settled, class)
+					return nil
+				}
+				used := false
+				backend.checkFn = func(context.Context, cordon.CheckRequest) (cordon.CheckResult, error) {
+					used = gate.desktop.launching.Load() > 0
+					return cordon.CheckResult{}, backend.err
+				}
+				check := testCheck(t.TempDir(), domain.ModeUnattended)
+				check.Class = class
+				if _, err := gate.Check(t.Context(), check); err == nil {
+					t.Fatal("a check that didn't start has an end")
+				}
+				var want []domain.RunnerBackendClass
+				if class == domain.BackendCordonedHostProcess || host != domain.DaemonHostID && class.Uncordoned() {
+					want = append(want, class)
+				}
+				var checked []domain.RunnerBackendClass
+				for _, req := range backend.checked() {
+					checked = append(checked, req.Class)
+				}
+				if !slices.Equal(probed, want) || !slices.Equal(settled, want) || !slices.Equal(checked, want) {
+					t.Fatalf("probed %v, settled %v, and checked %v; want %v of each", probed, settled, checked, want)
+				}
+				if used != (want != nil && class.NeedsDesktopControl()) {
+					t.Fatalf("the host's desktop was held during the check: %v", used)
+				}
+			})
+		}
 	}
 }

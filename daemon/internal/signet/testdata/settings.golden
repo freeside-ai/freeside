@@ -195,6 +195,13 @@
           "set_by": null,
           "set_at": null,
           "set_revision": null
+        },
+        {
+          "section": "slot_verification",
+          "value": null,
+          "set_by": null,
+          "set_at": null,
+          "set_revision": null
         }
       ]
     },
@@ -274,6 +281,13 @@
         },
         {
           "section": "desktop_control",
+          "value": null,
+          "set_by": null,
+          "set_at": null,
+          "set_revision": null
+        },
+        {
+          "section": "slot_verification",
           "value": null,
           "set_by": null,
           "set_at": null,

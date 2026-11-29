@@ -40,6 +40,11 @@ const (
 	// neither is ever a default, and settings import never writes one.
 	ProjectSectionSimulator      ProjectSettingsSection = "simulator"
 	ProjectSectionDesktopControl ProjectSettingsSection = "desktop_control"
+	// ProjectSectionSlotVerification sends the project's cordoned candidates
+	// to the host executor's slots instead of their own checks (§5.7,
+	// Cordoned Verification; #3628). Unset reads as off, it needs a project
+	// image, and settings import never writes it.
+	ProjectSectionSlotVerification ProjectSettingsSection = "slot_verification"
 )
 
 // AllProjectSettingsSections lists every ProjectSettingsSection in the order
@@ -47,14 +52,14 @@ const (
 var AllProjectSettingsSections = []ProjectSettingsSection{
 	ProjectSectionRepository, ProjectSectionAllowedPaths, ProjectSectionApprovedRecipe,
 	ProjectSectionAgentImage, ProjectSectionRecipeBinding, ProjectSectionHandBackLabel, ProjectSectionWriterClass,
-	ProjectSectionEnabled, ProjectSectionSimulator, ProjectSectionDesktopControl,
+	ProjectSectionEnabled, ProjectSectionSimulator, ProjectSectionDesktopControl, ProjectSectionSlotVerification,
 }
 
 func (s ProjectSettingsSection) valid() bool {
 	switch s {
 	case ProjectSectionRepository, ProjectSectionAllowedPaths, ProjectSectionApprovedRecipe,
 		ProjectSectionAgentImage, ProjectSectionRecipeBinding, ProjectSectionHandBackLabel, ProjectSectionWriterClass,
-		ProjectSectionEnabled, ProjectSectionSimulator, ProjectSectionDesktopControl:
+		ProjectSectionEnabled, ProjectSectionSimulator, ProjectSectionDesktopControl, ProjectSectionSlotVerification:
 		return true
 	default:
 		return false
@@ -75,7 +80,8 @@ func ParseProjectSettingsSection(name string) (ProjectSettingsSection, error) {
 func (s ProjectSettingsSection) Optional() bool {
 	switch s {
 	case ProjectSectionAgentImage, ProjectSectionRecipeBinding, ProjectSectionHandBackLabel,
-		ProjectSectionWriterClass, ProjectSectionEnabled, ProjectSectionSimulator, ProjectSectionDesktopControl:
+		ProjectSectionWriterClass, ProjectSectionEnabled, ProjectSectionSimulator, ProjectSectionDesktopControl,
+		ProjectSectionSlotVerification:
 		return true
 	case ProjectSectionRepository, ProjectSectionAllowedPaths, ProjectSectionApprovedRecipe:
 		return false
@@ -120,6 +126,10 @@ type ProjectSettings struct {
 	// as off. Read them through Uncordoned.
 	Simulator      *EnabledSettings `json:"simulator"`
 	DesktopControl *EnabledSettings `json:"desktop_control"`
+	// SlotVerification is the operator's setting that the host executor's
+	// slots verify the project's cordoned candidates; unset reads as off.
+	// Read it through VerifiesInSlots.
+	SlotVerification *EnabledSettings `json:"slot_verification"`
 }
 
 // Uncordoned reports whether the Simulator and desktop-control settings are
@@ -128,10 +138,16 @@ func (s ProjectSettings) Uncordoned() (simulator, desktopControl bool) {
 	return s.Simulator != nil && s.Simulator.Enabled, s.DesktopControl != nil && s.DesktopControl.Enabled
 }
 
+// VerifiesInSlots reports whether the slot_verification setting is on. An
+// unset section and {"enabled": false} both read as off.
+func (s ProjectSettings) VerifiesInSlots() bool {
+	return s.SlotVerification != nil && s.SlotVerification.Enabled
+}
+
 // Validate checks every section that is set and that every required one
 // holds a value, and the rules that span sections: exactly one of
 // agent_image and recipe_binding is set, and a project with no image isn't
-// warded.
+// warded and sends no candidate to a slot.
 func (s ProjectSettings) Validate() error {
 	for _, section := range AllProjectSettingsSections {
 		if s.unset(section) {
@@ -145,19 +161,24 @@ func (s ProjectSettings) Validate() error {
 		return fmt.Errorf("%s or %s: %w", ProjectSectionAgentImage, ProjectSectionRecipeBinding,
 			ErrSettingsSectionMissing)
 	}
-	return checkRecipeSource(s.AgentImage != nil, s.RecipeBinding != nil, s.WriterClass)
+	return checkRecipeSource(s.AgentImage != nil, s.RecipeBinding != nil, s.WriterClass, s.VerifiesInSlots())
 }
 
 // checkRecipeSource refuses settings that hold both an image and a recipe
-// binding, and a warded writer_class without an image: the warded writer
-// runs in the project image, so a project with none can't be warded.
-func checkRecipeSource(hasImage, hasBinding bool, writerClass *RunnerBackendClass) error {
+// binding, a warded writer_class without an image, and slot_verification set
+// on without one: the warded writer runs in the project image, and a slot
+// pairs the host executor with a ward room that does, so a project with none
+// has neither.
+func checkRecipeSource(hasImage, hasBinding bool, writerClass *RunnerBackendClass, slots bool) error {
 	if hasImage && hasBinding {
 		return fmt.Errorf("%s and %s: %w", ProjectSectionAgentImage, ProjectSectionRecipeBinding,
 			ErrProjectRecipeSourceAmbiguous)
 	}
 	if hasBinding && writerClass != nil && *writerClass == BackendFreshVMReadOnlyVolumeHandoff {
 		return fmt.Errorf("%s %q: %w", ProjectSectionWriterClass, *writerClass, ErrWardedWithoutProjectImage)
+	}
+	if hasBinding && slots {
+		return fmt.Errorf("%s: %w", ProjectSectionSlotVerification, ErrSlotVerificationWithoutProjectImage)
 	}
 	return nil
 }
@@ -228,6 +249,11 @@ func (s ProjectSettings) ValidateSection(section ProjectSettingsSection) error {
 			return errors.New("desktop_control is required")
 		}
 		return nil
+	case ProjectSectionSlotVerification:
+		if s.SlotVerification == nil {
+			return errors.New("slot_verification is required")
+		}
+		return nil
 	}
 	return fmt.Errorf("project settings section %q: %w", section, ErrUnknownSettingsSection)
 }
@@ -269,6 +295,8 @@ func (s *ProjectSettings) field(section ProjectSettingsSection) any {
 		return &s.Simulator
 	case ProjectSectionDesktopControl:
 		return &s.DesktopControl
+	case ProjectSectionSlotVerification:
+		return &s.SlotVerification
 	}
 	return nil
 }
@@ -302,6 +330,8 @@ func (s ProjectSettings) unset(section ProjectSettingsSection) bool {
 		return s.Simulator == nil
 	case ProjectSectionDesktopControl:
 		return s.DesktopControl == nil
+	case ProjectSectionSlotVerification:
+		return s.SlotVerification == nil
 	case ProjectSectionRepository, ProjectSectionAllowedPaths, ProjectSectionApprovedRecipe:
 	}
 	return false
@@ -500,9 +530,10 @@ func (r ProjectSettingsRecord) AgentImage() (_ ImageRef, ok bool, _ error) {
 
 // CheckRecipeSource runs the cross-section rules of ProjectSettings.Validate
 // that an incomplete record can already break: it refuses a record holding
-// both agent_image and recipe_binding, or a recipe_binding and a warded
-// writer_class. It reads only those three sections, so the store can run it
-// on every append before the record is complete.
+// both agent_image and recipe_binding, or a recipe_binding and either a
+// warded writer_class or slot_verification set on. It reads only those four
+// sections, so the store can run it on every append before the record is
+// complete.
 func (r ProjectSettingsRecord) CheckRecipeSource() error {
 	_, hasImage, err := r.sectionAlone(ProjectSectionAgentImage)
 	if err != nil {
@@ -516,7 +547,11 @@ func (r ProjectSettingsRecord) CheckRecipeSource() error {
 	if err != nil {
 		return err
 	}
-	if err := checkRecipeSource(hasImage, hasBinding, writer.WriterClass); err != nil {
+	slots, _, err := r.sectionAlone(ProjectSectionSlotVerification)
+	if err != nil {
+		return err
+	}
+	if err := checkRecipeSource(hasImage, hasBinding, writer.WriterClass, slots.VerifiesInSlots()); err != nil {
 		return fmt.Errorf("project %q settings: %w", r.ProjectID, err)
 	}
 	return nil

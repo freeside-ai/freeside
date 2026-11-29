@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
@@ -28,9 +29,10 @@ type hostDesktop struct {
 	held chan struct{}
 	// launching counts the launches this process waits on.
 	launching atomic.Int32
-	// launches lists the desktop-control runs the host holds, admitted ones
-	// that haven't started among them.
-	launches func(context.Context) ([]domain.InvocationID, error)
+	// launches lists the run ids of the desktop-control runs the host holds,
+	// admitted ones that haven't started among them. A verification's checks
+	// are every run its admission can have started.
+	launches func(context.Context) ([]string, error)
 	// started asks the host whether a run's directory exists there.
 	started func(context.Context, string) (bool, error)
 	// lost reports whether the operator declared the host lost.
@@ -40,14 +42,27 @@ type hostDesktop struct {
 func newHostDesktop(st *store.Store, host domain.ExecutionHostID) *hostDesktop {
 	return &hostDesktop{
 		held: make(chan struct{}, 1),
-		launches: func(ctx context.Context) ([]domain.InvocationID, error) {
-			var launches []domain.InvocationID
+		launches: func(ctx context.Context) ([]string, error) {
+			var runs []string
 			err := st.Read(ctx, func(tx *store.ReadTx) error {
-				var err error
-				launches, err = tx.DesktopControlLaunches(ctx, host)
-				return err
+				launches, err := tx.DesktopControlLaunches(ctx, host)
+				if err != nil {
+					return err
+				}
+				for _, id := range launches {
+					check, found, err := tx.CordonedCheckAdmission(ctx, id)
+					if err != nil {
+						return err
+					}
+					if found {
+						runs = append(runs, engine.CordonedCheckRunIDs(id, check.Commands)...)
+					} else {
+						runs = append(runs, claude.RunIDFor(id))
+					}
+				}
+				return nil
 			})
-			return launches, err
+			return runs, err
 		},
 		started: func(context.Context, string) (bool, error) {
 			return false, errors.New("no launcher to ask")
@@ -109,9 +124,9 @@ func (d *hostDesktop) inUse(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("read the host's desktop-control runs: %w", err)
 	}
-	for _, id := range launches {
+	for _, runID := range launches {
 		startedCtx, cancel := context.WithTimeout(ctx, hostHelloTimeout)
-		started, err := d.started(startedCtx, claude.RunIDFor(id))
+		started, err := d.started(startedCtx, runID)
 		cancel()
 		if started || err != nil {
 			return true, nil //nolint:nilerr // a host that can't say may have the run

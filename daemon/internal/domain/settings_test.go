@@ -148,6 +148,12 @@ func TestSettingsGolden(t *testing.T) {
 		}
 		assertSettingsGolden(t, name, settings)
 	}
+	slots := projectSettingsFixture()
+	slots.SlotVerification = on
+	if err := slots.Validate(); err != nil {
+		t.Fatalf("project_settings_slot_verification Validate: %v", err)
+	}
+	assertSettingsGolden(t, "project_settings_slot_verification", slots)
 	binding := recipeBindingFixture()
 	if err := binding.Validate(); err != nil {
 		t.Fatalf("recipe binding Validate: %v", err)
@@ -294,7 +300,18 @@ func TestProjectSettingsNeedExactlyOneRecipeSource(t *testing.T) {
 		t.Errorf("no image, writer_class unset: Validate = %v, want nil", err)
 	}
 
-	// The record check reads only the three sections, so it refuses each
+	slots := noImageProjectSettingsFixture()
+	slots.SlotVerification = &domain.EnabledSettings{Enabled: true}
+	if err := slots.Validate(); !errors.Is(err, domain.ErrSlotVerificationWithoutProjectImage) ||
+		!strings.Contains(err.Error(), "no project image") {
+		t.Errorf("slots with no image: Validate = %v, want ErrSlotVerificationWithoutProjectImage saying why", err)
+	}
+	slots.SlotVerification.Enabled = false
+	if err := slots.Validate(); err != nil || slots.VerifiesInSlots() {
+		t.Errorf("slots off with no image: Validate = %v, on %t; want accepted and off", err, slots.VerifiesInSlots())
+	}
+
+	// The record check reads only the four sections, so it refuses each
 	// pair before the record is complete, in either order of writing.
 	image, err := json.Marshal(settingsImage("agent"))
 	if err != nil {
@@ -305,6 +322,7 @@ func TestProjectSettingsNeedExactlyOneRecipeSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	wardedValue := json.RawMessage(`"fresh_vm_read_only_volume_handoff"`)
+	slotsOn := json.RawMessage(`{"enabled":true}`)
 	for name, tc := range map[string]struct {
 		sections []domain.ProjectSettingsSection
 		values   []json.RawMessage
@@ -324,6 +342,21 @@ func TestProjectSettingsNeedExactlyOneRecipeSource(t *testing.T) {
 			[]domain.ProjectSettingsSection{domain.ProjectSectionWriterClass, domain.ProjectSectionRecipeBinding},
 			[]json.RawMessage{wardedValue, binding},
 			domain.ErrWardedWithoutProjectImage,
+		},
+		"binding then slots": {
+			[]domain.ProjectSettingsSection{domain.ProjectSectionRecipeBinding, domain.ProjectSectionSlotVerification},
+			[]json.RawMessage{binding, slotsOn},
+			domain.ErrSlotVerificationWithoutProjectImage,
+		},
+		"slots then binding": {
+			[]domain.ProjectSettingsSection{domain.ProjectSectionSlotVerification, domain.ProjectSectionRecipeBinding},
+			[]json.RawMessage{slotsOn, binding},
+			domain.ErrSlotVerificationWithoutProjectImage,
+		},
+		"slots off then binding": {
+			[]domain.ProjectSettingsSection{domain.ProjectSectionSlotVerification, domain.ProjectSectionRecipeBinding},
+			[]json.RawMessage{json.RawMessage(`{"enabled":false}`), binding},
+			nil,
 		},
 		"image cleared then binding": {
 			[]domain.ProjectSettingsSection{

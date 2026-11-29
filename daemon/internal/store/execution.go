@@ -322,10 +322,11 @@ func (tx *WriteTx) requireNewAdmissionGates(
 	if err := tx.requireCordonedPlace(ctx, placement); err != nil {
 		return err
 	}
-	if err := tx.RequireSimulatorFree(ctx, admission); err != nil {
+	class := domain.RunnerBackendClass(admission.Backend)
+	if err := tx.RequireSimulatorFree(ctx, class, admission.Host(), admission.InvocationID); err != nil {
 		return err
 	}
-	if err := tx.RequireDesktopControlFree(ctx, admission); err != nil {
+	if err := tx.RequireDesktopControlFree(ctx, class, admission.Host(), admission.InvocationID); err != nil {
 		return err
 	}
 	return tx.RequireExecutionMemory(ctx, admission, memory)

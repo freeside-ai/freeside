@@ -346,8 +346,8 @@ func (tx *ReadTx) RequireHostVerificationConformant(
 }
 
 // requireCordonedCheckConformant is the conformance half of a cordoned
-// check's admission (AdmitCordonedCheck): under unattended operation, the
-// newest durable proof of the cordoned class on the admission's host for
+// check's admission (AdmitCheckOffers): under unattended operation, the
+// newest durable proof of the admission's class on the admission's host for
 // its configuration digest must be a pass, bound to that digest, covering
 // capabilities. It is the mint gate a cordoned writer's admission passes;
 // the class and host come from the admission, never from a caller.
@@ -387,20 +387,29 @@ func admissionHost(admission domain.ExecutionAdmission) domain.ExecutionHostID {
 // host can be removed and named again with another account after the
 // admission was written.
 func (tx *ReadTx) RequireUncordonedHost(ctx context.Context, admission domain.ExecutionAdmission) error {
-	if !domain.RunnerBackendClass(admission.Backend).Uncordoned() {
+	return tx.requireUncordonedHost(
+		ctx, admission.InvocationID, domain.RunnerBackendClass(admission.Backend), admission.Host())
+}
+
+// requireUncordonedHost is RequireUncordonedHost for an admission that names
+// class and id: a writer's, or a verification's checks' (AdmitCheckOffers).
+func (tx *ReadTx) requireUncordonedHost(
+	ctx context.Context, invocation domain.InvocationID, class domain.RunnerBackendClass, id domain.ExecutionHostID,
+) error {
+	if !class.Uncordoned() {
 		return nil
 	}
-	host, err := tx.ExecutionHost(ctx, admission.Host())
+	host, err := tx.ExecutionHost(ctx, id)
 	if errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("admission %q on host %q, which has no record: %w",
-			admission.InvocationID, admission.Host(), domain.ErrUncordonedOnDaemonOwnerHost)
+			invocation, id, domain.ErrUncordonedOnDaemonOwnerHost)
 	}
 	if err != nil {
 		return err
 	}
 	if host.RunAccount.DaemonOwner {
 		return fmt.Errorf("admission %q on host %q: %w",
-			admission.InvocationID, host.ID, domain.ErrUncordonedOnDaemonOwnerHost)
+			invocation, host.ID, domain.ErrUncordonedOnDaemonOwnerHost)
 	}
 	return nil
 }

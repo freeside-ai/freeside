@@ -163,8 +163,8 @@ type verificationRoomSet struct {
 //
 // A project with no image (a recipe binding, and imageRoom nil) has no ward
 // room: every command that will run, of either class, runs in one check
-// room, and the rule self-checks or holds. When the rule self-checks, such
-// a recipe with a history command that will run returns
+// room, and the rule self-checks, uses uncordoned checks, or holds. When the
+// rule picks checks, such a recipe with a history command that will run returns
 // *selfCheckHistoryRefused before any admission, since a check room gives
 // no history; a hold comes first, so a held candidate waits instead.
 //
@@ -179,7 +179,15 @@ type verificationRoomSet struct {
 //     (admitCordonedCheck). A full host or a refused proof is a retryable
 //     refusal under the verification invocation, which the caller holds on
 //     (recordRetryableHold). The commands never move to another room;
+//   - the uncordoned check, the same check room under the class the rule
+//     names (admitUncordonedCheck), on a host that isn't the daemon's. No
+//     host that can take it, or settings that no longer allow the class, is
+//     the same retryable refusal;
 //   - the hold, the same retryable refusal, with nothing admitted.
+//
+// A place an earlier pass of the verification still holds under another class
+// is given back first, once its checks are proven ended, and until then no
+// command starts (settleOtherChecks).
 //
 // A recipe that does not parse returns only imageRoom, for verify to
 // refuse; with no image, the parse error. workspaceSHA is the commit the workspace holds, for each check
@@ -207,19 +215,22 @@ func (w *productionPublicationWorkflow) verificationRooms(
 	}) {
 		return set, nil
 	}
-	route, err := w.candidateRoute(ctx, task, binding)
+	route, class, err := w.candidateRoute(ctx, task, binding)
 	if err != nil {
 		return verificationRoomSet{}, verificationGateError(ctx, err)
 	}
 	switch route {
 	case routeSlotExecutor:
+		if err := w.settleOtherChecks(ctx, task, class); err != nil {
+			return verificationRoomSet{}, err
+		}
 		room, err := w.slotExecutorRoom(ctx, task)
 		if err != nil {
 			return verificationRoomSet{}, err
 		}
 		set.rooms[verify.ClassMacOSHost] = room
 		return set, nil
-	case routeSelfCheck:
+	case routeSelfCheck, routeUncordonedCheck:
 		// A check has no history, and a project with no image has no ward
 		// room to send a history command to. The route comes first, so a
 		// candidate the rule holds waits under its hold instead.
@@ -231,11 +242,20 @@ func (w *productionPublicationWorkflow) verificationRooms(
 				}
 			}
 		}
-		admission, err := w.admitChecks(ctx, task, len(parsed.Commands))
+		if err := w.settleOtherChecks(ctx, task, class); err != nil {
+			return verificationRoomSet{}, err
+		}
+		admission, err := w.admitChecks(ctx, task, class, len(parsed.Commands))
 		if err != nil {
 			return verificationRoomSet{}, err
 		}
-		room := newCordonedCheckRoom(w.cordonedChecks, admission, binding, workspaceSHA, parsed, changes, routed...)
+		room, err := newCordonedCheckRoom(w.cordonedChecks, admission, binding, workspaceSHA, parsed, changes, routed...)
+		if err != nil {
+			return verificationRoomSet{}, &verificationReservationRefused{
+				invocationID: admission.InvocationID,
+				err:          productionPublicationRetryableError(errors.Join(errCordonedCheckUnavailable, err)),
+			}
+		}
 		for _, class := range routed {
 			set.rooms[class] = room
 		}
@@ -295,25 +315,122 @@ func (w *productionPublicationWorkflow) slotExecutorRoom(
 	return &hostSlotsRoom{Room: room}, nil
 }
 
-// admitChecks admits the verification to its checks (admitCordonedCheck)
-// and keeps its place in the cordoned launch order. A full host and every
-// other refusal are retryable under the verification invocation, so the
-// task stays pending under the hold recordRetryableHold raises.
-func (w *productionPublicationWorkflow) admitChecks(
-	ctx context.Context, task productionPublicationTask, commands int,
-) (domain.CordonedCheckAdmission, error) {
+// settleOtherChecks gives back the place an earlier pass of task's
+// verification holds for checks of any class but class, so the candidate's
+// commands never run under two classes at once. The place is given back only
+// once every check is proven ended (releaseCordonedChecks); until then it
+// returns the retryable refusal the verification holds under, and no command
+// starts. An empty class, the slot executor's, also ends the verification's
+// wait for a cordoned place and the hold it recorded, which nothing else
+// would.
+func (w *productionPublicationWorkflow) settleOtherChecks(
+	ctx context.Context, task productionPublicationTask, class domain.RunnerBackendClass,
+) error {
 	invocation := task.verificationInvocationID()
-	if w.admitCordonedCheck == nil {
-		return domain.CordonedCheckAdmission{}, &verificationReservationRefused{
-			invocationID: invocation, err: productionPublicationRetryableError(fmt.Errorf(
-				"cordoned check %s: admission is not configured: %w", invocation, errCordonedCheckUnavailable)),
+	held := func() (domain.CordonedCheckAdmission, bool, error) {
+		admission, open, err := w.openChecks(ctx, invocation)
+		return admission, open && admission.IsolationClass != class, err
+	}
+	admission, other, err := held()
+	if err == nil && other {
+		if err = w.releaseCordonedChecks(ctx, admission); err == nil {
+			_, other, err = held()
 		}
 	}
-	admission, err := w.admitCordonedCheck(ctx, task, commands)
+	if err != nil {
+		return verificationGateError(ctx, err)
+	}
+	if other {
+		return &verificationReservationRefused{
+			invocationID: invocation,
+			err: productionPublicationRetryableError(checkUnavailable(invocation, fmt.Sprintf(
+				"its %s checks on host %s have no proven end", admission.IsolationClass, admission.ExecutionHostID), nil)),
+		}
+	}
+	if class != "" {
+		return nil
+	}
+	// Read first: a slot verification that never waited writes nothing.
+	waiting := false
+	if err := w.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		if _, _, waiting, err = tx.LaunchWait(ctx, invocation); err != nil || waiting {
+			return err
+		}
+		waiting, err = checkHoldRecorded(ctx, tx, task.RunID, invocation)
+		return err
+	}); err != nil {
+		return verificationGateError(ctx, err)
+	}
+	if !waiting {
+		return nil
+	}
+	if err := w.store.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.LeaveLaunchWait(ctx, invocation); err != nil {
+			return err
+		}
+		return clearCheckHold(ctx, tx, task.RunID, invocation)
+	}); err != nil {
+		return verificationGateError(ctx, err)
+	}
+	return nil
+}
+
+// openChecks reads the check admission that still holds invocation's place,
+// if any.
+func (w *productionPublicationWorkflow) openChecks(
+	ctx context.Context, invocation domain.InvocationID,
+) (domain.CordonedCheckAdmission, bool, error) {
+	var (
+		admission domain.CordonedCheckAdmission
+		found     bool
+	)
+	err := w.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		admission, found, err = tx.CordonedCheckAdmission(ctx, invocation)
+		return err
+	})
+	return admission, found && admission.EndedAt == nil, err
+}
+
+// admitChecks admits the verification to its checks of class
+// (admitCordonedCheck, or admitUncordonedCheck for an uncordoned one)
+// and keeps its place in the cordoned launch order. A full host and every
+// other refusal are retryable under the verification invocation, so the
+// task stays pending under the hold recordRetryableHold raises. A refused
+// uncordoned verification also gives back the place an earlier pass holds,
+// once its checks are proven ended: the refusal can last until the operator
+// acts, and the place may keep a host's Simulator or desktop from others.
+func (w *productionPublicationWorkflow) admitChecks(
+	ctx context.Context, task productionPublicationTask, class domain.RunnerBackendClass, commands int,
+) (domain.CordonedCheckAdmission, error) {
+	invocation := task.verificationInvocationID()
+	if w.admitCordonedCheck == nil || w.admitUncordonedCheck == nil {
+		return domain.CordonedCheckAdmission{}, &verificationReservationRefused{
+			invocationID: invocation, err: productionPublicationRetryableError(
+				checkUnavailable(invocation, "admission is not configured", nil)),
+		}
+	}
+	var (
+		admission domain.CordonedCheckAdmission
+		err       error
+	)
+	if class.Uncordoned() {
+		admission, err = w.admitUncordonedCheck(ctx, task, class, commands)
+	} else {
+		admission, err = w.admitCordonedCheck(ctx, task, commands)
+	}
+	var refusal *uncordonedCheckRefused
+	if class.Uncordoned() && !errors.As(err, &refusal) {
+		if releaseErr := releaseProductionQuarantine(
+			ctx, w.store, w.attention, uncordonedCheckRefusedPrefix, task.RunID); releaseErr != nil {
+			return domain.CordonedCheckAdmission{}, errors.Join(err, releaseErr)
+		}
+	}
 	if err == nil {
 		if w.logger != nil {
-			w.logger.Info("cordoned check admitted",
-				"run_id", admission.RunID, "invocation_id", admission.InvocationID,
+			w.logger.Info("verification checks admitted",
+				"run_id", admission.RunID, "invocation_id", admission.InvocationID, "class", admission.IsolationClass,
 				"host", admission.ExecutionHostID, "configuration_digest", admission.BackendConfigurationDigest,
 				"operating_mode", admission.OperatingMode)
 		}
@@ -326,11 +443,20 @@ func (w *productionPublicationWorkflow) admitChecks(
 	if orderErr := recordLaunchOrder(ctx, w.store, w.attention, task.RunID, invocation, err, w.now().UTC()); orderErr != nil {
 		return domain.CordonedCheckAdmission{}, errors.Join(refused, orderErr)
 	}
+	if class.Uncordoned() {
+		held, open, err := w.openChecks(ctx, invocation)
+		if err == nil && open {
+			err = w.releaseCordonedChecks(ctx, held)
+		}
+		if err != nil {
+			return domain.CordonedCheckAdmission{}, errors.Join(refused, err)
+		}
+	}
 	return domain.CordonedCheckAdmission{}, refused
 }
 
 // selfCheckHistoryRefused is a no-image recipe with a history command that
-// will run. Its commands all run as cordoned checks, and a check room gives no
+// will run. Its commands all run as check launches, and a check room gives no
 // git history, so no retry can run it. No command ran. A first cycle or
 // remediation round records it as a failed verification
 // (selfCheckHistoryRefusedVerification); a re-entry or handoff stops on it.
@@ -340,7 +466,7 @@ type selfCheckHistoryRefused struct {
 
 func (e *selfCheckHistoryRefused) Error() string {
 	return fmt.Sprintf("recipe command %q asks for git history, which a project with no project image can't give: "+
-		"its commands run as cordoned checks", e.argv0)
+		"its commands run as check launches", e.argv0)
 }
 
 // selfCheckHistoryRefusedLine is the first line of every account of the

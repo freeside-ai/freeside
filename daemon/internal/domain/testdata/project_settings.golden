@@ -16,5 +16,6 @@
     "enabled": true
   },
   "simulator": null,
-  "desktop_control": null
+  "desktop_control": null,
+  "slot_verification": null
 }

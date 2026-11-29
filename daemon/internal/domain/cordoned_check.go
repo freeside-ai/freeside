@@ -18,7 +18,9 @@ var ErrInvalidCordonedCheck = errors.New("invalid cordoned check record")
 // A verification asks once, before any command runs, and the admission
 // holds one place in its host's cordoned count from AdmittedAt until
 // EndedAt, which is set only once every check it ran has a proven end.
-// A check is a cordoned launch, so its class is always the cordoned one.
+// Its class is the cordoned one, or the uncordoned class of a candidate an
+// uncordoned run helped write, whose checks never run on the daemon's host
+// (docs/plan.md §5.7, Uncordoned Simulator and Desktop Control).
 type CordonedCheckAdmission struct {
 	// InvocationID is the verification's own invocation.
 	InvocationID               InvocationID
@@ -37,14 +39,18 @@ type CordonedCheckAdmission struct {
 }
 
 // Validate reports whether the admission names its verification, run,
-// the cordoned class, a host, a bound configuration digest, a known mode,
-// and at least one command, with UTC times and an end no earlier than its admission.
+// a class that runs under the cordon, a host that class may run on, a bound
+// configuration digest, a known mode, and at least one command, with UTC times
+// and an end no earlier than its admission.
 func (a CordonedCheckAdmission) Validate() error {
 	switch {
 	case a.InvocationID == "" || a.RunID == "" || a.ExecutionHostID == "":
 		return fmt.Errorf("cordoned check admission names no invocation, run, or host: %w", ErrEmptyID)
-	case a.IsolationClass != BackendCordonedHostProcess:
+	case !a.IsolationClass.RunsUnderCordon():
 		return fmt.Errorf("cordoned check admission %q class %q: %w", a.InvocationID, a.IsolationClass, ErrInvalidCordonedCheck)
+	case a.IsolationClass.Uncordoned() && a.ExecutionHostID == DaemonHostID:
+		return fmt.Errorf("cordoned check admission %q class %q on host %q: %w",
+			a.InvocationID, a.IsolationClass, a.ExecutionHostID, ErrUncordonedOnDaemonOwnerHost)
 	case !contentaddr.Valid(string(a.BackendConfigurationDigest)):
 		return fmt.Errorf("cordoned check admission %q configuration %q: %w",
 			a.InvocationID, a.BackendConfigurationDigest, ErrConformanceConfigurationUnbound)

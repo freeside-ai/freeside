@@ -279,7 +279,7 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 			return supervisorFailed, err
 		}
 		// A cancellation ends no hold: it is in the marker, which outranks
-		// this end once it is recorded.
+		// a writer's end once it is recorded.
 		if err := devices.await(context.WithoutCancel(ctx)); err != nil {
 			return supervisorFailed, err
 		}
@@ -477,7 +477,14 @@ func (b *Backend) supervise(ctx context.Context, l layout, req supervisorRequest
 	if err != nil {
 		return LaunchResult{}, err
 	}
-	end, err := readEndRecord(l, req.RunID)
+	read := readEndRecord
+	if req.Kind == kindCheck {
+		// The marker outranks a clean exit so that a canceled run is never
+		// exported, and a check never is. A check canceled while its device
+		// step holds its end keeps the end its command had.
+		read = readRecordedEnd
+	}
+	end, err := read(l, req.RunID)
 	if errors.Is(err, ErrNoEndRecord) {
 		return LaunchResult{}, supervisorError(l, req.RunID, status)
 	}

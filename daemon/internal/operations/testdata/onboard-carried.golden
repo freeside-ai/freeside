@@ -136,7 +136,8 @@
               "path": ".github/workflows/label.yml",
               "digest": "sha256:label-closure"
             }
-          ]
+          ],
+          "pull_request_checks": null
         }
       },
       "evidence": {
@@ -174,7 +175,8 @@
               "path": ".github/workflows/label.yml",
               "digest": "sha256:label-closure"
             }
-          ]
+          ],
+          "pull_request_checks": null
         }
       },
       "evidence": {

@@ -114,3 +114,34 @@ func TestDesktopIsUsedOnceAtATime(t *testing.T) {
 	}
 	<-launch.began
 }
+
+// TestDesktopCheckHoldsTheDesktop: a check of a desktop class keeps a pass of
+// either desktop class off the host while it runs, as a launch does.
+func TestDesktopCheckHoldsTheDesktop(t *testing.T) {
+	t.Parallel()
+	class := domain.BackendUncordonedDesktopHostProcess
+	began, release := make(chan struct{}), make(chan struct{})
+	desktop := &fakeServed{class: class, digest: digestOf(string(class)), full: func(context.Context) error { return nil }}
+	desktop.check = func(context.Context, cordon.CheckRequest) (cordon.CheckResult, error) {
+		close(began)
+		<-release
+		return cordon.CheckResult{EndedBy: cordon.EndedByExited}, nil
+	}
+	s := serve(t, "build", &fakeServed{digest: digestOf("config")}, desktop)
+	c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	done := make(chan error, 1)
+	go func() {
+		req := checkRequest("check-desktop")
+		req.Class = class
+		_, err := c.Check(t.Context(), req)
+		done <- err
+	}()
+	<-began
+	if err := c.Suite(class).Full(t.Context()); !errors.Is(err, ErrDesktopBusy) {
+		t.Fatalf("a pass beside a desktop check = %v, want it put off", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}

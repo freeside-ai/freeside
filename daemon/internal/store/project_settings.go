@@ -25,9 +25,10 @@ var ErrProjectRepositoryMismatch = errors.New("project settings name a repositor
 // projects row binds it to a different repository id, and so is a
 // recipe_binding naming another; with no row, the append creates none,
 // because label intake and admission write that binding. An agent_image,
-// recipe_binding, or writer_class revision is refused when the record it
-// would make holds both an image and a binding, or a binding and a warded
-// writer_class (ProjectSettingsRecord.CheckRecipeSource). It is on
+// recipe_binding, writer_class, or slot_verification revision is refused
+// when the record it would make holds both an image and a binding, or a
+// binding and either a warded writer_class or slot_verification set on
+// (ProjectSettingsRecord.CheckRecipeSource). It is on
 // WriteTx because client projections read project settings (GET /settings),
 // so each write advances the sync revision.
 func (tx *WriteTx) AppendProjectSettingsRevision(
@@ -75,7 +76,7 @@ func (tx *WriteTx) AppendProjectSettingsRevision(
 // project's bound repository.
 func (tx *InternalTx) checkRecipeSource(ctx context.Context, revision domain.ProjectSettingsRevision) error {
 	switch revision.Section {
-	case domain.ProjectSectionAgentImage, domain.ProjectSectionWriterClass:
+	case domain.ProjectSectionAgentImage, domain.ProjectSectionWriterClass, domain.ProjectSectionSlotVerification:
 	case domain.ProjectSectionRecipeBinding:
 		if !revision.Cleared() {
 			var binding domain.RecipeBinding
