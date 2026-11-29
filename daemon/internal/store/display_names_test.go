@@ -45,3 +45,40 @@ func TestDisplayNamesForFallsBackToStableIdentifiers(t *testing.T) {
 		t.Fatalf("display names = %#v, want %#v", got, want)
 	}
 }
+
+func TestProjectDisplayNameReadsBindingOrFallsBackToID(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openStore(t, store.Options{})
+
+	bound, err := domain.NewProject("project-bound", "owner/repo", 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write(ctx, func(tx *store.WriteTx) error {
+		return tx.RegisterProject(ctx, bound)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotBound, gotUnbound domain.DisplayName
+	if err := s.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		if gotBound, err = tx.ProjectDisplayName(ctx, bound.ID); err != nil {
+			return err
+		}
+		gotUnbound, err = tx.ProjectDisplayName(ctx, "project-unbound")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	wantBound := domain.DisplayName{Text: "owner/repo", Source: domain.DisplayNameSourceName}
+	if gotBound != wantBound {
+		t.Fatalf("bound project display name = %#v, want %#v", gotBound, wantBound)
+	}
+	wantUnbound := domain.DisplayName{Text: "project-unbound", Source: domain.DisplayNameSourceIdentifier}
+	if gotUnbound != wantUnbound {
+		t.Fatalf("unbound project display name = %#v, want %#v", gotUnbound, wantUnbound)
+	}
+}

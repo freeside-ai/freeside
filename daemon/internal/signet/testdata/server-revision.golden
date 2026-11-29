@@ -5,5 +5,21 @@
     "admission": "open",
     "stops": []
   },
-  "lineup_revision": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  "lineup_revision": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "projects": [
+    {
+      "project_id": "project-569",
+      "display_name": {
+        "text": "owner/repo",
+        "source": "name"
+      }
+    },
+    {
+      "project_id": "project-empty",
+      "display_name": {
+        "text": "project-empty",
+        "source": "identifier"
+      }
+    }
+  ]
 }

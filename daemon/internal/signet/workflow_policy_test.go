@@ -32,7 +32,7 @@ func engineWorkflowPolicySetter(
 
 var withWorkflowPolicy = []signet.Option{
 	signet.WithWorkflowPolicySetter(engineWorkflowPolicySetter),
-	signet.WithWorkflowPolicyProjects([]domain.ProjectID{servedProject}),
+	signet.WithServedProjects([]domain.ProjectID{servedProject}),
 }
 
 func workflowCommand(

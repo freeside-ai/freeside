@@ -240,7 +240,11 @@ public struct Client: APIProtocol {
     /// transaction. The client never adopts the heartbeat's verdict directly.
     /// Likewise, a same-epoch `lineup_revision` that differs from the
     /// adopted `agent_catalog`'s triggers a bootstrap: a daemon restarted on
-    /// a changed agent tree moves no revision.
+    /// a changed agent tree moves no revision. A same-epoch `projects` list
+    /// that is present and differs from the adopted snapshot's also triggers
+    /// a bootstrap: a daemon restarted with a changed client-task policy file
+    /// moves no revision. The client never adopts `projects` from the
+    /// heartbeat.
     ///
     /// Without `after` the read answers at once. With `after` it is a long
     /// poll, a latency channel only (plan §5.14): the daemon holds the
@@ -249,9 +253,9 @@ public struct Client: APIProtocol {
     /// seconds after the request arrived. A revision above or below `after`
     /// answers at once, so a cursor from an earlier epoch (a restore can
     /// lower the revision) is never held. Every answer is the same
-    /// `ServerRevision`, read when the daemon answers, so a verdict or
-    /// lineup change that moves no revision reaches the client by the
-    /// 25-second bound at the latest.
+    /// `ServerRevision`, read when the daemon answers, so a verdict, lineup,
+    /// or project-list change that moves no revision reaches the client by
+    /// the 25-second bound at the latest.
     ///
     ///
     /// - Remark: HTTP `GET /sync/revision`.

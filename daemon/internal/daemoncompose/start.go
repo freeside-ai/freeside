@@ -894,7 +894,7 @@ func newAttentionService(
 			}, now)
 			return signet.WorkflowPolicyOutcome{Recorded: result.Recorded, Revision: result.Revision}, err
 		}),
-		signet.WithWorkflowPolicyProjects(slices.Sorted(maps.Keys(cfg.ManualProjects))),
+		signet.WithServedProjects(slices.Sorted(maps.Keys(cfg.ManualProjects))),
 		// An alternate-agent choice re-derives its rule against the admitted
 		// lineup and the daemon's admission settings, which exist only after
 		// the Claude or scenario composition; without one both commands

@@ -724,4 +724,31 @@ import Testing
         #expect(heartbeat.sync_epoch == bootstrap.sync_epoch)
         #expect(heartbeat.revision > bootstrap.revision)
     }
+
+    @Test func mockServesConfiguredProjectsInBootstrapAndHeartbeatFromWorkflowProjects() async throws {
+        let server = MockServer(
+            workflowProjects: ["zeta", "alpha"],
+            projectRepositories: ["alpha": "owner/alpha"]
+        )
+        let client = APIClientFactory.mock(server: server)
+
+        let bootstrap = try await client.getSyncBootstrap().ok.body.json
+        let heartbeat = try await client.getSyncRevision().ok.body.json
+
+        let expected: [Components.Schemas.ConfiguredProject] = [
+            .init(project_id: "alpha", display_name: .init(text: "owner/alpha", source: .name)),
+            .init(project_id: "zeta", display_name: .init(text: "zeta", source: .identifier)),
+        ]
+        #expect(bootstrap.projects == expected)
+        #expect(heartbeat.projects == expected)
+        #expect(bootstrap.workflow_policy.projects.map(\.project_id) == expected.map(\.project_id))
+
+        await server.setProjectRepository("owner/zeta", for: "zeta")
+        let updated = try await client.getSyncRevision().ok.body.json
+        #expect(
+            updated.projects == [
+                .init(project_id: "alpha", display_name: .init(text: "owner/alpha", source: .name)),
+                .init(project_id: "zeta", display_name: .init(text: "owner/zeta", source: .name)),
+            ])
+    }
 }

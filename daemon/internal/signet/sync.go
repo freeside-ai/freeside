@@ -38,14 +38,17 @@ var errNoProposalSnoozeRelease = errors.New("no proposal snooze release pending"
 // ServerRevision is the revision heartbeat payload. A changed SyncEpoch
 // invalidates every client cache; a higher Revision tells a client that it
 // missed one or more invalidations and must refetch or bootstrap. A changed
-// UnattendedOperation or LineupRevision also requires bootstrap, even at the
-// same revision.
+// UnattendedOperation, LineupRevision, or Projects list also requires
+// bootstrap, even at the same revision.
 type ServerRevision struct {
 	SyncEpoch           string                      `json:"sync_epoch"`
 	Revision            int64                       `json:"revision"`
 	UnattendedOperation UnattendedOperationSnapshot `json:"unattended_operation"`
 	// LineupRevision is nil when the daemon holds no committed tree.
 	LineupRevision *domain.Digest `json:"lineup_revision"`
+	// Projects is never nil: every configured project in project id order,
+	// matching BootstrapSnapshot.Projects.
+	Projects []ConfiguredProject `json:"projects"`
 }
 
 // AttentionItemSnapshot is an AttentionItem with its store-stamped sync
@@ -351,6 +354,8 @@ type BootstrapSnapshot struct {
 	// transaction and its agents and lineup from the tree loaded at startup,
 	// empty when the daemon holds no committed tree.
 	AgentCatalog AgentCatalog `json:"agent_catalog"`
+	// Projects is never nil: every configured project in project id order.
+	Projects []ConfiguredProject `json:"projects"`
 }
 
 // Bootstrap returns the one response that advances a client's
@@ -419,6 +424,10 @@ func (s *Service) Bootstrap(ctx context.Context) (BootstrapSnapshot, error) {
 		if err != nil {
 			return fmt.Errorf("workflow policy: %w", err)
 		}
+		projects, err := configuredProjects(ctx, tx, s.servedProjects)
+		if err != nil {
+			return fmt.Errorf("configured projects: %w", err)
+		}
 
 		out = BootstrapSnapshot{
 			SyncEpoch: state.SyncEpoch, Revision: state.Revision,
@@ -433,6 +442,7 @@ func (s *Service) Bootstrap(ctx context.Context) (BootstrapSnapshot, error) {
 			RoutingPolicy:       routingPolicy,
 			WorkflowPolicy:      workflowPolicy,
 			AgentCatalog:        agentCatalog,
+			Projects:            projects,
 		}
 		snoozedItems := make(map[domain.ItemID]bool)
 		for _, item := range items {
@@ -542,10 +552,15 @@ func (s *Service) Revision(ctx context.Context) (ServerRevision, error) {
 		if err != nil {
 			return fmt.Errorf("update drain: %w", err)
 		}
+		projects, err := configuredProjects(ctx, tx, s.servedProjects)
+		if err != nil {
+			return fmt.Errorf("configured projects: %w", err)
+		}
 		out = ServerRevision{
 			SyncEpoch: state.SyncEpoch, Revision: state.Revision,
 			UnattendedOperation: unattendedOperationSnapshot(gate, drain),
 			LineupRevision:      lineupRevision(s.agentCatalog()),
+			Projects:            projects,
 		}
 		return nil
 	})
@@ -566,8 +581,8 @@ const RevisionWaitBound = 25 * time.Second
 // §5.14). It answers at once unless the revision equals after, and otherwise
 // waits until a commit moves the revision or epoch, RevisionWaitBound
 // elapses, or the service shuts down. Every answer is a fresh Revision read,
-// so a verdict or lineup change that moves no revision still reaches the
-// client by the bound. A cancelled ctx returns ctx.Err().
+// so a verdict, lineup, or configured-project change that moves no revision
+// still reaches the client by the bound. A cancelled ctx returns ctx.Err().
 func (s *Service) RevisionAfter(ctx context.Context, after int64) (ServerRevision, error) {
 	bound := time.NewTimer(RevisionWaitBound)
 	defer bound.Stop()

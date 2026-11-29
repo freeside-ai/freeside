@@ -230,6 +230,7 @@ func TestSignetWireGoldens(t *testing.T) {
 				RoutingPolicy:  routingPolicyFixture(t, createdAt),
 				WorkflowPolicy: workflowPolicyFixture(t, createdAt),
 				AgentCatalog:   bootstrapCatalogFixture(t, agentCatalogFixture(t), createdAt),
+				Projects:       configuredProjectsFixture(),
 				UnattendedOperation: UnattendedOperationSnapshot{
 					Admission: domain.UnattendedAdmissionStopped,
 					Stops: []UnattendedStop{
@@ -254,6 +255,7 @@ func TestSignetWireGoldens(t *testing.T) {
 				Admission: domain.UnattendedAdmissionOpen, Stops: []UnattendedStop{},
 			},
 			LineupRevision: lineupRevision(agentCatalogFixture(t)),
+			Projects:       configuredProjectsFixture(),
 		}},
 		{name: "run-timeline", value: runTimeline(observation, 23, acceptedAt, timelineFacts, runOutcomesFixture())},
 		{name: "task-timeline", value: taskTimelineFixture(t)},
@@ -380,6 +382,7 @@ func TestSignetWireGoldens(t *testing.T) {
 			UsagePools:          []UsagePoolSnapshot{},
 			AgentCatalog:        bootstrapCatalogFixture(t, nil, time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)),
 			WorkflowPolicy:      renderWorkflowPolicy(domain.WorkflowPolicyLayers{}, nil, 1),
+			Projects:            []ConfiguredProject{},
 		},
 	})
 	for _, tc := range cases {
@@ -836,5 +839,20 @@ func runOutcomesFixture() RunOutcomes {
 			},
 		},
 		Complete: false,
+	}
+}
+
+// configuredProjectsFixture holds one bound project and one configured
+// project with no task, run, item, or schedule in the bootstrap fixture.
+func configuredProjectsFixture() []ConfiguredProject {
+	return []ConfiguredProject{
+		{
+			ProjectID:   "project-569",
+			DisplayName: domain.DisplayName{Text: "owner/repo", Source: domain.DisplayNameSourceName},
+		},
+		{
+			ProjectID:   "project-empty",
+			DisplayName: domain.DisplayName{Text: "project-empty", Source: domain.DisplayNameSourceIdentifier},
+		},
 	}
 }

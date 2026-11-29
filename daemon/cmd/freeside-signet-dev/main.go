@@ -215,6 +215,7 @@ func run(ctx context.Context, cfg config) (_ *harness, err error) {
 	}
 	options := []signet.Option{
 		signet.WithTaskSubmitter(engine.NewTaskSubmitter(blobs, convergenceManualInitiator, nil)),
+		signet.WithServedProjects([]domain.ProjectID{convergenceSubmissionProject}),
 		signet.WithPairingKey(pairingKey),
 		signet.WithBlobStore(blobs),
 		// Fixed dev facts: the harness always listens on loopback

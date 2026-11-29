@@ -6,11 +6,13 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
 )
 
+const convergenceSubmissionProject domain.ProjectID = "submission-convergence"
+
 // The convergence harness accepts submissions but runs no engine dispatcher.
 // Its fixed test project exercises the real transaction and approval boundary
 // without starting an agent or publishing anything.
 func convergenceManualInitiator(project domain.ProjectID) (engine.ManualInitiator, bool) {
-	if project != "submission-convergence" {
+	if project != convergenceSubmissionProject {
 		return engine.ManualInitiator{}, false
 	}
 	provenance := domain.KeyProvenance{Source: domain.ProvenancePreset, Digest: convergenceDigest("submission-policy")}

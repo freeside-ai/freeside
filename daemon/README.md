@@ -2637,6 +2637,19 @@ entry is invalid. `{"version":1,"projects":[]}` or omission of the flag
 disables new client submissions. An unconfigured project returns HTTP 404
 without a durable task, run, or command record.
 
+The projects the client-task policy file configures (whether passed through
+`-manual-submission-config` or read from the path named in stored instance
+settings) are the configured projects the daemon lists in `/sync/bootstrap`
+and `/sync/revision`, in project id order, and the same set
+`workflow_policy.projects` covers. Each entry carries the project's
+repository `owner/repo` with source `name` once bound, or its project id with
+source `identifier` until then. An onboarded project absent from this file is
+not listed because `submit_task` refuses it with 404. A deputy launch can
+still refuse a listed project whose composition does not match the launch. An
+installed daemon that starts without a driver (settings declined, execution
+paused, or composition failed) loads no client-task policy file and lists no
+projects.
+
 A client supplies only project, source, and optional name. This configuration
 is independent of label intake: neither configuration falls back to the other.
 Attribution syntax and provenance claims do not grant publication authority.
