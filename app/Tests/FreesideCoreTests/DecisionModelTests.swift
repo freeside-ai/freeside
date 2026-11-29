@@ -341,6 +341,56 @@ import Testing
         #expect(model.pendingCommand == nil)
     }
 
+    /// A loss covers the attempts the operator read (#2168): once the notice
+    /// is rewritten, the confirmation of the earlier one sends nothing.
+    @Test func declaringAHostLostCannotCoverAttemptsTheOperatorDidNotRead() async throws {
+        let notice = ExecutionHostFixtures.unreachableNotice()
+        let server = await MockServer.severalHosts()
+        let store = await makeStore(server: server)
+        let model = DecisionModel(store: store, itemID: notice.item.id)
+        await model.validate()
+        let reviewed = try #require(model.snapshot)
+
+        await server.advance(itemID: notice.item.id)
+        let replacement = try #require(await server.snapshot(itemID: notice.item.id))
+        #expect(store.apply(replacement))
+        let client = APIClientFactory.mock(server: server)
+        let hosts = try await client.listExecutionHosts().ok.body.json
+
+        await model.submitConfirmed(.declare_host_lost, reviewedSnapshot: reviewed)
+
+        #expect(await server.snapshot(itemID: notice.item.id) == replacement)
+        #expect(try await client.listExecutionHosts().ok.body.json == hosts)
+        #expect(model.appliedRecord == nil)
+        #expect(model.pendingCommand == nil)
+    }
+
+    /// A host that answers again refuses the loss: the card shows the
+    /// refusal, and the item and the hosts stay as they were.
+    @Test func aRefusedHostLossShowsItsRefusalAndChangesNothing() async throws {
+        let notice = ExecutionHostFixtures.unreachableNotice()
+        let server = await MockServer.severalHosts()
+        await server.setExecutionHosts(
+            ExecutionHostFixtures.hosts().map { host in
+                var host = host
+                if host.id == ExecutionHostFixtures.atticID { host.conditions = [] }
+                return host
+            })
+        let client = APIClientFactory.mock(server: server)
+        let hosts = try await client.listExecutionHosts().ok.body.json
+        let store = await makeStore(server: server)
+        let model = DecisionModel(store: store, itemID: notice.item.id)
+        await model.validate()
+        let reviewed = try #require(model.snapshot)
+
+        await model.submitConfirmed(.declare_host_lost, reviewedSnapshot: reviewed)
+
+        #expect(model.submissionError != nil)
+        #expect(model.appliedRecord == nil)
+        #expect(await server.snapshot(itemID: notice.item.id) == reviewed)
+        #expect(try await client.listExecutionHosts().ok.body.json == hosts)
+    }
+
     // MARK: - Acceptance 3: read-your-write; pending never renders applied
 
     @Test func pendingCommandNeverRendersAppliedAndAppliesOnRelease() async throws {

@@ -16,6 +16,8 @@ struct ConsequenceSheet: View {
     let submit: () -> Void
     let cancel: () -> Void
 
+    @Environment(\.executionHostNames) private var hosts
+
     #if !os(macOS)
         @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #endif
@@ -43,6 +45,13 @@ struct ConsequenceSheet: View {
             FreesideSheetHeader(
                 eyebrow: actionLabel, ask: title, consequence: consequence, binding: bindingLine,
                 askLineLimit: nil)
+            if !covered.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(covered) { FactRow(label: $0.label, value: $0.value) }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
+            }
             FreesideSheetActionRow(
                 submitLabel: actionLabel,
                 tone: .destructive,
@@ -57,13 +66,20 @@ struct ConsequenceSheet: View {
         AttentionDisplay.label(action)
     }
 
-    /// "Stop this run?", "Decline this proposal?", "Dismiss this item?";
-    /// any other consequential action falls back to the plain form.
+    /// What the action covers, as the card lists it: the host, attempts, and
+    /// sign-ins of a loss.
+    private var covered: [AttentionDisplay.FactRow] {
+        action == .declare_host_lost ? AttentionDisplay.hostLossRows(item, hosts: hosts) : []
+    }
+
+    /// "Stop this run?", "Decline this proposal?", "Dismiss this item?",
+    /// "Declare this host lost?"; any other consequential action falls back to the plain form.
     private var title: String {
         switch action {
         case .stop: "\(actionLabel) this run?"
         case .decline: "\(actionLabel) this proposal?"
         case .dismiss: "\(actionLabel) this item?"
+        case .declare_host_lost: "Declare this host lost?"
         default: "Confirm \(actionLabel.lowercased())?"
         }
     }

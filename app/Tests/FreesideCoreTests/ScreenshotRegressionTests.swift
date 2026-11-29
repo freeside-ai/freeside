@@ -2178,6 +2178,38 @@
                 }
             }
 
+            // What declaring a host lost covers (#2168): the notice that
+            // offers it, and the concluded notice, which keeps the list.
+            let unreachable = ExecutionHostFixtures.unreachableNotice()
+            let declaredLost = ExecutionHostFixtures.declaredLostNotice()
+            let offered = await validatedDecision(unreachable)
+            let lostStore = InboxStore(client: client)
+            lostStore.replaceAll(with: [declaredLost])
+            await preloadReferences(declaredLost.item, into: lostStore)
+            for (suffix, width) in [("", canvasWidth), ("-phone", CGFloat(390))] {
+                for scheme in [ColorScheme.light, .dark] {
+                    for (name, snapshot, store, model) in [
+                        ("host_loss", unreachable, offered.store, offered.model as DecisionModel?),
+                        ("host_lost", declaredLost, lostStore, nil),
+                    ] {
+                        surfaces.append(
+                            Surface(
+                                name: "decision-system_health-\(name)" + suffix + (scheme == .dark ? "-dark" : ""),
+                                width: width, colorScheme: scheme, nativeAppearance: true,
+                                view: AnyView(
+                                    DecisionDetailView(
+                                        store: store, itemID: snapshot.item.id,
+                                        loadsAttachments: false, showsValidationProgress: false,
+                                        now: screenshotNow, model: model
+                                    )
+                                    .screenshotCard(
+                                        snapshot.item, at: dynamicTypeSize, compactLayout: width < canvasWidth
+                                    )
+                                    .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
+                    }
+                }
+            }
+
             // Selection draws one way whatever Differentiate Without Color
             // says: the bar and the dropped border are geometry, so the pair
             // below pins the cue that setting relies on.
@@ -5036,6 +5068,22 @@
                     colorScheme: .dark,
                     view: AnyView(
                         ConsequenceSheet(action: .decline, item: declineItem, submit: {}, cancel: {}))))
+            // Declaring a host lost lists what it covers (#2168).
+            for (suffix, width) in [("", CGFloat(380)), ("-phone", 390)] {
+                for scheme in [ColorScheme.light, .dark] {
+                    surfaces.append(
+                        Surface(
+                            name: "consequence-sheet-host-loss" + suffix + (scheme == .dark ? "-dark" : ""),
+                            width: width,
+                            colorScheme: scheme,
+                            view: AnyView(
+                                ConsequenceSheet(
+                                    action: .declare_host_lost, item: ExecutionHostFixtures.unreachableNotice().item,
+                                    submit: {}, cancel: {}
+                                )
+                                .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
+                }
+            }
 
             // The menu-bar panel in the states the chrome handoff pins:
             // healthy by day with the inbox row under the pointer, a daemon
