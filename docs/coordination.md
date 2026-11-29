@@ -389,74 +389,60 @@ records a verified merge applies the tracker refresh under
 [Session End](#session-end) and [Tracking Issues](#tracking-issues), then
 reports the post-merge results required by AGENTS.md.
 
-## Unit Sizing
+## Splitting a Unit
 
-A work unit's expected pull request stays around or under 1,500 authored
-changed lines. The budget is soft, not a gate: merged pull requests up to
-about that size land as cleanly as smaller ones, and larger ones are sent
-back by CI and handed back by the lander more often
-(devlog 2026-11-07-1006-unit-size-budget-1500.md, which replaces the
-retired reviewer's review-round evidence behind the earlier 1,000 figure in
-devlog 2026-08-18-0818-unit-size-budget.md and
-devlog 2026-10-05-1014-unit-sizing-revision.md), so a unit kept
-deliberately larger records its reason on the issue and proceeds.
+Keep a unit whole unless its parts differ in a way that matters. Split it
+only for the contract default below or one of these reasons, and name the
+reason and its evidence. An owner's recorded decision to keep a unit whole
+overrides both:
 
-The budget counts authored lines because each one is a decision a
-reviewer has to weigh. Two tests take lines out of the count:
+- **Correctness or safety:** the parts need different treatment, such as a
+  change that is wrong to ship before something else is true, or a risk
+  that has to be proven or undone apart from the rest.
+- **Order:** one part must merge before work outside this unit can start.
+  Parts that only build on each other are commits in one unit.
+- **Value alone:** someone would use a part if the others never landed.
+- **Parallel work:** the parts don't wait on each other, and separate
+  sessions will build them at the same time. A chain of `starts-after`
+  parts gets none of this.
 
-- **Authored:** someone, agent or person, decided the line, and a
-  reviewer has to weigh it.
-- **Regenerated:** a documented command reproduces the file from tracked
-  inputs. A reviewer confirms that the command reproduces it, then scans
-  the diff for change the authored lines don't explain.
-- **Mechanical:** the line belongs to a commit listed in
-  `.git-blame-ignore-revs`, the move, rename, or format that AGENTS.md
-  (Commits) keeps in its own commit. A reviewer confirms that the commit
-  changes no behavior instead of weighing each line.
+**Contract default:** a contract change splits from the behavior using it
+without needing one of those reasons. A new field and that behavior are two
+units, even when the field alone looks trivial, unless the contract unit
+carries its first behavioral consumer under the conditions below.
 
-The estimate declares mechanical commits beside the authored count and
-leaves them out of it. It does the same for regenerated output, which is
-still verified, and a golden's diff is still reviewed
-(`daemon/README.md`):
+**Size is never a reason.** No line count, estimate, migration, contract
+field, or mock state makes a unit too big. A layer isn't a reason by
+itself either: persistence and the behavior consuming it, a happy path and
+its hardening, or a daemon projection and the app presentation stay
+together unless a reason above separates them. Decision record:
+devlog 2026-11-29-0906-retire-unit-size-budget.md.
 
-- the generated API client under
-  `app/Sources/FreesideAPI/GeneratedSources/`, with the app schema mirror,
-  the daemon spec copy (`daemon/internal/signet/openapi.yaml`), and the
-  contract compatibility constants regenerated alongside it
-  (`bash scripts/check.sh app generate`);
-- golden files rewritten by `go test -update`
-  (`daemon/internal/golden`);
-- any other fixture a documented command rewrites. A fixture edited line
-  by line is authored and counts.
+Each part of a split is a logical, independently passing unit. A
+sequential dependency between parts is `starts-after` by default, or an
+intentionally declared `stacked-on` pull request on a non-contract base; a
+contract-first split's dependent always waits for the contract unit to
+merge.
 
-Estimate the authored lines against the repository's known size
-amplifiers, not the core change alone; a unit touching two or more is
-presumed over budget:
+Planning proposes a split in the plan comment; applying one is a planner
+or owner action. A proposal holds nothing: until it is applied, the unit
+is one unit. One exception: when the plan proposes a split for the contract
+default, order, or correctness or safety, the implementation asks before
+building across it, unless the owner already said to keep the unit whole.
 
-- a new migration;
-- a sync-carried contract field, which is `kind:contract` and adds the
-  API schema edit; its generated app client is regenerated output and
-  stays out of the count;
-- new mock state, whose MockServer daemon parity lands in the first
-  push.
+**An implementation ends at its acceptance criteria, whatever its size.**
+The tests, docs, and same-class fixes that project rules require belong to
+them. Other work defers as a tracked issue. Deferring
+acceptance-required work first needs the owner or planner to rescope the
+unit's contract.
 
-Split along seams that keep each part a logical, independently passing
-unit:
-
-- persistence first: migration, store accessors, and goldens as one
-  unit, with the behavior consuming them following;
-- contract first: a new field and the behavior using it are two units
-  by default, even when the field alone looks trivial; a `kind:contract`
-  unit may instead carry its first behavioral consumer under the
-  conditions below;
-- happy path, then hardening: the working skeleton with its tests lands
-  first; failure, recovery, and drift-tolerance behaviors follow as
-  their own units;
-- daemon projection versus app presentation;
-- in-wave sequential dependency recorded as `starts-after` by default,
-  or as an intentionally declared `stacked-on` pull request on a
-  non-contract base; a contract-first split's dependent always waits
-  for the contract unit to merge.
+In an older issue or plan, a size estimate, an instruction to count lines
+or check the budget, and any split proposal, hold, or deliberately-larger
+reason that rests on size alone are retired: they gate nothing, no
+acceptance criterion turns on them, and nobody sweeps for them. The planner
+deletes them when it next edits that text, keeping any owner decision to
+keep the unit whole. A tracker fence that rests on size alone holds until
+the planner removes it.
 
 **A contract unit may carry its first behavioral consumer.** One unit
 then holds the contract change and the first behavior that uses it,
@@ -472,40 +458,37 @@ when both conditions hold:
 
 The split stays the default. Keep it when the parts are each valuable
 alone, when the contract serves several consumers, or when splitting
-isolates design uncertainty.
+isolates design uncertainty in the contract.
 
 The combined unit owes everything a contract unit owes. It stays
 `kind:contract`, declares every component it touches, and gets contract
 review and regenerated-output verification. Every further consumer
-waits for its merge. The budget applies to it as to any other unit.
+waits for its merge.
 
 Check both conditions where the unit is shaped: at wave decomposition,
 and again at planning. The Dependencies fields supply the evidence.
 Folding a consumer into a contract unit is a planner or owner action, as
-executing a split is; planning proposes the fold in the plan comment.
+applying a split is; planning proposes the fold in the plan comment.
 
-The budget applies at three checkpoints. Wave decomposition estimates
-coarsely and splits the obvious cases. The planning stage refines the
-estimate against real code and, over budget, proposes a concrete split
-in the plan comment; executing the split remains a planner or owner
-action. Once a plan proposes a split, the unit is not picked up
-through the scheduling door until the planner applies the split or
-records the deliberately-larger reason on the issue; fiat remains
-independent. An implementation whose actual diff blows well past its
-estimate stops growing the pull request: remainder work outside the
-issue's acceptance criteria defers as a tracked issue, while deferring
-acceptance-required work first needs the owner or planner to rescope the
-unit's contract.
+**Regenerated output is verified, not weighed line by line.** Output is
+regenerated when a documented command reproduces the file from tracked
+inputs. The reviewer confirms that the command reproduces it, then scans
+the diff for change the other lines don't explain; a golden's diff is
+still reviewed (`daemon/README.md`). A fixture edited line by line isn't
+regenerated output. Regenerated output covers:
 
-A pull request whose issue carries an estimate records its actual
-authored count beside that estimate, measured at handoff on the head
-handed off, as one Verification bullet:
-`Checked: N authored lines against an estimate of E (#issue).` Count
-it the way the plan-wave skill measures a reference pull request, over
-`origin/main..HEAD` and reading `.git-blame-ignore-revs` from `HEAD`. The
-bullet is change-specific evidence CI doesn't show, so it sits beside
-`Passed: required checks.` Estimates have run two to four times low,
-and the recorded pairs are what a later planner calibrates against.
+- the generated API client under
+  `app/Sources/FreesideAPI/GeneratedSources/`, with the app schema mirror,
+  the daemon spec copy (`daemon/internal/signet/openapi.yaml`), and the
+  contract compatibility constants regenerated alongside it
+  (`bash scripts/check.sh app generate`);
+- golden files rewritten by `go test -update`
+  (`daemon/internal/golden`);
+- any other fixture a documented command rewrites.
+
+A reviewer of a mechanical commit listed in `.git-blame-ignore-revs`
+(AGENTS.md, Commits) confirms that it changes no behavior instead of
+weighing each line.
 
 ## Session End
 
