@@ -155,6 +155,75 @@ func TestCordonedCheckAdmissionGates(t *testing.T) {
 	}
 }
 
+// TestPlaceHeldSinceAttendedNeedsTheProofUnattended: a place admitted under
+// attended_dev is returned to an unattended caller only once the
+// configuration that caller offers has a passed proof on the place's host. A
+// refusal leaves the place open, and neither answer changes its row.
+func TestPlaceHeldSinceAttendedNeedsTheProofUnattended(t *testing.T) {
+	t.Parallel()
+	st := cordonedCapStore(t, "1-a")
+	addCapHost(t, st, "mini")
+	attended := checkAdmission("1-a", "mini")
+	attended.BackendConfigurationDigest = domain.UnboundBackendConfigurationDigest
+	if _, err := admitCheck(t, st, attended); err != nil {
+		t.Fatal(err)
+	}
+	requireHeld := func(when string) {
+		t.Helper()
+		if err := st.Read(t.Context(), func(tx *ReadTx) error {
+			stored, found, err := tx.CordonedCheckAdmission(t.Context(), attended.InvocationID)
+			if err != nil || !found || !reflect.DeepEqual(stored, attended) {
+				t.Fatalf("%s: stored %+v, %t, %v; want the open row unchanged", when, stored, found, err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unattended := checkAdmission("1-a", "mini")
+	unattended.OperatingMode = domain.ModeUnattended
+	prove := func(host domain.ExecutionHostID, digest domain.Digest, outcome domain.ConformanceOutcome) {
+		t.Helper()
+		input := domain.BackendConformanceInput{
+			Backend: domain.BackendCordonedHostProcess, Outcome: outcome,
+			ConfigurationDigest: digest, ProvedAt: cordonedCapAt,
+		}
+		if outcome == domain.ConformancePassed {
+			input.Capabilities = domain.CordonedCapabilities()
+		}
+		proof, err := domain.NewBackendConformance(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.WriteInternal(t.Context(), func(tx *InternalTx) error {
+			_, err := tx.RecordBackendConformance(t.Context(), host, proof)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused := func(when string) {
+		t.Helper()
+		if _, err := admitCheck(t, st, unattended); !ConformanceRefusal(err) {
+			t.Fatalf("%s: %v, want a conformance refusal", when, err)
+		}
+		requireHeld(when)
+	}
+	refused("no proof")
+	prove(domain.DaemonHostID, unattended.BackendConfigurationDigest, domain.ConformancePassed)
+	refused("another host's proof")
+	prove("mini", domain.Digest("sha256:ce"+strings.Repeat("0", 62)), domain.ConformancePassed)
+	refused("another configuration's proof")
+	prove("mini", unattended.BackendConfigurationDigest, domain.ConformancePassed)
+	got, err := admitCheck(t, st, unattended)
+	if err != nil || !reflect.DeepEqual(got, attended) {
+		t.Fatalf("a passed proof of the offered configuration = %+v, %v; want the stored row", got, err)
+	}
+	requireHeld("a passed proof")
+	prove("mini", unattended.BackendConfigurationDigest, domain.ConformanceFailed)
+	refused("a later failed proof")
+}
+
 // TestMemoryPressureWithholdsNewChecks: a pressured host takes no new check,
 // an open one keeps its place and its record there, and clearing the pressure
 // is enough to admit the refused one.

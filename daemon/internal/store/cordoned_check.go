@@ -126,7 +126,10 @@ func (tx *WriteTx) AdmitCordonedCheck(
 //   - under unattended operation, the host's current durable proof of the
 //     class passes for the admission's configuration digest and
 //     covers capabilities, the backend's live declaration (the mint gate a
-//     writer's admission passes);
+//     writer's admission passes). A held place meets it when either its
+//     stored mode or the offer for its host is unattended, so a place
+//     admitted under attended_dev doesn't escape the proof once the daemon
+//     runs unattended;
 //   - for a new admission, or one whose earlier place has ended, the host is
 //     open, under no memory pressure, and has room in its cordoned count, and
 //     no older cordoned launch waits ahead (chooseLaunchHost, the writer's
@@ -193,6 +196,13 @@ func (tx *WriteTx) AdmitCheckOffers(
 		return fail(err)
 	}
 	if held {
+		// The stored row names no proved configuration when it was admitted
+		// attended, so an unattended caller's own offer is what must pass.
+		if stored.OperatingMode != domain.ModeUnattended {
+			if err := tx.requireCordonedCheckConformant(ctx, offer.Admission, offer.Capabilities); err != nil {
+				return fail(err)
+			}
+		}
 		return stored, nil
 	}
 	if refusal != nil {
