@@ -107,6 +107,26 @@
 // connect to its socket or write its binary or plist (WithLauncher).
 // Rationale: devlog/2026-11-26-0409-cordon-host-launcher.md.
 //
+// A backend is of one class, the cordoned one or the uncordoned Simulator
+// class (NewForClass), which names its rule file, its suite, and its
+// configuration digest. Backends of several classes share one runs root,
+// and what acts on a run by its ID (Recover, Export, ReleaseFinished) is
+// any one's, since it reads the run's own records. The Simulator rule file
+// is the cordon's without the CoreSimulator denial; the desktop class and
+// the combined one are refused with ErrUncordonedClass (#3631).
+//
+// A Simulator device runs outside every launch's sandbox, so the run-end
+// proof can't find it. A Simulator launch's supervisor records the devices
+// there are before the program starts (simdevices.go), and once the proof
+// has passed, whatever the outcome, it deletes the devices that are the
+// run's by their name's prefix and holds the end while any other newly
+// running device remains (simend.go). It first writes the end it was about
+// to record (held.json), so a recovery that finds its supervisor dead takes
+// the same step and records that end. The baseline, each deletion, and the
+// step's end are recorded under <RunsRoot>/.simulator-devices/<RunID>,
+// which outlives the run's directory. Rationale:
+// devlog/2026-11-28-1445-simulator-tag-and-hold.md.
+//
 // This package is the launch, recovery, and export halves of a cordoned
 // handoff, behind its own API. The stage driver reaches it through its
 // CordonGate port (internal/exec/stage/cordon.go), which a daemoncompose

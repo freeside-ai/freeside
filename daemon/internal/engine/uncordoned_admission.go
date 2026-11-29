@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -47,7 +49,9 @@ type uncordonedPlacement struct {
 // none ahead, joined with errUncordonedHostsClosed. It writes nothing; the
 // store re-checks the run account (store.ReadTx.RequireUncordonedHost) and
 // the proof (store.ReadTx.RequireBackendConformant) when the admission is
-// recorded, and the start authority again before the driver starts it.
+// recorded, and the start authority again before the driver starts it. Only
+// the store closes a host whose Simulator another run holds
+// (store.WriteTx.RequireSimulatorFree).
 func (e *Engine) placeUncordoned(
 	ctx context.Context, mode domain.OperatingMode, class domain.RunnerBackendClass,
 ) ([]uncordonedPlacement, map[domain.ExecutionHostID][]domain.ExecutionHostCondition, error) {
@@ -133,4 +137,77 @@ func (e *Engine) uncordonedHostConditions(
 		}
 	}
 	return conditions, placement, nil
+}
+
+// uncordonedRefusal marks a dispatch refused of an attempt admitted to an
+// uncordoned class so that it holds only that attempt
+// (ErrCordonNotConformant). The proof, the configuration, and the pre-job
+// probe it was refused for are those of one extra host, which may be off, and
+// say nothing about the work behind it. Any other error, and one of any other
+// attempt, is returned unchanged.
+func (e *Engine) uncordonedRefusal(ctx context.Context, invocation domain.InvocationID, err error) error {
+	if !refusedForHost(err) {
+		return err
+	}
+	var admission domain.ExecutionAdmission
+	if readErr := e.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		admission, err = tx.GetExecutionAdmissionRecord(ctx, invocation)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		return err
+	}); readErr != nil {
+		return errors.Join(err, readErr)
+	}
+	return holdUncordoned(admission, err)
+}
+
+// holdUncordoned is uncordonedRefusal for an attempt whose admission the
+// caller holds, stored or not.
+func holdUncordoned(admission domain.ExecutionAdmission, err error) error {
+	if !refusedForHost(err) || !domain.RunnerBackendClass(admission.Backend).Uncordoned() {
+		return err
+	}
+	return errors.Join(ErrCordonNotConformant, err)
+}
+
+// refusedForHost reports a refusal of a class's proof, its configuration, or
+// its pre-job probe.
+func refusedForHost(err error) bool {
+	return slices.ContainsFunc([]error{
+		exec.ErrPreJobRefused, store.ErrBackendNotConformant,
+		domain.ErrConformanceConfigurationUnbound, domain.ErrAdmissionConfigurationMismatch,
+		domain.ErrAdmissionExceedsConformance,
+	}, func(refusal error) bool { return errors.Is(err, refusal) })
+}
+
+// unstartedSimulatorLaunch returns the admission of a closed workflow's
+// Simulator launch which the driver never started, or nil. It holds its host
+// until it ends (store.ReadTx.SimulatorLaunches), and nothing else would ever
+// end it. One the driver knows, or can't answer for, keeps its host: the
+// driver records how that one ends, or Stop ends it when the driver had saved
+// its intent and won't restart it in a closed workflow
+// (stage.ErrWorkflowClosed).
+func (e *Engine) unstartedSimulatorLaunch(
+	ctx context.Context, invocation domain.InvocationID,
+) (*domain.ExecutionAdmission, error) {
+	var admission domain.ExecutionAdmission
+	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		admission, err = tx.GetExecutionAdmissionRecord(ctx, invocation)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	if !domain.RunnerBackendClass(admission.Backend).NeedsSimulator() {
+		return nil, nil
+	}
+	if _, err := e.driver.Inspect(ctx, invocation); !errors.Is(err, exec.ErrUnknownInvocation) {
+		return nil, nil
+	}
+	return &admission, nil
 }

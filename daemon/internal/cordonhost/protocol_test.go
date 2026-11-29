@@ -19,11 +19,13 @@ func TestFramesCarryOnlyTheirKindsFields(t *testing.T) {
 	good := []frame{
 		{Kind: kindHello, Hello: &helloBody{Build: "b"}},
 		{Kind: kindStarted, RunID: "run-1"},
+		{Kind: kindDeviceHold, RunID: "run-1"},
 		{Kind: kindExport, Export: &exportRequestBody{RunID: "run-1"}},
 		{Kind: kindCheck, Check: &checkBody{RunID: "run-1"}},
 		{Kind: kindRecoverCheck, RecoverCheck: &recoverCheckBody{RunID: "run-1"}},
 		{Kind: kindReleaseFinished, RunIDs: []string{"run-1"}},
 		{Kind: kindCancel},
+		{Kind: kindFull, RunnerClass: domain.BackendCordonedHostProcess},
 		{Kind: kindReply, Reply: &replyBody{}},
 	}
 	for _, f := range good {
@@ -38,10 +40,12 @@ func TestFramesCarryOnlyTheirKindsFields(t *testing.T) {
 	bad := []frame{
 		{Kind: "launch_now"},
 		{Kind: kindStarted},
+		{Kind: kindDeviceHold},
 		{Kind: kindStarted, RunID: "run-1", Export: &exportRequestBody{RunID: "run-1"}},
 		{Kind: kindExport, RunID: "run-1"},
 		{Kind: kindCancel, RunID: "run-1"},
 		{Kind: kindCheck, RunID: "run-1"},
+		{Kind: kindFull},
 		{Kind: kindRecoverCheck, Check: &checkBody{RunID: "run-1"}},
 		{Kind: kindReply, Reply: &replyBody{}, Hello: &helloBody{Build: "b"}},
 	}

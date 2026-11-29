@@ -129,7 +129,7 @@ func (l *rawLauncher) answer(conn net.Conn) {
 	if _, err := readFrame(conn, true); err != nil {
 		return
 	}
-	hello := &helloBody{Build: "build", ConfigurationDigest: digestOf("config"), Account: &Account{Name: "run", UID: 501}}
+	hello := &helloBody{Build: "build", Configurations: cordonedConfiguration(), Account: &Account{Name: "run", UID: 501}}
 	if writeFrame(conn, frame{Kind: kindHello, Hello: hello}) != nil {
 		return
 	}

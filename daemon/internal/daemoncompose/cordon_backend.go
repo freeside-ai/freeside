@@ -237,8 +237,8 @@ func ComposeCordonBackend(
 	if err != nil {
 		return nil, fmt.Errorf("configure the cordon: %w", err)
 	}
-	if err := proofs.Add(ctx, domain.DaemonHostID, provingSuite{suite: suite, prove: prove},
-		backend.ConfigurationDigest); err != nil {
+	if err := proofs.Add(ctx, domain.DaemonHostID, domain.BackendCordonedHostProcess,
+		provingSuite{suite: suite, prove: prove}, backend.ConfigurationDigest); err != nil {
 		return nil, fmt.Errorf("run the cordon's conformance pass: %w", err)
 	}
 	return &ComposedCordon{Backend: backend}, nil

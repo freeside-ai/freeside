@@ -74,9 +74,31 @@ func daemonSecrets(stateDir string) (cordon.DaemonSecrets, error) {
 // keep it reachable. Close detaches every gate, then stops every forward
 // and observer and waits for them.
 type namedHosts struct {
-	gates  map[domain.ExecutionHostID]*cordonGate
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	gates     map[domain.ExecutionHostID]*cordonGate
+	observers map[domain.ExecutionHostID]*hostObserver
+	cancel    context.CancelFunc
+	wg        sync.WaitGroup
+}
+
+// uncordonedConfiguration is the configuration digest class runs under on
+// host, as the host's newest hello named it. It is empty for a host that
+// isn't a composed named one, the daemon's own among them, for one that has
+// sent no hello, and for a class its launcher doesn't serve, and an empty
+// digest places and starts nothing. The cordoned class has its own reader.
+//
+// Tier A: it is the configuration admission binds an uncordoned writer to
+// and the one its start is checked against (engine.UncordonedConfiguration).
+func (n *namedHosts) uncordonedConfiguration(
+	host domain.ExecutionHostID, class domain.RunnerBackendClass,
+) domain.Digest {
+	if n == nil || !class.Uncordoned() {
+		return ""
+	}
+	observer, ok := n.observers[host]
+	if !ok {
+		return ""
+	}
+	return observer.configurationDigest(class)
 }
 
 // Close detaches the gates and stops the forwards and observers.
@@ -153,14 +175,16 @@ func composeNamedHosts(
 		return nil, nil
 	}
 	runCtx, cancel := context.WithCancel(ctx)
-	n := &namedHosts{gates: map[domain.ExecutionHostID]*cordonGate{}, cancel: cancel}
+	n := &namedHosts{
+		gates: map[domain.ExecutionHostID]*cordonGate{}, observers: map[domain.ExecutionHostID]*hostObserver{}, cancel: cancel,
+	}
 	for _, host := range named {
 		h, err := composeNamedHost(cfg, host, proofs, seeder, gates, exportRoot, logger)
 		if err != nil {
 			refuse(host, err)
 			continue
 		}
-		n.gates[host.ID] = h.gate
+		n.gates[host.ID], n.observers[host.ID] = h.gate, h.observer
 		n.wg.Add(2)
 		go func() {
 			defer n.wg.Done()
@@ -211,11 +235,13 @@ func composeNamedHost(
 	if err != nil {
 		return namedHost{}, err
 	}
-	observer := newHostObserver(host.ID, client.Hello, gates.store, logger, func(ctx context.Context, digest func() domain.Digest) {
-		if err := proofs.Add(ctx, host.ID, client, digest); err != nil && ctx.Err() == nil {
-			logger.Error("execution host's conformance pass", "host", string(host.ID), "error", err)
-		}
-	})
+	observer := newHostObserver(host.ID, client.Hello, gates.store, logger,
+		func(ctx context.Context, class domain.RunnerBackendClass, digest func() domain.Digest, launcher string) {
+			err := proofs.Join(ctx, host.ID, class, client.Suite(class), digest, launcher)
+			if err != nil && ctx.Err() == nil {
+				logger.Error("execution host's conformance pass", "host", string(host.ID), "class", string(class), "error", err)
+			}
+		})
 	forward, err := cordonhost.NewForward(cordonhost.ForwardConfig{
 		SSH: cordonhost.SSH, Address: host.Reach.Address, Account: *host.RunAccount.Name,
 		HostKeyAlias: string(host.ID), KnownHosts: knownHosts,
@@ -269,23 +295,28 @@ type hostConditionStore interface {
 //
 // It reads the host before it writes and opens a Write only on a change,
 // because every Write moves the server revision. After the first good
-// hello it calls join once, with a reader of the newest hello's
-// configuration digest.
+// hello, and each one after, it calls join for each class that hello names,
+// in the hello's order, the cordoned class first, with a reader of the newest
+// hello's configuration digest for the class and the launcher process that
+// answered. join decides whether the class needs a pass.
 type hostObserver struct {
 	host   domain.ExecutionHostID
 	hello  func(context.Context) (cordonhost.Hello, error)
 	store  hostConditionStore
 	now    func() time.Time
 	logger *slog.Logger
-	join   func(context.Context, func() domain.Digest)
-	joined bool
-	digest atomic.Pointer[domain.Digest]
+	join   hostJoin
+	newest atomic.Pointer[cordonhost.Hello]
 	wake   chan struct{}
 }
 
+// hostJoin joins a class to its host's proofs: the class, a reader of its
+// configuration digest there, and the launcher process that answered.
+type hostJoin func(context.Context, domain.RunnerBackendClass, func() domain.Digest, string)
+
 func newHostObserver(
 	host domain.ExecutionHostID, hello func(context.Context) (cordonhost.Hello, error), st hostConditionStore,
-	logger *slog.Logger, join func(context.Context, func() domain.Digest),
+	logger *slog.Logger, join hostJoin,
 ) *hostObserver {
 	return &hostObserver{
 		host: host, hello: hello, store: st, now: func() time.Time { return time.Now().UTC() },
@@ -302,17 +333,38 @@ func (o *hostObserver) forwardChanged(bool) {
 	}
 }
 
-// configurationDigest is the newest hello's, empty before one.
-func (o *hostObserver) configurationDigest() domain.Digest {
-	if d := o.digest.Load(); d != nil {
-		return *d
+// configurationDigest is the one the newest hello names for class, empty
+// before a hello and for a class it doesn't name.
+func (o *hostObserver) configurationDigest(class domain.RunnerBackendClass) domain.Digest {
+	if hello := o.newest.Load(); hello != nil {
+		return hello.ConfigurationDigest(class)
 	}
 	return ""
 }
 
+// joinClasses joins each class the newest hello names, one after another.
+// A later pass of one class may overlap another's; each names its stand-ins
+// with a nonce of its own.
+func (o *hostObserver) joinClasses(ctx context.Context) {
+	hello := o.newest.Load()
+	for _, configuration := range hello.Configurations {
+		class := configuration.Class
+		o.join(ctx, class, func() domain.Digest { return o.configurationDigest(class) }, hello.Launcher)
+	}
+}
+
 func (o *hostObserver) run(ctx context.Context) {
+	// The joins run apart from the hellos, since a pass takes minutes, and
+	// one at a time. A hello that arrives during one is joined after it.
+	joins := make(chan struct{}, 1)
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	defer close(joins)
+	wg.Go(func() {
+		for range joins {
+			o.joinClasses(ctx)
+		}
+	})
 	timer := time.NewTimer(hostObserveInterval)
 	defer timer.Stop()
 	for {
@@ -324,9 +376,11 @@ func (o *hostObserver) run(ctx context.Context) {
 		if err != nil && ctx.Err() == nil {
 			o.logger.Error("record execution host conditions", "host", string(o.host), "error", err)
 		}
-		if reached && !o.joined {
-			o.joined = true
-			wg.Go(func() { o.join(ctx, o.configurationDigest) })
+		if reached {
+			select {
+			case joins <- struct{}{}:
+			default:
+			}
 		}
 		timer.Reset(hostObserveInterval)
 		select {
@@ -352,7 +406,7 @@ func (o *hostObserver) observe(ctx context.Context) (bool, error) {
 	}
 	reached := err == nil && hello.Facts != nil
 	if err == nil {
-		o.digest.Store(&hello.ConfigurationDigest)
+		o.newest.Store(&hello)
 	}
 	want := []hostConditionWant{{domain.ExecutionHostUnreachable, !reached}}
 	if reached {

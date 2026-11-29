@@ -16,10 +16,19 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 )
 
-// Backend runs cordoned writer launches on the daemon's host. Construct it
-// with New; the zero value declares nothing and has no configuration digest.
+// Backend runs writer launches of one class under the cordon, on the host
+// it runs on. Construct it with New or NewForClass; the zero value declares
+// nothing and has no configuration digest. Two backends of different classes
+// may share one RunsRoot: a run's directory is its own, and what a backend
+// does to a run that already started (Export, Recover, Started,
+// RequestCancellation, ReleaseFinished) reads the run's records alone, so
+// either does it.
 type Backend struct {
-	cfg    Config
+	cfg Config
+	// class is what the backend launches: it fixes the rule file, the
+	// declaration's capabilities, and, for an uncordoned class, part of the
+	// configuration digest.
+	class  domain.RunnerBackendClass
 	rules  []byte
 	seeder Seeder
 	// daemonPath and daemonDigest are the executable this process started
@@ -33,6 +42,9 @@ type Backend struct {
 	newHost         func() (hostProcesses, error)
 	start           func(processSpec) (process, error)
 	startSupervisor func(supervisorSpec) (supervisorProcess, error)
+	// newSimulator is the Simulator under an environment, for recovery's
+	// device step; tests replace it.
+	newSimulator func(env []string) simulatorHost
 	// facts reads the approvals the program that starts runs holds
 	// (hostfacts.go). New sets the real reader, and only this package's
 	// tests replace it.
@@ -58,10 +70,16 @@ type Backend struct {
 // Compile-time contract assertion (exec package convention).
 var _ exec.ConfigurationBoundBackend = (*Backend)(nil)
 
-// New validates cfg and renders its rule file once, so every launch the
-// backend runs uses the same bytes. The backend declares nothing until a
-// Suite's Full pass is recorded.
+// New is NewForClass for the cordoned class.
 func New(cfg Config, seeder Seeder) (*Backend, error) {
+	return NewForClass(cfg, domain.BackendCordonedHostProcess, seeder)
+}
+
+// NewForClass validates cfg and renders class's rule file once, so every
+// launch the backend runs uses the same bytes. The backend declares nothing
+// until a Suite's Full pass is recorded. A class with no rule file is
+// refused.
+func NewForClass(cfg Config, class domain.RunnerBackendClass, seeder Seeder) (*Backend, error) {
 	if seeder == nil {
 		return nil, errors.New("cordon: a seeder is required")
 	}
@@ -69,6 +87,10 @@ func New(cfg Config, seeder Seeder) (*Backend, error) {
 		return nil, err
 	}
 	cfg = cfg.clone()
+	rules, err := RenderRules(cfg, class)
+	if err != nil {
+		return nil, err
+	}
 	daemonPath, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("%w: daemon executable: %w", ErrInvalidConfig, err)
@@ -78,19 +100,22 @@ func New(cfg Config, seeder Seeder) (*Backend, error) {
 		return nil, fmt.Errorf("%w: daemon executable: %w", ErrInvalidConfig, err)
 	}
 	return &Backend{
-		cfg: cfg, rules: RenderRules(cfg), seeder: seeder,
+		cfg: cfg, class: class, rules: rules, seeder: seeder,
 		daemonPath: daemonPath, daemonDigest: daemonDigest,
-		newHost: newHostProcesses, start: startExec, startSupervisor: startSupervisorExec,
+		newHost: newHostProcesses, start: startExec, startSupervisor: startSupervisorExec, newSimulator: newSimulatorHost,
 		facts: hostFactsReader, detached: make(chan struct{}),
 	}, nil
 }
 
 // Name identifies the backend by its runner class, so the name admission
 // uses and the class conformance records name can't drift.
-func (b *Backend) Name() string { return string(domain.BackendCordonedHostProcess) }
+func (b *Backend) Name() string { return string(b.class) }
 
-// Capabilities returns the cordoned class's declaration: empty until a
-// recorded, passing Suite.Full for this configuration, then the class's four
+// Class is the runner class the backend launches.
+func (b *Backend) Class() domain.RunnerBackendClass { return b.class }
+
+// Capabilities returns the class's declaration: empty until a recorded,
+// passing Suite.Full for this configuration, then the class's
 // capabilities. A newer pass beginning or a failed pre-job probe empties it
 // again. Declaring admits nothing by itself: unattended admission also
 // needs the durable passed record for this ConfigurationDigest (#3472).
@@ -98,7 +123,15 @@ func (b *Backend) Capabilities() exec.CapabilitySet {
 	if b == nil || b.rules == nil || !b.proven.Load() {
 		return exec.NewCapabilitySet()
 	}
-	return exec.NewCapabilitySet(domain.CordonedCapabilities()...)
+	return exec.NewCapabilitySet(b.classCapabilities()...)
+}
+
+// classCapabilities are what a pass of the backend's class proves.
+func (b *Backend) classCapabilities() domain.CapabilitySnapshot {
+	if b.class.Uncordoned() {
+		return domain.UncordonedCapabilities(b.class)
+	}
+	return domain.CordonedCapabilities()
 }
 
 type conformanceConfiguration struct {
@@ -123,15 +156,22 @@ type conformanceConfiguration struct {
 	StallLimit        int64    `json:"stall_limit_ns"`
 	EndGrace          int64    `json:"end_grace_ns"`
 	EndProofTimeout   int64    `json:"end_proof_timeout_ns"`
+	// Class is set for an uncordoned class only, so a cordoned digest is
+	// what it was before a second class had one.
+	Class string `json:"class,omitempty"`
 }
 
 // ConfigurationDigest is the stable identity of the configuration a
 // conformance pass proves: the daemon executable, the agent CLI's fixed
 // settings and input format, and every Config field, with the rule file entered by its
-// digest.
+// digest, and an uncordoned class's name.
 func (b *Backend) ConfigurationDigest() domain.Digest {
 	if b == nil || b.rules == nil {
 		return ""
+	}
+	var class string
+	if b.class.Uncordoned() {
+		class = string(b.class)
 	}
 	body, err := json.Marshal(conformanceConfiguration{
 		Version:           "freeside.cordon.conformance-configuration/v3",
@@ -153,6 +193,7 @@ func (b *Backend) ConfigurationDigest() domain.Digest {
 		StallLimit:        int64(b.cfg.StallLimit),
 		EndGrace:          int64(b.cfg.EndGrace),
 		EndProofTimeout:   int64(b.cfg.EndProofTimeout),
+		Class:             class,
 	})
 	if err != nil {
 		panic(fmt.Sprintf("marshal cordon conformance configuration: %v", err))

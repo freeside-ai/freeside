@@ -219,9 +219,11 @@ type hostCordon struct {
 // proves it. It holds that one attempt under backend_not_conformant, as
 // ErrImageNotProved does, because the cordon's proof says nothing about the
 // ward's work behind it in the outbox. The attempt never falls back to the
-// ward (plan §5.7, Cordoned Runs).
+// ward (plan §5.7, Cordoned Runs). It also holds a recorded uncordoned
+// attempt that its host's proof, configuration, or probe refuses
+// (uncordonedRefusal).
 var ErrCordonNotConformant = errors.New(
-	"the cordoned_host_process class has no current proof on this daemon")
+	"the writer class has no current proof on its host")
 
 // ErrWriterClassChanged holds a writer attempt whose resolved class is not
 // the class its run's first writer admission recorded. A run's writers
@@ -284,8 +286,7 @@ type UncordonedConfiguration func(host domain.ExecutionHostID, class domain.Runn
 // admission binds it and is gated by that host's proof of it (#3629). It
 // applies after WithAdmission. Without it no host yields an uncordoned
 // configuration, so under unattended every uncordoned launch holds with
-// proof_not_current. The composed daemon sets none until #3630 and #3631
-// add the rule files.
+// proof_not_current.
 func WithUncordonedConfigurations(configuration UncordonedConfiguration) Option {
 	return func(e *Engine) error {
 		if configuration == nil {
@@ -303,12 +304,14 @@ func WithUncordonedConfigurations(configuration UncordonedConfiguration) Option 
 // unattended admission of an attempt of class on host and image binds: the
 // digest admitAttemptIn reads for it. It is the function the start authority
 // checks a recorded admission against
-// (admissionauth.Authority.BackendConfigurationDigestFor), and it is fixed
-// for the life of the process. A cordoned attempt on a host with no cordon
-// composed yields "", which matches no recorded admission, and so does an
-// uncordoned attempt on a host the composition yields no configuration for,
-// and any other class off the daemon's host, the only host it runs on. An
-// uncordoned class never falls through to the ward's digest.
+// (admissionauth.Authority.BackendConfigurationDigestFor). It is fixed for
+// the life of the process, except that a named host's uncordoned digest is
+// the one its launcher last named, and "" before it names one. A cordoned
+// attempt on a host with no cordon composed yields "", which matches no
+// recorded admission, and so does an uncordoned attempt on a host the
+// composition yields no configuration for, and any other class off the
+// daemon's host, the only host it runs on. An uncordoned class never falls
+// through to the ward's digest.
 func (a *admitter) runningConfigurationDigest(
 	host domain.ExecutionHostID, class string, image domain.ImageRef,
 ) domain.Digest {

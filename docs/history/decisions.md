@@ -4639,3 +4639,34 @@ step.
 
 (Proposed in #3755; the owner accepts it by merging its pull request;
 [decision note](../../devlog/2026-11-28-1153-proof-step-classification.md).)
+
+## Revision 141 ("Tag and Hold for Simulator Devices"):
+
+1. **A Simulator run's host deletes the devices the run marked and holds for
+   the rest** (Section
+   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+   Runs and The First Ward Gate). Each run gets a prefix for its devices'
+   names. At its end the host deletes each device that carries it and wasn't
+   there before the run, and the export waits, with no timeout, while any
+   other device that wasn't running at the start is running. This narrows
+   revision 134's "the devices the run created", which macOS gives no
+   reliable way to tell.
+2. **The owner accepts two limits** (Sections
+   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes) and
+   [14](../plan.md#14-risks)): a stopped device without the prefix stays, with whatever
+   the run put in it, so a run can stop one before it ends and avoid the
+   hold; and a device already running when the run started isn't covered.
+3. **One Simulator run per host at a time** (Section
+   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+   Runs), held runs included. The plan left this to the unit that builds
+   the device shutdown, if it couldn't tell one run's devices from another's.
+
+Rejected: deleting every device that appears during a run, since the owner's
+sessions share the run account and make devices too; one run at a time as
+the whole answer, since it separates runs from each other but not from those
+sessions; and a new or reused host condition for a busy host, since
+`cordoned_count_full` already means busy and `no_simulator` means the host
+can't run the Simulator at all.
+
+(Owner decision of 2026-11-28 on #3630;
+[decision note](../../devlog/2026-11-28-1445-simulator-tag-and-hold.md).)

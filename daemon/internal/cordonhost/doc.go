@@ -20,14 +20,20 @@
 //     other's hello leniently, so it can name a different build, and
 //     refuses it with ErrBuildMismatch before anything else crosses. No
 //     token crosses before the launcher's hello names the client's build.
-//   - The launcher's hello carries its configuration digest, its run
-//     account, and its host facts: the desktop session and whether the
+//   - The launcher's hello carries the configuration digest of each class
+//     it serves, its run account, and its host facts: the desktop session and whether the
 //     serving program holds the screen-recording or accessibility
 //     approval.
 //   - A launch's token crosses once, in the launch frame, and both sides
 //     clear their copy of its bytes once it is wrapped or written. The
 //     launcher hands it to the backend, which gives it to the agent alone
 //     on its own pipe.
+//   - A launch's frame and a suite's name their runner class, and the
+//     launcher refuses a class it holds no backend for. What acts on a run
+//     by its ID names none.
+//   - A device_hold frame asks what holds a Simulator run's end. The answer
+//     is a reason and device identifiers, which the client checks, and it
+//     decides nothing: the daemon's notice shows it.
 //   - A check crosses as a launch does, with no token. Its end carries the
 //     tail of the command's output, the command's own untrusted bytes, at
 //     most the request's bound, which is at most MaxCheckOutputBytes so it
@@ -94,8 +100,8 @@
 // leaves. The suite's records cross on the connection whose operation runs
 // the pass (ConnectionRecorder), found through the context the suite keeps
 // values from, so a pre-job probe's withdrawal crosses on its launch's
-// connection. The client checks a record against the hello's digest
-// before its recorder keeps it, and the launcher fails the record's step
+// connection. The client checks a record against the hello's digest for
+// the class the operation named before its recorder keeps it, and the launcher fails the record's step
 // when no answer comes within recordTimeout, which leaves the class
 // undeclared there.
 //

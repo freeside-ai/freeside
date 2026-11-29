@@ -29,6 +29,9 @@ var (
 	// not_streamed rather than leaving it to be offered again at every
 	// start.
 	ErrMessageUnsupported = fmt.Errorf("cordonhost: the launcher takes no message yet: %w", cordon.ErrNotStreamed)
+	// ErrNoAnswer is a suite the launcher didn't answer for: the connection
+	// failed before its reply, so the pass or probe may not have ended.
+	ErrNoAnswer = errors.New("cordonhost: the launcher gave no answer")
 	// ErrProtocol is a frame that breaks the protocol: too large, not
 	// strict JSON, the wrong kind, or a field its kind doesn't carry.
 	ErrProtocol = errors.New("cordonhost: protocol violation")
@@ -70,19 +73,20 @@ const (
 	kindExport              kind = "export"
 	kindFull                kind = "full"
 	kindProbeBeforeJob      kind = "probe_before_job"
+	kindDeviceHold          kind = "device_hold"
 	kindReply               kind = "reply"
 )
 
 // allKinds is the single registration point for kind.
 var allKinds = []kind{
 	kindHello, kindLaunch, kindCheck, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation,
-	kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindReply,
+	kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold, kindReply,
 }
 
 func (k kind) valid() bool {
 	switch k {
 	case kindHello, kindLaunch, kindCheck, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation,
-		kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindReply:
+		kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold, kindReply:
 		return true
 	default:
 		return false
@@ -101,21 +105,32 @@ type frame struct {
 	Export       *exportRequestBody `json:"export,omitempty"`
 	RunID        string             `json:"run_id,omitempty"`
 	RunIDs       []string           `json:"run_ids,omitempty"`
-	Record       *recordBody        `json:"record,omitempty"`
-	Recorded     *recordedBody      `json:"recorded,omitempty"`
-	Reply        *replyBody         `json:"reply,omitempty"`
+	// RunnerClass is the class whose suite a full pass or a pre-job probe
+	// runs.
+	RunnerClass domain.RunnerBackendClass `json:"runner_class,omitempty"`
+	Record      *recordBody               `json:"record,omitempty"`
+	Recorded    *recordedBody             `json:"recorded,omitempty"`
+	Reply       *replyBody                `json:"reply,omitempty"`
 }
 
 // helloBody is each side's first frame. The client's carries its build;
 // the launcher's adds what a daemon needs to know about the host before it
-// sends anything: the configuration digest its records are bound to, the
-// run account, and the facts its backend's approval check reads (nil when
-// they can't be read, which refuses every launch).
+// sends anything: each class it launches, with the configuration digest that
+// class's records are bound to, the run account, and the facts its backends'
+// approval check reads (nil when they can't be read, which refuses every
+// launch).
 type helloBody struct {
-	Build               string        `json:"build"`
-	ConfigurationDigest domain.Digest `json:"configuration_digest,omitempty"`
-	Account             *Account      `json:"account,omitempty"`
-	Facts               *factsBody    `json:"facts,omitempty"`
+	Build string `json:"build"`
+	// Launcher names the launcher's process (Hello.Launcher).
+	Launcher       string              `json:"launcher,omitempty"`
+	Configurations []configurationBody `json:"configurations,omitempty"`
+	Account        *Account            `json:"account,omitempty"`
+	Facts          *factsBody          `json:"facts,omitempty"`
+}
+
+type configurationBody struct {
+	RunnerClass domain.RunnerBackendClass `json:"runner_class"`
+	Digest      domain.Digest             `json:"digest"`
 }
 
 // Account is the run account a launcher serves as.
@@ -191,7 +206,7 @@ type recordedBody struct {
 }
 
 // replyBody ends an operation: an error, a run's end, a check's end,
-// Started's answer, or an export. An export reply, and a recovery's that
+// Started's answer, a device hold, or an export. An export reply, and a recovery's that
 // exported, carries Export, and the export's stream follows the frame.
 type replyBody struct {
 	Error    *wireError       `json:"error,omitempty"`
@@ -199,6 +214,15 @@ type replyBody struct {
 	CheckEnd *checkEndBody    `json:"check_end,omitempty"`
 	Started  *bool            `json:"started,omitempty"`
 	Export   *exportReplyBody `json:"export,omitempty"`
+	// DeviceHold answers device_hold.
+	DeviceHold *deviceHoldBody `json:"device_hold,omitempty"`
+}
+
+// deviceHoldBody is what holds a Simulator run's end. Both fields are empty
+// when nothing does.
+type deviceHoldBody struct {
+	Reason  cordon.HoldReason `json:"reason,omitempty"`
+	Devices []string          `json:"devices,omitempty"`
 }
 
 // exportReplyBody is what the launcher says of an export besides its
@@ -252,7 +276,7 @@ func fieldsOf(k kind) []string {
 		return []string{"recover_check"}
 	case kindExport:
 		return []string{"export"}
-	case kindStarted, kindRequestCancellation:
+	case kindStarted, kindRequestCancellation, kindDeviceHold:
 		return []string{"run_id"}
 	case kindReleaseFinished:
 		return []string{"run_ids"}
@@ -262,7 +286,9 @@ func fieldsOf(k kind) []string {
 		return []string{"recorded"}
 	case kindReply:
 		return []string{"reply"}
-	case kindCancel, kindFull, kindProbeBeforeJob:
+	case kindFull, kindProbeBeforeJob:
+		return []string{"runner_class"}
+	case kindCancel:
 		return nil
 	}
 	return nil
@@ -282,6 +308,7 @@ func (f frame) present() []string {
 		{"export", f.Export != nil},
 		{"run_id", f.RunID != ""},
 		{"run_ids", f.RunIDs != nil},
+		{"runner_class", f.RunnerClass != ""},
 		{"record", f.Record != nil},
 		{"recorded", f.Recorded != nil},
 		{"reply", f.Reply != nil},

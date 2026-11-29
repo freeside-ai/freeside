@@ -46,6 +46,13 @@ func TestCordonLaunchArgs(t *testing.T) {
 			in.Spec.RouteModelID, in.Spec.NativeEffort = "claude-opus-5-5", "xhigh"
 		}, append(slices.Clone(cli),
 			"--json-schema", specify.OutputJSONSchema, "--model", "claude-opus-5-5", "--effort", "xhigh")},
+		{"simulator", func(in *stage.ProviderHandoffInput) {
+			in.Spec.RunnerClass = domain.BackendUncordonedSimulatorHostProcess
+		}, append(slices.Clone(cli), "--append-system-prompt", simulatorInstructions)},
+		{"simulator with instructions", func(in *stage.ProviderHandoffInput) {
+			in.Spec.RunnerClass = domain.BackendUncordonedSimulatorHostProcess
+			in.Instructions.Present, in.Instructions.Body = true, []byte("# Host\nBe terse.\n")
+		}, append(slices.Clone(cli), "--append-system-prompt", "# Host\nBe terse.\n\n"+simulatorInstructions)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -128,6 +135,10 @@ func TestCordonLaunchRefusals(t *testing.T) {
 		}},
 		{"instructions over the argument limit", func(in *stage.ProviderHandoffInput) {
 			in.Instructions = instructions(domain.AgentVendorClaude, bytes.Repeat([]byte("x"), cordonInstructionArgBytes+1))
+		}},
+		{"instructions over the argument limit with the Simulator's", func(in *stage.ProviderHandoffInput) {
+			in.Spec.RunnerClass = domain.BackendUncordonedSimulatorHostProcess
+			in.Instructions = instructions(domain.AgentVendorClaude, bytes.Repeat([]byte("x"), cordonInstructionArgBytes))
 		}},
 		{"instructions with a NUL", func(in *stage.ProviderHandoffInput) {
 			in.Instructions = instructions(domain.AgentVendorClaude, []byte("a\x00b"))

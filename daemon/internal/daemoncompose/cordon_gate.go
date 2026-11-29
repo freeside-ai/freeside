@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
+	"time"
 	"unicode/utf8"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
@@ -35,6 +36,7 @@ type cordonLauncher interface {
 	ReleaseFinished(context.Context, []string) error
 	SendMessage(ctx context.Context, runID string, ordinal int64, commandID, text string) error
 	Detach()
+	DeviceHold(ctx context.Context, runID string) (*cordon.DeviceHold, error)
 }
 
 // cordonGate is the stage driver's cordon port over the composed backend.
@@ -48,18 +50,24 @@ type cordonLauncher interface {
 // their supervisors for the next daemon to recover.
 //
 // Tier A: it reads the credential a cordoned writer runs with. What it
-// re-checks: the admission names the cordoned backend and binds an
-// enrollment generation, and the token read refuses any other generation.
+// re-checks: the admission names a class the gate's host launches and binds
+// an enrollment generation, and the token read refuses any other generation.
 type cordonGate struct {
 	backend cordonLauncher
-	// probe proves the launch's host before a job: the runner's pre-job
-	// pass, which reruns the full suite when the host's configuration
-	// changed and then runs the probe.
-	probe func(context.Context) error
+	// host is the host backend runs every launch on.
+	host domain.ExecutionHostID
+	// probe proves the launch's class on its host before a job: the
+	// runner's pre-job pass, which reruns the class's full suite when its
+	// configuration there changed and then runs its probe.
+	probe func(context.Context, domain.RunnerBackendClass) error
 	// settle brings the launch's host's proof condition in line with its
-	// newest record, after a launch that required proof failed: the probe
-	// the launch runs again may have withdrawn the declaration.
-	settle func(context.Context) error
+	// newest record, after a launch of the class that required proof
+	// failed: the probe the launch runs again may have withdrawn the
+	// declaration.
+	settle func(context.Context, domain.RunnerBackendClass) error
+	// deviceHold shows what holds a run's end on host, or that nothing does
+	// (simulator_hold.go).
+	deviceHold func(ctx context.Context, runID string, hold *cordon.DeviceHold) error
 	// admission reads the attempt's durable admission.
 	admission func(context.Context, domain.InvocationID) (domain.ExecutionAdmission, error)
 	// readToken is wardstore.CredentialReader.Read.
@@ -97,9 +105,14 @@ func newCordonGate(
 	launcher cordonLauncher, host domain.ExecutionHostID, proofs *cordonProofs, cfg cordonGateConfig,
 ) *cordonGate {
 	return &cordonGate{
-		backend: launcher,
-		probe:   func(ctx context.Context) error { return proofs.PreJob(ctx, host) },
-		settle:  func(ctx context.Context) error { return proofs.Settle(ctx, host) },
+		backend: launcher, host: host,
+		probe: func(ctx context.Context, class domain.RunnerBackendClass) error {
+			return proofs.PreJob(ctx, host, class)
+		},
+		settle: func(ctx context.Context, class domain.RunnerBackendClass) error {
+			return proofs.Settle(ctx, host, class)
+		},
+		deviceHold: simulatorHoldNotice(cfg.store, host, func() time.Time { return time.Now().UTC() }),
 		admission: func(ctx context.Context, id domain.InvocationID) (domain.ExecutionAdmission, error) {
 			var admission domain.ExecutionAdmission
 			err := cfg.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -152,7 +165,7 @@ func (g *cordonGate) PreJob(ctx context.Context, id domain.InvocationID) error {
 	if !g.requiresProof(admission) {
 		return nil
 	}
-	return g.probe(ctx)
+	return g.probe(ctx, domain.RunnerBackendClass(admission.Backend))
 }
 
 // requiresProof reports whether a launch must run under the class's
@@ -186,15 +199,20 @@ func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (sta
 		}
 	})
 	defer stop()
+	ended := func(error) {}
+	if class.NeedsSimulator() {
+		ended = g.watchDeviceHold(ctx, launch.RunID)
+	}
 	res, err := g.backend.Launch(launchCtx, cordon.LaunchRequest{
 		Class: class, RunID: launch.RunID, Repository: launch.Base.Repo, BaseRef: launch.Base.BaseRef, BaseSHA: launch.Base.BaseSHA,
 		Prompt: launch.Prompt, Args: launch.Args, Token: token, RequireProof: requireProof,
 	})
+	ended(err)
 	if err != nil {
 		if requireProof {
 			// The launch's own error is what the driver acts on; a
 			// condition left unsettled is repaired by the host's next pass.
-			if settleErr := g.settle(ctx); settleErr != nil {
+			if settleErr := g.settle(ctx, class); settleErr != nil {
 				g.logger.Warn("settle the host's proof condition after a failed launch", "error", settleErr)
 			}
 		}
@@ -213,11 +231,12 @@ func (g *cordonGate) launchCredential(
 	if err != nil {
 		return "", ward.SetupToken{}, false, fmt.Errorf("read the admission of %s: %w", id, err)
 	}
-	// Only the cordoned class: an uncordoned class has no rule file until
-	// #3630 and #3631 add one, so it is refused here, before its token is
-	// read, as the backend refuses it.
-	if admission.Backend != string(domain.BackendCordonedHostProcess) {
-		return "", ward.SetupToken{}, false, fmt.Errorf("admission %s names backend %q, not the cordon", id, admission.Backend)
+	// Before the token is read, as the backend refuses a class it has no
+	// rules for.
+	class := domain.RunnerBackendClass(admission.Backend)
+	if !launchable(class, g.host) {
+		return "", ward.SetupToken{}, false, fmt.Errorf(
+			"admission %s names backend %q, which this host's cordon doesn't launch", id, admission.Backend)
 	}
 	binding := admission.AgentBinding
 	if binding == nil {
@@ -228,7 +247,23 @@ func (g *cordonGate) launchCredential(
 		return "", ward.SetupToken{}, false, fmt.Errorf("enrollment %s generation %d: %w",
 			binding.EnrollmentID, binding.EnrollmentGeneration, err)
 	}
-	return domain.RunnerBackendClass(admission.Backend), token, g.requiresProof(admission), nil
+	return class, token, g.requiresProof(admission), nil
+}
+
+// launchable reports whether host's cordon launches class. The Simulator
+// class runs only on a named host: the daemon's own account holds the
+// owner's devices and the daemon. The desktop classes have no rule file
+// until #3631.
+func launchable(class domain.RunnerBackendClass, host domain.ExecutionHostID) bool {
+	switch class {
+	case domain.BackendCordonedHostProcess:
+		return true
+	case domain.BackendUncordonedSimulatorHostProcess:
+		return host != domain.DaemonHostID
+	case domain.BackendUncordonedDesktopHostProcess, domain.BackendUncordonedSimulatorDesktopHostProcess,
+		domain.BackendFreshVMReadOnlyVolumeHandoff, domain.BackendCredentialFreeHostVerification:
+	}
+	return false
 }
 
 func (g *cordonGate) Export(ctx context.Context, req stage.CordonExportRequest) (stage.CordonExport, error) {
@@ -239,7 +274,11 @@ func (g *cordonGate) Export(ctx context.Context, req stage.CordonExportRequest) 
 	return cordonExportResult(res), nil
 }
 
+// Started is bounded, since the stage driver asks it under its lock and a
+// named host may never answer.
 func (g *cordonGate) Started(ctx context.Context, runID string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, hostHelloTimeout)
+	defer cancel()
 	return g.backend.Started(ctx, runID)
 }
 
@@ -251,7 +290,14 @@ func (g *cordonGate) Recover(ctx context.Context, req stage.CordonExportRequest)
 	if g.detaching.Load() {
 		return stage.CordonRecovery{}, stage.ErrCordonDetached
 	}
+	// Recovery doesn't read the run's class, so it watches every run on a
+	// host that may have launched a Simulator one.
+	ended := func(error) {}
+	if g.host != domain.DaemonHostID {
+		ended = g.watchDeviceHold(ctx, req.RunID)
+	}
 	res, err := g.backend.Recover(ctx, cordon.RecoverRequest{RunID: req.RunID, Export: cordonExportRequest(req)})
+	ended(err)
 	if err != nil {
 		return stage.CordonRecovery{}, cordonPortError(err)
 	}

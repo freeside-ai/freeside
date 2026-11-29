@@ -102,7 +102,8 @@ func RetireClosedTaskWorkflowItems(ctx context.Context, tx *store.WriteTx, taskI
 
 // Cleanup is restartable and never supplies the fence. A card whose current
 // evidence policy fails stays visible for repair while other tasks continue.
-func (e *Engine) reconcileWorkflowClosures(ctx context.Context) error {
+// inPass is retireClosedInvocationIntent's.
+func (e *Engine) reconcileWorkflowClosures(ctx context.Context, inPass bool) error {
 	var closures []store.TaskWorkflowClosure
 	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
@@ -127,7 +128,7 @@ func (e *Engine) reconcileWorkflowClosures(ctx context.Context) error {
 		}
 	}
 	if len(closures) != 0 {
-		return e.retireClosedWorkflowIntents(ctx)
+		return e.retireClosedWorkflowIntents(ctx, inPass)
 	}
 	return nil
 }
@@ -189,7 +190,7 @@ func (e *Engine) pendingIntentBinding(ctx context.Context, entry store.QueueEntr
 // Retirement runs before admission/health holds. Loaders authenticate each
 // request's owning run; unreadable requests remain for their ordinary
 // quarantine path and can never gain closure authority from guessed fields.
-func (e *Engine) retireClosedWorkflowIntents(ctx context.Context) error {
+func (e *Engine) retireClosedWorkflowIntents(ctx context.Context, inPass bool) error {
 	for _, kind := range invocationIntentKinds {
 		var pending []store.QueueEntry
 		if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -204,7 +205,7 @@ func (e *Engine) retireClosedWorkflowIntents(ctx context.Context) error {
 			if err != nil || binding.run.ID == "" {
 				continue
 			}
-			if _, err := e.retireClosedInvocationIntent(ctx, entry, binding.run.ID, binding.invocation.ConversationID); err != nil {
+			if _, err := e.retireClosedInvocationIntent(ctx, entry, binding.run.ID, binding.invocation.ConversationID, inPass); err != nil {
 				return err
 			}
 		}
@@ -212,9 +213,30 @@ func (e *Engine) retireClosedWorkflowIntents(ctx context.Context) error {
 	return nil
 }
 
-func (e *Engine) retireClosedInvocationIntent(ctx context.Context, entry store.QueueEntry, runID domain.RunID, conversationID *domain.ConversationID) (bool, error) {
+// retireClosedInvocationIntent retires entry when its run's workflow is
+// closed, and ends the Simulator launch it would have started
+// (unstartedSimulatorLaunch). Only the engine's own pass, which inPass names,
+// calls Start, so only it knows that a launch the driver doesn't know isn't
+// starting: any other caller leaves that launch's intent to the pass.
+func (e *Engine) retireClosedInvocationIntent(
+	ctx context.Context, entry store.QueueEntry, runID domain.RunID, conversationID *domain.ConversationID, inPass bool,
+) (bool, error) {
+	// Read before the write, because the driver's inspection reads the store
+	// too. A closed workflow stays closed, so a closure the read misses is the
+	// next pass's to retire, with the launch it ends.
+	err := e.store.Read(ctx, func(tx *store.ReadTx) error { return tx.RequireRunWorkflowOpen(ctx, runID) })
+	if !errors.Is(err, store.ErrTaskWorkflowClosed) {
+		return false, err
+	}
+	unstarted, err := e.unstartedSimulatorLaunch(ctx, domain.InvocationID(entry.IdempotencyKey))
+	if err != nil {
+		return false, err
+	}
+	if unstarted != nil && !inPass {
+		return false, nil
+	}
 	retired := false
-	err := e.store.Write(ctx, func(tx *store.WriteTx) error {
+	err = e.store.Write(ctx, func(tx *store.WriteTx) error {
 		err := tx.RequireRunWorkflowOpen(ctx, runID)
 		if err == nil {
 			return errReplay
@@ -223,6 +245,11 @@ func (e *Engine) retireClosedInvocationIntent(ctx context.Context, entry store.Q
 			return err
 		}
 		retired = true
+		if unstarted != nil {
+			if err := cancelUnlaunchedAttempt(ctx, tx, *unstarted); err != nil {
+				return err
+			}
+		}
 		return retireInvocationIntent(ctx, tx, entry, runID, conversationID)
 	})
 	if errors.Is(err, errReplay) {

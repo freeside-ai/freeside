@@ -59,6 +59,9 @@ type ProductionEngine struct {
 	// Cordon, when set, is the cordoned writer backend admission places a
 	// writer attempt on when its resolved class is the cordon.
 	Cordon *cordon.Backend
+	// UncordonedConfiguration, when set, yields the configuration each
+	// uncordoned class runs under on each host, which admission binds.
+	UncordonedConfiguration engine.UncordonedConfiguration
 	// Running is the daemon's count of in-process work, which the restart
 	// readiness read reports.
 	Running *engine.RunningWork
@@ -87,6 +90,9 @@ func (p ProductionEngine) Options() []engine.Option {
 		options = append(options, engine.WithCordonedWriters(
 			map[domain.ExecutionHostID]exec.ConfigurationBoundBackend{domain.DaemonHostID: p.Cordon},
 		))
+	}
+	if p.UncordonedConfiguration != nil {
+		options = append(options, engine.WithUncordonedConfigurations(p.UncordonedConfiguration))
 	}
 	if p.SelectImage != nil {
 		options = append(options, engine.WithAdmissionImageSelection(p.SelectImage))

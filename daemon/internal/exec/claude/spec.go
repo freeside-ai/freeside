@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
@@ -751,6 +752,20 @@ func (p claudeProvider) HandoffSpec(
 // would fill on its own.
 const cordonInstructionArgBytes = 256 << 10
 
+// simulatorInstructions tell a Simulator run's agent how to use devices so
+// its own are deleted when it ends and nobody else's are touched. Freeside
+// deletes by the prefix and holds the run's work while another device the
+// run left running still runs, whether or not the agent follows them.
+const simulatorInstructions = `# iOS Simulator
+
+You can use the iOS Simulator on this Mac with ` + "`xcrun simctl` and `xcodebuild`" + `. It is shared with the Mac's owner, so:
+
+- Create your own device. Don't use, change, shut down, or delete a device that was there before you started.
+- Start the name of every device you create with the value of $` + cordon.SimulatorPrefixVariable + `, for example: xcrun simctl create "${` + cordon.SimulatorPrefixVariable + `}phone" <device type> <runtime>
+- Choose a device by its identifier, never by its name. With xcodebuild, pass -destination 'platform=iOS Simulator,id=<identifier>' and -parallel-testing-enabled NO, which keeps it from cloning devices.
+- Devices whose names start with the prefix are deleted when you finish. Shut down any other device you booted before then, because your work is held for as long as one is running.
+`
+
 // The stage driver finds the cordoned launch by type assertion, so a
 // signature drift would refuse every cordoned start instead of failing the
 // build.
@@ -767,7 +782,8 @@ var _ stage.CordonLaunchProvider = claudeProvider{}
 // --append-system-prompt-file. Trusted-base repository instructions, which
 // ward composes into the warded writer's bundle, aren't delivered: safe
 // mode and the disabled agents-md plugin keep the CLI from reading them
-// from the worktree.
+// from the worktree. A class that may use the Simulator gets its device
+// instructions after the operator-host ones.
 func (claudeProvider) CordonLaunch(
 	_ context.Context, in stage.ProviderHandoffInput,
 ) (stage.CordonLaunch, stage.CordonExportRequest, error) {
@@ -794,18 +810,31 @@ func (claudeProvider) CordonLaunch(
 		"-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions",
 		"--safe-mode", "--session-id", sessionIDFor(id),
 	}
+	var appended []byte
 	if in.Instructions.Present {
 		body := in.Instructions.Body
 		switch {
 		case in.Instructions.Vendor != domain.AgentVendorClaude:
 			return refuse("vendor instructions are for %q", in.Instructions.Vendor)
-		case len(body) > cordonInstructionArgBytes:
-			return refuse("vendor instructions are %d bytes, over the cordon's %d-byte argument limit",
-				len(body), cordonInstructionArgBytes)
 		case bytes.IndexByte(body, 0) >= 0:
 			return refuse("vendor instructions carry a NUL byte, which argv can't")
 		}
-		args = append(args, "--append-system-prompt", string(body))
+		appended = body
+	}
+	if spec.RunnerClass.NeedsSimulator() {
+		// Joined into a fresh slice, so the input's body isn't written to.
+		parts := [][]byte{[]byte(simulatorInstructions)}
+		if len(appended) > 0 {
+			parts = [][]byte{bytes.TrimRight(appended, "\n"), parts[0]}
+		}
+		appended = bytes.Join(parts, []byte("\n\n"))
+	}
+	if len(appended) > cordonInstructionArgBytes {
+		return refuse("instructions are %d bytes, over the cordon's %d-byte argument limit",
+			len(appended), cordonInstructionArgBytes)
+	}
+	if appended != nil {
+		args = append(args, "--append-system-prompt", string(appended))
 	}
 	// As for a warded run, a specification stage asks for the specifier's
 	// schema; no cordoned stage runs under the usage driver.

@@ -20,7 +20,8 @@ import (
 
 // A launch's records live in its ctl directory, which no launch can read or
 // write, so each says only what the daemon or its supervisor wrote. Each is
-// created once and never replaced. No record names a path: every path a
+// created once and never replaced, but for the one that shows what holds a
+// Simulator run's end (simend.go). No record names a path: every path a
 // reader acts on follows from RunsRoot and the run ID (layoutFor).
 
 // ErrNoEndRecord means a launch has no proven end: it is running, it was
@@ -51,6 +52,13 @@ func writeEndRecord(l layout, rec endRecord) error {
 	return writeRecord(l.ended, rec)
 }
 
+// writeHeld records the end a supervisor will record once its run's device
+// step is done.
+func writeHeld(l layout, rec endRecord) error {
+	rec.Version = endRecordVersion
+	return writeRecord(l.held, rec)
+}
+
 // readEndRecord reads runID's end record, refusing one that isn't this
 // run's or doesn't parse. A cancellation marker outranks the recorded
 // ending: a run whose cancellation was requested reads as canceled, even
@@ -76,10 +84,10 @@ func readEndRecord(l layout, runID string) (endRecord, error) {
 	return rec, nil
 }
 
-// requestVersion v3 names the launch's kind (launchKind), which decides
-// the program's input and token; v2 named them as two flags, and v1 gave
-// a writer ctl/prompt as plain stdin.
-const requestVersion = "freeside.cordon.supervise/v3"
+// requestVersion v4 adds a Simulator launch's part; v3 named the launch's
+// kind (launchKind), which decides the program's input and token; v2 named
+// them as two flags, and v1 gave a writer ctl/prompt as plain stdin.
+const requestVersion = "freeside.cordon.supervise/v4"
 
 // launchKind is what a launch runs. It decides what the program gets and
 // whether the run can export: a writer is the agent CLI, which gets its
@@ -121,7 +129,7 @@ type supervisedProcess struct {
 // writer, the token's pipe on tokenFD. The daemon writes it after the seed
 // and before it starts the supervisor. No older version's reader is kept: the
 // record is private to this package and its supervisor, the same binary,
-// and an update drains every run first, so a v1 or v2 request left by a
+// and an update drains every run first, so an older request left by a
 // forced update fails check and its run is never exported.
 type supervisorRequest struct {
 	Version string `json:"version"`
@@ -140,6 +148,9 @@ type supervisorRequest struct {
 	StallLimit      int64             `json:"stall_limit_ns"`
 	EndGrace        int64             `json:"end_grace_ns"`
 	EndProofTimeout int64             `json:"end_proof_timeout_ns"`
+	// Simulator is set for a Simulator writer launch and null for every
+	// other: its program starts only over a recorded device baseline.
+	Simulator *simulatorRequest `json:"simulator"`
 }
 
 func (r supervisorRequest) check(runID string) error {
@@ -154,6 +165,9 @@ func (r supervisorRequest) check(runID string) error {
 	}
 	if r.StallLimit <= 0 || r.EndGrace <= 0 || r.EndProofTimeout <= 0 {
 		return errors.New("cordon: the supervisor request has a non-positive limit")
+	}
+	if s := r.Simulator; s != nil && (r.Kind != kindWriter || s.Prefix != simulatorPrefix(runID) || len(s.Env) == 0) {
+		return errors.New("cordon: the supervisor request's Simulator part is not this writer's")
 	}
 	return nil
 }
@@ -400,19 +414,30 @@ func readMember(dir, name string) ([]byte, error) {
 	return body, nil
 }
 
-func writeRecord(path string, rec any) error {
-	body, err := json.Marshal(rec)
+func writeRecord(path string, rec any) error { return writeRecordUpTo(path, rec, maxRecordBytes) }
+
+func writeRecordUpTo(path string, rec any, limit int) error {
+	body, err := encodeRecord(path, rec, limit)
 	if err != nil {
-		return fmt.Errorf("cordon: encode %s: %w", path, err)
-	}
-	// readRecord refuses more than this, so never write what can't be read.
-	if len(body) > maxRecordBytes {
-		return fmt.Errorf("cordon: %s would exceed %d bytes", path, maxRecordBytes)
+		return err
 	}
 	if err := atomicfile.WriteFileNoReplace(path, body, 0o600); err != nil {
 		return fmt.Errorf("cordon: write %s: %w", path, err)
 	}
 	return nil
+}
+
+// encodeRecord encodes rec for path. readRecord refuses more than limit, so
+// nothing writes what can't be read.
+func encodeRecord(path string, rec any, limit int) ([]byte, error) {
+	body, err := json.Marshal(rec)
+	if err != nil {
+		return nil, fmt.Errorf("cordon: encode %s: %w", path, err)
+	}
+	if len(body) > limit {
+		return nil, fmt.Errorf("cordon: %s would exceed %d bytes", path, limit)
+	}
+	return body, nil
 }
 
 // readRecord decodes a record strictly: unknown fields, duplicate names, and
@@ -421,18 +446,20 @@ func writeRecord(path string, rec any) error {
 // reading it again won't change, apart from a failed open or read.
 var errMalformedRecord = errors.New("cordon: malformed record")
 
-func readRecord(path string, rec any) error {
+func readRecord(path string, rec any) error { return readRecordUpTo(path, rec, maxRecordBytes) }
+
+func readRecordUpTo(path string, rec any, limit int) error {
 	f, err := os.Open(path) //nolint:gosec // G304: a path in the launch's own control directory
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	body, err := io.ReadAll(io.LimitReader(f, maxRecordBytes+1))
+	body, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
 	if err != nil {
 		return fmt.Errorf("cordon: read %s: %w", path, err)
 	}
-	if len(body) > maxRecordBytes {
-		return fmt.Errorf("%w: %s exceeds %d bytes", errMalformedRecord, path, maxRecordBytes)
+	if len(body) > limit {
+		return fmt.Errorf("%w: %s exceeds %d bytes", errMalformedRecord, path, limit)
 	}
 	if err := strictjson.Decode(body, rec, strictjson.RejectInvalidUTF8, strictjson.NoLimit); err != nil {
 		return fmt.Errorf("%w: decode %s: %w", errMalformedRecord, path, err)

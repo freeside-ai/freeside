@@ -152,7 +152,7 @@ func TestHostCheckRunsUnderTheWritersDenials(t *testing.T) {
 		t.Fatalf("%d of %d probes ok, exit %d:\n%s", ok, len(probes), got.ExitCode, got.Output)
 	}
 	rules, err := os.ReadFile(layoutFor(f.cfg.RunsRoot, id).rules)
-	if err != nil || !bytes.Equal(rules, RenderRules(f.cfg)) {
+	if err != nil || !bytes.Equal(rules, cordonedRules(t, f.cfg)) {
 		t.Fatalf("the check ran rules other than the configuration's: %v", err)
 	}
 }

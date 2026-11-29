@@ -373,7 +373,7 @@ func (e *Engine) Reconcile(ctx context.Context) (ReconcileResult, error) {
 	if e.inference != nil {
 		_ = e.inference.Maintain(ctx)
 	}
-	if err := e.reconcileWorkflowClosures(ctx); err != nil {
+	if err := e.reconcileWorkflowClosures(ctx, true); err != nil {
 		return ReconcileResult{}, err
 	}
 	if err := e.retireStoppedInvocations(ctx); err != nil {
@@ -486,7 +486,7 @@ func (e *Engine) reconcileProductionPublications(ctx context.Context, wait bool)
 	if e.inference != nil {
 		_ = e.inference.Maintain(ctx)
 	}
-	if err := e.reconcileWorkflowClosures(ctx); err != nil {
+	if err := e.reconcileWorkflowClosures(ctx, false); err != nil {
 		return ReconcileResult{}, err
 	}
 	if err := e.productionPublication.observeClosedWorkflows(ctx); err != nil {

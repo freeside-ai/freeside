@@ -2,6 +2,7 @@ package cordon
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,6 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
 // testConfig is a valid configuration under a fresh, resolved directory.
@@ -43,10 +47,98 @@ func testConfig(t *testing.T) Config {
 	}
 }
 
+// cordonedRules is the cordoned class's rule file.
+func cordonedRules(t *testing.T, cfg Config) []byte {
+	t.Helper()
+	rules, err := RenderRules(cfg, domain.BackendCordonedHostProcess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rules
+}
+
+// TestSimulatorRulesLiftOneDenial: the Simulator class's rule file is the
+// cordoned one less the Simulator's service denial and nothing else, and the
+// container runtime's, which shares the rule, stays. A class with no rule
+// file renders none.
+func TestSimulatorRulesLiftOneDenial(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	simulator, err := RenderRules(cfg, domain.BackendUncordonedSimulatorHostProcess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cordoned := strings.Split(string(cordonedRules(t, cfg)), "\n")
+	denial := slices.Index(cordoned, `  (global-name-prefix "com.apple.CoreSimulator.")`)
+	if denial < 1 || cordoned[denial-1] != "(deny mach-lookup" {
+		t.Fatalf("the Simulator denial is at line %d of the cordoned rules", denial)
+	}
+	if got := strings.Split(string(simulator), "\n"); !slices.Equal(got, slices.Delete(cordoned, denial, denial+1)) {
+		t.Fatal("the Simulator rules differ from the cordoned ones by more than the Simulator denial")
+	}
+	if !strings.Contains(string(simulator), "(deny mach-lookup\n  (global-name-prefix \"com.apple.container.\"))") {
+		t.Fatal("the Simulator rules lost the container runtime's denial")
+	}
+	for _, class := range []domain.RunnerBackendClass{
+		domain.BackendUncordonedDesktopHostProcess, domain.BackendUncordonedSimulatorDesktopHostProcess,
+	} {
+		if _, err := NewForClass(cfg, class, noSeeder{}); !errors.Is(err, ErrUncordonedClass) {
+			t.Errorf("NewForClass(%s) = %v, want ErrUncordonedClass", class, err)
+		}
+	}
+	if _, err := RenderRules(cfg, domain.BackendFreshVMReadOnlyVolumeHandoff); err == nil {
+		t.Error("a warded class has a cordon rule file")
+	}
+}
+
+type noSeeder struct{}
+
+func (noSeeder) FetchBaseWorktree(context.Context, string, string, string, string) error {
+	return errors.New("not seeded")
+}
+
+// TestCordonedConfigurationIsUnchanged pins the cordoned rule file's and
+// configuration's digests for a fixed configuration, taken before any other
+// class had a rule file (#3630): a cordoned proof still stands, and adding a
+// class changes nothing about a cordoned launch. A change meant to alter
+// the cordoned rules or configuration updates these values.
+func TestCordonedConfigurationIsUnchanged(t *testing.T) {
+	t.Parallel()
+	cfg := Config{
+		RunsRoot: "/var/freeside/state/cordon-runs", Home: "/Users/owner", OwnerClaudeConfig: "/Users/owner/.claude",
+		Projects: "/Users/owner/proj", ProtectedRoots: []string{"/var/freeside/backups", "/var/freeside/state"},
+		UserTemp: "/private/var/folders/xx/T", UserCache: "/private/var/folders/xx/C", ReservedPorts: []int{47100, 47101},
+		AgentCLI: "/opt/agent/bin/claude", AgentCLISHA256: strings.Repeat("ab", 32),
+		Path:       []string{"/opt/agent/bin", "/usr/bin", "/bin"},
+		StallLimit: 10 * time.Minute, EndGrace: 10 * time.Second, EndProofTimeout: time.Minute,
+	}
+	digests := func(class domain.RunnerBackendClass) (string, domain.Digest) {
+		rules, err := RenderRules(cfg, class)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := &Backend{
+			cfg: cfg, class: class, rules: rules,
+			daemonPath: "/opt/freeside/bin/freesided", daemonDigest: strings.Repeat("cd", 32),
+		}
+		return contentaddr.Sum(rules), b.ConfigurationDigest()
+	}
+	rules, configuration := digests(domain.BackendCordonedHostProcess)
+	if want := "sha256:02e172388e49657397cb54fb01d5d460c68aa900e7305f89399bd1553dee7230"; rules != want {
+		t.Errorf("cordoned rules = %s, want %s", rules, want)
+	}
+	if want := domain.Digest("sha256:6140cde22d018792f55775c8a5dfe5b8d65b2215e96031e8986e0a23483f7d70"); configuration != want {
+		t.Errorf("cordoned configuration = %s, want %s", configuration, want)
+	}
+	if simulatorRules, simulator := digests(domain.BackendUncordonedSimulatorHostProcess); simulatorRules == rules || simulator == configuration {
+		t.Errorf("the Simulator class shares a digest: rules %s, configuration %s", simulatorRules, simulator)
+	}
+}
+
 func TestRenderRulesIsFixedPerConfiguration(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
-	if !bytes.Equal(RenderRules(cfg), RenderRules(cfg.clone())) {
+	if !bytes.Equal(cordonedRules(t, cfg), cordonedRules(t, cfg.clone())) {
 		t.Fatal("two renders of one configuration differ")
 	}
 	for name, change := range map[string]func(*Config){
@@ -56,7 +148,7 @@ func TestRenderRulesIsFixedPerConfiguration(t *testing.T) {
 	} {
 		other := cfg.clone()
 		change(&other)
-		if RuleDigest(other) == RuleDigest(cfg) {
+		if bytes.Equal(cordonedRules(t, other), cordonedRules(t, cfg)) {
 			t.Errorf("changing %s left the rule digest unchanged", name)
 		}
 	}
@@ -68,7 +160,7 @@ func TestRenderRulesIsFixedPerConfiguration(t *testing.T) {
 func TestRenderRulesOrdersTheReopeningRules(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
-	rules := string(RenderRules(cfg))
+	rules := string(cordonedRules(t, cfg))
 	allow := strings.Index(rules, `(subpath (param "RUN_ROOT"))`)
 	if allow < 0 {
 		t.Fatal("no run-root allow")

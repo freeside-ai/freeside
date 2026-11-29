@@ -817,9 +817,12 @@ type ClaudeComposition struct {
 	// cordon is the cordoned host launch backend, nil when none is
 	// configured. Admission places cordoned writer attempts on it, and the
 	// driver launches them through cordonGate.
-	cordon  *ComposedCordon
-	Closer  SessionCloser
-	janitor *janitorSession
+	cordon *ComposedCordon
+	// uncordoned is the configuration each uncordoned class runs under on
+	// each host, which admission binds (namedHosts.uncordonedConfiguration).
+	uncordoned engine.UncordonedConfiguration
+	Closer     SessionCloser
+	janitor    *janitorSession
 	// observeRepositoryTip is the conditional ref read through the publish
 	// reconciler (§5.11 conditional requests) for the active-resource
 	// reconciler's tip watch and image upkeep, which feed project-image
@@ -1306,8 +1309,9 @@ func composeClaudeDriver(
 			// An attempt admitted under configuration A starts only while
 			// this process yields A for its image (#3211), on the backend of
 			// the class it was admitted to: the ward's per image, the
-			// cordon's one configuration (#3472).
-			BackendConfigurationDigestFor: runningConfigurationDigestFor(backend, cordonBackend),
+			// cordon's one configuration (#3472), and an uncordoned class's
+			// on the admission's host (#3630).
+			BackendConfigurationDigestFor: runningConfigurationDigestFor(backend, cordonBackend, named.uncordonedConfiguration),
 		},
 		Artifacts: artifactStore{blobs: blobs, store: st},
 		Volumes:   adapters.Leaser,
@@ -1493,7 +1497,7 @@ func composeClaudeDriver(
 		runConformance: func(runCtx context.Context) error {
 			return errors.Join(follower.runScheduled(runCtx), proofs.RunScheduled(runCtx))
 		},
-		cordon: cordonBackend,
+		cordon: cordonBackend, uncordoned: named.uncordonedConfiguration,
 		// The cordon detaches first, so no session the driver cancels
 		// cancels a cordoned run. The follower and the base fetches stop
 		// next, so a pass or fetch in flight ends before the janitor its
@@ -1513,18 +1517,17 @@ func composeClaudeDriver(
 // runningConfigurationDigestFor is the start authority's view of which
 // configuration this process runs each class under on each host: the ward's
 // per writer image, the cordon's one configuration when a cordon is
-// composed, and "" otherwise, which matches no recorded admission. Only the
-// daemon's host's cordon is composed here: a named host's gate runs its
-// starts, but its digest joins this view only with #3784, so every class
-// yields "" on another host until then. It reads the same digests
-// admission binds (engine.WithAdmission and engine.WithCordonedWriters), so
-// an admission starts only on the backend of the class and host it was
-// admitted to. An uncordoned class yields "" on every host: this daemon
-// composes no uncordoned rule file until #3630 and #3631 supply each host's
-// configuration for their class, so no unattended uncordoned admission
-// starts.
+// composed, an uncordoned class's on the admission's own host, and ""
+// otherwise, which matches no recorded admission. Only the daemon's host's
+// cordon is composed here: a named host's gate runs its starts, but its
+// digest joins this view only with #3784, so the ward and the cordon yield
+// "" on another host until then. It reads the same digests admission binds
+// (engine.WithAdmission, engine.WithCordonedWriters, and
+// engine.WithUncordonedConfigurations), so an admission starts only on the
+// backend of the class and host it was admitted to, and an uncordoned one
+// only under its own host's configuration for its class.
 func runningConfigurationDigestFor(
-	wardBackend *ward.Backend, cordon *ComposedCordon,
+	wardBackend *ward.Backend, cordon *ComposedCordon, uncordoned engine.UncordonedConfiguration,
 ) func(domain.ExecutionHostID, domain.RunnerBackendClass, string) domain.Digest {
 	return func(host domain.ExecutionHostID, class domain.RunnerBackendClass, image string) domain.Digest {
 		onDaemonHost := host == domain.DaemonHostID
@@ -1537,8 +1540,10 @@ func runningConfigurationDigestFor(
 			if onDaemonHost {
 				return cordon.ConfigurationDigest()
 			}
-		case domain.BackendCredentialFreeHostVerification, domain.BackendUncordonedSimulatorHostProcess,
-			domain.BackendUncordonedDesktopHostProcess, domain.BackendUncordonedSimulatorDesktopHostProcess:
+		case domain.BackendUncordonedSimulatorHostProcess, domain.BackendUncordonedDesktopHostProcess,
+			domain.BackendUncordonedSimulatorDesktopHostProcess:
+			return uncordoned(host, class)
+		case domain.BackendCredentialFreeHostVerification:
 		}
 		return ""
 	}

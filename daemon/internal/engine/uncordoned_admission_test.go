@@ -6,8 +6,10 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -278,4 +280,174 @@ func TestUncordonedSettingsFollowTheRunsFirstWriterClass(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestClosedWorkflowFreesAnUnstartedSimulatorLaunchsHost: closing the
+// workflow of an admitted Simulator launch ends it, and frees its host, only
+// when the driver never started it, and only in the engine's own pass.
+func TestClosedWorkflowFreesAnUnstartedSimulatorLaunchsHost(t *testing.T) {
+	t.Parallel()
+	for name, inspect := range map[string]error{
+		"never started": exec.ErrUnknownInvocation,
+		// The driver records this start's failed outcome and saves no intent.
+		"start refused":       exec.ErrUnknownInvocation,
+		"started":             nil,
+		"driver can't answer": errors.New("the driver can't answer"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newInputFilesFixture(t)
+			f.composeCordon()
+			setUncordoned(f.engine, true, false)
+			addRunnerHost(t, f.store, "studio")
+			admission, _, err := f.admitAs(t, domain.RoleImplementer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := admission.InvocationID
+			var entry store.QueueEntry
+			if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
+				entry, _, err = tx.EnqueueOutbox(t.Context(), string(id), string(domain.AgentInvocationRequestedKind), []byte("{}"))
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			f = f.recordFirstWriter(t, admission)
+			f.engine.driver = inspectDriver{f.engine.driver, inspect}
+			holds := func() bool {
+				t.Helper()
+				var launches []domain.InvocationID
+				if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
+					launches, err = tx.SimulatorLaunches(t.Context(), "studio")
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				return len(launches) == 1 && launches[0] == id
+			}
+			if retired, err := f.engine.retireClosedInvocationIntent(t.Context(), entry, f.run.ID, nil, true); err != nil || retired || !holds() {
+				t.Fatalf("with the workflow open: retired %t, %v, holds %t; want its host held", retired, err, holds())
+			}
+			closeWorkflowForTest(t, f.store, f.run.ID, false)
+			if name == "start refused" {
+				if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
+					return tx.RecordExecutionOutcome(t.Context(), domain.ExecutionOutcome{
+						InvocationID: id, AdmissionID: admission.ID, Status: domain.ExecutionOutcomeFailed, Cause: domain.FailureCauseInvalidConfiguration,
+						Summary: "The prompt was refused.", RecordedAt: time.Now().UTC(),
+					})
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if name == "never started" {
+				// Beside the pass, the launch may be starting.
+				if retired, err := f.engine.retireClosedInvocationIntent(t.Context(), entry, f.run.ID, nil, false); err != nil || retired || !holds() {
+					t.Fatalf("beside the pass: retired %t, %v, holds %t; want it left", retired, err, holds())
+				}
+			}
+			if retired, err := f.engine.retireClosedInvocationIntent(t.Context(), entry, f.run.ID, nil, true); err != nil || !retired {
+				t.Fatalf("retire = %t, %v", retired, err)
+			}
+			if want := !errors.Is(inspect, exec.ErrUnknownInvocation); holds() != want {
+				t.Fatalf("holds its host = %t, want %t", holds(), want)
+			}
+		})
+	}
+}
+
+// inspectDriver answers every Inspect with err.
+type inspectDriver struct {
+	exec.StageDriver
+	err error
+}
+
+func (d inspectDriver) Inspect(context.Context, domain.InvocationID) (exec.Inspection, error) {
+	return exec.Inspection{}, d.err
+}
+
+// TestStartedAttemptWaitsForASilentHost: a started uncordoned attempt whose
+// host has named no configuration holds only itself, under its host; one
+// whose host names another, and any other class, isn't held here.
+func TestStartedAttemptWaitsForASilentHost(t *testing.T) {
+	t.Parallel()
+	stale := domain.ExecutionAdmission{
+		Backend: string(domain.BackendUncordonedSimulatorHostProcess), ExecutionHostID: "studio",
+	}
+	requireHostsClosed(t, false, hostConfigurationUnknown(stale, ""),
+		closedHost("studio", domain.ExecutionHostProofNotCurrent))
+	if err := hostConfigurationUnknown(stale, agentTestDigest("7")); err != nil {
+		t.Errorf("a host that names another configuration: %v", err)
+	}
+	stale.Backend = string(domain.BackendCordonedHostProcess)
+	if err := hostConfigurationUnknown(stale, ""); err != nil {
+		t.Errorf("a cordoned attempt: %v", err)
+	}
+}
+
+// TestRefusedUncordonedStartHoldsOnlyItself: a start refused for its extra
+// host's proof, configuration, or probe, by the start authority or by the
+// driver, holds that attempt and nothing behind it. Any other refusal, and
+// any other class's, keeps what it does today.
+func TestRefusedUncordonedStartHoldsOnlyItself(t *testing.T) {
+	t.Parallel()
+	for name, refusal := range map[string]error{
+		"probe":         exec.ErrPreJobRefused,
+		"proof":         store.ErrBackendNotConformant,
+		"configuration": domain.ErrAdmissionConfigurationMismatch,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newInputFilesFixture(t)
+			f.composeCordon()
+			setUncordoned(f.engine, true, false)
+			addRunnerHost(t, f.store, "studio")
+			admission, _, err := f.admitAs(t, domain.RoleImplementer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := admission.InvocationID
+			var entry store.QueueEntry
+			if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
+				entry, _, err = tx.EnqueueOutbox(t.Context(), string(id), string(domain.AgentInvocationRequestedKind), []byte("{}"))
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			f = f.recordFirstWriter(t, admission)
+			f.engine.driver = refusingDriver{inspectDriver{f.engine.driver, exec.ErrUnknownInvocation}, refusal}
+			_, _, err = f.engine.dispatchIntent(t.Context(), entry, f.binding, f.stage, id)
+			if reason, ok := dispatchHoldReason(err); !errors.Is(err, refusal) || !invocationDispatchHold(err) ||
+				!ok || reason != domain.HoldBackendNotConformant {
+				t.Errorf("a start the driver refuses = %v (hold %s)", err, reason)
+			}
+			f.engine.startAuthority = func(context.Context, domain.InvocationID, exec.StartSpec) error { return refusal }
+			for err = errStartAuthorityPending; errors.Is(err, errStartAuthorityPending); {
+				_, _, err = f.engine.dispatchIntent(t.Context(), entry, f.binding, f.stage, id)
+				f.engine.startChecks.runs.Wait()
+			}
+			if !errors.Is(err, refusal) || !invocationDispatchHold(err) {
+				t.Errorf("a start the authority refuses = %v", err)
+			}
+			other := errors.New("the disk is full")
+			f.engine.startAuthority = nil
+			f.engine.driver = refusingDriver{inspectDriver{f.engine.driver, exec.ErrUnknownInvocation}, other}
+			_, _, err = f.engine.dispatchIntent(t.Context(), entry, f.binding, f.stage, id)
+			if !errors.Is(err, other) || invocationDispatchHold(err) {
+				t.Errorf("another failure = %v", err)
+			}
+			if err := f.engine.uncordonedRefusal(t.Context(), "another-attempt", refusal); invocationDispatchHold(err) {
+				t.Errorf("a refusal of another attempt = %v", err)
+			}
+		})
+	}
+}
+
+// refusingDriver refuses every start with refusal.
+type refusingDriver struct {
+	exec.StageDriver
+	refusal error
+}
+
+func (d refusingDriver) Start(context.Context, domain.InvocationID, exec.StartSpec) error {
+	return d.refusal
 }

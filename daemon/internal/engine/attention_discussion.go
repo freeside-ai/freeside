@@ -125,7 +125,7 @@ func (e *Engine) answerAttentionDiscussion(ctx context.Context, discussion atten
 	reply, err := e.produceAttentionDiscussionReply(ctx, discussion)
 	if errors.Is(err, store.ErrTaskWorkflowClosed) {
 		_, err := e.retireClosedInvocationIntent(ctx, entry,
-			*discussion.item.Subject.RunID, discussion.item.ConversationID)
+			*discussion.item.Subject.RunID, discussion.item.ConversationID, false)
 		return false, err
 	}
 	if err != nil {

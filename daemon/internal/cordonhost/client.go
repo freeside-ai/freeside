@@ -40,17 +40,40 @@ type ClientConfig struct {
 
 // Hello is what a launcher says of itself before any request.
 type Hello struct {
-	Build               string
-	ConfigurationDigest domain.Digest
-	Account             Account
+	Build string
+	// Launcher is a name the launcher's process drew when it started. What
+	// its suites declare lasts only as long as the process does.
+	Launcher string
+	// Configurations are the classes the launcher launches, the cordoned one
+	// first, each with its configuration digest.
+	Configurations []ClassConfiguration
+	Account        Account
 	// Facts is nil when the launcher could not read them, which refuses
 	// every launch on it.
 	Facts *cordon.HostFacts
 }
 
+// ClassConfiguration is one class a launcher launches and the digest of the
+// configuration it launches it under.
+type ClassConfiguration struct {
+	Class  domain.RunnerBackendClass
+	Digest domain.Digest
+}
+
+// ConfigurationDigest is class's digest, empty when the launcher doesn't
+// launch it.
+func (h Hello) ConfigurationDigest(class domain.RunnerBackendClass) domain.Digest {
+	for _, c := range h.Configurations {
+		if c.Class == class {
+			return c.Digest
+		}
+	}
+	return ""
+}
+
 // Client is the backend seam over a launcher: it has *cordon.Backend's
-// operations and its suite's two passes, and each runs on the launcher
-// over a connection of its own.
+// operations, and its suites' two passes (Suite), and each runs on the
+// launcher over a connection of its own.
 //
 // Tier A: it sends a launch's token, once, after the hello, and receives
 // the run's end report, which it checks before the gate reads it, and a
@@ -77,6 +100,9 @@ type clientConn struct {
 	c     *Client
 	conn  net.Conn
 	hello Hello
+	// class is the one class whose records this operation keeps: the class
+	// of its launch, check, or pass. Empty keeps none.
+	class domain.RunnerBackendClass
 	// writeMu keeps a launch's cancel frame out of the middle of its seed
 	// stream and of a record's answer.
 	writeMu sync.Mutex
@@ -148,16 +174,34 @@ func (cc *clientConn) exchangeHellos() error {
 	if h.Build != cc.c.cfg.Build {
 		return fmt.Errorf("%w: the launcher is %q, the client %q", ErrBuildMismatch, boundText(h.Build), cc.c.cfg.Build)
 	}
-	if !contentaddr.Valid(string(h.ConfigurationDigest)) || h.Account == nil || h.Account.Name == "" || !shortText(h.Account.Name) {
+	if !validConfigurations(h.Configurations) || h.Account == nil || h.Account.Name == "" || !shortText(h.Account.Name) {
 		return fmt.Errorf("%w: a malformed launcher hello", ErrProtocol)
 	}
-	cc.hello = Hello{Build: h.Build, ConfigurationDigest: h.ConfigurationDigest, Account: *h.Account}
+	cc.hello = Hello{Build: h.Build, Launcher: h.Launcher, Account: *h.Account}
+	for _, c := range h.Configurations {
+		cc.hello.Configurations = append(cc.hello.Configurations, ClassConfiguration{Class: c.RunnerClass, Digest: c.Digest})
+	}
 	if h.Facts != nil {
 		cc.hello.Facts = &cordon.HostFacts{
 			ScreenRecording: h.Facts.ScreenRecording, Accessibility: h.Facts.Accessibility, DesktopSession: h.Facts.DesktopSession,
 		}
 	}
 	return nil
+}
+
+// validConfigurations accepts a hello's list of classes: the cordoned one
+// first, each under the cordon, named once, and with a digest.
+func validConfigurations(list []configurationBody) bool {
+	if len(list) == 0 || list[0].RunnerClass != domain.BackendCordonedHostProcess {
+		return false
+	}
+	for i, c := range list {
+		if !c.RunnerClass.RunsUnderCordon() || !contentaddr.Valid(string(c.Digest)) ||
+			slices.ContainsFunc(list[:i], func(o configurationBody) bool { return o.RunnerClass == c.RunnerClass }) {
+			return false
+		}
+	}
+	return true
 }
 
 func (cc *clientConn) close() {
@@ -198,15 +242,16 @@ func (cc *clientConn) await(ctx context.Context) (*replyBody, error) {
 				return nil, err
 			}
 		case kindHello, kindLaunch, kindCheck, kindCancel, kindRecorded, kindStarted, kindRequestCancellation,
-			kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob:
+			kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold:
 			return nil, fmt.Errorf("%w: the launcher sent a %s frame", ErrProtocol, f.Kind)
 		}
 	}
 }
 
 // keep validates a record the launcher's suite wrote and hands it to the
-// client's recorder. It must be the cordon's, bound to the digest this
-// connection's hello named.
+// client's recorder. It must be for the class the operation asked for,
+// bound to the digest this connection's hello named for that class, so a
+// pass of one class never proves another.
 func (cc *clientConn) keep(ctx context.Context, body *recordBody) error {
 	record, err := domain.NewBackendConformance(domain.BackendConformanceInput{
 		Backend: body.Backend, Outcome: body.Outcome, ConfigurationDigest: body.ConfigurationDigest,
@@ -215,14 +260,11 @@ func (cc *clientConn) keep(ctx context.Context, body *recordBody) error {
 	if err != nil {
 		return fmt.Errorf("the launcher's record: %w", err)
 	}
-	// A launcher runs only the cordoned suite until #3630 and #3631 add the
-	// uncordoned ones, so a record of any other class is refused.
-	if record.Backend != domain.BackendCordonedHostProcess {
-		return fmt.Errorf("the launcher's record is for %s, not the cordon", record.Backend)
+	if cc.class == "" || record.Backend != cc.class {
+		return fmt.Errorf("the launcher's record is for %s, but the operation is for %q", record.Backend, cc.class)
 	}
-	if record.ConfigurationDigest != cc.hello.ConfigurationDigest {
-		return fmt.Errorf("the launcher's record is bound to %s, not the %s its hello named",
-			record.ConfigurationDigest, cc.hello.ConfigurationDigest)
+	if digest := cc.hello.ConfigurationDigest(cc.class); digest == "" || record.ConfigurationDigest != digest {
+		return fmt.Errorf("the launcher's record is bound to %s, not the %q its hello named", record.ConfigurationDigest, digest)
 	}
 	return cc.c.cfg.Recorder.RecordBackendConformance(context.WithoutCancel(ctx), record)
 }
@@ -241,6 +283,7 @@ func (c *Client) callThen(ctx context.Context, req frame, then func(io.Reader, *
 		return nil, err
 	}
 	defer cc.close()
+	cc.class = req.RunnerClass
 	stop := context.AfterFunc(ctx, func() { _ = cc.conn.Close() })
 	defer stop()
 	if err := cc.write(req); err != nil {
@@ -270,7 +313,7 @@ func expectEmpty(reply *replyBody, runID string) error {
 	if reply.Error != nil {
 		return decodeError(reply.Error, runID)
 	}
-	if reply.End != nil || reply.CheckEnd != nil || reply.Started != nil || reply.Export != nil {
+	if reply.End != nil || reply.CheckEnd != nil || reply.Started != nil || reply.Export != nil || reply.DeviceHold != nil {
 		return fmt.Errorf("%w: an answer where none belongs", ErrProtocol)
 	}
 	return nil
@@ -307,7 +350,7 @@ func (c *Client) Launch(ctx context.Context, req cordon.LaunchRequest) (cordon.L
 	if wireClass == domain.BackendCordonedHostProcess {
 		wireClass = ""
 	}
-	reply, err := c.start(ctx, req.RunID, req.Repository, req.BaseRef, req.BaseSHA, func(cc *clientConn, seed string) error {
+	reply, err := c.start(ctx, req.Class, req.RunID, req.Repository, req.BaseRef, req.BaseSHA, func(cc *clientConn, seed string) error {
 		// The token's one crossing, cleared once written.
 		token := req.Token.Reveal()
 		defer clear(token)
@@ -345,7 +388,9 @@ func (c *Client) Check(ctx context.Context, req cordon.CheckRequest) (cordon.Che
 	if err := checkOutputBound(req.MaxOutputBytes); err != nil {
 		return cordon.CheckResult{}, err
 	}
-	reply, err := c.start(ctx, req.RunID, req.Repository, req.BaseRef, req.BaseSHA, func(cc *clientConn, seed string) error {
+	// A check runs as the cordoned class on every host.
+	class := domain.BackendCordonedHostProcess
+	reply, err := c.start(ctx, class, req.RunID, req.Repository, req.BaseRef, req.BaseSHA, func(cc *clientConn, seed string) error {
 		return cc.send(frame{Kind: kindCheck, Check: &checkBody{
 			RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
 			Argv: req.Argv, MaxOutputBytes: req.MaxOutputBytes, RequireProof: req.RequireProof,
@@ -364,13 +409,15 @@ func (c *Client) Check(ctx context.Context, req cordon.CheckRequest) (cordon.Che
 // frame ctx's end sends; a connection that closes before the reply leaves
 // the run running.
 func (c *Client) start(
-	ctx context.Context, runID, repository, baseRef, baseSHA string, send func(*clientConn, string) error,
+	ctx context.Context, class domain.RunnerBackendClass, runID, repository, baseRef, baseSHA string,
+	send func(*clientConn, string) error,
 ) (*replyBody, error) {
 	cc, err := c.dial(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer cc.close()
+	cc.class = class
 	seed, err := c.seed(ctx, runID, repository, baseRef, baseSHA)
 	if err != nil {
 		return nil, err
@@ -461,7 +508,7 @@ func (c *Client) seed(ctx context.Context, runID, repository, baseRef, baseSHA s
 // failure's transcript only with a failed end, within its bound.
 func checkEnd(reply *replyBody, recovery bool) (*endBody, error) {
 	end := reply.End
-	if end == nil || reply.CheckEnd != nil || reply.Started != nil {
+	if end == nil || reply.CheckEnd != nil || reply.Started != nil || reply.DeviceHold != nil {
 		return nil, fmt.Errorf("%w: a reply with no end", ErrProtocol)
 	}
 	if !slices.Contains(cordon.AllEndedBy, end.EndedBy) || end.ExitCode < -1 || end.ExitCode > 255 || !shortText(end.Reason) {
@@ -499,7 +546,7 @@ func checkEnd(reply *replyBody, recovery bool) (*endBody, error) {
 // alone, and output within the bound the request set.
 func checkResult(reply *replyBody, recovery bool, maxBytes int64) (cordon.CheckResult, error) {
 	end := reply.CheckEnd
-	if end == nil || reply.End != nil || reply.Started != nil || reply.Export != nil {
+	if end == nil || reply.End != nil || reply.Started != nil || reply.Export != nil || reply.DeviceHold != nil {
 		return cordon.CheckResult{}, fmt.Errorf("%w: a reply with no check end", ErrProtocol)
 	}
 	if !slices.Contains(cordon.AllEndedBy, end.EndedBy) || end.ExitCode < -1 || end.ExitCode > 255 || !shortText(end.Reason) {
@@ -582,7 +629,7 @@ func (c *Client) Export(ctx context.Context, req cordon.ExportRequest) (cordon.E
 		if reply.Error != nil {
 			return decodeError(reply.Error, req.RunID)
 		}
-		if reply.End != nil || reply.Started != nil || reply.Export == nil {
+		if reply.End != nil || reply.Started != nil || reply.DeviceHold != nil || reply.Export == nil {
 			return fmt.Errorf("%w: an export reply with no export", ErrProtocol)
 		}
 		return nil
@@ -630,10 +677,37 @@ func (c *Client) Started(ctx context.Context, runID string) (bool, error) {
 	if reply.Error != nil {
 		return false, decodeError(reply.Error, runID)
 	}
-	if reply.Started == nil || reply.End != nil || reply.CheckEnd != nil || reply.Export != nil {
+	if reply.Started == nil || reply.End != nil || reply.CheckEnd != nil || reply.Export != nil || reply.DeviceHold != nil {
 		return false, fmt.Errorf("%w: a Started reply with no answer", ErrProtocol)
 	}
 	return *reply.Started, nil
+}
+
+// DeviceHold returns what holds runID's end on the launcher, or nil when
+// nothing does. What the launcher says is checked, since a notice shows it.
+func (c *Client) DeviceHold(ctx context.Context, runID string) (*cordon.DeviceHold, error) {
+	if !cordon.ValidRunID(runID) {
+		return nil, fmt.Errorf("cordonhost: run id %q is not one plain path component", runID)
+	}
+	reply, err := c.call(ctx, frame{Kind: kindDeviceHold, RunID: runID})
+	if err != nil {
+		return nil, err
+	}
+	if reply.Error != nil {
+		return nil, decodeError(reply.Error, runID)
+	}
+	body := reply.DeviceHold
+	if body == nil || reply.End != nil || reply.CheckEnd != nil || reply.Started != nil || reply.Export != nil {
+		return nil, fmt.Errorf("%w: a device hold reply with no answer", ErrProtocol)
+	}
+	if body.Reason == "" && len(body.Devices) == 0 {
+		return nil, nil
+	}
+	hold := cordon.DeviceHold{Reason: body.Reason, Devices: body.Devices}
+	if !hold.Valid() {
+		return nil, fmt.Errorf("%w: a malformed device hold", ErrProtocol)
+	}
+	return &hold, nil
 }
 
 // RequestCancellation makes runID end canceled and never export.
@@ -736,21 +810,29 @@ func (c *Client) ReleaseFinished(ctx context.Context, runIDs []string) error {
 	return errors.Join(errs...)
 }
 
-// Full runs the launcher's whole conformance suite; its records reach the
-// client's recorder on the way.
-func (c *Client) Full(ctx context.Context) error {
-	reply, err := c.call(ctx, frame{Kind: kindFull})
-	if err != nil {
-		return err
-	}
-	return expectEmpty(reply, "")
+// ClassSuite is the launcher's suite for one class.
+type ClassSuite struct {
+	client *Client
+	class  domain.RunnerBackendClass
 }
 
-// ProbeBeforeJob runs the launcher's pre-job probe.
-func (c *Client) ProbeBeforeJob(ctx context.Context) error {
-	reply, err := c.call(ctx, frame{Kind: kindProbeBeforeJob})
+// Suite is the launcher's suite for class. The launcher refuses a class it
+// doesn't hold.
+func (c *Client) Suite(class domain.RunnerBackendClass) ClassSuite {
+	return ClassSuite{client: c, class: class}
+}
+
+// Full runs the class's whole conformance suite; its records reach the
+// client's recorder on the way.
+func (s ClassSuite) Full(ctx context.Context) error { return s.run(ctx, kindFull) }
+
+// ProbeBeforeJob runs the class's pre-job probe.
+func (s ClassSuite) ProbeBeforeJob(ctx context.Context) error { return s.run(ctx, kindProbeBeforeJob) }
+
+func (s ClassSuite) run(ctx context.Context, k kind) error {
+	reply, err := s.client.call(ctx, frame{Kind: k, RunnerClass: s.class})
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrNoAnswer, err)
 	}
 	return expectEmpty(reply, "")
 }

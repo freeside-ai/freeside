@@ -456,7 +456,7 @@ func TestAServedRefusalIsTheBackendsTypedFailure(t *testing.T) {
 			t.Fatalf("a refused launch claimed %s's directory: %v", id, err)
 		}
 	}
-	requireApprovalRefusal(t, "Full", client.Full(t.Context()))
+	requireApprovalRefusal(t, "Full", client.Suite(domain.BackendCordonedHostProcess).Full(t.Context()))
 }
 
 func requireApprovalRefusal(t *testing.T, op string, err error) {
@@ -482,15 +482,15 @@ func TestAServedPassRecordsBoundToTheHello(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Hello: %v", err)
 	}
-	if err := client.Full(t.Context()); err != nil {
+	if err := client.Suite(domain.BackendCordonedHostProcess).Full(t.Context()); err != nil {
 		t.Fatalf("Full: %v", err)
 	}
 	kept := rec.kept()
 	var outcomes []domain.ConformanceOutcome
 	for _, r := range kept {
 		outcomes = append(outcomes, r.Outcome)
-		if r.ConfigurationDigest != hello.ConfigurationDigest {
-			t.Errorf("a %s record names digest %s, want the hello's %s", r.Outcome, r.ConfigurationDigest, hello.ConfigurationDigest)
+		if r.ConfigurationDigest != hello.ConfigurationDigest(domain.BackendCordonedHostProcess) {
+			t.Errorf("a %s record names digest %s, want the hello's %s", r.Outcome, r.ConfigurationDigest, hello.ConfigurationDigest(domain.BackendCordonedHostProcess))
 		}
 	}
 	if want := []domain.ConformanceOutcome{domain.ConformanceSuperseded, domain.ConformancePassed}; !slices.Equal(outcomes, want) {
@@ -500,7 +500,7 @@ func TestAServedPassRecordsBoundToTheHello(t *testing.T) {
 		t.Fatal("a recorded pass does not declare the class on the launcher")
 	}
 	rec.fail(errors.New("the store is full"))
-	if err := client.Full(t.Context()); !errors.Is(err, cordon.ErrConformanceRecord) {
+	if err := client.Suite(domain.BackendCordonedHostProcess).Full(t.Context()); !errors.Is(err, cordon.ErrConformanceRecord) {
 		t.Fatalf("Full with a failing recorder = %v, want ErrConformanceRecord", err)
 	}
 	if declares(h.backend) {
@@ -610,7 +610,7 @@ func serveForTest(args []string) int {
 		return fail(err)
 	}
 	server, err := cordonhost.NewServer(cordonhost.ServerConfig{
-		Build: testBuild, Backend: b, Suite: suite, Account: cordonhost.Account{Name: "runner", UID: os.Getuid()},
+		Build: testBuild, Classes: []cordonhost.ServedClass{{Backend: b, Suite: suite}}, Account: cordonhost.Account{Name: "runner", UID: os.Getuid()},
 		SeedRoot: args[2], Logger: logger,
 	})
 	if err != nil {
@@ -656,7 +656,7 @@ func newServedHost(t *testing.T, cfg cordon.Config, clientSeeder cordon.Seeder, 
 	h.backend = b
 	suite := cordon.HostSuite(t, b, cordon.WithConformanceRecorder(cordonhost.ConnectionRecorder()))
 	server, err := cordonhost.NewServer(cordonhost.ServerConfig{
-		Build: testBuild, Backend: b, Suite: suite, Account: cordonhost.Account{Name: "runner", UID: os.Getuid()},
+		Build: testBuild, Classes: []cordonhost.ServedClass{{Backend: b, Suite: suite}}, Account: cordonhost.Account{Name: "runner", UID: os.Getuid()},
 		SeedRoot: h.seedRoot, Logger: slog.New(slog.NewTextHandler(h.log, nil)),
 	})
 	if err != nil {

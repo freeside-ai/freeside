@@ -115,7 +115,9 @@ type cordonedPlacement struct {
 // there: a launch holds its place from admission until its
 // export or outcome is recorded, which the cordon records only once the run's
 // end is proven on its host, so a place stays held while its host is
-// unreachable. Among eligible hosts with room it prefers the host of the
+// unreachable. A host whose Simulator another run holds is also full, at one
+// of one, to a launch that needs the Simulator (simulatorHolder). Among
+// eligible hosts with room it prefers the host of the
 // task's latest launch under the cordon, which holds its worktree and warm caches,
 // then the one running fewest cordoned launches, then the lowest id. The
 // daemon's host gets no preference.
@@ -212,10 +214,20 @@ func (tx *WriteTx) placeAdmission(ctx context.Context, offers AdmissionOffers) (
 				return cordonedPlacement{}, fmt.Errorf("place cordoned launch %q: %w", first.InvocationID, err)
 			}
 		}
+		entry := domain.CordonedLaunchHost{HostID: host.ID, Conditions: []domain.ExecutionHostCondition{}}
+		if domain.RunnerBackendClass(first.Backend).NeedsSimulator() {
+			holder, err := tx.simulatorHolder(ctx, host.ID, first.InvocationID)
+			if err != nil {
+				return cordonedPlacement{}, fmt.Errorf("place cordoned launch %q: %w", first.InvocationID, err)
+			}
+			if holder != "" {
+				closed[domain.ExecutionHostCordonedCountFull] = true
+				entry.CordonedCount = simulatorInUse()
+			}
+		}
 		if host.ID == held && offered && len(closed) == 0 {
 			return cordonedPlacement{admission: offer, capped: true}, nil
 		}
-		entry := domain.CordonedLaunchHost{HostID: host.ID, Conditions: []domain.ExecutionHostCondition{}}
 		if count, limit := counts[host.ID], host.CordonedCount(); count >= limit {
 			closed[domain.ExecutionHostCordonedCountFull] = true
 			entry.CordonedCount = &domain.CordonedLaunchCount{Running: count, Limit: limit}

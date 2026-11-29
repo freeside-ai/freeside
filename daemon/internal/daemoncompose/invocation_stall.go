@@ -138,7 +138,9 @@ func StallInterval(configured time.Duration) time.Duration {
 // concludeInvocationStallNotices resolves every open stall notice at
 // startup. No writer wait survives a daemon restart, and neither does a
 // stage recovery's deferral clock, so any open writer-stall or
-// stage-recovery notice is stale. A held-work notice raised by `freesided
+// stage-recovery notice is stale. A Simulator hold may have ended while the
+// daemon was down; recovery files a fresh notice for one that hasn't. A
+// held-work notice raised by `freesided
 // raise-item` goes in the same write, so a start costs one revision, not
 // two.
 func concludeInvocationStallNotices(ctx context.Context, st *store.Store) error {
@@ -146,6 +148,7 @@ func concludeInvocationStallNotices(ctx context.Context, st *store.Store) error 
 		open, err := OpenInvocationStallNotices(ctx, tx, func(itemID string) bool {
 			return strings.HasPrefix(itemID, InvocationStalledItemPrefix) ||
 				strings.HasPrefix(itemID, StageRecoveryStalledItemPrefix) ||
+				strings.HasPrefix(itemID, SimulatorDevicesHeldItemPrefix) ||
 				isRaisedHeldWorkNotice(itemID)
 		})
 		if err != nil {

@@ -2,6 +2,7 @@ package cordonhost
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -41,8 +42,16 @@ func shortDir(t *testing.T) string {
 	return dir
 }
 
+// cordonedConfiguration is the hello's list of a launcher that launches only
+// the cordoned class.
+func cordonedConfiguration() []configurationBody {
+	return []configurationBody{{RunnerClass: domain.BackendCordonedHostProcess, Digest: digestOf("config")}}
+}
+
 // fakeServed stands in for a backend and its suite.
 type fakeServed struct {
+	// class is the cordoned one when empty.
+	class        domain.RunnerBackendClass
 	digest       domain.Digest
 	launch       func(context.Context, cordon.LaunchRequest) (cordon.LaunchResult, error)
 	check        func(context.Context, cordon.CheckRequest) (cordon.CheckResult, error)
@@ -50,10 +59,15 @@ type fakeServed struct {
 	recoverCheck func(context.Context, cordon.CheckRecoverRequest) (cordon.CheckResult, error)
 	export       func(context.Context, cordon.ExportRequest) (cordon.ExportResult, error)
 	full         func(context.Context) error
+	hold         func(context.Context, string) (*cordon.DeviceHold, error)
 
 	mu       sync.Mutex
 	launches int
 	detached bool
+}
+
+func (f *fakeServed) Class() domain.RunnerBackendClass {
+	return cmp.Or(f.class, domain.BackendCordonedHostProcess)
 }
 
 func (f *fakeServed) Launch(ctx context.Context, req cordon.LaunchRequest) (cordon.LaunchResult, error) {
@@ -71,7 +85,10 @@ func (f *fakeServed) RecoverCheck(ctx context.Context, req cordon.CheckRecoverRe
 	return f.recoverCheck(ctx, req)
 }
 
-func (f *fakeServed) Started(context.Context, string) (bool, error)     { return true, nil }
+func (f *fakeServed) Started(context.Context, string) (bool, error) { return true, nil }
+func (f *fakeServed) DeviceHold(ctx context.Context, runID string) (*cordon.DeviceHold, error) {
+	return f.hold(ctx, runID)
+}
 func (f *fakeServed) RequestCancellation(context.Context, string) error { return nil }
 func (f *fakeServed) Recover(ctx context.Context, req cordon.RecoverRequest) (cordon.RecoveryResult, error) {
 	return f.recover(ctx, req)
@@ -158,11 +175,15 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-func serve(t *testing.T, build string, backend *fakeServed) *testLauncher {
+func serve(t *testing.T, build string, fakes ...*fakeServed) *testLauncher {
 	t.Helper()
+	var backends []served
+	for _, f := range fakes {
+		backends = append(backends, f)
+	}
 	dir := shortDir(t)
 	s := &testLauncher{socket: filepath.Join(dir, "l.sock"), seeds: filepath.Join(dir, "seeds"), log: &syncBuffer{}}
-	server, err := newServer(build, backend, Account{Name: "run", UID: 501}, s.seeds, slog.New(slog.NewTextHandler(s.log, nil)))
+	server, err := newServer(build, backends, Account{Name: "run", UID: 501}, s.seeds, slog.New(slog.NewTextHandler(s.log, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +319,7 @@ func TestBuildsRefuseEachOtherAtTheHello(t *testing.T) {
 			return
 		}
 		_ = writeFrame(conn, frame{Kind: kindHello, Hello: &helloBody{
-			Build: "build-b", ConfigurationDigest: digestOf("config"), Account: &Account{Name: "run", UID: 501},
+			Build: "build-b", Configurations: cordonedConfiguration(), Account: &Account{Name: "run", UID: 501},
 		}})
 		_, err = readFrame(conn, false)
 		next <- err
@@ -373,45 +394,51 @@ func TestServedLaunchSeedsFromTheConnection(t *testing.T) {
 	}
 }
 
-// TestServedLaunchCarriesItsClass shows the launcher hands its backend the
-// class the client launched, the cordoned one for a frame that omits it, so
-// the backend's refusal of an uncordoned class (cordon.ErrUncordonedClass)
-// is what a launcher answers with; and that the client sends no launch
-// without a class.
+// TestServedLaunchCarriesItsClass shows the launcher hands a launch to the
+// backend of the class the client launched, the cordoned one for a frame
+// that omits it; that a class it serves no backend for is refused with
+// nothing launched; and that the client sends no launch without a class.
 func TestServedLaunchCarriesItsClass(t *testing.T) {
 	t.Parallel()
-	backend := &fakeServed{digest: digestOf("config")}
 	var mu sync.Mutex
 	var got []domain.RunnerBackendClass
-	backend.launch = func(_ context.Context, req cordon.LaunchRequest) (cordon.LaunchResult, error) {
-		mu.Lock()
-		got = append(got, req.Class)
-		mu.Unlock()
-		if req.Class.Uncordoned() {
-			return cordon.LaunchResult{}, cordon.ErrUncordonedClass
+	serving := func(class domain.RunnerBackendClass) *fakeServed {
+		fake := &fakeServed{class: class, digest: digestOf(string(class))}
+		fake.launch = func(_ context.Context, req cordon.LaunchRequest) (cordon.LaunchResult, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if req.Class != class {
+				t.Errorf("the %s backend was handed a launch of class %s", class, req.Class)
+			}
+			got = append(got, req.Class)
+			return cordon.LaunchResult{EndedBy: cordon.EndedByExited}, nil
 		}
-		return cordon.LaunchResult{EndedBy: cordon.EndedByExited}, nil
+		return fake
 	}
-	s := serve(t, "build", backend)
+	s := serve(t, "build", serving(domain.BackendCordonedHostProcess), serving(domain.BackendUncordonedSimulatorHostProcess))
 	c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
 	if _, err := c.Launch(t.Context(), launchRequest(t, "run-cordoned")); err != nil {
 		t.Fatalf("cordoned Launch: %v", err)
 	}
-	uncordoned := launchRequest(t, "run-uncordoned")
-	uncordoned.Class = domain.BackendUncordonedDesktopHostProcess
-	if _, err := c.Launch(t.Context(), uncordoned); err == nil {
-		t.Fatal("uncordoned Launch succeeded")
+	simulator := launchRequest(t, "run-simulator")
+	simulator.Class = domain.BackendUncordonedSimulatorHostProcess
+	if _, err := c.Launch(t.Context(), simulator); err != nil {
+		t.Fatalf("Simulator Launch: %v", err)
 	}
-	missing := launchRequest(t, "run-noclass")
-	missing.Class = ""
-	if _, err := c.Launch(t.Context(), missing); err == nil {
-		t.Fatal("Launch without a class succeeded")
+	for _, class := range []domain.RunnerBackendClass{
+		domain.BackendUncordonedDesktopHostProcess, domain.BackendUncordonedSimulatorDesktopHostProcess, "",
+	} {
+		refused := launchRequest(t, "run-refused")
+		refused.Class = class
+		if _, err := c.Launch(t.Context(), refused); err == nil {
+			t.Fatalf("Launch of class %q succeeded on a launcher serving no backend for it", class)
+		}
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	want := []domain.RunnerBackendClass{domain.BackendCordonedHostProcess, domain.BackendUncordonedDesktopHostProcess}
+	want := []domain.RunnerBackendClass{domain.BackendCordonedHostProcess, domain.BackendUncordonedSimulatorHostProcess}
 	if !slices.Equal(got, want) {
-		t.Fatalf("the backend launched %v, want %v", got, want)
+		t.Fatalf("the backends launched %v, want %v", got, want)
 	}
 }
 
@@ -547,7 +574,7 @@ func TestRecordsCrossToTheClientsRecorder(t *testing.T) {
 
 	boundTo = digest
 	rec := &collectingRecorder{}
-	if err := newTestClient(t, s.socket, "build", &countingSeeder{}, rec).Full(t.Context()); err != nil {
+	if err := newTestClient(t, s.socket, "build", &countingSeeder{}, rec).Suite(domain.BackendCordonedHostProcess).Full(t.Context()); err != nil {
 		t.Fatalf("Full: %v", err)
 	}
 	if len(rec.records) != 2 || rec.records[1].Outcome != domain.ConformancePassed || rec.records[1].ConfigurationDigest != digest {
@@ -556,7 +583,7 @@ func TestRecordsCrossToTheClientsRecorder(t *testing.T) {
 
 	boundTo = digestOf("another")
 	rec = &collectingRecorder{}
-	if err := newTestClient(t, s.socket, "build", &countingSeeder{}, rec).Full(t.Context()); !errors.Is(err, cordon.ErrConformanceRecord) {
+	if err := newTestClient(t, s.socket, "build", &countingSeeder{}, rec).Suite(domain.BackendCordonedHostProcess).Full(t.Context()); !errors.Is(err, cordon.ErrConformanceRecord) {
 		t.Fatalf("Full with another digest's record = %v, want ErrConformanceRecord", err)
 	}
 	if len(rec.records) != 0 {
@@ -565,9 +592,110 @@ func TestRecordsCrossToTheClientsRecorder(t *testing.T) {
 
 	boundTo = digest
 	rec = &collectingRecorder{err: errors.New("the store is gone")}
-	err := newTestClient(t, s.socket, "build", &countingSeeder{}, rec).Full(t.Context())
+	err := newTestClient(t, s.socket, "build", &countingSeeder{}, rec).Suite(domain.BackendCordonedHostProcess).Full(t.Context())
 	if !errors.Is(err, cordon.ErrConformanceRecord) || !strings.Contains(err.Error(), "the store is gone") {
 		t.Fatalf("Full with a failing recorder = %v", err)
+	}
+}
+
+// TestAPassNamesItsLauncherAndWhetherItEnded: every hello of one launcher
+// process carries one name and another process's carries another, and a pass
+// its launcher left unanswered is told from one it answered with a failure.
+func TestAPassNamesItsLauncherAndWhetherItEnded(t *testing.T) {
+	t.Parallel()
+	failed := &cordon.ConformanceFailure{Check: "read", Reason: "the probe read it"}
+	backend := &fakeServed{digest: digestOf("config")}
+	backend.full = func(context.Context) error { return failed }
+	s := serve(t, "build", backend)
+	c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	if err := c.Suite(domain.BackendCordonedHostProcess).Full(t.Context()); err == nil || errors.Is(err, ErrNoAnswer) {
+		t.Fatalf("an answered pass = %v, want its failure", err)
+	}
+	other := newTestClient(t, serve(t, "build", &fakeServed{digest: digestOf("config")}).socket, "build", &countingSeeder{}, &collectingRecorder{})
+	var names []string
+	for _, client := range []*Client{c, c, other} {
+		hello, err := client.Hello(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, hello.Launcher)
+	}
+	if names[0] == "" || names[0] != names[1] || names[0] == names[2] {
+		t.Fatalf("launchers named themselves %q", names)
+	}
+	s.server.Close()
+	if err := c.Suite(domain.BackendCordonedHostProcess).Full(t.Context()); !errors.Is(err, ErrNoAnswer) {
+		t.Fatalf("a pass of a launcher that is gone = %v, want ErrNoAnswer", err)
+	}
+}
+
+// TestAPassProvesOnlyItsClass: a pass runs the suite of the class it names
+// and its record is kept for that class alone, so the launcher's cordoned
+// pass never proves the Simulator class nor the reverse, and a class the
+// launcher doesn't hold is refused.
+func TestAPassProvesOnlyItsClass(t *testing.T) {
+	t.Parallel()
+	simulator := domain.BackendUncordonedSimulatorHostProcess
+	// Each fake's suite records a pass of records, under its own digest.
+	fake := func(class, records domain.RunnerBackendClass, digest domain.Digest) *fakeServed {
+		f := &fakeServed{class: class, digest: digest}
+		f.full = func(ctx context.Context) error {
+			in := domain.BackendConformanceInput{
+				Backend: records, Outcome: domain.ConformancePassed, ConfigurationDigest: digest,
+				Capabilities: domain.CordonedCapabilities(), ProvedAt: time.Now(),
+			}
+			if records.Uncordoned() {
+				in.Capabilities = domain.UncordonedCapabilities(records)
+			}
+			record, err := domain.NewBackendConformance(in)
+			if err != nil {
+				return err
+			}
+			if err := ConnectionRecorder().RecordBackendConformance(ctx, record); err != nil {
+				return fmt.Errorf("%w: %w", cordon.ErrConformanceRecord, err)
+			}
+			return nil
+		}
+		return f
+	}
+	cordoned := domain.BackendCordonedHostProcess
+	honest := serve(t, "build", fake(cordoned, cordoned, digestOf("cordoned")), fake(simulator, simulator, digestOf("simulator")))
+	rec := &collectingRecorder{}
+	c := newTestClient(t, honest.socket, "build", &countingSeeder{}, rec)
+	hello, err := c.Hello(t.Context())
+	if err != nil || hello.ConfigurationDigest(cordoned) != digestOf("cordoned") ||
+		hello.ConfigurationDigest(simulator) != digestOf("simulator") {
+		t.Fatalf("the hello is %+v (%v), want a digest for each class", hello, err)
+	}
+	for _, class := range []domain.RunnerBackendClass{cordoned, simulator} {
+		if err := c.Suite(class).Full(t.Context()); err != nil {
+			t.Fatalf("%s: %v", class, err)
+		}
+	}
+	if len(rec.records) != 2 || rec.records[0].Backend != cordoned || rec.records[1].Backend != simulator {
+		t.Fatalf("recorded %+v, want a pass of each class", rec.records)
+	}
+
+	desktop := domain.BackendUncordonedDesktopHostProcess
+	if err := c.Suite(desktop).Full(t.Context()); err == nil {
+		t.Fatal("the launcher ran the suite of a class it doesn't hold")
+	}
+	launch := launchRequest(t, "run-desktop")
+	launch.Class = desktop
+	if _, err := c.Launch(t.Context(), launch); err == nil {
+		t.Fatal("the launcher launched a class it doesn't hold")
+	}
+
+	crossed := serve(t, "build", fake(cordoned, simulator, digestOf("simulator")), fake(simulator, cordoned, digestOf("cordoned")))
+	rec = &collectingRecorder{}
+	c = newTestClient(t, crossed.socket, "build", &countingSeeder{}, rec)
+	for _, class := range []domain.RunnerBackendClass{cordoned, simulator} {
+		if err := c.Suite(class).Full(t.Context()); !errors.Is(err, cordon.ErrConformanceRecord) {
+			t.Fatalf("%s: another class's record = %v, want ErrConformanceRecord", class, err)
+		}
+	}
+	if len(rec.records) != 0 {
+		t.Fatalf("kept another class's record: %+v", rec.records)
 	}
 }
 
@@ -724,7 +852,7 @@ func TestNewServerRemovesOnlyStaleSeeds(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := newServer("build", &fakeServed{}, Account{Name: "run"}, seeds, slog.New(slog.DiscardHandler)); err != nil {
+	if _, err := newServer("build", []served{&fakeServed{}}, Account{Name: "run"}, seeds, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(seeds)
@@ -938,5 +1066,47 @@ func TestRecoverCheckCarriesItsEndAndRefusals(t *testing.T) {
 	_, err = c.RecoverCheck(t.Context(), cordon.CheckRecoverRequest{RunID: "check-missing", MaxOutputBytes: 1 << 10})
 	if !errors.Is(err, cordon.ErrNoRun) {
 		t.Fatalf("RecoverCheck of a missing run = %v, want ErrNoRun", err)
+	}
+}
+
+// TestDeviceHoldCrossesOnlyWellFormed shows a hold returns as the launcher's
+// backend gave it, none as nil, and one that isn't a known reason and device
+// identifiers is refused rather than shown.
+func TestDeviceHoldCrossesOnlyWellFormed(t *testing.T) {
+	t.Parallel()
+	const device = "00000000-0000-0000-0000-00000000000A"
+	for _, tc := range []struct {
+		name string
+		hold *cordon.DeviceHold
+		ok   bool
+	}{
+		{"none", nil, true},
+		{"unreadable", &cordon.DeviceHold{Reason: cordon.HoldUnreadable}, true},
+		{"a running device", &cordon.DeviceHold{Reason: cordon.HoldRunningDevice, Devices: []string{device}}, true},
+		{"a device's name", &cordon.DeviceHold{Reason: cordon.HoldRunningDevice, Devices: []string{"call this number"}}, false},
+		{"an unknown reason", &cordon.DeviceHold{Reason: "call this number", Devices: []string{device}}, false},
+		{"devices without a reason", &cordon.DeviceHold{Devices: []string{device}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			backend := &fakeServed{digest: digestOf("config"), hold: func(_ context.Context, runID string) (*cordon.DeviceHold, error) {
+				if runID != "run-1" {
+					return nil, fmt.Errorf("asked about %s", runID)
+				}
+				return tc.hold, nil
+			}}
+			s := serve(t, "build", backend)
+			c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+			got, err := c.DeviceHold(t.Context(), "run-1")
+			if !tc.ok {
+				if !errors.Is(err, ErrProtocol) {
+					t.Fatalf("DeviceHold = %+v, %v; want ErrProtocol", got, err)
+				}
+				return
+			}
+			if err != nil || !reflect.DeepEqual(got, tc.hold) {
+				t.Fatalf("DeviceHold = %+v, %v; want %+v", got, err, tc.hold)
+			}
+		})
 	}
 }

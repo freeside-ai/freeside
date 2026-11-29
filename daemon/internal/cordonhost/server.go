@@ -2,6 +2,7 @@ package cordonhost
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -22,12 +24,14 @@ import (
 // stopped reading must not hold that guard for good.
 const recordTimeout = 2 * time.Minute
 
-// served is what a Server serves: a *cordon.Backend and the *cordon.Suite
-// attached to it.
+// served is what a Server serves for one class: a *cordon.Backend and the
+// *cordon.Suite attached to it.
 type served interface {
+	Class() domain.RunnerBackendClass
 	Launch(context.Context, cordon.LaunchRequest) (cordon.LaunchResult, error)
 	Check(context.Context, cordon.CheckRequest) (cordon.CheckResult, error)
 	Started(context.Context, string) (bool, error)
+	DeviceHold(context.Context, string) (*cordon.DeviceHold, error)
 	RequestCancellation(context.Context, string) error
 	Recover(context.Context, cordon.RecoverRequest) (cordon.RecoveryResult, error)
 	Export(context.Context, cordon.ExportRequest) (cordon.ExportResult, error)
@@ -49,10 +53,9 @@ type backendAndSuite struct {
 type ServerConfig struct {
 	// Build is the launcher's build; a client of any other is refused.
 	Build string
-	// Backend has no forge seeder: every launch brings its seed. Suite is
-	// attached to it and records through ConnectionRecorder.
-	Backend *cordon.Backend
-	Suite   *cordon.Suite
+	// Classes are the classes the launcher launches, the cordoned one first.
+	// Every backend shares one runs root.
+	Classes []ServedClass
 	Account Account
 	// SeedRoot is where seeds are staged: a directory only the launcher
 	// writes, under a protected root, on the runs root's file system so a
@@ -61,7 +64,19 @@ type ServerConfig struct {
 	Logger   *slog.Logger
 }
 
-// Server serves one backend and its suite to clients on the same host.
+// ServedClass is one class a launcher launches. Backend has no forge
+// seeder: every launch brings its seed. Suite is attached to it and records
+// through ConnectionRecorder.
+type ServedClass struct {
+	Backend *cordon.Backend
+	Suite   *cordon.Suite
+}
+
+// Server serves one backend and its suite for each class it launches, to
+// clients on the same host. A launch, a suite's pass, and a probe run on
+// their class's backend. A check runs as the cordoned class, and what a
+// client asks about a run that already started reads the run's records
+// alone, so both go to the cordoned backend.
 //
 // Tier A: it receives a launch's token and hands it to the backend alone,
 // reports a run's end only once the backend proved it, and streams an
@@ -69,7 +84,12 @@ type ServerConfig struct {
 // record, wrote it. A client that disconnects leaves its launch or check
 // running; only a cancel frame cancels it.
 type Server struct {
-	build    string
+	build string
+	// launcher is the name every hello gives this process (Hello.Launcher).
+	launcher string
+	// backends is ordered as the hello lists its classes; backend is its
+	// first, the cordoned one.
+	backends []served
 	backend  served
 	account  Account
 	seedRoot string
@@ -95,13 +115,28 @@ type Server struct {
 // NewServer checks cfg and prepares its seed root, removing what an
 // earlier launcher staged and never used.
 func NewServer(cfg ServerConfig) (*Server, error) {
-	if cfg.Build == "" || cfg.Backend == nil || cfg.Suite == nil || cfg.Logger == nil {
-		return nil, errors.New("cordonhost: a server needs a build, a backend, its suite, and a logger")
+	if cfg.Build == "" || cfg.Logger == nil {
+		return nil, errors.New("cordonhost: a server needs a build and a logger")
 	}
-	return newServer(cfg.Build, backendAndSuite{cfg.Backend, cfg.Suite}, cfg.Account, cfg.SeedRoot, cfg.Logger)
+	backends := make([]served, 0, len(cfg.Classes))
+	for _, c := range cfg.Classes {
+		if c.Backend == nil || c.Suite == nil {
+			return nil, errors.New("cordonhost: a served class needs a backend and its suite")
+		}
+		backends = append(backends, backendAndSuite{c.Backend, c.Suite})
+	}
+	return newServer(cfg.Build, backends, cfg.Account, cfg.SeedRoot, cfg.Logger)
 }
 
-func newServer(build string, backend served, account Account, seedRoot string, logger *slog.Logger) (*Server, error) {
+func newServer(build string, backends []served, account Account, seedRoot string, logger *slog.Logger) (*Server, error) {
+	if len(backends) == 0 || backends[0].Class() != domain.BackendCordonedHostProcess {
+		return nil, errors.New("cordonhost: a server's first class is the cordoned one")
+	}
+	for i, b := range backends {
+		if slices.ContainsFunc(backends[:i], func(o served) bool { return o.Class() == b.Class() }) {
+			return nil, fmt.Errorf("cordonhost: a server serves %s twice", b.Class())
+		}
+	}
 	if account.Name == "" || !filepath.IsAbs(seedRoot) {
 		return nil, errors.New("cordonhost: a server needs its account and an absolute seed root")
 	}
@@ -121,7 +156,7 @@ func newServer(build string, backend served, account Account, seedRoot string, l
 		}
 	}
 	return &Server{
-		build: build, backend: backend, account: account, seedRoot: seedRoot, logger: logger,
+		build: build, launcher: rand.Text(), backends: backends, backend: backends[0], account: account, seedRoot: seedRoot, logger: logger,
 		awake: &awakeHolder{logger: logger}, exporting: runLocks{held: map[string]chan struct{}{}},
 		conns: map[net.Conn]struct{}{},
 	}, nil
@@ -159,7 +194,7 @@ func (s *Server) Serve(ln net.Listener) error {
 	}
 }
 
-// Close stops serving: the backend detaches, so every waiting launch and
+// Close stops serving: every backend detaches, so every waiting launch and
 // recovery returns at once and signals nothing, and every connection
 // closes. The runs keep running under their supervisors, for the next
 // launcher to recover.
@@ -172,7 +207,9 @@ func (s *Server) Close() {
 		conns = append(conns, c)
 	}
 	s.mu.Unlock()
-	s.backend.Detach()
+	for _, b := range s.backends {
+		b.Detach()
+	}
 	if ln != nil {
 		_ = ln.Close()
 	}
@@ -324,7 +361,10 @@ func (s *Server) saw(k kind) {
 }
 
 func (s *Server) hello() *helloBody {
-	h := &helloBody{Build: s.build, ConfigurationDigest: s.backend.ConfigurationDigest(), Account: &s.account}
+	h := &helloBody{Build: s.build, Launcher: s.launcher, Account: &s.account}
+	for _, b := range s.backends {
+		h.Configurations = append(h.Configurations, configurationBody{RunnerClass: b.Class(), Digest: b.ConfigurationDigest()})
+	}
 	facts, err := s.backend.HostFacts()
 	if err != nil {
 		s.logger.Warn("cordon host: read the launcher's approvals", "error", err)
@@ -353,7 +393,7 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 		runID = req.Check.RunID
 		staged, refusal = s.receiveCheck(c.conn, req.Check)
 	case kindHello, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation, kindRecover,
-		kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindReply:
+		kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold, kindReply:
 		// No seed follows these.
 	}
 	if refusal != nil {
@@ -384,17 +424,46 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 			return refuse(err), ""
 		}
 		return &replyBody{Started: &started}, ""
+	case kindDeviceHold:
+		hold, err := s.backend.DeviceHold(ctx, req.RunID)
+		if err != nil {
+			return refuse(err), ""
+		}
+		body := &deviceHoldBody{}
+		if hold != nil {
+			body.Reason, body.Devices = hold.Reason, hold.Devices
+		}
+		return &replyBody{DeviceHold: body}, ""
 	case kindRequestCancellation:
 		return refuse(s.backend.RequestCancellation(ctx, req.RunID)), ""
 	case kindReleaseFinished:
 		return refuse(s.backend.ReleaseFinished(ctx, req.RunIDs)), ""
 	case kindFull:
-		return refuse(s.backend.Full(ctx)), ""
+		return s.prove(req.RunnerClass, func(b served) error { return b.Full(ctx) }), ""
 	case kindProbeBeforeJob:
-		return refuse(s.backend.ProbeBeforeJob(ctx)), ""
+		return s.prove(req.RunnerClass, func(b served) error { return b.ProbeBeforeJob(ctx) }), ""
 	case kindHello, kindCancel, kindRecord, kindRecorded, kindReply:
 	}
 	return refuse(fmt.Errorf("%w: a %s frame is not a request", ErrProtocol, req.Kind)), ""
+}
+
+// serving returns the backend that launches class, or the refusal of a
+// class the launcher doesn't hold.
+func (s *Server) serving(class domain.RunnerBackendClass) (served, error) {
+	for _, b := range s.backends {
+		if b.Class() == class {
+			return b, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: the launcher serves no %s", cordon.ErrUncordonedClass, boundText(string(class)))
+}
+
+func (s *Server) prove(class domain.RunnerBackendClass, pass func(served) error) *replyBody {
+	b, err := s.serving(class)
+	if err != nil {
+		return refuse(err)
+	}
+	return refuse(pass(b))
 }
 
 // read takes the client's frames while its operation runs: a launch's or
@@ -491,8 +560,12 @@ func (s *Server) launch(ctx context.Context, req *launchBody, staged string, tok
 		class = domain.BackendCordonedHostProcess
 	}
 	s.logger.Info("cordon host: launch", "run", req.RunID, "class", class)
-	// The backend refuses a class that has no rule file.
-	res, err := s.backend.Launch(ctx, cordon.LaunchRequest{
+	backend, err := s.serving(class)
+	if err != nil {
+		s.logger.Warn("cordon host: launch refused", "run", req.RunID, "error", err)
+		return refuse(err)
+	}
+	res, err := backend.Launch(ctx, cordon.LaunchRequest{
 		Class: class, RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
 		Prompt: req.Prompt, Args: req.Args, Token: token, RequireProof: req.RequireProof,
 		Seeder: &stagedSeed{

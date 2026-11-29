@@ -20,10 +20,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// ErrUncordonedClass refuses a launch of an uncordoned class. Each needs a
-// rule file of its own, which #3630 and #3631 add; until then the backend
-// starts no process for one, so no launch runs as cordoned in its place.
+// ErrUncordonedClass refuses a launch of an uncordoned class the backend has
+// no rule file for: a class it wasn't built for, or one no backend can be
+// built for until #3631 adds its rules. Nothing runs as another class in its
+// place.
 var ErrUncordonedClass = errors.New("cordon: the backend has no rule file for an uncordoned class")
+
+// SimulatorPrefixVariable names the environment variable that gives a
+// Simulator launch's agent the prefix its devices' names must start with. A
+// cordoned launch has no such variable.
+const SimulatorPrefixVariable = "FREESIDE_SIMULATOR_DEVICE_PREFIX"
 
 // EndedBy names what ended a launch.
 type EndedBy string
@@ -161,11 +167,19 @@ type layout struct {
 	// dir is the launch's directory; export is the export's output, beside
 	// run/ and ctl/: outside RUN_ROOT, so no launch can write it.
 	dir, export string
+	// simulator is the run's device records' directory, outside dir so they
+	// outlive it, baseline the record taken before its program starts
+	// (simdevices.go), and simulatorEnd the last one of its device step
+	// (simend.go). held is the end record the supervisor was about to write
+	// when it began that step, and deviceHold what holds it now. Only a Simulator launch
+	// has them.
+	simulator, baseline, simulatorEnd, held, deviceHold string
 }
 
 func layoutFor(runsRoot, runID string) layout {
 	dir := filepath.Join(runsRoot, runID)
 	runRoot, ctl := filepath.Join(dir, "run"), filepath.Join(dir, "ctl")
+	simulator := simulatorRecords(runsRoot, runID)
 	return layout{
 		runRoot: runRoot, worktree: filepath.Join(runRoot, "worktree"),
 		config: filepath.Join(runRoot, "config"), tmp: filepath.Join(runRoot, "tmp"),
@@ -178,6 +192,9 @@ func layoutFor(runsRoot, runID string) layout {
 		prompt: filepath.Join(ctl, "prompt"), supervisorStderr: filepath.Join(ctl, "supervisor.stderr"),
 		messages: filepath.Join(ctl, "messages"), inputClosed: filepath.Join(ctl, "input-closed.json"),
 		dir: dir, export: filepath.Join(dir, "export"),
+		simulator: simulator, baseline: filepath.Join(simulator, "baseline.json"),
+		simulatorEnd: filepath.Join(simulator, "ended.json"),
+		held:         filepath.Join(ctl, "held.json"), deviceHold: filepath.Join(ctl, "device-hold.json"),
 	}
 }
 
@@ -291,8 +308,11 @@ func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 		return LaunchResult{}, err
 	}
 	// Before the probe, which starts a process of its own.
-	if req.Class.Uncordoned() {
-		return LaunchResult{}, fmt.Errorf("runner class %q: %w", req.Class, ErrUncordonedClass)
+	if req.Class != b.class {
+		if req.Class.Uncordoned() {
+			return LaunchResult{}, fmt.Errorf("runner class %q: %w", req.Class, ErrUncordonedClass)
+		}
+		return LaunchResult{}, fmt.Errorf("cordon: a %s backend can't launch runner class %q", b.class, req.Class)
 	}
 	// Whatever RequireProof says: an approval the launching program holds
 	// reaches the run whether or not a pass declared the class.
@@ -317,6 +337,12 @@ func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 	if err := os.Mkdir(l.messages, 0o700); err != nil {
 		return LaunchResult{}, fmt.Errorf("cordon: create the inbox: %w", err)
 	}
+	env := agentEnv(b.cfg, l)
+	var sim *simulatorRequest
+	if b.class.NeedsSimulator() {
+		sim = &simulatorRequest{Prefix: simulatorPrefix(req.RunID), Env: simctlEnv(b.cfg)}
+		env = append(env, SimulatorPrefixVariable+"="+sim.Prefix)
+	}
 	token := req.Token.Reveal()
 	defer clear(token)
 	return b.supervise(ctx, l, supervisorRequest{
@@ -324,9 +350,10 @@ func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 		Program: supervisedProcess{
 			Argv: confinedArgv(b.cfg, l, b.cfg.AgentCLI, agentArgs(req.Args)...),
 			Dir:  l.worktree,
-			Env:  agentEnv(b.cfg, l),
+			Env:  env,
 		},
-		Kind: kindWriter,
+		Kind:      kindWriter,
+		Simulator: sim,
 	}, token)
 }
 
