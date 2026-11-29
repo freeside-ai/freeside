@@ -155,6 +155,11 @@ func TestAuthAddAdoptsTheStoreEnrollCodexEnrolled(t *testing.T) {
 		t.Fatal(err)
 	}
 	liveDigest := domain.Digest(contentaddr.Sum(live))
+	// enroll-codex records the store path resolved, and TempDir's may not be.
+	wantStorePath, err := filepath.EvalSymlinks(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	deps := authAddTestDeps()
 	deps.codexRefresher = refresher
@@ -172,7 +177,7 @@ func TestAuthAddAdoptsTheStoreEnrollCodexEnrolled(t *testing.T) {
 		if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
 			t.Fatalf("decode %q: %v", stdout.String(), err)
 		}
-		if result.EnrollmentID != "codex-primary/codex_cli" || result.AuthStorePath != storePath ||
+		if result.EnrollmentID != "codex-primary/codex_cli" || result.AuthStorePath != wantStorePath ||
 			result.AuthStoreDigest != liveDigest || result.AttentionItemID != "" {
 			t.Fatalf("auth add (%s) result = %+v", verb, result)
 		}
