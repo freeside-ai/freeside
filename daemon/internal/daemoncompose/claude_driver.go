@@ -970,6 +970,14 @@ func wardEnforceableEgressProfiles() []domain.EgressProfile {
 	return []domain.EgressProfile{domain.EgressProviderOnly, domain.EgressProviderRegistry}
 }
 
+// followerProve is the Prove a conformance follower runs. A follower or
+// scheduled pass waits for memory: it holds nothing a release needs.
+func followerProve(
+	prove func(ctx context.Context, image domain.ImageRef, wait bool) error,
+) func(context.Context, domain.ImageRef) error {
+	return func(ctx context.Context, image domain.ImageRef) error { return prove(ctx, image, true) }
+}
+
 // composeClaudeDriver builds the production ward gate and Claude driver. Its
 // network work is the publication transport's: the janitor's startup pass,
 // one read of the base branch's tip (startupRepositoryTip), and one
@@ -1418,11 +1426,7 @@ func composeClaudeDriver(
 	}
 	follower = newConformanceFollower(followerConfig{
 		Ledger: backend,
-		Prove: func(runCtx context.Context, image domain.ImageRef) error {
-			// A follower or scheduled pass waits for memory: it holds
-			// nothing a release needs.
-			return proveImage(runCtx, image, true)
-		},
+		Prove:  followerProve(proveImage),
 		Retire: func(runCtx context.Context, image domain.ImageRef) error {
 			return backend.RetireConformance(runCtx, string(image), StoreConformanceRecorder{Store: st, Host: domain.DaemonHostID})
 		},
