@@ -36,9 +36,9 @@ func (f HostFacts) DesktopControl() bool {
 // package's tests replace it, before any backend is built.
 var hostFactsReader = readHostFacts
 
-// checkApprovals names the refusal both a launch and the suite's
+// CheckApprovals names the refusal both a launch and the suite's
 // preconditions report.
-const checkApprovals = "launcher approvals"
+const CheckApprovals = "launcher approvals"
 
 // HostFacts reads the facts the backend's approval check reads, so what a
 // host launcher reports is what its launches are held to.
@@ -54,34 +54,40 @@ func (b *Backend) HostFacts() (HostFacts, error) { return b.facts() }
 func (b *Backend) approvalRefusal(class domain.RunnerBackendClass) error {
 	facts, err := b.facts()
 	if err != nil {
-		return failure(checkApprovals, "read the approvals the program that starts runs holds: %v", err)
+		return failure(CheckApprovals, "read the approvals the program that starts runs holds: %v", err)
 	}
+	return facts.Refusal(class)
+}
+
+// Refusal is approvalRefusal for facts already read, as a hello reports them.
+// A launch still reads its own: this only says early what it would say.
+func (f HostFacts) Refusal(class domain.RunnerBackendClass) error {
 	if class.NeedsDesktopControl() {
 		var missing []string
-		if !facts.ScreenRecording {
+		if !f.ScreenRecording {
 			missing = append(missing, "the screen recording approval")
 		}
-		if !facts.Accessibility {
+		if !f.Accessibility {
 			missing = append(missing, "the accessibility approval")
 		}
-		if !facts.Console {
+		if !f.Console {
 			missing = append(missing, "the console")
 		}
 		if len(missing) > 0 {
-			return failure(checkApprovals, "the program that starts runs doesn't hold %s, which desktop control needs",
+			return failure(CheckApprovals, "the program that starts runs doesn't hold %s, which desktop control needs",
 				strings.Join(missing, " or "))
 		}
 		return nil
 	}
 	var held []string
-	if facts.ScreenRecording {
+	if f.ScreenRecording {
 		held = append(held, "screen recording")
 	}
-	if facts.Accessibility {
+	if f.Accessibility {
 		held = append(held, "accessibility")
 	}
 	if len(held) > 0 {
-		return failure(checkApprovals, "the program that starts runs holds the %s approval, which would reach every run",
+		return failure(CheckApprovals, "the program that starts runs holds the %s approval, which would reach every run",
 			strings.Join(held, " and "))
 	}
 	return nil

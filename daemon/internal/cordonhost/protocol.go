@@ -32,6 +32,10 @@ var (
 	// ErrNoAnswer is a suite the launcher didn't answer for: the connection
 	// failed before its reply, so the pass or probe may not have ended.
 	ErrNoAnswer = errors.New("cordonhost: the launcher gave no answer")
+	// ErrDesktopBusy is the launcher's refusal of a pass while a launch or
+	// another pass uses the host's desktop. It wraps ErrNoAnswer, since the
+	// pass didn't begin and runs once the desktop is free.
+	ErrDesktopBusy = fmt.Errorf("cordonhost: the host's desktop is in use: %w", ErrNoAnswer)
 	// ErrProtocol is a frame that breaks the protocol: too large, not
 	// strict JSON, the wrong kind, or a field its kind doesn't carry.
 	ErrProtocol = errors.New("cordonhost: protocol violation")
@@ -410,6 +414,7 @@ const (
 	codeNoEndRecord      errorCode = "no_end_record"
 	codeScanRefused      errorCode = "scan_refused"
 	codeBuildMismatch    errorCode = "build_mismatch"
+	codeDesktopBusy      errorCode = "desktop_busy"
 	codeInternal         errorCode = "internal"
 )
 
@@ -417,14 +422,14 @@ const (
 var allErrorCodes = []errorCode{
 	codeDetached, codeBlocked, codeRunEndUnproven, codeNoRun, codeConformance, codeCanceled,
 	codeWorktreeReplaced, codeLinkedFile, codeNotExportable, codeNoEndRecord, codeScanRefused,
-	codeBuildMismatch, codeInternal,
+	codeBuildMismatch, codeDesktopBusy, codeInternal,
 }
 
 func (c errorCode) valid() bool {
 	switch c {
 	case codeDetached, codeBlocked, codeRunEndUnproven, codeNoRun, codeConformance, codeCanceled,
 		codeWorktreeReplaced, codeLinkedFile, codeNotExportable, codeNoEndRecord, codeScanRefused,
-		codeBuildMismatch, codeInternal:
+		codeBuildMismatch, codeDesktopBusy, codeInternal:
 		return true
 	default:
 		return false
@@ -479,6 +484,8 @@ func encodeError(err error) *wireError {
 		w.Code = codeNoEndRecord
 	case errors.Is(err, ErrBuildMismatch):
 		w.Code = codeBuildMismatch
+	case errors.Is(err, ErrDesktopBusy):
+		w.Code = codeDesktopBusy
 	}
 	w.RecordNotWritten = errors.Is(err, cordon.ErrConformanceRecord)
 	return w
@@ -529,6 +536,8 @@ func decodeError(w *wireError, runID string) error {
 		err = &cordon.ScanRefusalError{Reason: "output scan refused the export on the execution host"}
 	case codeBuildMismatch:
 		err = fmt.Errorf("%w: %w", ErrBuildMismatch, host)
+	case codeDesktopBusy:
+		err = fmt.Errorf("%w: %w", ErrDesktopBusy, host)
 	case codeInternal:
 		err = host
 	}

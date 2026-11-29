@@ -12,9 +12,6 @@ var testVerbs = map[string]func(args []string) int{}
 // RegisterTestVerb adds a subprocess entry point from a test file's init.
 func RegisterTestVerb(name string, verb func(args []string) int) { testVerbs[name] = verb }
 
-// CheckApprovals is the check a refusal over a held approval names.
-const CheckApprovals = checkApprovals
-
 // FixtureToken is the setup token every test request carries.
 const FixtureToken = fixtureToken
 

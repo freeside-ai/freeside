@@ -78,9 +78,9 @@ func TestDesktopFullProvesTheEffectsInARealLaunch(t *testing.T) {
 	}{
 		"both effects":        {facts: approved, window: 7},
 		"the wrong color":     {facts: approved, window: blackWindow, check: checkCapture},
-		"no screen recording": {facts: HostFacts{Accessibility: true, Console: true}, window: 7, check: checkApprovals},
-		"no accessibility":    {facts: HostFacts{ScreenRecording: true, Console: true}, window: 7, check: checkApprovals},
-		"no console":          {facts: HostFacts{ScreenRecording: true, Accessibility: true}, window: 7, check: checkApprovals},
+		"no screen recording": {facts: HostFacts{Accessibility: true, Console: true}, window: 7, check: CheckApprovals},
+		"no accessibility":    {facts: HostFacts{ScreenRecording: true, Console: true}, window: 7, check: CheckApprovals},
+		"no console":          {facts: HostFacts{ScreenRecording: true, Accessibility: true}, window: 7, check: CheckApprovals},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

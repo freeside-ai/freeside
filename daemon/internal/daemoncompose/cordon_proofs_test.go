@@ -307,7 +307,7 @@ func TestCordonProofsRecheckUnderWayLeavesTheCondition(t *testing.T) {
 	t.Parallel()
 	st, proofs, suites := twoHostProofs(t)
 	suites[proofsHostB].record(t.Context(), domain.ConformanceSuperseded)
-	if err := proofs.Settle(t.Context(), proofsHostB, domain.BackendCordonedHostProcess); err != nil {
+	if err := proofs.Settle(t.Context(), proofsHostB, domain.BackendCordonedHostProcess, errors.New("probe")); err != nil {
 		t.Fatal(err)
 	}
 	if proofNotCurrent(t, st, proofsHostB) {
@@ -354,7 +354,8 @@ func TestCordonProofsKeepsClassesApart(t *testing.T) {
 	for name, check := range map[string]func() error{
 		"pre-job": func() error { return proofs.PreJob(t.Context(), proofsHostB, simulator.class) },
 		"settle": func() error {
-			return errors.Join(errors.New("probe"), proofs.Settle(t.Context(), proofsHostB, simulator.class))
+			probe := errors.New("probe")
+			return errors.Join(probe, proofs.Settle(t.Context(), proofsHostB, simulator.class, probe))
 		},
 	} {
 		if err := check(); err == nil {

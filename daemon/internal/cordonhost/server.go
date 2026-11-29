@@ -104,6 +104,13 @@ type Server struct {
 	// removes an export directory with no record, which is what an export
 	// still writing looks like.
 	exporting runLocks
+	// desktop is taken, by sending to it, while a pass or a launch of a
+	// class that needs desktop control runs. The daemon keeps the two apart
+	// as well, but a connection that drops ends its knowledge of both: a
+	// pass may go on until this process reads the drop, and a launch goes on
+	// past it. A run this launcher only recovered doesn't take it: the daemon
+	// skips the passes for a run its own store lists.
+	desktop chan struct{}
 	// onFrame, when set, sees each frame's kind as the server reads it.
 	// Only this package's tests set it.
 	onFrame func(kind)
@@ -161,7 +168,8 @@ func newServer(build string, backends []served, account Account, seedRoot string
 	return &Server{
 		build: build, launcher: rand.Text(), backends: backends, backend: backends[0], account: account, seedRoot: seedRoot, logger: logger,
 		awake: &awakeHolder{logger: logger}, readPressure: cordon.ReadMemoryPressure, exporting: runLocks{held: map[string]chan struct{}{}},
-		conns: map[net.Conn]struct{}{},
+		desktop: make(chan struct{}, 1),
+		conns:   map[net.Conn]struct{}{},
 	}, nil
 }
 
@@ -451,7 +459,7 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 	case kindReleaseFinished:
 		return refuse(s.backend.ReleaseFinished(ctx, req.RunIDs)), ""
 	case kindFull:
-		return s.prove(req.RunnerClass, func(b served) error { return b.Full(ctx) }), ""
+		return s.prove(req.RunnerClass, func(b served) error { return s.full(ctx, b) }), ""
 	case kindProbeBeforeJob:
 		return s.prove(req.RunnerClass, func(b served) error { return b.ProbeBeforeJob(ctx) }), ""
 	case kindHello, kindCancel, kindRecord, kindRecorded, kindReply:
@@ -476,6 +484,50 @@ func (s *Server) prove(class domain.RunnerBackendClass, pass func(served) error)
 		return refuse(err)
 	}
 	return refuse(pass(b))
+}
+
+// full runs b's pass, refusing it while the host's desktop is in use: a
+// launch may hold that for as long as its run takes.
+func (s *Server) full(ctx context.Context, b served) error {
+	if b.Class().NeedsDesktopControl() {
+		select {
+		case s.desktop <- struct{}{}:
+			defer func() { <-s.desktop }()
+		default:
+			return ErrDesktopBusy
+		}
+	}
+	return b.Full(ctx)
+}
+
+// takeDesktop waits for the host's desktop for a launch that needs it, and
+// returns what gives it back. It ends once the client cancels or leaves: a
+// client that has left may already have been told by another connection that
+// its run never started.
+func (s *Server) takeDesktop(ctx context.Context, class domain.RunnerBackendClass) (release func(), err error) {
+	if !class.NeedsDesktopControl() {
+		return func() {}, nil
+	}
+	var gone <-chan struct{}
+	if c, ok := ctx.Value(connKey{}).(*connection); ok {
+		gone = c.gone
+	}
+	errGone := errors.New("cordonhost: the client left before its launch had the host's desktop")
+	select {
+	case s.desktop <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-gone:
+		return nil, errGone
+	}
+	release = func() { <-s.desktop }
+	select {
+	case <-gone:
+		release()
+		return nil, errGone
+	default:
+		return release, nil
+	}
 }
 
 // read takes the client's frames while its operation runs: a launch's or
@@ -577,6 +629,11 @@ func (s *Server) launch(ctx context.Context, req *launchBody, staged string, tok
 		s.logger.Warn("cordon host: launch refused", "run", req.RunID, "error", err)
 		return refuse(err)
 	}
+	releaseDesktop, err := s.takeDesktop(ctx, class)
+	if err != nil {
+		return refuse(err)
+	}
+	defer releaseDesktop()
 	res, err := backend.Launch(ctx, cordon.LaunchRequest{
 		Class: class, RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
 		Prompt: req.Prompt, Args: req.Args, Token: token, RequireProof: req.RequireProof,

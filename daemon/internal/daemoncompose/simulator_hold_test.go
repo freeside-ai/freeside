@@ -158,8 +158,20 @@ func holdGate(t *testing.T, host domain.ExecutionHostID, class domain.RunnerBack
 // nothing, and the end of the wait shows that nothing holds the run.
 func TestCordonGateShowsAHoldWhileItWaits(t *testing.T) {
 	t.Parallel()
+	for _, class := range []domain.RunnerBackendClass{
+		domain.BackendUncordonedSimulatorHostProcess, domain.BackendUncordonedSimulatorDesktopHostProcess,
+	} {
+		t.Run(string(class), func(t *testing.T) {
+			t.Parallel()
+			showsAHoldWhileItWaits(t, class)
+		})
+	}
+}
+
+func showsAHoldWhileItWaits(t *testing.T, class domain.RunnerBackendClass) {
+	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
-		gate, backend, release, shown := holdGate(t, "mini", domain.BackendUncordonedSimulatorHostProcess, nil)
+		gate, backend, release, shown := holdGate(t, "mini", class, nil)
 		set := func(hold *cordon.DeviceHold, err error) {
 			backend.mu.Lock()
 			backend.hold, backend.holdErr = hold, err

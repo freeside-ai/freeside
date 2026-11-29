@@ -130,8 +130,9 @@ func newTestCordonGate(t *testing.T, backend *fakeCordonLauncher, unattended boo
 		probe: func(context.Context, domain.RunnerBackendClass) error {
 			return errors.New("the class is not declared")
 		},
-		settle:     func(context.Context, domain.RunnerBackendClass) error { return nil },
+		settle:     func(context.Context, domain.RunnerBackendClass, error) error { return nil },
 		deviceHold: func(context.Context, string, *cordon.DeviceHold) error { return nil },
+		desktop:    newHostDesktop(nil, domain.DaemonHostID),
 		admission: func(_ context.Context, id domain.InvocationID) (domain.ExecutionAdmission, error) {
 			if id != testCordonInvocation {
 				return domain.ExecutionAdmission{}, fmt.Errorf("no admission for %s", id)
@@ -230,7 +231,10 @@ func TestCordonGateSettlesAfterAFailedProvenLaunch(t *testing.T) {
 			backend.err = tc.launchErr
 			gate, _ := newTestCordonGate(t, backend, tc.unattended)
 			settles := 0
-			gate.settle = func(_ context.Context, class domain.RunnerBackendClass) error {
+			gate.settle = func(_ context.Context, class domain.RunnerBackendClass, failed error) error {
+				if !errors.Is(failed, tc.launchErr) {
+					t.Errorf("settled after %v, want the launch's error", failed)
+				}
 				if class != domain.BackendCordonedHostProcess {
 					t.Errorf("settled class %s, want the launch's", class)
 				}
@@ -275,7 +279,7 @@ func TestCordonGateRefusesAnUnboundAdmission(t *testing.T) {
 	}
 }
 
-// TestCordonGateLaunchesAClassOnlyWhereItMayRun: the Simulator class runs on
+// TestCordonGateLaunchesAClassOnlyWhereItMayRun: an uncordoned class runs on
 // a named host alone, and a class with no rule file nowhere; a refused class's
 // token is never read.
 func TestCordonGateLaunchesAClassOnlyWhereItMayRun(t *testing.T) {
@@ -283,7 +287,7 @@ func TestCordonGateLaunchesAClassOnlyWhereItMayRun(t *testing.T) {
 	for _, host := range []domain.ExecutionHostID{domain.DaemonHostID, "mini"} {
 		for _, class := range domain.AllRunnerBackendClasses {
 			want := class == domain.BackendCordonedHostProcess ||
-				(class == domain.BackendUncordonedSimulatorHostProcess && host == "mini")
+				(class.Uncordoned() && host == "mini")
 			t.Run(fmt.Sprintf("%s on %s", class, host), func(t *testing.T) {
 				t.Parallel()
 				backend := newFakeCordonLauncher()

@@ -53,8 +53,8 @@ func TestApprovalsRefuseLaunchesAndPasses(t *testing.T) {
 				}
 				for what, err := range map[string]error{"Launch": launchErr, "Check": checkErr, "preconditions": passErr} {
 					var f *ConformanceFailure
-					if !errors.As(err, &f) || f.Check != checkApprovals || !strings.Contains(f.Reason, tc.reason) {
-						t.Errorf("%s = %v, want the %q check naming %q", what, err, checkApprovals, tc.reason)
+					if !errors.As(err, &f) || f.Check != CheckApprovals || !strings.Contains(f.Reason, tc.reason) {
+						t.Errorf("%s = %v, want the %q check naming %q", what, err, CheckApprovals, tc.reason)
 					}
 				}
 				for _, id := range []string{"run-1", "check-1"} {
@@ -101,7 +101,7 @@ func TestApprovalsAreHeldToTheClass(t *testing.T) {
 		} {
 			err := b.approvalRefusal(class)
 			var f *ConformanceFailure
-			if want && err != nil || !want && (!errors.As(err, &f) || f.Check != checkApprovals) {
+			if want && err != nil || !want && (!errors.As(err, &f) || f.Check != CheckApprovals) {
 				t.Errorf("%s: %s = %v, want allowed %t", name, class, err, want)
 			}
 		}
@@ -143,7 +143,7 @@ func TestDesktopControlLaunchesRunOnAnApprovedHostOnly(t *testing.T) {
 					_, err = b.Launch(t.Context(), req)
 					if class.NeedsDesktopControl() != (name == "approved") {
 						var refused *ConformanceFailure
-						if !errors.As(err, &refused) || refused.Check != checkApprovals || len(l.specs) != 0 {
+						if !errors.As(err, &refused) || refused.Check != CheckApprovals || len(l.specs) != 0 {
 							t.Fatalf("Launch = %v over %d processes, want the approvals' refusal", err, len(l.specs))
 						}
 						return
