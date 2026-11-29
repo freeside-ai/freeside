@@ -3414,6 +3414,31 @@ func (w *productionPublicationWorkflow) newBlockedItem(
 	}, approvedRecipes)
 }
 
+// definitiveBlockDecisions reports whether a card offers one of the two
+// decision lists a definitive block opens with. A hold's lists differ
+// (signet.PublicationHoldDecision).
+func definitiveBlockDecisions(decisions []domain.Action) bool {
+	return slices.Equal(decisions, productionRerunnableBlockActions) ||
+		slices.Equal(decisions, productionShadowStopBlockActions)
+}
+
+// recoverableBlockReason reports whether recoverDefinitiveBlockedTask can
+// rebuild a card with this reason.
+func recoverableBlockReason(reason string) bool {
+	return slices.Contains([]string{
+		productionBlockRecipeRevoked,
+		productionBlockVerification,
+		productionBlockTrust,
+		productionBlockBaseAdvanced,
+		productionBlockHandoffConflict,
+		productionBlockHandoffVerification,
+		productionBlockReentryConflict,
+		productionBlockReentryVerification,
+		productionBlockReentryRoundLimit,
+		productionBlockMemoryLimit,
+	}, reason)
+}
+
 func (w *productionPublicationWorkflow) recoverDefinitiveBlockedTask(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -3436,8 +3461,7 @@ func (w *productionPublicationWorkflow) recoverDefinitiveBlockedTask(
 	if signet.PublicationHoldDecision(current) {
 		return nil, nil
 	}
-	if !slices.Equal(current.RequestedDecision, productionRerunnableBlockActions) &&
-		!slices.Equal(current.RequestedDecision, productionShadowStopBlockActions) {
+	if !definitiveBlockDecisions(current.RequestedDecision) {
 		return nil, fmt.Errorf("production blocked item %q has unexpected decisions: %w",
 			current.ID, domain.ErrParentKeyMismatch)
 	}
@@ -3445,18 +3469,7 @@ func (w *productionPublicationWorkflow) recoverDefinitiveBlockedTask(
 		return nil, fmt.Errorf("run %q has both ready and definitive blocked items: %w",
 			task.RunID, domain.ErrParentKeyMismatch)
 	}
-	if !slices.Contains([]string{
-		productionBlockRecipeRevoked,
-		productionBlockVerification,
-		productionBlockTrust,
-		productionBlockBaseAdvanced,
-		productionBlockHandoffConflict,
-		productionBlockHandoffVerification,
-		productionBlockReentryConflict,
-		productionBlockReentryVerification,
-		productionBlockReentryRoundLimit,
-		productionBlockMemoryLimit,
-	}, current.Reason) {
+	if !recoverableBlockReason(current.Reason) {
 		return nil, fmt.Errorf("production blocked item %q has unexpected reason: %w",
 			current.ID, domain.ErrParentKeyMismatch)
 	}
