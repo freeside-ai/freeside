@@ -436,16 +436,17 @@ func TestAServedLaunchSeedsTheExactBaseAndCarriesNoToken(t *testing.T) {
 func TestAServedRefusalIsTheBackendsTypedFailure(t *testing.T) {
 	t.Parallel()
 	cfg := cordon.PinnedConfig(t)
+	facts := cordon.HostFacts{Accessibility: true, DesktopSession: true, Console: true}
 	h := newServedHost(t, cfg, moduleSeeder{}, func(b *cordon.Backend) {
-		cordon.WithHostFacts(b, cordon.HostFacts{Accessibility: true, DesktopSession: true})
+		cordon.WithHostFacts(b, facts)
 	})
 	client := h.client(t, &records{})
 	hello, err := client.Hello(t.Context())
 	if err != nil {
 		t.Fatalf("Hello: %v", err)
 	}
-	if hello.Facts == nil || !hello.Facts.Accessibility || hello.Facts.ScreenRecording {
-		t.Fatalf("the hello's facts = %+v, want accessibility alone", hello.Facts)
+	if hello.Facts == nil || *hello.Facts != facts {
+		t.Fatalf("the hello's facts = %+v, want %+v", hello.Facts, facts)
 	}
 	_, err = client.Launch(t.Context(), cordon.HostRequest("refused", "", "exit", "0"))
 	requireApprovalRefusal(t, "Launch", err)

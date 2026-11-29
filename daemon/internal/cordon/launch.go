@@ -316,7 +316,7 @@ func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 	}
 	// Whatever RequireProof says: an approval the launching program holds
 	// reaches the run whether or not a pass declared the class.
-	if err := b.approvalRefusal(); err != nil {
+	if err := b.approvalRefusal(b.class); err != nil {
 		return LaunchResult{}, err
 	}
 	if req.RequireProof {

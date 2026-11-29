@@ -145,6 +145,7 @@ type factsBody struct {
 	ScreenRecording bool `json:"screen_recording"`
 	Accessibility   bool `json:"accessibility"`
 	DesktopSession  bool `json:"desktop_session"`
+	Console         bool `json:"console"`
 }
 
 // launchBody is a launch's request. The token is its one crossing of the

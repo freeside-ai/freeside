@@ -332,11 +332,11 @@ func (s *Suite) ProbeBeforeJob(ctx context.Context) error {
 }
 
 // preconditions are the checks outside any launch: the launching program
-// holds no approval that would reach the run, nothing secret in what a
-// launch can read of the daemon, the CLI's own sandbox off, the rule file
-// its digest, and the CLI its pin.
+// holds the approvals the class needs and none it must not, nothing secret
+// in what a launch can read of the daemon, the CLI's own sandbox off, the
+// rule file its digest, and the CLI its pin.
 func (s *Suite) preconditions() error {
-	if err := s.b.approvalRefusal(); err != nil {
+	if err := s.b.approvalRefusal(s.b.class); err != nil {
 		return err
 	}
 	var names []string

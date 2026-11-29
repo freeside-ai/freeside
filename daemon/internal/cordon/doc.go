@@ -94,11 +94,12 @@
 // withdraws the declaration. Rationale:
 // devlog/2026-11-22-2144-cordon-conformance-proof.md.
 //
-// No launch starts, and the suite's preconditions fail, while the program
-// that starts runs holds the screen-recording or accessibility approval
-// (hostfacts.go; docs/plan.md §5.7, Execution Hosts): macOS grants those to
-// the responsible process, which a run's processes share, so either would
-// reach every run.
+// macOS grants the screen-recording and accessibility approvals to the
+// responsible process, the program that starts runs, which every run's
+// processes share (hostfacts.go; docs/plan.md §5.7, Execution Hosts). So no
+// launch starts, and the suite's preconditions fail, while that program
+// holds either, unless the class takes desktop control, which needs both
+// and the console.
 //
 // A launch seeds from the backend's seeder unless its request brings one.
 // The host launcher (internal/cordonhost) holds no forge credential, so its

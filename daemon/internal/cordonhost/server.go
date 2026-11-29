@@ -379,7 +379,10 @@ func (s *Server) hello() *helloBody {
 		s.logger.Warn("cordon host: read the launcher's approvals", "error", err)
 		return h
 	}
-	h.Facts = &factsBody{ScreenRecording: facts.ScreenRecording, Accessibility: facts.Accessibility, DesktopSession: facts.DesktopSession}
+	h.Facts = &factsBody{
+		ScreenRecording: facts.ScreenRecording, Accessibility: facts.Accessibility,
+		DesktopSession: facts.DesktopSession, Console: facts.Console,
+	}
 	return h
 }
 
