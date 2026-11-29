@@ -63,6 +63,16 @@
 #   returns import paths, not file paths, so tests find repository files
 #   from the working directory, which go test sets to the package
 #   directory.
+#   -trimpath has one gap: for a file that imports "C", Go caches generated
+#   source that names the file by the absolute path of the checkout that
+#   compiled it (golang.org/issue/36072), and leaves that path out of the
+#   cache key. vet and lint open the path, so they would read another
+#   checkout's file, or fail once that checkout is gone. These two steps
+#   therefore append to CGO_CPPFLAGS a macro that names this checkout. Go
+#   hashes the variable into the keys of packages with cgo files only, so
+#   those get an entry per checkout and the rest stay shared. build and test
+#   get CGO_CPPFLAGS as the caller left it. As with GOFLAGS, the variable
+#   shadows a CGO_CPPFLAGS set only with `go env -w`.
 #
 # Go build cache cap:
 #   FREESIDE_GOCACHE_LIMIT_GB  cap on the Go build cache in whole gigabytes
@@ -87,7 +97,9 @@
 # Separate checkout caches prevent golangci-lint from reporting cached paths
 # from sibling worktrees. Explicit values pass through unchanged, including
 # an empty value (the linter's native default); shared or empty overrides give
-# up automatic isolation. CI lint runs separately through golangci-lint-action.
+# up automatic isolation. The linter reads cgo files through the Go build
+# cache, which this doesn't isolate; CGO_CPPFLAGS does (Daemon Go flags).
+# CI lint runs separately through golangci-lint-action.
 #
 # Local daemon test runs:
 #   DAEMON_TEST_MAX_RUNS   simultaneous test steps (default: 1, or 0 when
@@ -767,11 +779,25 @@ daemon_test() (
   fi
   return "$rc"
 )
-daemon_vet() { in_dir "$ROOT/daemon" go vet ./...; }
+# Keeps this checkout's cgo output apart from other checkouts'; see Daemon Go
+# flags in the header. Hex keeps spaces and quotes in the path out of Go's flag
+# splitting. The macro's name is prefixed because it reaches system headers.
+daemon_checkout_cppflags() { # prints the caller's CGO_CPPFLAGS and the macro
+  local hex
+  hex=$(printf '%s' "$ROOT" | od -An -v -tx1 | tr -d ' \n')
+  printf '%s' "${CGO_CPPFLAGS:+$CGO_CPPFLAGS }-DFREESIDE_CHECKOUT=$hex"
+}
+daemon_vet() {
+  local cppflags
+  cppflags=$(daemon_checkout_cppflags)
+  in_dir "$ROOT/daemon" env CGO_CPPFLAGS="$cppflags" go vet ./...
+}
 daemon_lint() {
-  local cache=${GOLANGCI_LINT_CACHE-${XDG_CACHE_HOME:-$HOME/.cache}/freeside/golangci-lint$ROOT}
+  local cppflags cache=${GOLANGCI_LINT_CACHE-${XDG_CACHE_HOME:-$HOME/.cache}/freeside/golangci-lint$ROOT}
+  cppflags=$(daemon_checkout_cppflags)
   # shellcheck disable=SC2086 # GOLANGCI_LINT may carry arguments
-  in_dir "$ROOT/daemon" env GOLANGCI_LINT_CACHE="$cache" $GOLANGCI_LINT run
+  in_dir "$ROOT/daemon" env GOLANGCI_LINT_CACHE="$cache" CGO_CPPFLAGS="$cppflags" \
+    $GOLANGCI_LINT run
 }
 
 # --- app -------------------------------------------------------------------

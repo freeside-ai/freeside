@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # test-check.sh — fixtures for scripts/check.sh, the component check entry
 # point. Tool commands are replaced by recording stand-ins, so the suite
-# needs neither Go, Swift, nor network. Exit code: 0 when every assertion
+# needs neither Go, Swift, nor network; the one case that runs the real Go
+# and C compiler skips itself without them. Exit code: 0 when every assertion
 # passes, 1 otherwise.
 set -euo pipefail
 
@@ -21,6 +22,9 @@ for name in $(compgen -e); do
   if [[ $name == FREESIDE_* && ${name#FREESIDE} == *_LIVE* ]]; then unset "$name"; fi
 done
 unset DAEMON_TEST_SANDBOX
+# The cgo flag cases state what each step inherits; a developer's own value
+# would change every expectation.
+unset CGO_CPPFLAGS
 # A slot-holding macOS case resolves HOME for the sandbox, so a case that
 # inherited the caller's HOME failed wherever that directory doesn't exist,
 # such as a project image's recipe run. Cases that test HOME set their own.
@@ -313,7 +317,8 @@ lint_stub=$TMP/golangci-lint
 cat >"$lint_stub" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "cache-set=${GOLANGCI_LINT_CACHE+yes}" \
-  "cache=${GOLANGCI_LINT_CACHE-}" "pwd=$PWD" "argc=$#" "$@" >"$LINT_RECORD"
+  "cache=${GOLANGCI_LINT_CACHE-}" "cppflags=${CGO_CPPFLAGS-unset}" \
+  "pwd=$PWD" "argc=$#" "$@" >"$LINT_RECORD"
 exit "${LINT_RC:-0}"
 STUB
 chmod +x "$lint_stub"
@@ -328,9 +333,15 @@ run_lint_check() { # <fixture-root> <env-args...>; sets OUT and RC
   set -e
 }
 
-assert_lint_receipt() { # <fixture-root> <expected-cache>
+checkout_macro() { # <root>; prints the CGO_CPPFLAGS macro that names it
+  printf '%s' '-DFREESIDE_CHECKOUT='
+  printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'
+}
+
+assert_lint_receipt() { # <fixture-root> <expected-cache> [caller-cppflags]
   local expected
-  expected=$(printf '%s\n' 'cache-set=yes' "cache=$2" "pwd=$1/daemon" \
+  expected=$(printf '%s\n' 'cache-set=yes' "cache=$2" \
+    "cppflags=${3:+$3 }$(checkout_macro "$1")" "pwd=$1/daemon" \
     'argc=2' '--fixture-argument' 'run')
   if [ "$(cat "$TMP/lint.receipt")" = "$expected" ]; then
     pass=$((pass + 1))
@@ -373,50 +384,135 @@ case $OUT in
   *) pass=$((pass + 1)) ;;
 esac
 
-# Each stand-in appends the GOFLAGS it inherits, so the receipt shows what
-# every go invocation and the linter saw. uname reports Linux so the test
+begin_case "daemon lint keeps a caller's CGO_CPPFLAGS ahead of the checkout macro"
+run_lint_check "$lint_root_b" -u GOLANGCI_LINT_CACHE \
+  XDG_CACHE_HOME="$lint_cache_home" CGO_CPPFLAGS='-DFIRST -DSECOND'
+assert_rc 0
+assert_lint_receipt "$lint_root_b" "$lint_cache_home/freeside/golangci-lint$lint_root_b" \
+  '-DFIRST -DSECOND'
+
+# Each stand-in appends the GOFLAGS and CGO_CPPFLAGS it inherits, so the
+# receipt shows what every go invocation and the linter saw. uname reports Linux so the test
 # step keeps PATH's git instead of resolving xcrun's.
 mkdir "$TMP/goflags-tools"
 printf '#!/bin/bash\necho Linux\n' >"$TMP/goflags-tools/uname"
 cat >"$TMP/goflags-tools/go" <<'STUB'
 #!/bin/bash
-printf 'go %s|%s\n' "$1" "${GOFLAGS-unset}" >>"$GOFLAGS_RECORD"
+printf 'go %s|%s|%s\n' "$1" "${GOFLAGS-unset}" "${CGO_CPPFLAGS-unset}" >>"$GOFLAGS_RECORD"
 STUB
 cat >"$TMP/goflags-tools/golangci-lint" <<'STUB'
 #!/bin/bash
-printf 'lint|%s\n' "${GOFLAGS-unset}" >>"$GOFLAGS_RECORD"
+printf 'lint|%s|%s\n' "${GOFLAGS-unset}" "${CGO_CPPFLAGS-unset}" >>"$GOFLAGS_RECORD"
 STUB
 chmod +x "$TMP/goflags-tools/"*
-assert_goflags() { # <expected-flags>
-  local expected
-  expected=$(printf 'go %s|%s\n' build "$1" build "$1" build "$1" test "$1" vet "$1")
-  expected+=$'\n'"lint|$1"
+goflags_root_a=$TMP/goflags-a
+goflags_root_b=$TMP/goflags\ b
+for goflags_root in "$goflags_root_a" "$goflags_root_b"; do
+  mkdir -p "$goflags_root/scripts" "$goflags_root/daemon"
+  cp "$CHECK" "$goflags_root/scripts/check.sh"
+done
+run_goflags_check() { # <fixture-root> <env-args...>; sets OUT and RC
+  local root=$1
+  shift
+  rm -f "$TMP/goflags.receipt"
+  set +e
+  OUT=$(env "$@" PATH="$TMP/goflags-tools:$PATH" \
+    GOLANGCI_LINT="$TMP/goflags-tools/golangci-lint" \
+    GOFLAGS_RECORD="$TMP/goflags.receipt" \
+    "$root/scripts/check.sh" daemon build test vet lint 2>&1)
+  RC=$?
+  set -e
+}
+assert_goflags() { # <fixture-root> <expected-goflags> [caller-cppflags]
+  local expected flags="$2|${3-unset}" checked
+  checked="$2|${3:+$3 }$(checkout_macro "$1")"
+  expected=$(printf 'go %s|%s\n' build "$flags" build "$flags" build "$flags" \
+    test "$flags" vet "$checked")
+  expected+=$'\n'"lint|$checked"
   if [ "$(cat "$TMP/goflags.receipt")" = "$expected" ]; then
     pass=$((pass + 1))
   else
     # Keep check.sh's output, and survive a receipt no stand-in wrote.
     OUT+=$'\n'"receipt: $(cat "$TMP/goflags.receipt" 2>/dev/null || echo missing)"
-    report_failure "a daemon step received unexpected GOFLAGS"
+    report_failure "a daemon step received unexpected GOFLAGS or CGO_CPPFLAGS"
   fi
 }
 
 begin_case "daemon steps hand go and the linter -trimpath when GOFLAGS is unset"
-rm -f "$TMP/goflags.receipt"
-set +e
-OUT=$(env -u GOFLAGS PATH="$TMP/goflags-tools:$PATH" \
-  GOLANGCI_LINT="$TMP/goflags-tools/golangci-lint" \
-  GOFLAGS_RECORD="$TMP/goflags.receipt" "$CHECK" daemon build test vet lint 2>&1)
-RC=$?
-set -e
+run_goflags_check "$goflags_root_a" -u GOFLAGS
 assert_rc 0
-assert_goflags '-trimpath'
+assert_goflags "$goflags_root_a" '-trimpath'
 
 begin_case "daemon steps append -trimpath to a caller's GOFLAGS"
-rm -f "$TMP/goflags.receipt"
-PATH=$TMP/goflags-tools:$PATH GOLANGCI_LINT=$TMP/goflags-tools/golangci-lint \
-  GOFLAGS_RECORD=$TMP/goflags.receipt GOFLAGS=-p=2 run_check daemon build test vet lint
+run_goflags_check "$goflags_root_a" GOFLAGS=-p=2
 assert_rc 0
-assert_goflags '-p=2 -trimpath'
+assert_goflags "$goflags_root_a" '-p=2 -trimpath'
+
+begin_case "only daemon vet and lint name the checkout in CGO_CPPFLAGS"
+for goflags_root in "$goflags_root_a" "$goflags_root_b" "$goflags_root_a"; do
+  run_goflags_check "$goflags_root" -u GOFLAGS
+  assert_rc 0
+  assert_goflags "$goflags_root" '-trimpath'
+  run_goflags_check "$goflags_root" -u GOFLAGS CGO_CPPFLAGS='-DFIRST -DSECOND'
+  assert_rc 0
+  assert_goflags "$goflags_root" '-trimpath' '-DFIRST -DSECOND'
+done
+# The expected values come from checkout_macro, so check that it tells the
+# two roots apart.
+if [ "$(checkout_macro "$goflags_root_a")" != "$(checkout_macro "$goflags_root_b")" ]; then
+  pass=$((pass + 1))
+else
+  report_failure "two checkouts share one CGO_CPPFLAGS macro"
+fi
+
+begin_case "daemon vet reads its own cgo file after the checkout that built it is gone"
+# Needs a real Go with cgo on and a C compiler; a verification room may have
+# no C compiler.
+cgo_skip=''
+if ! command -v go >/dev/null 2>&1; then
+  cgo_skip='no go on PATH'
+elif [ "$(go env CGO_ENABLED)" != 1 ]; then
+  cgo_skip='cgo is off'
+else
+  read -r cgo_cc _ <<<"$(go env CC)" || true
+  command -v "$cgo_cc" >/dev/null 2>&1 || cgo_skip="no C compiler ($cgo_cc)"
+fi
+if [ -n "$cgo_skip" ]; then
+  echo "  skipped: $cgo_skip"
+else
+  cgo_root_a=$TMP/cgo-a
+  cgo_root_b=$TMP/cgo\ b
+  for cgo_root in "$cgo_root_a" "$cgo_root_b"; do
+    mkdir -p "$cgo_root/scripts" "$cgo_root/daemon"
+    cp "$CHECK" "$cgo_root/scripts/check.sh"
+    printf 'module example.com/cgo\n\ngo 1.21\n' >"$cgo_root/daemon/go.mod"
+    cat >"$cgo_root/daemon/three.go" <<'GO'
+package three
+
+// static int three(void) { return 3; }
+import "C"
+
+// Three calls into C.
+func Three() int { return int(C.three()) }
+GO
+  done
+  # Build, not vet, in the first checkout: a cached vet result would replay
+  # in the second and hide the bug.
+  set +e
+  OUT=$(cd "$cgo_root_a/daemon" &&
+    env GOCACHE="$TMP/cgo-cache" GOFLAGS=-trimpath go build ./... 2>&1)
+  RC=$?
+  set -e
+  assert_rc 0
+  mv "$cgo_root_a" "$TMP/cgo-moved"
+  set +e
+  OUT=$(env -u GOFLAGS GOCACHE="$TMP/cgo-cache" \
+    "$cgo_root_b/scripts/check.sh" daemon vet 2>&1)
+  RC=$?
+  set -e
+  assert_rc 0
+  assert_contains 'PASS: daemon vet'
+fi
 
 begin_case "scripts shellcheck covers scripts, app scripts, and hooks"
 stub=$(make_stub shellcheck 0)
