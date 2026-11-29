@@ -682,13 +682,19 @@ lists only the names resolved against it. All under `daemon/`:
   token-bearing clone and publish git off redirects and credential
   helpers). The commands that open the keystore and build the minter,
   janitor, or token source a component gets join them:
-  `cmd/freesided/onboard.go`, `cmd/freesided/setup.go` (also hands the
-  registration code to the exchange for the App key), and
-  `cmd/freesided/preflight.go`.
+  `cmd/freesided/onboard.go`, `cmd/freesided/onboard_control.go` (validates
+  in-daemon onboarding requests and serves the onboarding control route over
+  the running daemon's App authority, keystore, janitor, and build gate),
+  `cmd/freesided/setup.go` (also hands the registration code to the exchange
+  for the App key), and `cmd/freesided/preflight.go`.
   The App authority's single-writer gate joins them:
   `internal/daemoncompose/app_authority_gate.go` (`prod`'s start order,
   which takes the writer lock before it opens the keystore and runs
-  without a driver when it can't), `internal/daemoncompose/execution_pause.go`
+  without a driver when it can't), `internal/daemoncompose/onboard_host.go`
+  (lends an executing `prod`'s live App authority store, keystore, janitor,
+  scheduler, and `ProjectImageRebuild.RunBuild` gate to the onboarding control
+  route, and cancels and joins running onboarding commands before releasing the
+  writer lock), `internal/daemoncompose/execution_pause.go`
   (releases a pause, after which `prod` never takes the lock), and
   `cmd/freesided/execution_pause.go` (the operator commands and the
   control route that request and clear the pause). The project readiness
