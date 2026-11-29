@@ -536,6 +536,12 @@ func ComposeClaudeWorkflow(
 	if err := convergeStageIntentItems(ctx, st, recovery.Quarantined, startupNow(cfg.Now)); err != nil {
 		return nil, fmt.Errorf("report quarantined stage intents: %w", err)
 	}
+	// Sweep stranded handoff export directories once Reconcile has given
+	// orphaned runs their first adoption pass. A failure is logged and never
+	// stops startup (#387).
+	if _, err := claudeWiring.Backend.SweepUnnamedExports(ctx); err != nil && cfg.Logger != nil {
+		cfg.Logger.Warn("sweep unnamed ward exports", "error", err)
+	}
 	// Settle what a stopped daemon left recorded before the command surface
 	// serves, so no send_writer_message races the pass for a record (#3632).
 	if err := settleOperatorMessages(ctx, st, claudeWiring.driver, cfg.Now, cfg.Logger); err != nil {

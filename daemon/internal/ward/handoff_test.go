@@ -276,6 +276,10 @@ func TestHandoffSuccess(t *testing.T) {
 		t.Errorf("released output parent = %q, want durable root %q",
 			filepath.Dir(res.ExportDir), fx.cfg.ExportRoot)
 	}
+	if gotRunID, ok := parseHandoffExportDirName(filepath.Base(res.ExportDir)); !ok || gotRunID != testHandoffSpec().RunID {
+		t.Errorf("parseHandoffExportDirName(%q) = (%q, %v), want (%q, true)",
+			filepath.Base(res.ExportDir), gotRunID, ok, testHandoffSpec().RunID)
+	}
 	fx.assertOnlyExportSurvives(t, res)
 	fx.assertReaped(t)
 }

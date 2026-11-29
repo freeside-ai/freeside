@@ -2601,6 +2601,40 @@ An intent directory that cannot be listed, or an item the store cannot write,
 still stops startup (`reconcile orphaned handoffs`, `report quarantined stage
 intents`).
 
+### Unnamed Ward Export Sweep
+
+At each Claude-driver start, after restart recovery (`Reconcile`) and
+quarantined-intent reporting finish, ward sweeps `<state dir>/ward-exports` for
+unnamed handoff export directories (#387). A removed directory is not always
+crash residue: a loss record may name no directory or a missing one, so the
+removed directory may hold a verified export that recovery could not complete.
+A closed record of any outcome that names an existing directory keeps it, and
+the sweep never reclaims it. A sweep failure is logged at warn level and never
+stops startup; a missing export root is left alone and not created.
+
+An entry directly under `<state dir>/ward-exports` is removed only when all
+four conditions hold:
+
+- Its name has the ward handoff export shape
+  `freeside-handoff-<run>-out-<digits>`, with `<run>` matching ward's run ID
+  pattern.
+- It is a real directory under the opened export root, not a symlink or regular
+  file (a symlinked export root is refused when inspected; the state directory
+  is trusted against a swap after that).
+- The handoff journal returns a valid, closed record for `<run>`; a completed
+  record with no export location counts as invalid and keeps the directory.
+- That record's `export_dir` does not share this entry's base name.
+
+The sweep reads only the handoff journal, not stage intents. Everything else is
+kept: any directory named by a journal record of any outcome (including exports
+retained after an import failure, quarantined exports, and directories named by
+loss or canceled records), any directory whose run has an open, missing,
+unreadable, or invalid journal record, any symlink or non-directory, and every
+other entry under the export root (`failure-evidence/`, `failure-scan-*`,
+`failure-rescan-*`, and `.codex-review-*-stage-*`). If a held intent recovers
+later in the same process and replaces an earlier unnamed directory, that
+directory is removed on the next start.
+
 ### Configure Client Task Submission
 
 Pass `-manual-submission-config /absolute/manual-submission.json` to the
