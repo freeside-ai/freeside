@@ -155,6 +155,31 @@ func TestCordonedCheckAdmissionGates(t *testing.T) {
 	}
 }
 
+// TestMemoryPressureWithholdsNewChecks: a pressured host takes no new check,
+// an open one keeps its place and its record there, and clearing the pressure
+// is enough to admit the refused one.
+func TestMemoryPressureWithholdsNewChecks(t *testing.T) {
+	t.Parallel()
+	st := cordonedCapStore(t, "1-a", "2-b")
+	if _, err := admitCheck(t, st, checkAdmission("1-a", domain.DaemonHostID)); err != nil {
+		t.Fatal(err)
+	}
+	setCapHostCondition(t, st, domain.DaemonHostID, domain.ExecutionHostMemoryPressure)
+	_, err := admitCheck(t, st, checkAdmission("2-b", domain.DaemonHostID))
+	wantCordonedCapRefusal(t, err, "a new check on a pressured host", domain.CordonedLaunchHold{
+		Hosts: []domain.CordonedLaunchHost{closedHost(domain.DaemonHostID, domain.ExecutionHostMemoryPressure)},
+	})
+	again := checkAdmission("1-a", domain.DaemonHostID)
+	again.AdmittedAt = cordonedCapAt.Add(time.Minute)
+	if got, err := admitCheck(t, st, again); err != nil || !reflect.DeepEqual(got, checkAdmission("1-a", domain.DaemonHostID)) {
+		t.Fatalf("the open check on a pressured host = %+v, %v; want its stored record", got, err)
+	}
+	clearCapHostPressure(t, st, domain.DaemonHostID)
+	if _, err := admitCheck(t, st, checkAdmission("2-b", domain.DaemonHostID)); err != nil {
+		t.Fatalf("the refused check once the pressure cleared: %v", err)
+	}
+}
+
 // TestVerificationCommandsRoundTrip records a verification's commands once:
 // a replay writes nothing new, and a run's commands list in recorded order.
 func TestVerificationCommandsRoundTrip(t *testing.T) {

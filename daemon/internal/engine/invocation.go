@@ -1504,6 +1504,9 @@ func (e *Engine) recordAttempt(
 						if err := tx.RequireUsagePoolCapacity(ctx, stored); err != nil {
 							return fmt.Errorf("replayed invocation %q: %w", invocationID, err)
 						}
+						if err := tx.RequireReplayPlace(ctx, stored); err != nil {
+							return fmt.Errorf("replayed invocation %q: %w", invocationID, err)
+						}
 						memory, err := e.executionMemory(ctx, &tx.ReadTx, run, stored)
 						if err != nil {
 							return fmt.Errorf("replayed invocation %q: %w", invocationID, err)

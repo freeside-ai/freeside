@@ -36,8 +36,10 @@ func OfferAdmission(admission domain.ExecutionAdmission) AdmissionOffers {
 // ErrUncordonedUnplaced joins placement's refusal of an uncordoned launch. It
 // waits on hosts a cordoned launch doesn't need, and a wait records no hosts,
 // so it takes no place in the cordoned launch order: a full host of its own
-// would otherwise hold back a cordoned launch another host has room for.
-var ErrUncordonedUnplaced = errors.New("the uncordoned launch waits outside the cordoned launch order")
+// would otherwise hold back a cordoned launch another host has room for. It
+// joins a refused RequireReplayPlace for the same reason, whichever class the
+// launch is, because a replay waits on its recorded host alone.
+var ErrUncordonedUnplaced = errors.New("the launch waits outside the cordoned launch order")
 
 // ErrInvalidAdmissionOffers refuses offers that are empty, name a host twice,
 // close a host for no condition, differ in more than their host, or offer a
@@ -106,9 +108,10 @@ type cordonedPlacement struct {
 // A launch under the cordon, cordoned or uncordoned, goes to an eligible
 // host with room. A host is eligible when it was offered, its offer passes
 // the host's current proof (the mint conformance gate the admission then
-// passes again), and it is in no condition that closes every launch. A host
-// the caller closed reads as the conditions it named, one with no offer as
-// unreachable, and an offer its proof doesn't cover as proof_not_current.
+// passes again), it is in no condition that closes every launch, and it is
+// not under memory pressure. A host the caller closed reads as the conditions
+// it named, one with no offer as unreachable, and an offer its proof doesn't
+// cover as proof_not_current.
 // An uncordoned launch takes a place in its host's count like a cordoned
 // one, because it is a cordoned launch with some denials lifted. A host's
 // room is its CordonedCount against the launches under the cordon running
@@ -136,7 +139,8 @@ type cordonedPlacement struct {
 // A launch that already holds a place, such as a supersession of one whose
 // dispatch stands, keeps its recorded host while that host is offered,
 // proven, and in no condition that closes every launch, under a count
-// lowered since, as a held memory reservation does. Otherwise it is placed
+// lowered since or under memory pressure, as a held memory reservation does.
+// Otherwise it is placed
 // again like a new launch, with its own place left out of the counts, so a
 // readmission whose host's configuration moved or closed goes to another
 // host.
@@ -228,6 +232,9 @@ func (tx *WriteTx) placeAdmission(ctx context.Context, offers AdmissionOffers) (
 		if host.ID == held && offered && len(closed) == 0 {
 			return cordonedPlacement{admission: offer, capped: true}, nil
 		}
+		if underMemoryPressure(host) {
+			closed[domain.ExecutionHostMemoryPressure] = true
+		}
 		if count, limit := counts[host.ID], host.CordonedCount(); count >= limit {
 			closed[domain.ExecutionHostCordonedCountFull] = true
 			entry.CordonedCount = &domain.CordonedLaunchCount{Running: count, Limit: limit}
@@ -281,6 +288,74 @@ func (tx *WriteTx) placeAdmission(ctx context.Context, offers AdmissionOffers) (
 		chosen = open[i]
 	}
 	return cordonedPlacement{admission: chosen, capped: true}, nil
+}
+
+// underMemoryPressure reports whether host's record says its memory pressure
+// isn't normal (plan §5.4 Machine Capacity; #3423). Like the cordoned count it
+// closes the host only to a launch that needs a new place there, so placement
+// asks it beside the count, after keeping a held place.
+func underMemoryPressure(host domain.ExecutionHost) bool {
+	return slices.ContainsFunc(host.Conditions, func(observed domain.HostObservedCondition) bool {
+		return observed.Condition == domain.ExecutionHostMemoryPressure
+	})
+}
+
+// RequireReplayPlace is the cordoned count's and the pressure hold's gate on a
+// recorded admission about to be started again (#3423). A refused start gives
+// its place back (InternalTx.ReleaseOutboxDispatch), so starting that admission
+// again takes a new place on its recorded host with no placement to pass over a
+// pressured or full one. It asks the count too because the hold delays the
+// launch: another may take the place it gave back before the pressure clears.
+//
+// An admission under the cordon passes when it holds its place now, when it
+// has ended and needs none, or when its recorded host's memory pressure is
+// normal and its count has room. The refusal is
+// *domain.CordonedLaunchCapError naming that host, joined with
+// ErrUncordonedUnplaced. It does nothing for a launch that takes no place.
+func (tx *WriteTx) RequireReplayPlace(ctx context.Context, admission domain.ExecutionAdmission) error {
+	if !domain.RunnerBackendClass(admission.Backend).RunsUnderCordon() || admission.AuthIdentityID == nil {
+		return nil
+	}
+	ended, err := tx.executionTerminal(ctx, admission.InvocationID)
+	if err != nil {
+		return fmt.Errorf("replay cordoned launch %q: %w", admission.InvocationID, err)
+	}
+	if ended {
+		return nil
+	}
+	running, err := tx.runningCordonedLaunches(ctx)
+	if err != nil {
+		return fmt.Errorf("replay cordoned launch %q: %w", admission.InvocationID, err)
+	}
+	count := 0
+	for _, launch := range running {
+		if launch.invocation == admission.InvocationID {
+			return nil
+		}
+		if launch.host == admission.Host() {
+			count++
+		}
+	}
+	host, err := tx.ExecutionHost(ctx, admission.Host())
+	if err != nil {
+		return fmt.Errorf("replay cordoned launch %q: %w", admission.InvocationID, err)
+	}
+	entry := domain.CordonedLaunchHost{HostID: host.ID, Conditions: []domain.ExecutionHostCondition{}}
+	if limit := host.CordonedCount(); count >= limit {
+		entry.Conditions = append(entry.Conditions, domain.ExecutionHostCordonedCountFull)
+		entry.CordonedCount = &domain.CordonedLaunchCount{Running: count, Limit: limit}
+	}
+	if underMemoryPressure(host) {
+		entry.Conditions = append(entry.Conditions, domain.ExecutionHostMemoryPressure)
+	}
+	if len(entry.Conditions) == 0 {
+		return nil
+	}
+	return fmt.Errorf("replay cordoned launch %q on host %q, closed by %v: %w",
+		admission.InvocationID, host.ID, entry.Conditions,
+		errors.Join(ErrUncordonedUnplaced, &domain.CordonedLaunchCapError{Hold: domain.CordonedLaunchHold{
+			Hosts: []domain.CordonedLaunchHost{entry},
+		}}))
 }
 
 // requireCordonedPlace is the cordoned count's gate on a placed admission: it
