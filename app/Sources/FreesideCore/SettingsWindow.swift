@@ -138,6 +138,7 @@
                     navigation: navigation,
                     sync: SettingsSync(
                         devices: devices, routing: routing, workflow: workflow, usage: usage,
+                        executionHosts: coordinator.executionHosts,
                         freshness: coordinator.store.freshness, lastUpdatedAt: coordinator.lastUpdatedAt,
                         revision: coordinator.cursors?.highestObservedServerRevision,
                         projects: coordinator.unifiedList.knownProjects,
@@ -159,6 +160,7 @@
                 .task(id: devices.observedRevision) {
                     await devices.loadIfStale()
                 }
+                .executionHosts(coordinator.executionHosts)
             }
         }
     }

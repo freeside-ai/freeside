@@ -1683,15 +1683,26 @@
             for snapshot in inbox + [heldFinding] {
                 await preloadReferences(snapshot.item, into: healthStore)
             }
+            // The Daemon pane's execution hosts (#2168): no section from a
+            // daemon that doesn't list them, every condition, the daemon's
+            // host alone, and the list loading and failed.
+            let unservedHosts = await ExecutionHostsScreenshots.model(.unserved)
+            let hostLists: [(suffix: String, model: ExecutionHostsModel)] = [
+                ("", await ExecutionHostsScreenshots.model(.listed(ExecutionHostsScreenshots.everyCondition))),
+                ("-one", await ExecutionHostsScreenshots.model(.listed([MockServer.daemonHost]))),
+                ("-loading", await ExecutionHostsScreenshots.model(.loading)),
+                ("-failed", await ExecutionHostsScreenshots.model(.failed)),
+            ]
             func settingsSync(
                 _ devices: DevicesModel, routing: RoutingPolicyModel = routing,
                 workflow: WorkflowPolicyModel = workflow, usage: AccountUsageModel = usage,
-                store: InboxStore = store,
+                store: InboxStore = store, hosts: ExecutionHostsModel = unservedHosts,
                 unattendedOperation: Components.Schemas.UnattendedOperationSnapshot? = healthStopped,
                 age: TimeInterval = 120
             ) -> SettingsSync {
                 SettingsSync(
-                    devices: devices, routing: routing, workflow: workflow, usage: usage, freshness: .fresh,
+                    devices: devices, routing: routing, workflow: workflow, usage: usage, executionHosts: hosts,
+                    freshness: .fresh,
                     lastUpdatedAt: screenshotNow.addingTimeInterval(-age), revision: 4812,
                     projects: ["freeside-ai/freeside", "freeside-ai/teloleo", "free-skills"],
                     deviceID: DeviceIdentity.mock.deviceID, unresolvedActionCount: 0, store: store,
@@ -1757,6 +1768,16 @@
                     Surface(
                         name: "notifications-phone" + suffix, width: 390, colorScheme: scheme,
                         view: phonePane(.notifications, sync: settingsSync(phoneNotificationsModel))))
+                for (state, hosts) in hostLists {
+                    surfaces += [
+                        Surface(
+                            name: "daemon-hosts" + state + suffix, width: 760, colorScheme: scheme,
+                            view: settingsWindow(.daemon, sync: settingsSync(devicesModel, hosts: hosts))),
+                        Surface(
+                            name: "daemon-hosts" + state + "-phone" + suffix, width: 390, colorScheme: scheme,
+                            view: phonePane(.daemon, sync: settingsSync(phoneDevicesModel, hosts: hosts))),
+                    ]
+                }
                 // Inside the staleness threshold, so the gate reads current.
                 let healthSync = settingsSync(devicesModel, store: healthStore, age: 30)
                 let phoneHealthSync = settingsSync(phoneDevicesModel, store: healthStore, age: 30)
