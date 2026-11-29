@@ -138,6 +138,63 @@
             #expect(abs(lines.frame.width - horizontal.contentSize.width) <= 1)
         }
 
+        // Every window in the process shares the run loop these steps run, so
+        // a size left set there reaches any other test's window.
+        @Test func otherWindowsDrawAtTheirOwnSizeWhileAReaderIsLarge() throws {
+            let bystander = DrawRecorder()
+            let other = NSWindow(
+                contentRect: CGRect(x: 0, y: 0, width: 120, height: 60), styleMask: [.borderless],
+                backing: .buffered, defer: false)
+            other.isReleasedWhenClosed = false
+            other.contentView = NSHostingView(rootView: RecordingView(recorder: bystander))
+            other.orderFront(nil)
+            defer { other.close() }
+            let host = mount(text: longText, width: 320, height: 500, size: .accessibility3)
+            defer { host.close() }
+            var later: ReaderHost?
+            defer { later?.close() }
+
+            let steps: [(name: String, run: () throws -> Void)] = [
+                ("settle", { settle(host) }),
+                ("scroll", { try reachesEnd(verticalScroll(in: host)) }),
+                ("mount", { later = mount(text: longText, width: 320, height: 500, size: .accessibility3) }),
+            ]
+            for step in steps {
+                bystander.draws = []
+                bystander.count += 1
+                try step.run()
+                #expect(bystander.draws == [.init(count: bystander.count, size: nil)], "\(step.name)")
+            }
+        }
+
+        @Test func readerRowsDrawAtTheReaderSizeThroughout() throws {
+            let rows = DrawRecorder()
+            let host = FreesideFont.$screenshotDynamicTypeSize.withValue(.accessibility3) {
+                mount(
+                    SpecApprovalReaderViewport {
+                        LazyVStack(spacing: 0) {
+                            ForEach(0..<60, id: \.self) { _ in
+                                RecordingView(recorder: rows).frame(height: 60)
+                            }
+                        }
+                        .id("reader-content")
+                    }, width: 320, height: 500)
+            }
+            defer { host.close() }
+
+            func expectReaderSize(_ step: String) {
+                #expect(!rows.draws.isEmpty, "\(step)")
+                #expect(rows.draws.allSatisfy { $0.size == .accessibility3 }, "\(step)")
+                rows.draws = []
+            }
+            expectReaderSize("mount")
+            rows.count += 1
+            settle(host)
+            expectReaderSize("update")
+            try reachesEnd(verticalScroll(in: host))
+            expectReaderSize("scroll")
+        }
+
         private func mount(
             text: String, width: CGFloat, height: CGFloat, size: DynamicTypeSize = .large
         ) -> ReaderHost {
@@ -169,8 +226,12 @@
             window.isReleasedWhenClosed = false
             window.contentView = host
             host.testWindow = window
-            window.orderFront(nil)
-            settle(host)
+            // Callers mount inside their own size, and ordering a window front
+            // and settling both reach other windows.
+            FreesideFont.$screenshotDynamicTypeSize.withValue(nil) {
+                window.orderFront(nil)
+                settle(host)
+            }
             return host
         }
 
@@ -179,9 +240,38 @@
             var driver: ScrollDriver?
             var testTypeSize: DynamicTypeSize?
 
+            // Set here and not around a settle: every window in the process
+            // shares the run loop, so a size set while it runs reaches theirs.
+            // Lazy rows materialize after mount, so every layout sets it.
+            override func layout() {
+                FreesideFont.$screenshotDynamicTypeSize.withValue(testTypeSize) { super.layout() }
+            }
+
             func close() {
                 testWindow?.close()
                 testWindow = nil
+            }
+        }
+
+        /// Records the size each draw of its view reads. `fileprivate`, as
+        /// `@Observable`'s generated extension can't see a `private` type.
+        @Observable @MainActor fileprivate final class DrawRecorder {
+            struct Draw: Equatable {
+                let count: Int
+                let size: DynamicTypeSize?
+            }
+
+            var count = 0
+            @ObservationIgnored var draws: [Draw] = []
+        }
+
+        private struct RecordingView: View {
+            let recorder: DrawRecorder
+
+            var body: some View {
+                let count = recorder.count
+                let _ = recorder.draws.append(.init(count: count, size: FreesideFont.screenshotDynamicTypeSize))
+                Text("\(count)")
             }
         }
 
@@ -200,17 +290,15 @@
             var ancestor: NSView? = scroll
             while ancestor != nil && !(ancestor is ReaderHost) { ancestor = ancestor?.superview }
             let host = try #require(ancestor as? ReaderHost)
-            FreesideFont.$screenshotDynamicTypeSize.withValue(host.testTypeSize) {
-                // Let SwiftUI realize the lazy end rows, then include the
-                // viewport's padding after those rows settle at their real height.
-                for _ in 0..<5 {
-                    host.driver?.toEnd?()
-                    settle(host)
-                    scroll.contentView.scroll(
-                        to: NSPoint(x: 0, y: max(0, document.frame.maxY - scroll.contentSize.height)))
-                    scroll.reflectScrolledClipView(scroll.contentView)
-                    settle(host)
-                }
+            // Let SwiftUI realize the lazy end rows, then include the
+            // viewport's padding after those rows settle at their real height.
+            for _ in 0..<5 {
+                host.driver?.toEnd?()
+                settle(host)
+                scroll.contentView.scroll(
+                    to: NSPoint(x: 0, y: max(0, document.frame.maxY - scroll.contentSize.height)))
+                scroll.reflectScrolledClipView(scroll.contentView)
+                settle(host)
             }
             #expect(scroll.documentVisibleRect.maxY >= document.frame.maxY - 1)
             #expect(scroll.documentVisibleRect.minY < document.frame.maxY)
@@ -242,18 +330,14 @@
             return own + view.subviews.flatMap { mountedText(in: $0) }
         }
 
+        /// Lays out before each run of the run loop: an update the run loop
+        /// picks up first draws outside `ReaderHost.layout()`, at no size.
         private func settle(_ host: NSView) {
-            var ancestor: NSView? = host
-            while ancestor != nil && !(ancestor is ReaderHost) { ancestor = ancestor?.superview }
-            FreesideFont.$screenshotDynamicTypeSize.withValue((ancestor as? ReaderHost)?.testTypeSize) {
-                // Lazy rows materialize after mount, so keep the screenshot
-                // font bridge active throughout subsequent layout passes.
-                let deadline = Date().addingTimeInterval(0.3)
-                repeat {
-                    host.layoutSubtreeIfNeeded()
-                    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-                } while Date() < deadline
-            }
+            let deadline = Date().addingTimeInterval(0.3)
+            repeat {
+                host.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            } while Date() < deadline
         }
     }
 #endif
