@@ -4723,3 +4723,18 @@ memory.
 
 (Proposed in #1332; the owner accepts it by merging its pull request;
 [decision note](../../devlog/2026-11-28-2050-bootstrap-project-list.md).)
+
+## Revision 144 ("The New Build's Proof Reads an Old Build's Run"):
+
+1. **A started cordoned run's end is read on its host's current proof**
+   (Section [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes),
+   Execution Hosts): once such a run has started, the passed proof of the
+   configuration its host runs now authorizes reading its end. Its admitted
+   configuration still authorizes its launch, and nothing else does.
+
+Rejected: leaving the launcher's hash out of the configuration digest,
+superseding a started run's admission, ending the run lost without asking its
+host, and dropping the configuration check with no check before a relaunch.
+
+(Proposed in #3855; the owner accepts it by merging its pull request;
+[decision note](../../devlog/2026-11-29-1719-collect-after-build-replaced.md).)
