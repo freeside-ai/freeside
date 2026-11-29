@@ -1288,6 +1288,7 @@ func composeClaudeDriver(
 	if err != nil {
 		return nil, err
 	}
+	trouble.build, trouble.launcherBuild = cfg.ExecutionHosts.Build, named.otherBuild
 	// A canceled cordoned Launch cancels its run for good, so with a cordon
 	// the driver's lifetime ends only after every gate detaches, and the
 	// gates close first in the session group, before the driver cancels

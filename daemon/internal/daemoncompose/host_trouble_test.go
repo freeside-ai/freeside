@@ -2,6 +2,7 @@ package daemoncompose
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -368,6 +369,162 @@ func TestHostTroubleOffersTheDeclaration(t *testing.T) {
 	}
 	cancelLaunch(t, st.Store, b)
 	h.converges(t, st, 0)
+}
+
+// The other-build notice names both builds, the launcher's quoted, and the
+// launches the host holds, and offers the declaration over them. Until this
+// process has heard the launcher's build, an open notice keeps its text, but
+// not its offer, and a new one says the build isn't known.
+func TestHostTroubleNamesBothBuilds(t *testing.T) {
+	t.Parallel()
+	st := troubleStore(t)
+	a, b := holdLaunch(t, st.Store, "a"), holdLaunch(t, st.Store, "b")
+	var (
+		launcher string
+		heard    bool
+	)
+	compose := func() *hostTrouble {
+		h := testTrouble(st)
+		h.build = "daemon-build"
+		h.launcherBuild = func(id domain.ExecutionHostID) (string, bool) {
+			if id != namedTestHost {
+				t.Errorf("read the build of %s", id)
+			}
+			return launcher, heard
+		}
+		return h
+	}
+	key := troubleKey(domain.ExecutionHostOtherBuild, namedTestHost)
+	var first domain.AttentionItem
+	shows := func(step string, texts []string, launches ...domain.InvocationID) domain.AttentionItem {
+		t.Helper()
+		items := troubleItems(t, st.Store)
+		item := items[key]
+		if len(items) != 1 || item.HealthDiagnostic.Code != "execution_host_other_build" {
+			t.Fatalf("%s: open notices = %v, want the other-build one alone", step, items)
+		}
+		for _, text := range append(texts, "studio", string(namedTestHost), `"daemon-build"`) {
+			if !strings.Contains(item.Reason, text) {
+				t.Errorf("%s: notice = %s, want it to say %s", step, item.Reason, text)
+			}
+		}
+		var bound []domain.InvocationID
+		if item.HostLossBinding != nil {
+			for _, launch := range item.HostLossBinding.Launches {
+				bound = append(bound, launch.InvocationID)
+				if !strings.Contains(item.Reason, string(launch.InvocationID)) {
+					t.Errorf("%s: notice = %s, want it to name %s", step, item.Reason, launch.InvocationID)
+				}
+			}
+		}
+		if !slices.Equal(bound, launches) || item.Offers(domain.ActionDeclareHostLost) != (len(launches) > 0) {
+			t.Fatalf("%s: notice = %+v, want it to offer the declaration over %v", step, item, launches)
+		}
+		if first.ID == "" {
+			first = item
+		}
+		if item.ID != first.ID {
+			t.Fatalf("%s: notice %s opened, want %s rewritten", step, item.ID, first.ID)
+		}
+		return item
+	}
+	unknown := "hasn't said which"
+
+	setHostCondition(t, st.Store, namedTestHost, domain.ExecutionHostOtherBuild, true)
+	h := compose()
+	h.converges(t, st, 1)
+	shows("no build heard", []string{unknown}, a, b)
+	launcher, heard = "a\nbuild", true
+	h.converges(t, st, 1)
+	shows("the build heard", []string{`"a\nbuild"`, "until the builds match"}, a, b)
+	h.converges(t, st, 0)
+
+	// A restart forgets the build, and the host may stay silent.
+	launcher, heard = "", false
+	h = compose()
+	h.converges(t, st, 0)
+	shows("after a restart", []string{`"a\nbuild"`}, a, b)
+	cancelLaunch(t, st.Store, a)
+	h.converges(t, st, 1)
+	shows("a launch left, no build heard", []string{unknown}, b)
+	// A launcher too old to name its build was heard, so no text is kept.
+	launcher, heard = "next", true
+	h.converges(t, st, 1)
+	shows("the next build heard", []string{`"next"`}, b)
+	launcher = ""
+	h.converges(t, st, 1)
+	shows("an older launcher heard", []string{unknown}, b)
+	cancelLaunch(t, st.Store, b)
+	h.converges(t, st, 1)
+	shows("drained", []string{"once no launch is alive there"})
+
+	setHostCondition(t, st.Store, namedTestHost, domain.ExecutionHostOtherBuild, false)
+	h.converges(t, st, 1)
+	if items := troubleItems(t, st.Store); len(items) != 0 {
+		t.Fatalf("open notices = %v, want none once the builds match", items)
+	}
+}
+
+// A host in both states shows both notices over one binding. Declaring
+// through one concludes it, and the next pass takes the offer off the other.
+func TestHostTroubleDeclaresThroughEitherNotice(t *testing.T) {
+	t.Parallel()
+	for declared, other := range map[domain.ExecutionHostCondition]domain.ExecutionHostCondition{
+		domain.ExecutionHostUnreachable: domain.ExecutionHostOtherBuild,
+		domain.ExecutionHostOtherBuild:  domain.ExecutionHostUnreachable,
+	} {
+		t.Run(string(declared), func(t *testing.T) {
+			t.Parallel()
+			st := troubleStore(t)
+			h := testTrouble(st)
+			holdLaunch(t, st.Store, "a")
+			setHostCondition(t, st.Store, namedTestHost, declared, true)
+			setHostCondition(t, st.Store, namedTestHost, other, true)
+			h.converges(t, st, 1)
+			before := troubleItems(t, st.Store)
+			item, twin := before[troubleKey(declared, namedTestHost)], before[troubleKey(other, namedTestHost)]
+			if item.HostLossBinding == nil || !item.HostLossBinding.Equal(twin.HostLossBinding) ||
+				!item.Offers(domain.ActionDeclareHostLost) || !twin.Offers(domain.ActionDeclareHostLost) {
+				t.Fatalf("notices = %+v and %+v, want both to offer the declaration over one binding", item, twin)
+			}
+			if err := st.Store.Write(t.Context(), func(tx *store.WriteTx) error {
+				return tx.PutDevice(t.Context(), domain.Device{
+					ID: "device-1", DisplayName: "Phone", Status: domain.DeviceActive, PairedAt: activeResourceTestTime,
+				})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			service := signet.NewService(st.Store)
+			declare := func(item domain.AttentionItem) error {
+				_, err := service.Submit(t.Context(), signet.ClientCommand{
+					CommandID: "declare-" + string(item.ID), DeviceID: "device-1",
+					ExpectedEntityVersion: int64(item.ItemVersion),
+					Payload: signet.DecisionPayload{
+						ItemID: item.ID, Action: domain.ActionDeclareHostLost, ItemVersion: item.ItemVersion,
+					},
+				})
+				return err
+			}
+			if err := declare(item); err != nil {
+				t.Fatal(err)
+			}
+			if err := declare(twin); !errors.Is(err, signet.ErrHostLossStale) {
+				t.Fatalf("declaring again through the other notice = %v, want it refused as stale", err)
+			}
+			h.converges(t, st, 1)
+			after := troubleItems(t, st.Store)
+			for _, condition := range []domain.ExecutionHostCondition{declared, other} {
+				left := after[troubleKey(condition, namedTestHost)]
+				if left.HostLossBinding != nil || left.Offers(domain.ActionDeclareHostLost) ||
+					!strings.Contains(left.Reason, "declared lost") {
+					t.Errorf("the %s notice = %+v, want one that says the host was declared lost", condition, left)
+				}
+			}
+			if after[troubleKey(other, namedTestHost)].ID != twin.ID || after[troubleKey(declared, namedTestHost)].ID == item.ID {
+				t.Errorf("notices = %v, want %s rewritten and %s concluded", after, twin.ID, item.ID)
+			}
+		})
+	}
 }
 
 // The loop's first pass needs no change to act, and a change is shown at
