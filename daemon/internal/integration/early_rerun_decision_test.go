@@ -10,6 +10,8 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
+	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
+	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
@@ -385,5 +387,218 @@ func TestAnsweredCardOfAnUnfinishedRerunNeedsItsRerun(t *testing.T) {
 					run.Run.Outcome, run.Run.Lifecycle, err)
 			}
 		})
+	}
+}
+
+// runHold reads the run's current hold, nil when it has none.
+func runHold(t *testing.T, p *productionPublicationHarness) *domain.RunHoldObservation {
+	t.Helper()
+	var hold *domain.RunHoldObservation
+	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
+		observation, err := tx.ObserveRun(p.ctx, p.runID)
+		hold = observation.Hold
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return hold
+}
+
+// refusedStep is a refusal a pass can meet between its start and the recovery
+// of a blocked task. refuse starts or ends it.
+type refusedStep struct {
+	cause  domain.RunHoldReason
+	refuse func(p *productionPublicationHarness, refused bool)
+}
+
+var (
+	missingBase         = refusedFetch(domain.HoldExternalConflict, publish.ErrRemoteMissingBase)
+	trustProfileDrift   = refusedFetch(domain.HoldTrustBlocked, publish.ErrTrustProfileDrift)
+	instructionsRefused = refusedStep{
+		cause: domain.HoldTrustBlocked,
+		refuse: func(p *productionPublicationHarness, refused bool) {
+			p.transport.MaterializeBaseErr = nil
+			if refused {
+				p.transport.MaterializeBaseErr = publish.ErrMaterializationRefused
+			}
+		},
+	}
+)
+
+func refusedFetch(cause domain.RunHoldReason, refusal error) refusedStep {
+	return refusedStep{cause: cause, refuse: func(p *productionPublicationHarness, refused bool) {
+		p.transport.FailFetch(nil)
+		if refused {
+			p.transport.FailFetch(refusal)
+		}
+	}}
+}
+
+func stopAfterBlocked(lost error) productionCrashSeams {
+	return productionCrashSeams{afterBlocked: func() error { return lost }}
+}
+
+func stopAfterTerminal(lost error) productionCrashSeams {
+	return productionCrashSeams{transitionHook: func(
+		transition engine.DurableTransition, side engine.DurableTransitionSide,
+	) error {
+		if transition == engine.DurableTransitionTerminalCompletion && side == engine.DurableTransitionAfter {
+			return lost
+		}
+		return nil
+	}}
+}
+
+// TestHoldOverADecidedBlockWaits: the daemon dies after a block's card opens
+// and before its task finishes, the owner answers with a rerun, and the
+// restarted lane can't reach the recovery because an earlier step is refused.
+// The task waits under its run's hold, with no lane error, and finishes once
+// the step is allowed again (#3867).
+func TestHoldOverADecidedBlockWaits(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		seams func(error) productionCrashSeams
+		step  refusedStep
+	}{
+		{"missing base", stopAfterBlocked, missingBase},
+		{"trust profile drift", stopAfterBlocked, trustProfileDrift},
+		{"instruction materialization", stopAfterBlocked, instructionsRefused},
+		{"terminal already recorded", stopAfterTerminal, missingBase},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := newProductionPublicationHarness(t, "")
+			p.startAndRecordExport(t)
+			p.room.fail = true
+			lost := errors.New("stop before the blocked task finishes")
+			p.workflow = p.newEngine(t, tc.seams(lost), true)
+			if _, err := p.reconcileLanes(); !errors.Is(err, lost) {
+				t.Fatalf("interrupted pass: %v, want the seam's error", err)
+			}
+			blockedID := domain.ProductionBlockedItemID(p.runID)
+			blocked, err := p.attention.GetAttentionItem(p.ctx, blockedID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			repairPublicationTrustProfile(t, p)
+			const commandID = "rerun-over-refusal"
+			submitPublicationRerun(t, p, blocked, commandID)
+			p.room.fail = false
+			p.restartDurableState(t)
+			p.workflow = p.newEngine(t, productionCrashSeams{}, true)
+			tc.step.refuse(p, true)
+			assertDecidedBlockWaits(t, p, blockedID, tc.step.cause,
+				"production-publication/"+string(p.runID),
+				signet.PublicationReevaluationKey(p.runID, commandID))
+			if _, err := p.attention.GetRun(p.ctx, p.runID); err != nil {
+				t.Fatalf("waiting run doesn't read: %v", err)
+			}
+			if _, err := p.attention.ListRuns(p.ctx); err != nil {
+				t.Fatalf("runs don't list beside a waiting run: %v", err)
+			}
+			// Other work starts in the same passes that keep this task waiting.
+			unrelated := p.submitUnrelatedRun(t, "run-unrelated-to-waiting-block")
+			p.driver.Script(unrelated, fake.StageScript{PendingInspects: 100, Outcome: fake.OutcomeComplete})
+			p.now = p.now.Add(time.Minute)
+			if result, err := p.reconcileLanes(); err != nil || result.InvocationsStarted != 1 {
+				t.Fatalf("unrelated run beside a waiting block = %#v, %v, want it started", result, err)
+			}
+
+			assertWaitingBlockFinishes(t, p, tc.step)
+			publishThroughRerun(t, p)
+		})
+	}
+}
+
+// TestHoldOverADecidedRerunBlockWaits: a rerun's own block waits the same way.
+// Its milestone and its run's terminal were recorded before the hold, so
+// neither clears it.
+func TestHoldOverADecidedRerunBlockWaits(t *testing.T) {
+	t.Parallel()
+	p := newProductionPublicationHarness(t, "")
+	p.room.fail = true
+	p.startAndRecordExport(t)
+	if result, err := p.reconcileLanes(); err != nil || result.BlockedItemsCreated != 1 {
+		t.Fatalf("initial block = %#v, %v", result, err)
+	}
+	original, err := p.attention.GetAttentionItem(p.ctx, domain.ProductionBlockedItemID(p.runID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repairPublicationTrustProfile(t, p)
+	const first, second = "rerun-first-refused", "rerun-second-refused"
+	submitPublicationRerun(t, p, original, first)
+	lost := errors.New("stop before the rerun finishes")
+	p.workflow = p.newEngine(t, stopAfterBlocked(lost), true)
+	if _, err := p.reconcileLanes(); !errors.Is(err, lost) {
+		t.Fatalf("interrupted rerun: %v, want the seam's error", err)
+	}
+	blockedID := signet.ReevaluatedBlockedItemID(p.runID, first)
+	blocked, err := p.attention.GetAttentionItem(p.ctx, blockedID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviseTrustProfile(t, p, p.now.Add(2*time.Hour), func(input *domain.AutomationTrustProfileInput) {
+		input.AllowEnvironmentSecrets = !input.AllowEnvironmentSecrets
+	})
+	submitPublicationRerun(t, p, blocked, second)
+	p.room.fail = false
+	p.restartDurableState(t)
+	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
+	missingBase.refuse(p, true)
+	assertDecidedBlockWaits(t, p, blockedID, missingBase.cause,
+		signet.PublicationReevaluationKey(p.runID, first),
+		signet.PublicationReevaluationKey(p.runID, second))
+	assertWaitingBlockFinishes(t, p, missingBase)
+	publishThroughRerun(t, p)
+}
+
+// assertDecidedBlockWaits runs two due passes over a refused step and checks
+// that both leave the decided card and the rows alone, keep the run's cause,
+// and return no error.
+func assertDecidedBlockWaits(
+	t *testing.T, p *productionPublicationHarness, blockedID domain.ItemID,
+	cause domain.RunHoldReason, rows ...string,
+) {
+	t.Helper()
+	decided, err := p.attention.GetAttentionItem(p.ctx, blockedID)
+	if err != nil || decided.Item.Status != domain.StatusResolved {
+		t.Fatalf("decided block = %#v, %v", decided, err)
+	}
+	for range 2 {
+		p.now = p.now.Add(time.Minute)
+		waited, err := p.reconcileLanes()
+		if err != nil || waited != (engine.ReconcileResult{}) {
+			t.Fatalf("pass over a refused step = %#v, %v, want no work and no error", waited, err)
+		}
+		if card, err := p.attention.GetAttentionItem(p.ctx, blockedID); err != nil ||
+			card.Item.Status != domain.StatusResolved || card.Item.ItemVersion != decided.Item.ItemVersion {
+			t.Fatalf("waiting changed the decided block to %#v, %v", card, err)
+		}
+		for _, row := range rows {
+			assertRowPending(t, p, row)
+		}
+		if hold := runHold(t, p); hold == nil || hold.Reason != cause {
+			t.Fatalf("waiting run's hold = %#v, want %s", hold, cause)
+		}
+	}
+}
+
+// assertWaitingBlockFinishes ends the refusal and checks that the next due
+// pass finishes the blocked task and leaves its run without a hold.
+func assertWaitingBlockFinishes(t *testing.T, p *productionPublicationHarness, step refusedStep) {
+	t.Helper()
+	step.refuse(p, false)
+	if early, err := p.reconcileLanes(); err != nil || early.PublicationTasksCompleted != 0 {
+		t.Fatalf("pass inside the retry window = %#v, %v, want the task left waiting", early, err)
+	}
+	p.now = p.now.Add(time.Minute)
+	recovered, err := p.reconcileLanes()
+	if err != nil || recovered.PublicationTasksCompleted != 1 || recovered.BlockedItemsCreated != 1 {
+		t.Fatalf("pass after the refusal cleared = %#v, %v, want the blocked task finished", recovered, err)
+	}
+	if hold := runHold(t, p); hold != nil {
+		t.Fatalf("finished task left its run's hold %#v", hold)
 	}
 }
