@@ -161,11 +161,21 @@ func TestFullProvesEveryDenialInARealLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := &fakeRecorder{}
-	launcher := Launcher{Socket: serveSocket(t, cfg), Binary: "/bin/ls", Plist: "/etc/hosts"}
+	protected := filepath.Dir(cfg.RunsRoot)
+	// The launcher's binary is a file here, not a system one like /bin/ls.
+	// The sealed system volume can refuse a write there as read-only
+	// (EROFS) where System Integrity Protection doesn't refuse it first,
+	// and the suite counts only a permission refusal. Both the rule file's
+	// protected-root denial and the file's mode refuse a launch's write
+	// here, on every host.
+	binary := filepath.Join(protected, "freesided")
+	if err := os.WriteFile(binary, []byte("stand-in"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	launcher := Launcher{Socket: serveSocket(t, cfg), Binary: binary, Plist: "/etc/hosts"}
 	// The daemon's SSH key and its forwards' socket directory, in the
 	// protected root the runs root sits in, as under the daemon's state
 	// directory. The directory doesn't exist yet: the suite makes it.
-	protected := filepath.Dir(cfg.RunsRoot)
 	secrets := DaemonSecrets{
 		Files:      []string{filepath.Join(protected, "execution-hosts", "ssh", "id_ed25519")},
 		SocketDirs: []string{filepath.Join(protected, "hosts")},
