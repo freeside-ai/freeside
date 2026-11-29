@@ -328,6 +328,17 @@ func (tx *WriteTx) BindProposalItem(
 		if err := gateEffectProposalItemMerge(kind, item, merge); err != nil {
 			return fmt.Errorf("bind proposal item %q: %w", itemID, err)
 		}
+		if kind == domain.EffectFollowUpFiling {
+			// A policy-approved filing carries no card; refuse binding one so
+			// a card cannot open beside a policy approval.
+			policies, err := tx.countFollowUpFilingPolicyApprovals(ctx, instanceID)
+			if err != nil {
+				return fmt.Errorf("bind proposal item %q policy approvals: %w", itemID, err)
+			}
+			if policies > 0 {
+				return fmt.Errorf("bind proposal item %q: %w", itemID, ErrFollowUpFilingApprovalActorConflict)
+			}
+		}
 	default:
 		return fmt.Errorf("bind proposal item %q: type %q: %w", itemID, item.Type, errRowInconsistent)
 	}
@@ -1527,9 +1538,21 @@ func (tx *WriteTx) RecordProposalDecision(
 	if err := gateDecisionActionKind(action, kind); err != nil {
 		return fmt.Errorf("record proposal decision command %q: %w", commandID, err)
 	}
-	if kind == domain.EffectFollowUpFiling && action == domain.ActionApprove {
-		if err := tx.gateFollowUpFilingApproval(ctx, instanceID); err != nil {
-			return fmt.Errorf("record proposal decision command %q: %w", commandID, err)
+	if kind == domain.EffectFollowUpFiling {
+		// The second-actor rule for a filing: a policy approval
+		// (RecordPolicyFollowUpFilingApproval) is the other recorder, so no
+		// decision, a decline included, lands beside one.
+		policies, err := tx.countFollowUpFilingPolicyApprovals(ctx, instanceID)
+		if err != nil {
+			return fmt.Errorf("record proposal decision command %q policy approvals: %w", commandID, err)
+		}
+		if policies > 0 {
+			return fmt.Errorf("record proposal decision command %q: %w", commandID, ErrFollowUpFilingApprovalActorConflict)
+		}
+		if action == domain.ActionApprove {
+			if err := tx.gateFollowUpFilingApproval(ctx, instanceID); err != nil {
+				return fmt.Errorf("record proposal decision command %q: %w", commandID, err)
+			}
 		}
 	}
 	if kind == domain.EffectIssueComment {

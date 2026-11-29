@@ -845,6 +845,11 @@ lists only the names resolved against it. All under `daemon/`:
   gate against its search record, the post ledger the dispatcher re-gates
   against its approved instance on read, and the policy approval that
   stands in for a card when `gates.issue_comment` is off),
+  `internal/store/follow_up_filing_ledger.go` and
+  `internal/store/follow_up_filing_policy_approval.go` (the filing ledger
+  the filer re-gates against its approved instance on read, and the policy
+  approval that stands in for a card when `gates.follow_up_filing` is off
+  and the trust profile accepts the audited `issues` workflow set),
   `internal/domain/decision_surface.go`,
   `internal/domain/closure_approval.go`,
   `internal/domain/agent_decision.go`, `internal/domain/authorization.go`,
