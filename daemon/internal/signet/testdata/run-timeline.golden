@@ -117,6 +117,26 @@
       ]
     }
   ],
+  "verifications": [
+    {
+      "invocation_id": "verify-569-1",
+      "isolation_class": "cordoned_host_process",
+      "commands": [
+        {
+          "ordinal": 0,
+          "room": "project_image",
+          "isolation_class": "cordoned_host_process",
+          "execution_host_id": "daemon"
+        },
+        {
+          "ordinal": 1,
+          "room": "macos_host",
+          "isolation_class": "cordoned_host_process",
+          "execution_host_id": "daemon"
+        }
+      ]
+    }
+  ],
   "outcomes": {
     "posts": [
       {

@@ -4039,6 +4039,16 @@ components:
             invocation_id. Only the run timeline carries it.
           items:
             $ref: "#/components/schemas/InvocationAdmissionFacts"
+        verifications:
+          type: array
+          description: >
+            Where each verification of the run ran its recipe, one entry per
+            verification in the order its commands were recorded. Only the
+            run timeline carries it. An empty list on a run older than the
+            daemon that began recording commands is not proof nothing was
+            verified.
+          items:
+            $ref: "#/components/schemas/RunVerificationFacts"
         outcomes:
           $ref: "#/components/schemas/RunOutcomes"
         hold_history:
@@ -4102,6 +4112,14 @@ components:
           invocations: 1
           complete: true
         admissions: []
+        verifications:
+          - invocation_id: "verify-1"
+            isolation_class: "cordoned_host_process"
+            commands:
+              - ordinal: 0
+                room: "project_image"
+                isolation_class: "cordoned_host_process"
+                execution_host_id: "daemon"
         outcomes:
           posts:
             - effect_kind: follow_up_filing
@@ -9080,6 +9098,59 @@ components:
             gate.
           items:
             $ref: "#/components/schemas/IndependenceEntry"
+
+    RunVerificationFacts:
+      type: object
+      description: >
+        Where one verification ran its recipe, command by command, as the
+        daemon recorded it when it stored the verifier's report.
+      required: [invocation_id, isolation_class, commands]
+      properties:
+        invocation_id:
+          type: string
+          minLength: 1
+        isolation_class:
+          type: string
+          nullable: true
+          minLength: 1
+          description: >
+            The class the verdict is shown under: cordoned_host_process when
+            any command ran as a cordoned check, since the verdict is then no
+            stronger than that cordon; otherwise the class every placed
+            command shares. Null when no command recorded a placement or the
+            placed commands ran under different classes; commands names
+            each.
+        commands:
+          type: array
+          description: The verification's commands in recipe order.
+          items:
+            $ref: "#/components/schemas/VerificationCommandFacts"
+
+    VerificationCommandFacts:
+      type: object
+      description: Where one recipe command of a verification ran.
+      required: [ordinal, room, isolation_class, execution_host_id]
+      properties:
+        ordinal:
+          type: integer
+          minimum: 0
+          description: The command's index in the recipe.
+        room:
+          type: string
+          minLength: 1
+          description: The room the recipe named for the command.
+        isolation_class:
+          type: string
+          nullable: true
+          minLength: 1
+          description: >
+            The class of the room the command ran in. Null, with
+            execution_host_id, for a command that recorded no placement.
+        execution_host_id:
+          type: string
+          nullable: true
+          minLength: 1
+          description: The execution host the command ran on, an ExecutionHost id.
 
     IndependenceEntry:
       type: object

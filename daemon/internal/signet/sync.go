@@ -275,6 +275,9 @@ type RunTimeline struct {
 	// Admissions is what ran each admitted invocation of the run, as its
 	// execution or review admission recorded it, in admission order (#979).
 	Admissions []domain.InvocationAdmissionFacts `json:"admissions"`
+	// Verifications is where each verification of the run ran its recipe,
+	// command by command (#3627).
+	Verifications []RunVerificationFacts `json:"verifications"`
 	// Outcomes is what the run produced besides its pull request (#3149).
 	Outcomes RunOutcomes `json:"outcomes"`
 	// HoldHistory is every hold the run has been under, oldest first; the
@@ -1191,6 +1194,10 @@ func (s *Service) GetRunTimeline(ctx context.Context, id domain.RunID) (RunTimel
 		if err != nil {
 			return asRunObservationIntegrityError(err)
 		}
+		facts.verifications, err = runVerificationFacts(ctx, tx, id)
+		if err != nil {
+			return asRunObservationIntegrityError(err)
+		}
 		if err := readTimelineTimeFacts(ctx, tx, run.Value, observation, &facts); err != nil {
 			return err
 		}
@@ -1448,6 +1455,7 @@ func runTimeline(
 		Review:            facts.review,
 		BillableCostSoFar: facts.cost,
 		Admissions:        nonNilSlice(facts.admissions),
+		Verifications:     nonNilSlice(facts.verifications),
 		Outcomes:          outcomes,
 		HoldHistory:       nonNilSlice(facts.holdHistory),
 		Clocks:            domain.RunClocksOf(observation.Milestones, facts.finished, asOf),
@@ -1466,6 +1474,8 @@ type runProjectionFacts struct {
 	// admissions is read only for the run timeline, beside review, so the
 	// run list never pays for it.
 	admissions []domain.InvocationAdmissionFacts
+	// verifications is read only for the run timeline, beside admissions.
+	verifications []RunVerificationFacts
 	// holdHistory and finished are read only for the two timelines
 	// (readTimelineTimeFacts).
 	holdHistory []domain.RunHoldSpan

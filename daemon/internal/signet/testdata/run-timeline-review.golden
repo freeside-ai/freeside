@@ -51,6 +51,7 @@
   },
   "billable_cost_so_far": null,
   "admissions": [],
+  "verifications": [],
   "outcomes": {
     "posts": [],
     "findings": [],

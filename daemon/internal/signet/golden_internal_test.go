@@ -173,6 +173,21 @@ func TestSignetWireGoldens(t *testing.T) {
 			},
 		},
 	}
+	// A verification of a project with no image: every command ran as a
+	// cordoned check, so the verdict is shown as cordoned.
+	timelineFacts.verifications = []RunVerificationFacts{{
+		InvocationID: "verify-569-1", IsolationClass: new(domain.BackendCordonedHostProcess),
+		Commands: []VerificationCommandFacts{
+			{
+				Ordinal: 0, Room: "project_image",
+				IsolationClass: new(domain.BackendCordonedHostProcess), ExecutionHostID: new(domain.DaemonHostID),
+			},
+			{
+				Ordinal: 1, Room: "macos_host",
+				IsolationClass: new(domain.BackendCordonedHostProcess), ExecutionHostID: new(domain.DaemonHostID),
+			},
+		},
+	}}
 
 	cases := []struct {
 		name  string
