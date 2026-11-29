@@ -13,17 +13,22 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/publicationtext"
+	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
 // Follow-up filing proposals (plan §5.17, §7). A finding adjudication that
 // concludes "this is separate work" produces a follow_up_filing proposal and
-// its effect_proposal card, and nothing more: no decision, no approval, and no
-// forge write. A person decides the card. That holds with gates.follow_up_filing
-// off too: plan §5.17 lets a filing go without a card only once the trust
-// profile accepts the repository's audited issues workflow set, and nothing
-// builds that set yet, so the run gets one notice saying why (issue #3150).
+// no forge write. Who approves it follows gates.follow_up_filing in the run's
+// resolved policy: with the gate on, or a value that does not parse, it gets
+// its effect_proposal card and a person decides it. With the gate off and the
+// repository's latest trust profile accepting its audited issues workflows,
+// the proposal sits pending with no card so the follow-up filer can recheck
+// the issues set against the default branch and record the policy approval
+// before creating the issue, or open the card on drift. When the gate is off
+// and no current trust profile accepts the issues set, the filing takes its
+// card and the run gets one notice saying why.
 //
 // Two conclusions produce one. A deferred disposition does, in the
 // transaction that writes its row. An accepted park_separate_work route does,
@@ -563,11 +568,34 @@ func (w *productionPublicationWorkflow) proposeSeparateWorkFilings(
 	})
 }
 
+// issueWorkflowsAccepted reports whether the target repository's latest trust
+// profile accepts its issues workflows: it must read, validate, name the
+// target's repository ID, and carry an accepted set (a profile from before the
+// set was recorded carries none). Only a cancelled context is an error; every
+// other failure is a refusal, so a filing keeps its card under a profile that
+// cannot be read.
+func issueWorkflowsAccepted(ctx context.Context, tx *store.ReadTx, target domain.FollowUpFilingTarget) (bool, error) {
+	profile, err := tx.LatestTrustProfile(ctx, target.Repo)
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if err != nil {
+		return false, nil
+	}
+	return profile.Validate() == nil && profile.RepositoryID == target.RepositoryID &&
+		profile.AllowIssueWorkflows, nil
+}
+
 // allocateFollowUpFilings allocates the planned instances and opens a card
-// for each one this pass inserted, so a decided card is never reopened. An
-// entry with a draft takes the authored text and kind; any other takes the
-// composed text and no kind. When the run's gate is off, a pass that inserts
-// a filing also raises the run's one notice that it still takes its card.
+// for each one this pass inserted when the gate is on or the repository's
+// latest trust profile does not accept its issues workflows, so a decided card
+// is never reopened. An entry with a draft takes the authored text and kind;
+// any other takes the composed text and no kind. When the run's gate is off
+// and the trust profile accepts its issues workflows, each new filing sits
+// pending with no card so the filer can recheck the default branch and record
+// policy approval; when the gate is off and no current profile accepts that
+// set, a pass that inserts a filing opens its card and raises the run's one
+// notice saying why.
 func (w *productionPublicationWorkflow) allocateFollowUpFilings(
 	ctx context.Context,
 	tx *store.WriteTx,
@@ -577,9 +605,20 @@ func (w *productionPublicationWorkflow) allocateFollowUpFilings(
 	plan followUpFilingPlan,
 	drafts followUpFilingDrafts,
 ) error {
+	if len(plan.pending) == 0 {
+		return nil
+	}
 	batchID := followUpFilingBatchID(artifact.Digest)
 	now := w.attentionCreatedAt()
 	gated := domain.EffectGateOn(plan.policy, domain.WorkflowGateFollowUpFiling)
+	accepted := false
+	if !gated {
+		var err error
+		accepted, err = issueWorkflowsAccepted(ctx, &tx.ReadTx, plan.target)
+		if err != nil {
+			return err
+		}
+	}
 	for _, candidate := range plan.pending {
 		finding, err := tx.GetFinding(ctx, candidate.entry.FindingID)
 		if err != nil {
@@ -619,6 +658,9 @@ func (w *productionPublicationWorkflow) allocateFollowUpFilings(
 		if !inserted {
 			continue
 		}
+		if !gated && accepted {
+			continue
+		}
 		if _, err := signet.OpenFollowUpFilingItem(ctx, tx, w.artifacts, instance.ID, now); err != nil {
 			return err
 		}
@@ -631,12 +673,6 @@ func (w *productionPublicationWorkflow) allocateFollowUpFilings(
 	return nil
 }
 
-// followUpFilingAutonomyRefusedItemID identifies the one notice a run raises when
-// its gate is off and its filings still take their cards.
-func followUpFilingAutonomyRefusedItemID(runID domain.RunID) domain.ItemID {
-	return domain.ItemID("follow-up-filing-autonomy-refused-" + string(runID))
-}
-
 // recordFollowUpFilingAutonomyRefused raises the run's one notice that its
 // follow-up filings take their cards although gates.follow_up_filing is off,
 // and names the precondition that is missing.
@@ -644,9 +680,8 @@ func (w *productionPublicationWorkflow) recordFollowUpFilingAutonomyRefused(
 	ctx context.Context, tx *store.WriteTx, projectID domain.ProjectID, runID domain.RunID, repo string,
 ) error {
 	return w.recordRunProposalNotice(ctx, tx, projectID, runID,
-		followUpFilingAutonomyRefusedItemID(runID), "follow_up_filing_autonomy_refused", fmt.Sprintf(
-			"Follow-up issues for run %s still wait for your approval, although gates.follow_up_filing is off. Filing without a card needs the trust profile for %s to accept the repository's audited issues workflows, which an issue Freeside opens would start, and Freeside does not audit that set yet. Each filing has its card.",
-			runID, repo))
+		publish.FollowUpFilingAutonomyRefusedItemID(runID), "follow_up_filing_autonomy_refused",
+		publish.FollowUpFilingAutonomyRefusedReason(runID, repo))
 }
 
 // followUpFilingRefusalClass names a refusal no retry can clear: the run has

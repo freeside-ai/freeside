@@ -6052,10 +6052,6 @@ restores `auto_start` eligibility only for the non-Freeside-origin issues it
 admits that pass the intake proof check. Freeside-origin issues stay
 propose-only whatever the profile state.
 
-Not yet built: no unit builds the `issues` audit, so until one does every
-filing takes the card, with the notice naming the missing acceptance when its
-gate is off.
-
 ### 5.18 The World Model: Post-Merge Recompute and Frontier Projection
 
 After a merge, the daemon recomputes its map of the project: what completed,
