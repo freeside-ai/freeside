@@ -35,23 +35,24 @@ type uncordonedPlacement struct {
 // Simulator and desktop-control settings are honored; a host open to the
 // launch; and, under unattended, a passed proof of the class's
 // configuration on that host. A host is closed to the launch by each
-// condition that closes every launch, by a no_simulator or
-// no_desktop_control the class needs, by the conditions of the class's
-// settings on the daemon owner's account, and under unattended by
-// proof_not_current when this daemon yields no configuration for the class
-// on the host, or no passed proof of it exists there that declares the
-// class's unattended floor (domain.RequiredCapabilities), so a weaker proof
-// on one host never shadows a full one on another. It returns each open
-// host's placement, in id order, for the store to choose among by worktree,
-// load, and count (store.AdmissionOffers), and the conditions that close each
-// other host. When none is open it refuses with a
-// *domain.CordonedLaunchCapError naming every host and its conditions, with
-// none ahead, joined with errUncordonedHostsClosed. It writes nothing; the
-// store re-checks the run account (store.ReadTx.RequireUncordonedHost) and
-// the proof (store.ReadTx.RequireBackendConformant) when the admission is
-// recorded, and the start authority again before the driver starts it. Only
-// the store closes a host whose Simulator another run holds
-// (store.WriteTx.RequireSimulatorFree).
+// condition that closes every launch except the recorded proof_not_current,
+// which is the cordoned class's, by a no_simulator or no_desktop_control the
+// class needs, by the conditions of the class's settings on the daemon
+// owner's account, and under unattended by proof_not_current when this daemon
+// yields no configuration for the class on the host, or no passed proof of it
+// exists there that declares the class's unattended floor
+// (domain.RequiredCapabilities), so a weaker proof on one host never shadows a
+// full one on another. It returns each open host's placement, in id order, for
+// the store to choose among by worktree, load, and count
+// (store.AdmissionOffers), and the conditions that close each other host. When
+// none is open it refuses with a *domain.CordonedLaunchCapError naming every
+// host and its conditions, with none ahead, joined with
+// errUncordonedHostsClosed. It writes nothing; the store re-checks the run
+// account (store.ReadTx.RequireUncordonedHost) and the proof
+// (store.ReadTx.RequireBackendConformant) when the admission is recorded, and
+// the start authority again before the driver starts it. Only the store closes a
+// host whose Simulator or desktop another run holds
+// (store.WriteTx.RequireSimulatorFree, RequireDesktopControlFree).
 func (e *Engine) placeUncordoned(
 	ctx context.Context, mode domain.OperatingMode, class domain.RunnerBackendClass,
 ) ([]uncordonedPlacement, map[domain.ExecutionHostID][]domain.ExecutionHostCondition, error) {
@@ -109,6 +110,11 @@ func (e *Engine) uncordonedHostConditions(
 		closing[domain.ExecutionHostNoDesktopControl] = class.NeedsDesktopControl()
 	}
 	for _, observed := range host.Conditions {
+		// The cordoned class's proof decides this condition. The class's own
+		// proof decides here, below.
+		if observed.Condition == domain.ExecutionHostProofNotCurrent {
+			continue
+		}
 		if observed.Condition.ClosesEveryLaunch() || needs(observed.Condition) {
 			closing[observed.Condition] = true
 		}
@@ -128,7 +134,7 @@ func (e *Engine) uncordonedHostConditions(
 				len(domain.MissingCapabilities(proof.Capabilities, floor)) == 0
 			placement.capabilities = proof.Capabilities
 		}
-		closing[domain.ExecutionHostProofNotCurrent] = closing[domain.ExecutionHostProofNotCurrent] || !proved
+		closing[domain.ExecutionHostProofNotCurrent] = !proved
 	}
 	conditions := []domain.ExecutionHostCondition{}
 	for _, condition := range domain.AllExecutionHostConditions {
@@ -182,14 +188,14 @@ func refusedForHost(err error) bool {
 	}, func(refusal error) bool { return errors.Is(err, refusal) })
 }
 
-// unstartedSimulatorLaunch returns the admission of a closed workflow's
-// Simulator launch which the driver never started, or nil. It holds its host
-// until it ends (store.ReadTx.SimulatorLaunches), and nothing else would ever
-// end it. One the driver knows, or can't answer for, keeps its host: the
-// driver records how that one ends, or Stop ends it when the driver had saved
-// its intent and won't restart it in a closed workflow
-// (stage.ErrWorkflowClosed).
-func (e *Engine) unstartedSimulatorLaunch(
+// unstartedHostHolder returns the admission of a closed workflow's Simulator
+// or desktop-control launch which the driver never started, or nil. It holds
+// its host until it ends (store.ReadTx.SimulatorLaunches,
+// DesktopControlLaunches), and nothing else would ever end it. One the driver
+// knows, or can't answer for, keeps its host: the driver records how that one
+// ends, or Stop ends it when the driver had saved its intent and won't restart
+// it in a closed workflow (stage.ErrWorkflowClosed).
+func (e *Engine) unstartedHostHolder(
 	ctx context.Context, invocation domain.InvocationID,
 ) (*domain.ExecutionAdmission, error) {
 	var admission domain.ExecutionAdmission
@@ -203,7 +209,7 @@ func (e *Engine) unstartedSimulatorLaunch(
 	}); err != nil {
 		return nil, err
 	}
-	if !domain.RunnerBackendClass(admission.Backend).NeedsSimulator() {
+	if class := domain.RunnerBackendClass(admission.Backend); !class.NeedsSimulator() && !class.NeedsDesktopControl() {
 		return nil, nil
 	}
 	if _, err := e.driver.Inspect(ctx, invocation); !errors.Is(err, exec.ErrUnknownInvocation) {

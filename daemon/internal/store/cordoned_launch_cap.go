@@ -109,7 +109,9 @@ type cordonedPlacement struct {
 // host with room. A host is eligible when it was offered, its offer passes
 // the host's current proof (the mint conformance gate the admission then
 // passes again), it is in no condition that closes every launch, and it is
-// not under memory pressure. A host the caller closed reads as the conditions
+// not under memory pressure. For an uncordoned launch the recorded
+// proof_not_current closes no host: it is the cordoned class's proof, and the
+// offer's own proof decides. A host the caller closed reads as the conditions
 // it named, one with no offer as unreachable, and an offer its proof doesn't
 // cover as proof_not_current.
 // An uncordoned launch takes a place in its host's count like a cordoned
@@ -189,9 +191,15 @@ func (tx *WriteTx) placeAdmission(ctx context.Context, offers AdmissionOffers) (
 		open       []domain.ExecutionAdmission
 		proven     *domain.ExecutionAdmission
 	)
+	uncordoned := domain.RunnerBackendClass(first.Backend).Uncordoned()
 	for _, host := range hosts {
 		closed := make(map[domain.ExecutionHostCondition]bool)
 		for _, observed := range host.Conditions {
+			// The recorded proof_not_current is the cordoned class's. An
+			// uncordoned launch's own proof is checked on its offer below.
+			if observed.Condition == domain.ExecutionHostProofNotCurrent && uncordoned {
+				continue
+			}
 			if observed.Condition.ClosesEveryLaunch() {
 				closed[observed.Condition] = true
 			}
@@ -280,7 +288,7 @@ func (tx *WriteTx) placeAdmission(ctx context.Context, offers AdmissionOffers) (
 		var refusal error = &domain.CordonedLaunchCapError{
 			Hold: domain.CordonedLaunchHold{Hosts: considered, Ahead: ahead},
 		}
-		if domain.RunnerBackendClass(first.Backend).Uncordoned() {
+		if uncordoned {
 			refusal = errors.Join(ErrUncordonedUnplaced, refusal)
 		}
 		return cordonedPlacement{admission: *proven, capped: true, refusal: fmt.Errorf(

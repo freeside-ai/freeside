@@ -142,3 +142,66 @@ func TestTwoDesktopControlAdmissionsHaveOneWinner(t *testing.T) {
 	}
 	wantSimulatorInUse(t, st, loser, "the later of two at once", "studio")
 }
+
+// TestUncordonedPlacementReadsItsOwnProof: placement under unattended ignores
+// a host's recorded proof_not_current for an uncordoned launch, whose offer
+// its own class's proof decides, and keeps reading it for a cordoned one.
+func TestUncordonedPlacementReadsItsOwnProof(t *testing.T) {
+	t.Parallel()
+	const digest domain.Digest = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+	for _, class := range []domain.RunnerBackendClass{
+		domain.BackendUncordonedDesktopHostProcess, domain.BackendUncordonedSimulatorHostProcess,
+	} {
+		t.Run(string(class), func(t *testing.T) {
+			t.Parallel()
+			st := cordonedCapStore(t, "1-launch")
+			addCapHost(t, st, "studio")
+			setCapHostCondition(t, st, "studio", domain.ExecutionHostProofNotCurrent)
+			place := func(class domain.RunnerBackendClass) (placement cordonedPlacement) {
+				t.Helper()
+				admission := cordonedCapAdmission(t, "1-launch", class, "studio")
+				admission.OperatingMode, admission.BackendConfigurationDigest = domain.ModeUnattended, digest
+				if err := st.Write(t.Context(), func(tx *WriteTx) (err error) {
+					placement, err = tx.placeAdmission(t.Context(), OfferAdmission(admission))
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				return placement
+			}
+			prove := func(class domain.RunnerBackendClass) {
+				t.Helper()
+				capabilities, _ := domain.ProvableCapabilities(class)
+				proof, err := domain.NewBackendConformance(domain.BackendConformanceInput{
+					Backend: class, Outcome: domain.ConformancePassed, ConfigurationDigest: digest,
+					Capabilities: capabilities, ProvedAt: cordonedCapAt,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := st.WriteInternal(t.Context(), func(tx *InternalTx) error {
+					_, err := tx.RecordBackendConformance(context.Background(), "studio", proof)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The cordoned proof is there, and the recorded condition still
+			// closes the host to a cordoned launch.
+			prove(domain.BackendCordonedHostProcess)
+			wantCordonedCapRefusal(t, place(domain.BackendCordonedHostProcess).refusal, "a cordoned launch",
+				domain.CordonedLaunchHold{Hosts: []domain.CordonedLaunchHost{
+					closedHost(domain.DaemonHostID, domain.ExecutionHostUnreachable),
+					closedHost("studio", domain.ExecutionHostProofNotCurrent),
+				}})
+			// No offer is proven, so the conformance gate refuses the launch.
+			if got := place(class); got.capped {
+				t.Fatalf("an uncordoned launch with only a cordoned proof was placed: %+v", got)
+			}
+			prove(class)
+			if got := place(class); !got.capped || got.refusal != nil || got.admission.Host() != "studio" {
+				t.Fatalf("an uncordoned launch with its own proof: placed on %q, %v", got.admission.Host(), got.refusal)
+			}
+		})
+	}
+}

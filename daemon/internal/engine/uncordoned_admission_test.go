@@ -239,6 +239,62 @@ func TestUnattendedUncordonedPlacementNeedsTheHostsProof(t *testing.T) {
 	}
 }
 
+// TestUncordonedLaunchIsJudgedByItsOwnProof: under unattended, a host whose
+// cordoned proof is recorded as not current takes an uncordoned launch whose
+// own class is proven there, and a host proven only for the cordoned class
+// takes none. Under attended_dev no class needs a proof, so neither host is
+// closed.
+func TestUncordonedLaunchIsJudgedByItsOwnProof(t *testing.T) {
+	t.Parallel()
+	for _, class := range []domain.RunnerBackendClass{
+		domain.BackendUncordonedSimulatorHostProcess, domain.BackendUncordonedDesktopHostProcess,
+		domain.BackendUncordonedSimulatorDesktopHostProcess,
+	} {
+		t.Run(string(class), func(t *testing.T) {
+			t.Parallel()
+			f := newInputFilesFixture(t)
+			addRunnerHost(t, f.store, "approved", domain.ExecutionHostProofNotCurrent)
+			addRunnerHost(t, f.store, "cordoned")
+			digest := agentTestDigest("4")
+			f.engine.admission.uncordonedConfiguration = func(domain.ExecutionHostID, domain.RunnerBackendClass) domain.Digest {
+				return digest
+			}
+			for host, proven := range map[domain.ExecutionHostID]domain.RunnerBackendClass{
+				"approved": class, "cordoned": domain.BackendCordonedHostProcess,
+			} {
+				capabilities, _ := domain.ProvableCapabilities(proven)
+				proof, err := domain.NewBackendConformance(domain.BackendConformanceInput{
+					Backend: proven, Outcome: domain.ConformancePassed, ConfigurationDigest: digest,
+					Capabilities: capabilities, ProvedAt: agentTestAt,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := f.store.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+					_, err := tx.RecordBackendConformance(context.Background(), host, proof)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			placements, closed, err := f.engine.placeUncordoned(t.Context(), domain.ModeUnattended, class)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(placements) != 1 || placements[0].host != "approved" || placements[0].digest != digest {
+				t.Fatalf("placements = %+v, want the host with the class's own proof alone", placements)
+			}
+			if got, want := closed["cordoned"], []domain.ExecutionHostCondition{domain.ExecutionHostProofNotCurrent}; !reflect.DeepEqual(got, want) {
+				t.Fatalf("the host proven only for the cordoned class is closed by %v, want %v", got, want)
+			}
+			placements, _, err = f.engine.placeUncordoned(t.Context(), domain.ModeAttendedDev, class)
+			if err != nil || len(placements) != 2 {
+				t.Fatalf("attended placements = %+v, %v; want both hosts", placements, err)
+			}
+		})
+	}
+}
+
 // TestUncordonedSettingsFollowTheRunsFirstWriterClass: the settings change
 // a run's class only before its first writer admission. Turning the
 // Simulator on after a cordoned first writer, or off after an uncordoned
@@ -283,12 +339,15 @@ func TestUncordonedSettingsFollowTheRunsFirstWriterClass(t *testing.T) {
 }
 
 // TestClosedWorkflowFreesAnUnstartedSimulatorLaunchsHost: closing the
-// workflow of an admitted Simulator launch ends it, and frees its host, only
-// when the driver never started it, and only in the engine's own pass.
+// workflow of an admitted Simulator or desktop-control launch ends it, and
+// frees its host, only when the driver never started it, and only in the
+// engine's own pass.
 func TestClosedWorkflowFreesAnUnstartedSimulatorLaunchsHost(t *testing.T) {
 	t.Parallel()
+	const desktop = "desktop control, never started"
 	for name, inspect := range map[string]error{
 		"never started": exec.ErrUnknownInvocation,
+		desktop:         exec.ErrUnknownInvocation,
 		// The driver records this start's failed outcome and saves no intent.
 		"start refused":       exec.ErrUnknownInvocation,
 		"started":             nil,
@@ -298,7 +357,7 @@ func TestClosedWorkflowFreesAnUnstartedSimulatorLaunchsHost(t *testing.T) {
 			t.Parallel()
 			f := newInputFilesFixture(t)
 			f.composeCordon()
-			setUncordoned(f.engine, true, false)
+			setUncordoned(f.engine, name != desktop, name == desktop)
 			addRunnerHost(t, f.store, "studio")
 			admission, _, err := f.admitAs(t, domain.RoleImplementer)
 			if err != nil {
@@ -318,7 +377,9 @@ func TestClosedWorkflowFreesAnUnstartedSimulatorLaunchsHost(t *testing.T) {
 				t.Helper()
 				var launches []domain.InvocationID
 				if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
-					launches, err = tx.SimulatorLaunches(t.Context(), "studio")
+					if launches, err = tx.SimulatorLaunches(t.Context(), "studio"); name == desktop {
+						launches, err = tx.DesktopControlLaunches(t.Context(), "studio")
+					}
 					return err
 				}); err != nil {
 					t.Fatal(err)
@@ -339,7 +400,7 @@ func TestClosedWorkflowFreesAnUnstartedSimulatorLaunchsHost(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if name == "never started" {
+			if name == "never started" || name == desktop {
 				// Beside the pass, the launch may be starting.
 				if retired, err := f.engine.retireClosedInvocationIntent(t.Context(), entry, f.run.ID, nil, false); err != nil || retired || !holds() {
 					t.Fatalf("beside the pass: retired %t, %v, holds %t; want it left", retired, err, holds())
