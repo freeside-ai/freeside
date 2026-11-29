@@ -121,9 +121,10 @@ calibration classes.
 Verify each; on any failure, stop and report for owner direction rather
 than planning around it:
 
-- **Prior units merged.** The prior wave's unit list is all merged. Owner-run
-  entries are not units (docs/coordination.md, Tracking Issues). Stragglers:
-  list them and stop.
+- **Prior units merged.** The prior wave's unit list is all merged, where a
+  preparation unit closed as completed counts as merged. Owner-run entries
+  are not units (docs/coordination.md, Tracking Issues). Stragglers: list
+  them and stop.
 - **Prior review dispositioned.** The prior wave's adversarial review (§11)
   has its findings summary on that tracking issue, and every filed finding
   is closed, deferral-labeled, or declined with a note.
@@ -295,18 +296,30 @@ return contract is one line per surface: the surface, exists or not, and
   section lists, and one that no unit creates becomes its own unit, which
   the proof `starts-after`. Run `scripts/check-proof-clauses.py` on the
   unit's body, as that section shows, before Close Out; fix every refusal,
-  because no exit run starts on a unit the check refuses. A mid-wave exit
-  rehearsal is a second unit, `starts-after` the first front's or the first
-  chain head's last unit. It runs only the fixture pass that skill defines
-  (Rehearse Before The Operator) on the fixture repository against the
-  midpoint build, not the skill's preflight, whose resolved-exit-set check
-  can't hold mid-wave, and files what it finds against this wave. It is not
-  a proof unit: its Acceptance lines take no fields, and the check doesn't
-  run on it. Neither unit closes through a
-  merged PR and both start by the owner's word, so both carry
-  `needs-human` and no milestone and go under `### Owner-run`
-  (docs/coordination.md, Tracking Issues). Without the label the
-  scheduling-state report lists them as `invisible`.
+  because no exit run starts on a unit the check refuses. Beside it goes its
+  preparation unit (that skill's Prepare Without The Owner), in the shape
+  docs/coordination.md gives (Tracking Issues, Proofs): `kind:chore`, the
+  wave milestone, the flat Units list, Scope "none", and the exit proof's
+  own `starts-after` lines, with the proof, tracker, and, once chosen, the
+  target and template named. Its Acceptance is the ready record, and lists
+  its host needs in `scripts/read-host.py`'s terms: the `container` CLI and
+  the exit-root machine file. Its Acceptance also has the `Budget:` line, a
+  count of rehearsal attempts: ask the owner for it, and never pick it. Name
+  the unit in the exit proof's Preparation section, outside Dependencies. A
+  mid-wave exit rehearsal is a third unit, `starts-after` the first front's
+  or the first chain head's last unit. It runs only the fixture pass that
+  skill defines (Rehearse Before The Operator) on the fixture repository
+  against the midpoint build, not the skill's preflight, whose
+  resolved-exit-set check can't hold mid-wave, and files what it finds
+  against this wave. Neither it nor the preparation unit is a proof unit:
+  their Acceptance lines take no fields, and the check doesn't run on them.
+  The exit proof and the mid-wave rehearsal start by the owner's word and
+  don't close through a merged PR, so both carry `needs-human` and no
+  milestone and go under `### Owner-run` (docs/coordination.md, Tracking
+  Issues). Without the label the scheduling-state report lists them as
+  `invisible`. The preparation unit closes without a PR too but carries no
+  `needs-human`: it needs none of the owner's time, and as a scheduled unit
+  it starts through the wave's pickup door like any other.
 - **Carry prior findings.** Find every open deferral a prior audit or exit
   run filed against a criterion this wave's exit claims. Each is scheduled
   in this wave or carved out of the exit by a recorded owner decision; ask

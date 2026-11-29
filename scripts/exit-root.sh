@@ -137,7 +137,8 @@
 # step 4's render, then:
 #   a. Reads .freeside/verify.json at the fetched tip, the bytes
 #      `freesided onboard` reads, and builds the project image with
-#      freeside-project-image, which runs every recipe command in the image.
+#      freeside-project-image, which runs the recipe's project_image
+#      commands that don't ask for history in the image.
 #      The builder gets only the image flags from the machine file's
 #      onboard_args lists (see builder_flags) and
 #      -local-registry-port exit_root.rehearsal.local_registry_port, a

@@ -23,6 +23,12 @@ What it reads:
 - The Apple `container` CLI on PATH: it runs `container --version` and
   nothing else, and parses the output the way ParseRuntimeVersion in
   daemon/internal/ward/runtime_cli.go does.
+- The host's memory: its physical size, its pressure level (the key the
+  daemon's own pressure hold reads, daemon/internal/cordon/
+  memory_pressure_darwin.go; 1 is normal), and the free-memory percentage
+  `memory_pressure -Q` reports, all from one `sysctl -n` call. The rule
+  that compares them with what a rehearsal needs is the exit-run skill's
+  (Prepare Without The Owner), not this script's.
 - Whether the exit-root machine file exists and parses as a JSON object.
   It prints no value from the file.
 - The whole scripts/read-prod.py report, from running that script with the
@@ -35,10 +41,10 @@ changes `prod`, or read the host's own logins (`gh`, Claude, Codex). It
 writes nothing.
 
 Output: one JSON object with `read_at`, `platform`, `container`,
-`exit_root_machine`, and `prod`. Each section is an object of facts, or a
-string `not read: <reason>` when its source is missing or answered in a
-shape this script doesn't recognize; one section failing never hides the
-others.
+`memory`, `exit_root_machine`, and `prod`. Each section is an object of
+facts, or a string `not read: <reason>` when its source is missing or
+answered in a shape this script doesn't recognize; one section failing
+never hides the others.
 
 Exit codes:
   0  the report printed, whatever state the host is in
@@ -59,6 +65,12 @@ from pathlib import Path
 
 CONTAINER_VERSION_PREFIX = 'container CLI version '
 CONTAINER_TIMEOUT = 10
+MEMORY_KEYS = {
+    'physical_bytes': 'hw.memsize',
+    'pressure_level': 'kern.memorystatus_vm_pressure_level',
+    'free_percent': 'kern.memorystatus_level',
+}
+SYSCTL_TIMEOUT = 10
 # read-prod.py makes up to three network calls of 5 seconds each, plus git.
 READ_PROD_TIMEOUT = 60
 
@@ -102,6 +114,27 @@ def read_container() -> dict | str:
     if version is None:
         return f'not read: {cli} --version printed unrecognized output {json.dumps(out.strip()[:120])}'
     return {'cli': cli, 'version': version}
+
+
+def read_memory() -> dict | str:
+    # The keys are macOS's, so another system's sysctl fails on them and
+    # needs no check of its own here.
+    cli = shutil.which('sysctl')
+    if cli is None:
+        return 'not read: no sysctl on PATH'
+    try:
+        done = subprocess.run([cli, '-n', *MEMORY_KEYS.values()], stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=SYSCTL_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return f'not read: {cli} took over {SYSCTL_TIMEOUT}s'
+    except OSError as error:
+        return f'not read: {cli}: {error.strerror}'
+    if done.returncode != 0:
+        return f'not read: {cli} exited {done.returncode}'
+    lines = done.stdout.decode(errors='replace').splitlines()
+    if len(lines) != len(MEMORY_KEYS) or not all(line.isascii() and line.isdigit() for line in lines):
+        return f'not read: {cli} printed something other than {len(MEMORY_KEYS)} numbers'
+    return dict(zip(MEMORY_KEYS, map(int, lines)))
 
 
 def read_machine(path: Path) -> dict | str:
@@ -162,6 +195,7 @@ def main() -> int:
         'read_at': now.isoformat(timespec='seconds'),
         'platform': read_platform(),
         'container': read_container(),
+        'memory': read_memory(),
         'exit_root_machine': read_machine(machine),
         'prod': read_prod(args),
     }

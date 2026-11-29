@@ -28,15 +28,16 @@ An exit run is this runbook from start to finish. The exit-run skill
 whether a step counts, and what to record; each step's procedure is in the
 section it links.
 
-1. Rehearse the real configuration on an `ephemeral` root of its own, on
-   the build the real run will use, before the operator is booked and
-   before `prod` pauses: `bash scripts/exit-root.sh --rehearse --pass
+1. Prepare with nobody booked (the exit-run skill, Prepare Without The
+   Owner), on the build the real run will use and before `prod` pauses.
+   Its center rehearses the real configuration on an `ephemeral` root of
+   its own: `bash scripts/exit-root.sh --rehearse --pass
    <label> --template <dir> --build <sha> <name>` builds the real project's
    image, runs its recipe proof, and probes the real lineup on that image
    ([Rehearse Before The Real Run](#rehearse-before-the-real-run), **The
    real configuration**). It needs no App authority, so `prod` needs no
    pause, but its build and probe VMs run outside `prod`'s memory budget:
-   run it while the host has that headroom, or with `prod` idle.
+   the **Headroom** check there comes before each rehearsal.
 2. Pause `prod` when it executes, before any command that takes the App
    authority: the pre-spend checks, the first `exit-root.sh` pass after
    the rehearsal, or the deputy
@@ -46,9 +47,10 @@ section it links.
    with the writer lineup chosen under
    [Choose The Real Run's Writers](#choose-the-real-runs-writers), then run
    the pre-spend checks on its root ([Start And Verify](#start-and-verify)).
-   `bash scripts/exit-root.sh --template <dir>` can stand the root up from
-   a pass directory of the operator's own
-   ([Rehearse Before The Real Run](#rehearse-before-the-real-run)); that
+   Preparation has already written them as a template, and the run uses
+   those files unchanged: stand the root up with
+   `bash scripts/exit-root.sh --template <dir>` from it
+   ([Rehearse Before The Real Run](#rehearse-before-the-real-run)). That
    template leaves `repository.base_sha` out, so every run renders the tip
    of `main` it fetches.
 4. Stand up a fresh root for the fixture pass with `bash
@@ -539,8 +541,9 @@ on the SHA the fixture pass and the real run use, with the real run's
 template. On a new root it fetches the template's `repository.base_ref`,
 builds `freesided` and `freeside-project-image` at `<sha>`, reads
 `.freeside/verify.json` at the fetched tip, and builds the project image
-with the same builder `freesided onboard -approve` runs, which runs every
-recipe command in the image as root. It then renders the root's settings
+with the same builder `freesided onboard -approve` runs, which runs the
+recipe's `project_image` commands that don't ask for history in the image
+as root. It then renders the root's settings
 with that image as `images.agent` and runs `freesided probe-lineup` with
 the real writer, reviewer, and judgment lineup and no rig token. A writer
 call copies the setup token into a probe container and exports it, the
@@ -573,9 +576,91 @@ fails, with the failure's log tail. A Codex reviewer whose
   before the real root onboards, onboarding's recipe proof checks the new
   tip at preflight.
 
-An owner-run proof such as #3208 runs the same command first, with a
-template naming its project and lineup. The exit-run skill (Rehearse The
-Real Configuration) says what a failure stops and how it is recorded.
+The exit-run skill (Prepare Without The Owner) says who runs it for a
+proof, an owner-run proof such as #3208 included, how many attempts it may
+take, what a failure stops, and how it is recorded.
+
+**Headroom.** The rehearsal's VMs run outside `prod`'s memory budget, so
+check the host right before each rehearsal. Run it only when the `memory`
+section of `python3 -I scripts/read-host.py` shows both:
+
+- `pressure_level` is exactly 1 (normal), the test the daemon's own
+  pressure hold makes (`daemon/internal/cordon/memory_pressure_darwin.go`).
+- `physical_bytes` × `free_percent` / 100 is at least **5888 MiB
+  (6,174,015,488 bytes)**.
+
+The figure is the most the rehearsal's VMs can hold at once:
+
+| VM | MiB, with 256 MiB overhead | Source |
+| --- | --- | --- |
+| Image builder | 2048 + 256 | `BuilderSize`, `daemon/internal/projectimage/builder_vm.go:24` (a stand-in; below) |
+| Loopback registry | 1024 + 256 | `RegistrySize`, `daemon/internal/projectimage/builder_vm.go:29` |
+| One proof container | 2048 + 256 | `proofSize`, `daemon/internal/projectimage/apple.go:461` |
+
+Proofs run one at a time (`proveOffline` and `proveRecipe`,
+`daemon/internal/projectimage/builder.go`), and the lineup probe's
+containers run one at a time after the build, at `DefaultLaunchSize` for a
+review, 1024 MiB (`daemon/internal/ward/lineup_probe.go:459`), which is
+less than a proof's. The overhead is the value recorded for Apple
+`container` 1.1.0 (`vmOverheadMiB`, `daemon/internal/ward/sizes.go`); with
+another version, use its own entry there, and with no entry the figure
+isn't known and the check fails.
+
+It is an upper bound on one assumption: `freeside-project-image` doesn't
+set `ManageBuilder`
+(`daemon/internal/projectimage/builder.go:168`), so `container build`
+starts the builder VM at the runtime's own default, which no source line
+names. `BuilderSize` stands in for it. When `container builder status`
+shows a builder running with more memory than that, add the difference. A
+builder or registry already running has some of its memory out of the free
+figure already, which only makes the check stricter. The check is a
+reading at one moment and reserves nothing: an executing `prod` can still
+start a launch after it.
+The commands below run on the host, in no VM, and aren't in the figure.
+
+**The commands the image leaves out.** The image build runs no
+`macos_host` command and no command with `"history": true`. List them from
+the recipe the rehearsal read:
+
+```sh
+jq -r '.commands[] | objects | select(.room == "macos_host" or .history) | (if .history then "history: " else "" end) + (.argv | @sh)' <root>/rehearsal/verify.json
+```
+
+Each line is one command, quoted for the shell. A history command has no
+candidate to read before the run. Run each of the others on the host, its
+line pasted as `<argv>`, from a fresh archive of the tip the rehearsal fetched
+(`building the project image at <tip>` in its output), where `<checkout>`
+is the repository checkout the machine file names. The archive goes in a
+directory named `workspace` inside a new directory, because a command can
+write beside its workspace (`APP_MACVERIFY=1` makes `scripts/check.sh` use
+`../derived-data` and `../source-packages`):
+
+```sh
+job=$(mktemp -d) && mkdir "$job/workspace" "$job/home" "$job/tmp" &&
+  git -C <checkout> archive -o "$job/tip.tar" <tip> &&
+  tar -xf "$job/tip.tar" -C "$job/workspace" &&
+  (cd "$job/workspace" && env -i HOME="$job/home" TMPDIR="$job/tmp" LC_ALL=C \
+    PATH="$(go env GOROOT)/bin:/usr/bin:/bin:/usr/sbin:/sbin" <argv>)
+```
+
+The environment is the slot's (`commandEnv`,
+`daemon/internal/macverify/room.go`) as far as a host without the slot has
+it, so the command inherits none of the session's variables. A slot also
+sets `FREESIDE_VERIFY_PORTS` and the Go cache's variables, and seeds
+`../source-packages`. Go is online here and offline in a slot, so a pass
+doesn't show that the slot's Go cache holds what the command needs. Use a new
+directory for each command, and never a candidate or a pull request head: the
+command runs as the session's own account, outside the executor's slot, with
+that account's files and network. When the proof's
+settings carry `macos_verification`, also check the install, read-only and
+from the pinned build, with the flags the settings give (`-slots` is a
+count, and `-slot-prefix` is the slot names without their number) and any
+other flag the install was made with, since the check otherwise compares
+with the defaults:
+
+```sh
+<root>/builds/<sha>/freesided macverify check -root <root setting> -slots <count> -slot-prefix <prefix> -port-base <port_base>
+```
 
 **Root and build.** Use a fresh root and a `freesided` built from a clean
 checkout of the SHA the real run will use, with the version flag in

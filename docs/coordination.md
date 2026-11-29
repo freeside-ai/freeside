@@ -148,6 +148,12 @@ comment lease is subsumed (no further expiry), retaining the comment's
 `created_at` and numeric ID when arbitration needs its ordering key. Closing
 that PR unmerged releases the claim; merging closes the issue normally.
 
+A preparation unit (Tracking Issues, Proofs) opens no PR, so its claim names
+a branch that is never created and the comment lease is its whole claim:
+work that outlasts 48 hours needs a new claim comment. The comment that
+closes the unit, or records its stop, carries the release lines, so a
+reopened unit isn't seen as claimed.
+
 Freeside's specification comment
 ([docs/plan.md §5.11](plan.md#the-specification-comment)) is also a claim,
 the daemon's. The project's Freeside App posts it on a label-intake task's
@@ -246,11 +252,12 @@ the outcome hits a Decision notes trigger or the mandatory-note list.
      handoff and integration checks.
    An unknown or materially ambiguous relationship is `starts-after` until the
    planner resolves it.
-5. When the unit's plan lists host needs (Stages), fetch `origin` and run
-   `python3 -I scripts/read-host.py` before claiming. If the host lacks one,
-   don't claim or start. Ask the owner a host question instead: move the unit
-   to a host that has it, or accept a named stand-in that the PR then records.
-   Never substitute a stand-in on your own.
+5. When the unit's plan (Stages) or a preparation unit's Acceptance lists
+   host needs, fetch `origin` and run `python3 -I scripts/read-host.py`
+   before claiming. If the host lacks one, don't claim or start. Ask the
+   owner a host question instead: move the unit to a host that has it, or
+   accept a named stand-in that the PR then records. Never substitute a
+   stand-in on your own.
 
 Nothing else gates the start: a session doesn't compare its scope with other
 claims or open PRs, doesn't wait on another unit's reservation, and doesn't
@@ -700,8 +707,41 @@ own additions to that format.
   never appears in **Startable now**. An Owner-run entry isn't a scheduling
   listing: the unit stays unmilestoned and fiat-only, and the half-scheduled
   check skips it.
-- **Owner-run proofs.** An owner-run proof's Acceptance, on any tracker,
-  follows Proof Units.
+- **Proofs.** An owner-run proof, on any tracker, is scheduled as two units:
+  the proof, and a preparation unit an agent runs with nobody booked
+  (`.claude/skills/exit-run/SKILL.md`, Prepare Without The Owner). A
+  maintainer prerequisite and a mid-wave rehearsal aren't proofs and get
+  none. The proof's Acceptance follows Proof Units; the preparation unit's
+  doesn't.
+  - The preparation unit is a `kind:chore` issue without `needs-human`, on
+    its own line in the flat Units list. Its Dependencies field takes the
+    same `starts-after` lines as the proof's, because it rehearses the
+    build those units produce, and its Scope is "none". Its Objective names
+    the exit-run skill, so a session that reads only the issue runs that
+    and opens no pull request. Its Acceptance is the ready record, and
+    lists the host needs (the `container` CLI and the exit-root machine
+    file).
+  - It names its proof, its tracker, the target once chosen, and the
+    template's location once one exists. The template holds the target's
+    own files, so a unit with no target doesn't start.
+  - Its Acceptance carries a line `Budget: <n> rehearsal attempts`. The
+    owner sets the count when the proof is scheduled: the planner asks for
+    it and never picks it. A unit with no budget doesn't start.
+  - The proof names it in a Preparation section after Dependencies
+    (`Preparation unit: #N`), never in the Dependencies field. A
+    `starts-after` line would read as satisfied once the unit closes, even
+    after its ready record lapsed; the exit-run skill's gate checks the
+    record itself.
+  - Dropping `needs-human` grants no start. On an ad hoc tracker the unit
+    starts by the owner's `Handle #N`; in an active wave it can be
+    scheduled. Either way the owner's attended time is no longer the start
+    condition.
+  - It closes as completed, with no pull request, when its ready record is
+    posted, and then counts as merged: the closing session ticks its line
+    and applies the format's refresh on each open tracker that lists it. A
+    session that finds the record lapsed reopens the unit, unticks the
+    line, and redraws the node (single border, and `startable` by the rule
+    below), because the refresh never removes a tick.
 - **Relationships in the diagram.** The diagram draws `starts-after` edges as
   the format says. Freeside's other typed relationships appear this way:
   - `merges-after` draws as the format's dotted `-.->` edge, because it never
@@ -733,9 +773,10 @@ own additions to that format.
   (`scripts/trackercollect/README.md`); neither repairs anything.
 - **Exit.** A tracker's close sentence requires its units merged and
   its Owner-run entries resolved, because an owner-run item may close
-  without a PR. A wave tracker's Exit carries the §11 adversarial review as
-  a bullet ending `Evidence: findings summary on this issue`: the review
-  runs after every unit merges, so no unit supplies its proof.
+  without a PR. A preparation unit closed as completed counts as merged
+  (Proofs). A wave tracker's Exit carries the §11 adversarial review as a
+  bullet ending `Evidence: findings summary on this issue`: the review runs
+  after every unit merges, so no unit supplies its proof.
 - **Fences.** The `fenced` class and **Fenced:** bullet mark a unit held by
   something outside its Dependencies field, such as an owner decision or an
   external event. Name the fence in the bullet.
@@ -768,7 +809,8 @@ own additions to that format.
 A **proof unit** is a unit whose Acceptance a live run on a real host
 evidences: a wave's exit-proof unit, or an owner-run proof on an ad hoc
 tracker. A mid-wave rehearsal unit isn't one, because it runs only the
-fixture pass, which is already the cheaper option.
+fixture pass, which is already the cheaper option. Nor is a preparation
+unit (Tracking Issues, Proofs): it rehearses and evidences no clause.
 
 A live run costs real spend, and often the owner's time, so a proof unit's
 author says clause by clause why the claim needs one and who acts. Decision
