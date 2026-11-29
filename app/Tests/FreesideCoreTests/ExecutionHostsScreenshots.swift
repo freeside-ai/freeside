@@ -28,6 +28,9 @@
                     conditions: [.init(condition: .unknown, since: RunFixtures.screenshotInstant)])
             ]
 
+        /// The names a window gives its surfaces once those hosts are read.
+        static let names = ExecutionHostNames(everyCondition)
+
         static func model(_ state: State) async -> ExecutionHostsModel {
             let server = MockServer()
             if case .unserved = state { await server.setHealthFeatures([]) }

@@ -69,6 +69,12 @@ package enum ExecutionHostDisplay {
         return name(id, in: names)
     }
 
+    /// `attemptHost` inside a line of other facts, where a bare host name
+    /// wouldn't say what it is.
+    package static func attemptHostPhrase(_ id: String?, in names: ExecutionHostNames) -> String? {
+        attemptHost(id, in: names).map { id == daemonHostID ? $0 : "host \($0)" }
+    }
+
     package static func runAccount(_ account: Components.Schemas.ExecutionHostRunAccount) -> String {
         guard let name = account.name else { return "Runs as the daemon owner's account" }
         return account.daemon_owner ? "Runs as \(name), the daemon owner's account" : "Runs as \(name)"

@@ -443,6 +443,7 @@ package enum AttentionDisplay {
         _ item: Components.Schemas.AttentionItem,
         now: Date,
         pools: [Components.Schemas.UsagePoolSnapshot],
+        hosts: ExecutionHostNames = .init(),
         locale: Locale,
         timeZone: TimeZone
     ) -> ExecutionFailureFacts? {
@@ -477,7 +478,7 @@ package enum AttentionDisplay {
         return ExecutionFailureFacts(
             failure: failureRows,
             run: [.init("Invocation", failure.invocation_id, monospaced: true)]
-                + admittedFailureRows(failure.admitted?.value1),
+                + admittedFailureRows(failure.admitted?.value1, hosts: hosts),
             otherAgents: offers.isEmpty ? nil : .init("Other Agents", offers: offers))
     }
 
@@ -504,6 +505,7 @@ package enum AttentionDisplay {
         _ item: Components.Schemas.AttentionItem,
         now: Date,
         pools: [Components.Schemas.UsagePoolSnapshot] = [],
+        hosts: ExecutionHostNames = .init(),
         locale: Locale = .current,
         timeZone: TimeZone = .current
     ) -> [FactRow] {
@@ -511,7 +513,7 @@ package enum AttentionDisplay {
         case .execution_failure:
             guard
                 let facts = executionFailureFacts(
-                    item, now: now, pools: pools, locale: locale, timeZone: timeZone)
+                    item, now: now, pools: pools, hosts: hosts, locale: locale, timeZone: timeZone)
             else { return [] }
             return facts.failure + facts.run + [facts.otherAgents].compactMap(\.self)
         case .review_diminishing_returns:
@@ -1004,15 +1006,15 @@ package enum AttentionDisplay {
     }
 
     /// The failure card names the profile that failed: what ran it, who
-    /// pays, and how it was contained.
+    /// pays, how it was contained, and where.
     private static func admittedFailureRows(
-        _ admitted: Components.Schemas.InvocationAdmissionFacts?
+        _ admitted: Components.Schemas.InvocationAdmissionFacts?, hosts: ExecutionHostNames
     ) -> [FactRow] {
         guard let admitted else { return [] }
         // The enrollment and selection digest are identifiers, so they render
         // monospaced like the card's Invocation row.
         let identifiers: Set = ["Enrollment", "Selection"]
-        return RunDisplay.profileRows(admitted).map {
+        return RunDisplay.profileRows(admitted, hosts: hosts).map {
             .init($0.label, $0.value, monospaced: identifiers.contains($0.label))
         }
     }

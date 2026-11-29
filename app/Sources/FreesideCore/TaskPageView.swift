@@ -86,6 +86,7 @@ struct TaskPageView: View {
     @Environment(\.timeZone) private var timeZone
     @Environment(\.locale) private var locale
     @Environment(\.pinnedNow) private var pinnedNow
+    @Environment(\.executionHostNames) private var hosts
     /// Which folds are open, per task id on this device. A screenshot
     /// passes its own instance over throwaway defaults.
     @State private var disclosures: TaskTimelineDisclosurePreferences
@@ -959,7 +960,8 @@ struct TaskPageView: View {
         _ timeline: Components.Schemas.TaskTimeline
     ) -> TaskTimelinePresentation.CurrentRun? {
         TaskTimelinePresentation.currentRunSection(
-            snapshot.task, timeline: timeline, runTimelines: coordinator.timelinesByRunID, runs: coordinator.runs)
+            snapshot.task, timeline: timeline, runTimelines: coordinator.timelinesByRunID, runs: coordinator.runs,
+            hosts: hosts)
     }
 
     /// Current Run (◆C, #3375): what is running, as whom, and how review is
@@ -2520,14 +2522,15 @@ enum TaskTimelinePresentation {
     /// the synced run snapshots, whose stages the live-writer rule reads.
     static func currentRunSection(
         _ task: Components.Schemas.Task, timeline: Components.Schemas.TaskTimeline?,
-        runTimelines: [String: Components.Schemas.RunTimeline], runs: [Components.Schemas.RunSnapshot] = []
+        runTimelines: [String: Components.Schemas.RunTimeline], runs: [Components.Schemas.RunSnapshot] = [],
+        hosts: ExecutionHostNames = .init()
     ) -> CurrentRun? {
         guard TaskDisplay.isActive(task), let timeline, let run = currentRun(task, in: timeline) else { return nil }
         let runTimeline = runTimelines[run.run_id]
         let reviews = run.role == nil || run.role?.value1 == .implementation
         return CurrentRun(
             run: run,
-            line: currentRunLine(task, run: run, runTimeline: runTimeline),
+            line: currentRunLine(task, run: run, runTimeline: runTimeline, hosts: hosts),
             showsReview: reviews && runTimeline?.review?.value1.rounds.isEmpty == false,
             externalRound: externalRound(
                 runID: run.run_id, timeline: timeline, rounds: runTimeline?.review?.value1.rounds ?? []),
@@ -2552,15 +2555,15 @@ enum TaskTimelinePresentation {
     }
 
     /// Current Run's mono line, in the run page's grammar: the harness,
-    /// model, and effort of the run's latest execution admission for its
-    /// own role (specifier for a specification run, implementer otherwise),
-    /// then that role's pool, then the operating mode, skipping any fact
+    /// model, effort, and host of the run's latest execution admission for
+    /// its own role (specifier for a specification run, implementer
+    /// otherwise), then that role's pool, then the operating mode, skipping any fact
     /// the admission did not record. With no admission to read (the run's
     /// timeline not loaded, or nothing admitted yet) it is the role's task
     /// line, agent and pool: the nearest fact the client holds.
     static func currentRunLine(
         _ task: Components.Schemas.Task, run: Components.Schemas.TaskTimelineRun,
-        runTimeline: Components.Schemas.RunTimeline?
+        runTimeline: Components.Schemas.RunTimeline?, hosts: ExecutionHostNames = .init()
     ) -> String? {
         let specifies = run.role?.value1 == .specification
         let line = task.task_lines.first { $0.role == (specifies ? .specifier : .implementer) }
@@ -2570,7 +2573,7 @@ enum TaskTimelinePresentation {
             RunDisplay.latestExecutionAdmission($0, role: specifies ? .specifier : .implementer)
         }) {
             parts = [
-                RunDisplay.admissionLine(admission), pool,
+                RunDisplay.admissionLine(admission, hosts: hosts), pool,
                 admission.operating_mode.map { RunDisplay.label($0.value1).lowercased() },
             ]
         } else {

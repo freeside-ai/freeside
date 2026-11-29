@@ -846,6 +846,29 @@ import Testing
         }
     }
 
+    /// The failed attempt's host sits with its isolation in Run Details, and
+    /// a deployment with one host shows none (#2168).
+    @Test func executionFailureNamesTheAttemptsHost() throws {
+        var item = AttentionFixtures.quotaFailure().item
+        item.execution_failure?.value1.admitted?.value1.isolation_class = "cordoned_host_process"
+        func rows(_ host: String?, _ hosts: [Components.Schemas.ExecutionHost]) throws -> [String] {
+            item.execution_failure?.value1.admitted?.value1.execution_host_id = host
+            let facts = try #require(
+                AttentionDisplay.executionFailureFacts(
+                    item, now: AttentionFixtures.createdInstant, pools: [], hosts: .init(hosts),
+                    locale: Locale(identifier: "en_US_POSIX"), timeZone: .gmt))
+            return facts.run.suffix(2).map { "\($0.label): \($0.value)" }
+        }
+        #expect(
+            try rows(ExecutionHostFixtures.studioID, ExecutionHostFixtures.hosts())
+                == ["Isolation Class: Cordoned: host process on the freeside-runner account", "Host: studio"])
+        #expect(
+            try rows("daemon", [MockServer.daemonHost]) == rows(nil, ExecutionHostFixtures.hosts()))
+        #expect(
+            try rows("daemon", [MockServer.daemonHost]).last
+                == "Isolation Class: Cordoned: host process on the owner's account")
+    }
+
     /// F42 and F60 (#3440): the failure group names the handoff check and
     /// its evidence, or the gauntlet's first findings and how many more,
     /// and says a retry would repeat the failure, since the card then

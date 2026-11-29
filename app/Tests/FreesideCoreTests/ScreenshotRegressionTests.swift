@@ -2508,6 +2508,35 @@
                                     usagePools: UsageFixtures.alternatesUsagePools(now: screenshotNow)
                                 )
                                 .screenshotCard(quota, at: dynamicTypeSize))))
+                    // A failed attempt that ran on another host (#2168):
+                    // Run Details names the host and its run account.
+                    var placed = AttentionFixtures.quotaFailure().item
+                    placed.execution_failure?.value1.admitted?.value1.isolation_class = "cordoned_host_process"
+                    placed.execution_failure?.value1.admitted?.value1.execution_host_id =
+                        ExecutionHostFixtures.studioID
+                    for (suffix, width) in [("", canvasWidth), ("-phone", CGFloat(390))] {
+                        for scheme in [ColorScheme.light, .dark] {
+                            surfaces.append(
+                                Surface(
+                                    name: "decision-execution_failure-host" + suffix
+                                        + (scheme == .dark ? "-dark" : ""),
+                                    width: width, colorScheme: scheme, nativeAppearance: true,
+                                    view: AnyView(
+                                        DecisionDetailView(
+                                            store: store,
+                                            itemID: snapshot.item.id,
+                                            expandedDisclosures: [.runDetails],
+                                            graphics: graphics,
+                                            loadsAttachments: false,
+                                            showsValidationProgress: false,
+                                            now: screenshotNow
+                                        )
+                                        .screenshotCard(
+                                            placed, at: dynamicTypeSize, compactLayout: width < canvasWidth
+                                        )
+                                        .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
+                        }
+                    }
                     // An import refusal of the run's evidence (#3180): the
                     // cause names invalid evidence rather than unknown.
                     surfaces.append(
@@ -4009,6 +4038,23 @@
                             )
                             .screenshotContent(timeline)
                         )))
+            }
+            // Attempts placed among several hosts (#2168): the attempt line
+            // and its Admission Details name each one's host, and the
+            // cordoned attempt names that host's run account.
+            for scheme in [ColorScheme.light, .dark] {
+                for (tail, width) in [("", CGFloat?.none), ("-390", 390)] {
+                    surfaces.append(
+                        Surface(
+                            name: "run-timeline-hosts" + tail + (scheme == .dark ? "-dark" : ""), width: width,
+                            colorScheme: scheme, nativeAppearance: true,
+                            view: AnyView(
+                                RunTimelineView(
+                                    coordinator: coordinator, snapshot: activeRun, expandsAdmissionDetails: true
+                                )
+                                .screenshotContent(ExecutionHostFixtures.placedTimeline())
+                                .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
+                }
             }
             // The run timeline's hold callout with each capacity hold's
             // recorded fact (#1599): the full pool, the machine's memory
@@ -6030,6 +6076,15 @@
                         observed_at: RunFixtures.screenshotInstant)
                 ],
                 review: nil, admissions: [], outcomes: RunFixtures.noOutcomes)
+            // The working page once its attempt is admitted on another host
+            // (#2168): Current Run's line names it.
+            var placed = liveWriter
+            placed.invocations = []
+            placed.admissions = [
+                RunFixtures.writerAdmission(
+                    writer, at: RunFixtures.screenshotInstant, isolationClass: "cordoned_host_process")
+            ]
+            placed.admissions[0].execution_host_id = ExecutionHostFixtures.studioID
             // An external review's round 2 while it verifies: Current Run
             // shows the round, and the rail starts Verification (#3446).
             var externalRound = TaskStageFixtures.page(TaskHistoryFixtures.externalRoundVerifying())
@@ -6074,6 +6129,7 @@
                 ("task-page-several", several, Optional(question), false, [], []),
                 ("task-page-working", working, nil, false, [], []),
                 ("task-page-live-writer", working, nil, false, [], [liveWriter]),
+                ("task-page-host", working, nil, false, [], [placed]),
                 ("task-page-external-round", externalRound, nil, false, [], []),
                 ("task-page-finished", finished, nil, false, [], []),
             ] {
@@ -6105,7 +6161,9 @@
                                         decisionIdentifiers: leading.map {
                                             DecisionDetailView.identifierRows(
                                                 $0.item, proposalFacts: nil, effectProposalFacts: nil)
-                                        } ?? []))))
+                                        } ?? []
+                                    )
+                                    .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
                     }
                 }
             }

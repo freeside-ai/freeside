@@ -1389,6 +1389,12 @@ import Testing
         #expect(
             TaskTimelinePresentation.currentRunLine(page.task, run: run, runTimeline: timeline)
                 == "Claude Code · claude-opus-5-5 · effort high · pool A · unattended")
+        // Among several hosts it names the attempt's (#2168).
+        let hosts = ExecutionHostNames(ExecutionHostFixtures.hosts())
+        timeline.admissions[1].execution_host_id = ExecutionHostFixtures.studioID
+        #expect(
+            TaskTimelinePresentation.currentRunLine(page.task, run: run, runTimeline: timeline, hosts: hosts)
+                == "Claude Code · claude-opus-5-5 · effort high · host studio · pool A · unattended")
         // A fact the admission did not record is skipped, not shown as
         // unavailable.
         var bare = RunFixtures.writerAdmission("inv-bare", at: now)
