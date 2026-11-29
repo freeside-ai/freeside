@@ -140,6 +140,9 @@ func TestExecutionHostAddPinsTheScannedKey(t *testing.T) {
 // on every call.
 func TestExecutionHostPublicKeyPrintsTheDaemonKey(t *testing.T) {
 	t.Parallel()
+	if _, err := os.Stat(cordonhost.SSHKeygen); err != nil {
+		t.Skipf("no %s: %v", cordonhost.SSHKeygen, err)
+	}
 	stateDir := t.TempDir()
 	first, err := runExecutionHost(t, "public-key", "-state-dir", stateDir)
 	if err != nil {
