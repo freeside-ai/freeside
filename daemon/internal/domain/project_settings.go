@@ -488,6 +488,16 @@ func (r ProjectSettingsRecord) RecipeBinding() (*RecipeBinding, error) {
 	return settings.RecipeBinding, err
 }
 
+// AgentImage returns the project's agent_image section, read alone as
+// ApprovedRecipe reads its section; ok is false when the section is unset.
+func (r ProjectSettingsRecord) AgentImage() (_ ImageRef, ok bool, _ error) {
+	settings, set, err := r.sectionAlone(ProjectSectionAgentImage)
+	if !set || err != nil {
+		return "", false, err
+	}
+	return *settings.AgentImage, true, nil
+}
+
 // CheckRecipeSource runs the cross-section rules of ProjectSettings.Validate
 // that an incomplete record can already break: it refuses a record holding
 // both agent_image and recipe_binding, or a recipe_binding and a warded

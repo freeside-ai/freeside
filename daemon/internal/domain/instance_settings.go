@@ -716,7 +716,7 @@ func (r InstanceSettingsRecord) Settings() (InstanceSettings, error) {
 // lacks the sections a run needs, as prod's does until it composes from
 // settings.
 func (r InstanceSettingsRecord) ExecutionPause() (*ExecutionPauseSettings, error) {
-	settings, err := r.sectionAlone(InstanceSectionExecutionPause)
+	settings, _, err := r.sectionAlone(InstanceSectionExecutionPause)
 	return settings.ExecutionPause, err
 }
 
@@ -724,7 +724,7 @@ func (r InstanceSettingsRecord) ExecutionPause() (*ExecutionPauseSettings, error
 // reads only that section, so it answers for a record that lacks the
 // sections a run needs; an unset section is off.
 func (r InstanceSettingsRecord) ExecutionEnabled() (bool, error) {
-	settings, err := r.sectionAlone(InstanceSectionExecution)
+	settings, _, err := r.sectionAlone(InstanceSectionExecution)
 	return settings.Execution != nil && settings.Execution.Enabled, err
 }
 
@@ -732,27 +732,35 @@ func (r InstanceSettingsRecord) ExecutionEnabled() (bool, error) {
 // set. It reads only that section, so agent-base upkeep works on a record
 // that lacks the sections a run needs.
 func (r InstanceSettingsRecord) AgentBase() (*AgentBaseSettings, error) {
-	settings, err := r.sectionAlone(InstanceSectionAgentBase)
+	settings, _, err := r.sectionAlone(InstanceSectionAgentBase)
 	return settings.AgentBase, err
 }
 
+// Images returns the instance's images section, read alone so it works on a
+// record that lacks the other sections a run needs; ok is false when the
+// section is unset.
+func (r InstanceSettingsRecord) Images() (_ InstanceImageSettings, ok bool, _ error) {
+	settings, set, err := r.sectionAlone(InstanceSectionImages)
+	return settings.Images, set, err
+}
+
 // sectionAlone decodes and validates one section of the record into an
-// otherwise empty settings value, which is empty when the section is unset.
-func (r InstanceSettingsRecord) sectionAlone(section InstanceSettingsSection) (InstanceSettings, error) {
+// otherwise empty settings value; set is false when the section is unset.
+func (r InstanceSettingsRecord) sectionAlone(section InstanceSettingsSection) (_ InstanceSettings, set bool, _ error) {
 	var settings InstanceSettings
 	for _, revision := range r.Sections {
 		if revision.Section != section {
 			continue
 		}
 		if err := decodeSettingsValue(revision.Value, settings.field(revision.Section)); err != nil {
-			return InstanceSettings{}, fmt.Errorf("instance settings revision %d: %s: %w", revision.Revision, revision.Section, err)
+			return InstanceSettings{}, false, fmt.Errorf("instance settings revision %d: %s: %w", revision.Revision, revision.Section, err)
 		}
 		if err := settings.ValidateSection(section); err != nil {
-			return InstanceSettings{}, fmt.Errorf("instance settings revision %d: %w", revision.Revision, err)
+			return InstanceSettings{}, false, fmt.Errorf("instance settings revision %d: %w", revision.Revision, err)
 		}
-		return settings, nil
+		return settings, true, nil
 	}
-	return InstanceSettings{}, nil
+	return InstanceSettings{}, false, nil
 }
 
 // maxSettingsValueBytes bounds one section's value: the largest is a list of

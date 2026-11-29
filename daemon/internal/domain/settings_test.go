@@ -670,6 +670,62 @@ func TestApprovedRecipeReadsAlone(t *testing.T) {
 	}
 }
 
+// TestImagesAndAgentImageReadAlone pins the single-section reads registry
+// retirement uses: each answers on a record lacking the other required
+// sections and reports ok=false when unset.
+func TestImagesAndAgentImageReadAlone(t *testing.T) {
+	emptyInstance, err := domain.NewInstanceSettingsRecord(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := emptyInstance.Images(); ok || err != nil {
+		t.Fatalf("unset images: ok %t, error %v; want not set", ok, err)
+	}
+	wantImages := domain.InstanceImageSettings{
+		Exporter:  settingsImage("exporter"),
+		Review:    settingsImage("review"),
+		AgentBase: new(settingsImage("agent-claude")),
+	}
+	imagesRaw, err := json.Marshal(wantImages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instanceRecord, err := domain.NewInstanceSettingsRecord([]domain.InstanceSettingsRevision{
+		instanceRevision(t, 1, domain.InstanceSectionImages, imagesRaw),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotImages, ok, err := instanceRecord.Images()
+	if !ok || err != nil || gotImages.Exporter != wantImages.Exporter ||
+		gotImages.Review != wantImages.Review ||
+		gotImages.AgentBase == nil || *gotImages.AgentBase != *wantImages.AgentBase {
+		t.Fatalf("images = %+v, ok %t, err %v; want %+v", gotImages, ok, err, wantImages)
+	}
+
+	emptyProject, err := domain.NewProjectSettingsRecord("project-widgets", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := emptyProject.AgentImage(); ok || err != nil {
+		t.Fatalf("unset agent_image: ok %t, error %v; want not set", ok, err)
+	}
+	wantAgent := settingsImage("agent")
+	agentRaw, err := json.Marshal(wantAgent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectRecord, err := domain.NewProjectSettingsRecord("project-widgets", []domain.ProjectSettingsRevision{
+		projectRevision(t, 1, domain.ProjectSectionAgentImage, agentRaw),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := projectRecord.AgentImage(); !ok || err != nil || got != wantAgent {
+		t.Fatalf("agent_image = %q, ok %t, err %v; want %q", got, ok, err, wantAgent)
+	}
+}
+
 // TestImageBuildLimitReadsOneWhenUnset pins the limit the daemon reads at
 // start: one when the section is unset, the section's value when set.
 func TestImageBuildLimitReadsOneWhenUnset(t *testing.T) {
