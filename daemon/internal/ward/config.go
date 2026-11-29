@@ -211,7 +211,10 @@ type Config struct {
 	// ExportRoot is the daemon-owned durable directory for verified handoff
 	// payloads after the exporter VM stops. Production must place it outside
 	// volatile temporary storage so a completed journal remains recoverable
-	// across a host reboot. Tests and one-shot callers default to os.TempDir.
+	// across a host reboot. On startup, the sweep removes a handoff export
+	// directory under this root only when its run's valid, closed journal
+	// record names another directory or none (SweepUnnamedExports). Tests and
+	// one-shot callers default to os.TempDir.
 	ExportRoot string
 	// SeedStageDir is where the seeder receives the staged checkout on its own
 	// root filesystem, before it copies the tree onto the workspace volume.

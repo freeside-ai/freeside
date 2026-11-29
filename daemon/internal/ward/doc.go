@@ -258,6 +258,8 @@
 //     lists no object under them
 //   - export_verify.go check 7: safe archive extraction, manifest and digest
 //     verification, and the fail-closed output-scanner hook
+//   - export_sweep.go  startup sweep of export directories whose run's closed
+//     record names another directory or none
 //   - suite.go         the invocable conformance suite: Full (checks 1-5, 7,
 //     agent egress probes, two handoff negative probes, and networkless
 //     export) plus PreJob

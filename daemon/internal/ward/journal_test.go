@@ -38,6 +38,7 @@ type fakeJournal struct {
 
 	failBegin, failMark, failCancellation, failClose error
 	failFailureEvidence                              error
+	failGet                                          map[string]error
 }
 
 func newFakeJournal() *fakeJournal {
@@ -94,6 +95,12 @@ func (j *fakeJournal) snapshot(runID string) *HandoffJournalRecord {
 
 func (j *fakeJournal) Get(_ context.Context, runID string) (HandoffJournalRecord, error) {
 	j.recordCall("journal-get " + runID)
+	j.mu.Lock()
+	err := j.failGet[runID]
+	j.mu.Unlock()
+	if err != nil {
+		return HandoffJournalRecord{}, err
+	}
 	rec := j.snapshot(runID)
 	if rec == nil {
 		return HandoffJournalRecord{}, ErrJournalRecordNotFound
