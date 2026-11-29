@@ -28,6 +28,38 @@ then each delegated `prod` command and its result, one per line, with the
 backup recorded as taken and never its path; or "none: every `prod`
 command was the operator's">.
 
+**Handover:** <whoever ran the commands, operator or delegated, one case:
+
+- "not paused: `prod` wasn't executing (`"executes":false`,
+  `"pause":null`)", and nothing more in this entry;
+- "paused by the run (<operator or delegated>)": before, the status's
+  `"executes":true` and `"pause":<value>`; `execution pause`: <its last
+  line, or the error>; after, `"executes":false` and
+  `"pause":{"state":"released"}`;
+- "found paused": before, `"executes":false` and
+  `"pause":{"state":"released"}`, which doesn't show whether `prod`
+  executed before that pause. When this run recorded the pause before it
+  stopped and continued, copy that handover's values here too and link its
+  comment;
+- "stopped at the handover": what each command that ran printed, and
+  whether a pause was recorded; or
+- "not reached", for a run that stopped before the handover, and nothing
+  more in this entry.
+
+Give the values the status printed, and cut any path or secret from quoted
+output.>
+
+- **Under the pause:** <each deputy pass that ran under it (rehearsal,
+  seeded, real run) and whether it completed; or "none">
+- **Hand-back:** <"pending: the pause is in force" until Close Out, or
+  "pending: a pause may be in force" when no status could be read; then
+  "<date> (<operator or delegated>)", the `execution resume` result, and
+  the status after it: `"pause":null` and `"executes":<value>`, which must
+  be `true` when `prod` executed before the run; or "did not complete
+  (<date>)", what each command printed, a rig-lease warning included, or
+  that none ran, and what is left to do; or "none" when the handover
+  stopped and the status showed no pause in force>
+
 ### The Run
 
 | Step | Result |
@@ -180,6 +212,9 @@ then each delegated `prod` command and its result, one per line, with the
 backup recorded as taken and never its path; or "none: every `prod`
 command was the operator's">.
 
+**Handover:** <as the exit-run comment's Handover entry, with its Under
+the pause and Hand-back lines>
+
 No production run, submission, specification approval, or target PR was
 created. <Anything that was created or spent: onboarding, images, a filed
 issue.> The tracker stays open.
@@ -200,7 +235,11 @@ lines does this attempt evidence, in two sentences.>** <What stopped it, or
 what needs an owner call.>
 
 Evidence basis: `main` at `<sha>`, the state root `<name>`, and the task
-record. No operator took part, and no unit issue's checklist was edited.
+record. No operator took part beyond the Handover entry's commands, and no
+unit issue's checklist was edited.
+
+**Handover:** <as the exit-run comment's Handover entry, with its Under
+the pause and Hand-back lines>
 
 ### The Pass
 
