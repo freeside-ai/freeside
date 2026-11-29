@@ -14,8 +14,10 @@ import (
 // starts, and only starts, for a preterminal invocation with no live session
 // and no passed check, as after a restart or a session's end (#3268): when
 // that Inspect answers running and not live, it waits for the check and
-// returns the next Inspect's answer. A test that reads what Inspect answered
-// before that check moved off the driver's lock uses it.
+// returns the next Inspect's answer when the check left one, or the first
+// Inspect's answer when a retryable or context-ended check left none. A test
+// that reads what Inspect answered before that check moved off the driver's
+// lock uses it.
 func inspectChecked(t *testing.T, ctx context.Context, d *Driver, id domain.InvocationID) (exec.Inspection, error) {
 	t.Helper()
 	d.mu.Lock()
@@ -26,6 +28,14 @@ func inspectChecked(t *testing.T, ctx context.Context, d *Driver, id domain.Invo
 		return got, err
 	}
 	d.recoveries.Wait()
+	d.mu.Lock()
+	_, hasAnswer := d.currentChecks[id]
+	d.mu.Unlock()
+	if !hasAnswer {
+		// Calling Inspect again with no stored answer would start another
+		// unawaited check in the background.
+		return got, nil
+	}
 	return d.Inspect(ctx, id)
 }
 

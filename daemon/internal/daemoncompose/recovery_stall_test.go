@@ -97,3 +97,81 @@ func TestStageRecoveryNoticeLifecycle(t *testing.T) {
 		t.Fatalf("open notices after the startup sweep = %v", ids)
 	}
 }
+
+// A held current-policy re-check files one advisory stage_recovery_stalled
+// notice whose reason says recovery has not started or cannot continue until it
+// passes, the wait is never abandoned, gives the latest error, and tells the
+// operator how to fix a permanent cause; ending the hold resolves it (#3654).
+func TestStageRecoveryNoticeCurrentCheck(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	now := func() time.Time { return time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC) }
+	report := StageRecoveryNotice(st, now)
+	const inv domain.InvocationID = "inv-implement-run-hold-1"
+
+	openItems := func() []domain.AttentionItem {
+		t.Helper()
+		var items []domain.AttentionItem
+		if err := st.Read(ctx, func(tx *store.ReadTx) error {
+			var err error
+			items, err = tx.ListOpenAttentionItems(ctx, domain.AttentionSystemHealth)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return items
+	}
+	step := func(r stage.RecoveryStall) {
+		t.Helper()
+		if err := report(ctx, r); err != nil {
+			t.Fatalf("report(%+v): %v", r, err)
+		}
+	}
+
+	step(stage.RecoveryStall{
+		InvocationID: inv, RunID: "freeside-run-hold-1", Phase: "running",
+		Elapsed: 5*time.Minute + 400*time.Millisecond,
+		Error:   "authenticate current intent: x509: certificate signed by unknown authority",
+		Stalled: true, CurrentCheck: true,
+	})
+	step(stage.RecoveryStall{
+		InvocationID: inv, RunID: "freeside-run-hold-1", Phase: "running",
+		Elapsed: 7 * time.Minute, Error: "a different error",
+		Stalled: true, CurrentCheck: true,
+	})
+	items := openItems()
+	if len(items) != 1 || !IsStageRecoveryNotice(string(items[0].ID), inv) {
+		t.Fatalf("open notices after two CurrentCheck reports = %+v, want one for %s", items, inv)
+	}
+	item := items[0]
+	if item.HealthDiagnostic == nil || item.HealthDiagnostic.Code != "stage_recovery_stalled" ||
+		item.HealthDiagnostic.Impairs != domain.ImpairedCapabilityNone ||
+		item.Posture == nil || *item.Posture != domain.HealthPostureAdvisory ||
+		item.Subject.Type != domain.SubjectSystem ||
+		!slices.Equal(item.RequestedDecision, []domain.Action{domain.ActionAcknowledge}) {
+		t.Fatalf("current-check notice = %+v", item)
+	}
+	for _, want := range []string{
+		string(inv), "freeside-run-hold-1", "running", "5m0s",
+		"Re-check against current policy",
+		"so recovery has not started or cannot continue until it passes",
+		"keeps its execution slot", "retries the re-check on every pass",
+		"never abandons the wait", "x509: certificate signed by unknown authority",
+		"fix it and restart the daemon",
+	} {
+		if !strings.Contains(item.Reason, want) {
+			t.Errorf("reason %q does not contain %q", item.Reason, want)
+		}
+	}
+	for _, forbid := range []string{"abandoned as failed", "after its first failure", "GitHub"} {
+		if strings.Contains(item.Reason, forbid) {
+			t.Errorf("reason %q must not contain %q", item.Reason, forbid)
+		}
+	}
+
+	step(stage.RecoveryStall{InvocationID: inv})
+	if items := openItems(); len(items) != 0 {
+		t.Fatalf("open notices after resolve = %+v, want none", items)
+	}
+}

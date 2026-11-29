@@ -119,18 +119,23 @@ type Config struct {
 	// freesided composition leaves it zero.
 	RecoveryGrace time.Duration
 	// RecoveryStall, when set, hears when recovery of a released export has
-	// kept failing retryably for RecoveryNoticeAfter, and again when that
-	// deferral ends for any reason: success, a permanent conclusion,
-	// abandonment after RecoveryGrace, or loss (#3428). It is advisory, like
-	// Stall: it never changes the recovery's result or the grace, and a
+	// kept failing retryably, or when a preterminal intent's current-policy
+	// re-check has been held retryably, for RecoveryNoticeAfter, and again
+	// when that deferral or hold ends for any reason: success, a re-check
+	// answer (pass or refusal), a permanent conclusion, abandonment after
+	// RecoveryGrace, or loss (#3428, #3654). It is advisory, like Stall: it
+	// never changes the recovery's result, the hold, or the grace, and a
 	// failed raise is retried on the next failing pass. The driver calls it
 	// with no lock held.
 	RecoveryStall func(context.Context, RecoveryStall) error
 	// RecoveryNoticeAfter is how long recovery of a released export may fail
-	// retryably before RecoveryStall hears of it. Zero selects
-	// defaultRecoveryNoticeAfter; the freesided composition leaves it zero.
-	// A bound at or past RecoveryGrace raises no notice: abandonment comes
-	// first and its execution-failure card replaces it.
+	// retryably, or a current-policy re-check may be held retryably, before
+	// RecoveryStall hears of it. Zero selects defaultRecoveryNoticeAfter; the
+	// freesided composition leaves it zero. For export recovery, a bound at
+	// or past RecoveryGrace raises no notice: abandonment comes first and its
+	// execution-failure card replaces it. A held current-policy re-check has
+	// no grace and is never abandoned, so the notice fires once the hold
+	// reaches RecoveryNoticeAfter.
 	RecoveryNoticeAfter time.Duration
 	// Logger reports what the asynchronous pipeline does. The pipeline has
 	// no caller to return an error to once a handoff is running, so without
@@ -185,9 +190,9 @@ type Driver struct {
 	// abandoned as failed (issue #1181); resolved from Config.RecoveryGrace or
 	// defaultRecoveryGrace.
 	recoveryGrace time.Duration
-	// recoveryNoticeAfter is how long a deferral runs before recoveryStall
-	// hears of it; resolved from Config.RecoveryNoticeAfter or
-	// defaultRecoveryNoticeAfter.
+	// recoveryNoticeAfter is how long a deferral or current-policy re-check
+	// hold runs before recoveryStall hears of it; resolved from
+	// Config.RecoveryNoticeAfter or defaultRecoveryNoticeAfter.
 	recoveryNoticeAfter time.Duration
 
 	// mu serializes state transitions per invocation. StartWithInputs owns
@@ -204,11 +209,12 @@ type Driver struct {
 	// clock, and a persistent fault re-accumulates within one more grace.
 	deferred map[domain.InvocationID]recoveryDeferral
 	// recoveryNotices holds the invocations whose stalled-recovery notice
-	// may be open: a raise was attempted and no resolve has succeeded since.
-	// resolveRecoveryNotices resolves each one whose deferral has ended.
-	// Guarded by mu. In memory only, like deferred: the daemon's startup
-	// sweep resolves whatever notice a restart left open.
-	recoveryNotices map[domain.InvocationID]struct{}
+	// may be open: a raise was attempted (for an export deferral or a held
+	// current-policy re-check) and no resolve has succeeded since.
+	// resolveRecoveryNotices resolves each one whose noticed stall has ended.
+	// Guarded by mu. In memory only, like deferred and currentCheckHolds: the
+	// daemon's startup sweep resolves whatever notice a restart left open.
+	recoveryNotices map[domain.InvocationID]recoveryNotice
 	// quarantined holds the intent file names the last Reconcile pass
 	// quarantined (#386). Guarded by mu. In memory only: each start
 	// re-derives it, so a repaired intent is adopted at the next start.
@@ -224,6 +230,12 @@ type Driver struct {
 	// re-check again before any recovery, so the mark grants nothing on its
 	// own. That Inspect consumes the mark when it launches recovery.
 	currentChecks map[domain.InvocationID]currentCheck
+	// currentCheckHolds tracks, per invocation, how long a preterminal
+	// intent's current-policy re-check has been held by retryable failures
+	// (#3654). Guarded by mu and kept apart from deferred so a long hold
+	// never eats into export recovery's grace clock. In memory only: a
+	// restart restarts the clock.
+	currentCheckHolds map[domain.InvocationID]currentCheckHold
 	// recoveries counts the recoveries and current-policy checks Inspect
 	// started; Close waits for them.
 	recoveries sync.WaitGroup
@@ -235,6 +247,9 @@ type Driver struct {
 }
 
 // currentCheck is one invocation's current-policy re-check in this process.
+// While a retryable hold is raising its RecoveryStall notice outside mu, the
+// entry stays in currentCheckRunning so no second check starts before the
+// raise returns and terminal cleanup can signal the raising goroutine.
 type currentCheck struct {
 	state currentCheckState
 	// phase is the durable phase the check was started for. A refusal is
@@ -242,6 +257,32 @@ type currentCheck struct {
 	phase phase
 	// err is the refusal a failed check left for the next Inspect.
 	err error
+}
+
+// currentCheckHold records how long one invocation's current-policy re-check
+// has been failing retryably (#3654): when it first failed, the last error
+// text so a changed cause warns again, whether its notice has been raised,
+// and whether a raise is currently in flight outside mu.
+type currentCheckHold struct {
+	first     time.Time
+	lastError string
+	// noticed is set once this hold's stalled-recovery notice was raised, so
+	// later failed checks, even with a changed error, raise no second one. A
+	// failed raise clears it again for the next failed check to retry.
+	noticed bool
+	// raising is set while a raise call for this hold is in flight outside mu.
+	// While set, terminal cleanup leaves the hold entry in currentCheckHolds
+	// so resolveRecoveryNotices cannot resolve and forget the invocation
+	// before the raise writes its item.
+	raising bool
+}
+
+// recoveryNotice records which stall sources (an export deferral, a held
+// current-policy re-check, or both) have raised a possibly open notice for
+// an invocation.
+type recoveryNotice struct {
+	deferral     bool
+	currentCheck bool
 }
 
 type currentCheckState int
@@ -270,21 +311,27 @@ type recoveryDeferral struct {
 	noticed bool
 }
 
-// RecoveryStall is what Config.RecoveryStall hears about one released
-// export's recovery. With Stalled set, recovery has failed retryably for
-// Elapsed and every field is set; Error is the latest failure, truncated as
-// a failure summary is. With Stalled clear, the deferral has ended and only
-// InvocationID is set.
+// RecoveryStall is what Config.RecoveryStall hears about one invocation's
+// stalled recovery or held current-policy re-check. With Stalled set, recovery
+// or the re-check has failed retryably for Elapsed and every applicable field
+// is set; Error is the latest failure, truncated as a failure summary is. When
+// CurrentCheck is set, the stall is a held current-policy re-check, Grace is
+// zero, and nothing is abandoned; when CurrentCheck is clear, the stall is a
+// released export's recovery and Grace is how long after the first failure
+// recovery is abandoned. With Stalled clear, the deferral or hold has ended
+// and only InvocationID is set.
 type RecoveryStall struct {
 	InvocationID domain.InvocationID
 	// RunID is the ward run id of the invocation's handoff.
 	RunID   string
 	Phase   string
 	Elapsed time.Duration
-	// Grace is how long after the first failure recovery is abandoned.
-	Grace   time.Duration
-	Error   string
-	Stalled bool
+	// Grace is how long after the first failure export recovery is abandoned;
+	// zero when CurrentCheck is set.
+	Grace        time.Duration
+	Error        string
+	Stalled      bool
+	CurrentCheck bool
 }
 
 // defaultRecoveryGrace bounds retryable recovery of a released export before
@@ -294,8 +341,9 @@ type RecoveryStall struct {
 const defaultRecoveryGrace = 30 * time.Minute
 
 // defaultRecoveryNoticeAfter is how long recovery of a released export fails
-// retryably before the operator hears of it (#3428): long enough that a
-// transient fault clears without a notice, well short of the grace.
+// retryably, or a current-policy re-check is held retryably, before the
+// operator hears of it (#3428, #3654): long enough that a transient fault
+// clears without a notice, well short of the export recovery grace.
 const defaultRecoveryNoticeAfter = 5 * time.Minute
 
 // session is one in-flight handoff in this process.
@@ -685,9 +733,10 @@ func New(cfg Config) (*Driver, error) {
 		running:             map[domain.InvocationID]*session{},
 		recovering:          map[domain.InvocationID]struct{}{},
 		deferred:            map[domain.InvocationID]recoveryDeferral{},
-		recoveryNotices:     map[domain.InvocationID]struct{}{},
+		recoveryNotices:     map[domain.InvocationID]recoveryNotice{},
 		recoveryFailures:    map[domain.InvocationID]error{},
 		currentChecks:       map[domain.InvocationID]currentCheck{},
+		currentCheckHolds:   map[domain.InvocationID]currentCheckHold{},
 		seedCleanupWarned:   map[domain.InvocationID]string{},
 	}, nil
 }
@@ -1064,10 +1113,11 @@ func (d *Driver) Close(ctx context.Context) error {
 // pipeline state, per the §5.6 containment guarantee. The live view
 // (LiveTranscript) reads the writer for display only and never feeds it.
 func (d *Driver) Inspect(ctx context.Context, id domain.InvocationID) (exec.Inspection, error) {
-	// A deferral can also end outside a recovery pass (a Cancel, or a
-	// terminal reconstructed below), and the engine keeps inspecting a
-	// running invocation, so each Inspect resolves the notices such an end
-	// left open. It runs after every return, with mu released.
+	// A deferral or current-policy re-check hold can end outside a recovery
+	// pass (a passed or refused check, a Cancel, or a terminal reconstructed
+	// below), and the engine keeps inspecting a running invocation, so each
+	// Inspect resolves the notices such an end left open. It runs after every
+	// return, with mu released.
 	defer d.resolveRecoveryNotices(ctx)
 	// A quarantined intent is neither reconstructed nor adopted: answering
 	// running keeps its invocation open, as for a window recovery owns,
@@ -1124,6 +1174,8 @@ func (d *Driver) Inspect(ctx context.Context, id domain.InvocationID) (exec.Insp
 	// left, or reports the error it returned.
 	switch in.Phase {
 	case phaseSeeding, phaseRunning, phaseExported, phaseImportPending:
+		// A hold the passed check ended is resolved before recovery can begin a deferral.
+		d.resolveRecoveryNotices(ctx)
 		d.startRecovery(ctx, in)
 		return exec.Inspection{Status: exec.StatusRunning}, nil
 	case phaseCommitted, phaseLost:
@@ -1166,21 +1218,26 @@ func (d *Driver) startRecovery(ctx context.Context, in intent) {
 	})
 }
 
-// startCurrentCheckLocked runs the full current-policy reconstruction of id
+// startCurrentCheckLocked runs the full current-policy reconstruction of in
 // (loadIntent) outside mu and outside the caller, under a context that keeps
 // the caller's values and ends with the caller's or the driver's lifetime.
 // After a restart its commit-author check can reach GitHub, which must hold
 // neither the driver's lock nor the engine's pass (#3268, as #3215 did for
 // recovery). It only reads, and its success warms the authority's cache. A
-// pass marks id checked, so the next Inspect takes the locked path, which
-// runs the same re-check again before any recovery; a refusal is kept for the
-// next Inspect to return; a retryable failure, or a check whose context
-// ended, records nothing, so the next Inspect starts another. Callers hold
-// mu.
-func (d *Driver) startCurrentCheckLocked(ctx context.Context, id domain.InvocationID, ph phase) {
+// pass clears any hold and marks the invocation checked, so the next Inspect
+// takes the locked path, which runs the same re-check again before any
+// recovery; a refusal clears any hold and is kept for the next Inspect to
+// return; a check whose context ended leaves the hold untouched and drops the
+// running check; a retryable failure records the hold, warns when the hold
+// begins or its error text changes, and once the hold lasts
+// recoveryNoticeAfter raises one advisory RecoveryStall notice with
+// CurrentCheck set (#3654) while keeping the check running until the raise
+// returns so no second check or early resolve can race it. Callers hold mu.
+func (d *Driver) startCurrentCheckLocked(ctx context.Context, in intent) {
 	if d.closed {
 		return
 	}
+	id, ph := in.InvocationID, in.Phase
 	d.currentChecks[id] = currentCheck{state: currentCheckRunning, phase: ph}
 	checkCtx, cancel := context.WithCancel(ctx)
 	stopLifetime := context.AfterFunc(d.lifetime, cancel)
@@ -1188,25 +1245,110 @@ func (d *Driver) startCurrentCheckLocked(ctx context.Context, id domain.Invocati
 		defer cancel()
 		defer stopLifetime()
 		_, err := d.loadIntent(checkCtx, id)
+
+		var (
+			retryable bool
+			warnHold  bool
+			notify    bool
+			elapsed   time.Duration
+		)
 		d.mu.Lock()
-		defer d.mu.Unlock()
 		if d.currentChecks[id].state != currentCheckRunning {
 			// Terminal cleanup dropped the entry; a terminal needs no check.
+			d.mu.Unlock()
 			return
 		}
 		switch {
-		case err == nil:
-			d.currentChecks[id] = currentCheck{state: currentCheckPassed, phase: ph}
 		case checkCtx.Err() != nil:
+			// Checked before err == nil: an ended context proves nothing about
+			// the hold, so even a nil error neither passes nor ends it.
 			delete(d.currentChecks, id)
+		case err == nil:
+			delete(d.currentCheckHolds, id)
+			d.currentChecks[id] = currentCheck{state: currentCheckPassed, phase: ph}
 		case errors.Is(err, ErrRecoveryRetryable):
-			d.logger.Debug("inspect maps retryable current check to running",
-				"invocation", string(id), "error", err.Error())
-			delete(d.currentChecks, id)
+			retryable = true
+			now := d.now()
+			hold, existed := d.currentCheckHolds[id]
+			if !existed {
+				hold.first = now
+			}
+			warnHold = !existed || hold.lastError != err.Error()
+			hold.lastError = err.Error()
+			elapsed = now.Sub(hold.first)
+			notify = d.recoveryStall != nil && !hold.noticed && elapsed >= d.recoveryNoticeAfter
+			if notify {
+				hold.noticed = true
+				hold.raising = true
+				notice := d.recoveryNotices[id]
+				notice.currentCheck = true
+				d.recoveryNotices[id] = notice
+			} else {
+				delete(d.currentChecks, id)
+			}
+			d.currentCheckHolds[id] = hold
 		default:
+			delete(d.currentCheckHolds, id)
 			d.currentChecks[id] = currentCheck{state: currentCheckFailed, phase: ph, err: err}
 		}
+		d.mu.Unlock()
+
+		if warnHold {
+			d.logger.Warn("stage current-policy check held",
+				"invocation", string(id), "run", in.RunID,
+				"phase", string(ph), "elapsed", elapsed.String(),
+				"error", err.Error())
+		} else if retryable {
+			d.logger.Debug("inspect maps retryable current check to running",
+				"invocation", string(id), "error", err.Error())
+		}
+		if notify {
+			d.raiseCurrentCheckNotice(checkCtx, in, elapsed, err)
+		}
 	})
+}
+
+// raiseCurrentCheckNotice tells recoveryStall that in's current-policy
+// re-check has been held for elapsed. The notice is advisory, so a failure
+// only logs and clears the hold's noticed mark for the next failed check to
+// retry; the invocation stays in recoveryNotices, so the hold's end still
+// resolves whatever the failed raise may have filed. Because the raise runs
+// outside mu, startCurrentCheckLocked leaves currentChecks[id] running and
+// hold.raising set until this returns: if terminal cleanup dropped
+// currentChecks[id] in the meantime, this drops the hold and resolves once
+// the raise has landed.
+func (d *Driver) raiseCurrentCheckNotice(
+	ctx context.Context, in intent, elapsed time.Duration, cause error,
+) {
+	id := in.InvocationID
+	err := d.recoveryStall(ctx, RecoveryStall{
+		InvocationID: id, RunID: in.RunID, Phase: string(in.Phase),
+		Elapsed: elapsed, Error: truncateFailureSummary(cause.Error()),
+		Stalled: true, CurrentCheck: true,
+	})
+	if err != nil {
+		d.logger.Warn("stage recovery notice failed",
+			"invocation", string(id), "run", in.RunID, "error", err.Error())
+	}
+	var resolve bool
+	d.mu.Lock()
+	if d.currentChecks[id].state != currentCheckRunning {
+		delete(d.currentCheckHolds, id)
+		resolve = true
+	} else {
+		delete(d.currentChecks, id)
+		if hold, held := d.currentCheckHolds[id]; held {
+			hold.raising = false
+			if err != nil {
+				hold.noticed = false
+			}
+			d.currentCheckHolds[id] = hold
+		}
+	}
+	d.mu.Unlock()
+	if resolve {
+		d.resolveRecoveryNotices(ctx)
+	}
 }
 
 // inspectIntent reconstructs id under mu for Inspect. A preterminal intent
@@ -1240,14 +1382,14 @@ func (d *Driver) inspectIntent(
 			check, found := d.currentChecks[id]
 			switch {
 			case !found:
-				d.startCurrentCheckLocked(ctx, id, admitted.Phase)
+				d.startCurrentCheckLocked(ctx, admitted)
 				return admitted, false, true, nil
 			case check.state == currentCheckRunning:
 				return admitted, false, true, nil
 			case check.phase != admitted.Phase:
 				// The phase moved since the check (a cancellation, say), so
 				// its answer covers another gate: check the intent as it is.
-				d.startCurrentCheckLocked(ctx, id, admitted.Phase)
+				d.startCurrentCheckLocked(ctx, admitted)
 				return admitted, false, true, nil
 			case check.state == currentCheckFailed:
 				delete(d.currentChecks, id)
@@ -1265,10 +1407,17 @@ func (d *Driver) inspectIntent(
 		// A terminal reconstructed here from a durable outcome (for example when
 		// an abandoned recovery's outcome write landed but its intent-file write
 		// failed) never re-enters reconcileIntent, so drop any lingering recovery
-		// deferral and current-policy check at the same terminal-cleanup point
-		// rather than leaking the map entries for the daemon's lifetime.
+		// deferral, current-policy check, and hold at the same terminal-cleanup
+		// point rather than leaking the map entries for the daemon's lifetime. A
+		// hold whose raise is in flight stays in currentCheckHolds until the
+		// raise returns so Inspect's deferred resolve cannot forget the
+		// invocation before the raise writes its item; dropping currentChecks
+		// signals the raising goroutine to drop the hold and resolve once done.
 		delete(d.deferred, in.InvocationID)
 		delete(d.currentChecks, in.InvocationID)
+		if !d.currentCheckHolds[in.InvocationID].raising {
+			delete(d.currentCheckHolds, in.InvocationID)
+		}
 		d.reportTerminalSeedCleanup(in)
 	}
 	return in, live, false, nil
