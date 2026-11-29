@@ -43,6 +43,7 @@ type auditFixtureServer struct {
 	requiredApprovals int
 	localAction       string
 	baseOnlyWorkflow  string
+	reusableWorkflow  string
 	runnerOverflow    bool
 	extraWorkflowRows []string
 }
@@ -86,6 +87,9 @@ func (f *auditFixtureServer) handler(w http.ResponseWriter, r *http.Request) {
 		if f.baseOnlyWorkflow != "" {
 			entries = append(entries, `{"path":".github/workflows/base-only.yml","type":"blob","sha":"base-only-blob"}`)
 		}
+		if f.reusableWorkflow != "" {
+			entries = append(entries, `{"path":".github/workflows/reusable.yml","type":"blob","sha":"reusable-blob"}`)
+		}
 		_, _ = fmt.Fprintf(w, `{"truncated":false,"tree":[%s]}`, strings.Join(entries, ","))
 	case "/repos/freeside-ai/evidence-repo/contents/.github/workflows/publish.yml":
 		if r.URL.Query().Get("ref") == "" {
@@ -99,6 +103,9 @@ func (f *auditFixtureServer) handler(w http.ResponseWriter, r *http.Request) {
 	case "/repos/freeside-ai/evidence-repo/contents/.github/workflows/base-only.yml":
 		encoded := base64.StdEncoding.EncodeToString([]byte(f.baseOnlyWorkflow))
 		_, _ = fmt.Fprintf(w, `{"type":"file","encoding":"base64","content":%q,"sha":"base-only-blob","path":".github/workflows/base-only.yml"}`, encoded)
+	case "/repos/freeside-ai/evidence-repo/contents/.github/workflows/reusable.yml":
+		encoded := base64.StdEncoding.EncodeToString([]byte(f.reusableWorkflow))
+		_, _ = fmt.Fprintf(w, `{"type":"file","encoding":"base64","content":%q,"sha":"reusable-blob","path":".github/workflows/reusable.yml"}`, encoded)
 	case "/repos/freeside-ai/evidence-repo/environments":
 		wait := f.environmentWait
 		if wait == 0 {
@@ -381,5 +388,87 @@ func TestGitHubWorkflowAuditorListsIssueCommentWorkflows(t *testing.T) {
 	edited := audited("runs:\n  using: composite\n  steps:\n    - run: echo two\n      shell: bash\n")
 	if len(edited.IssueCommentWorkflows) != 1 || edited.IssueCommentWorkflows[0].Digest == audit.IssueCommentWorkflows[0].Digest {
 		t.Fatalf("editing the used action left the closure digest at %+v", edited.IssueCommentWorkflows)
+	}
+}
+
+// TestGitHubWorkflowAuditorListsIssueWorkflows: a repository with an issues
+// workflow that calls a local reusable workflow and uses a composite action
+// yields an audit whose issues set carries its closure digest, an unparsable
+// listed workflow fails the audit closed, and a workflow on both events gets
+// the same closure digest in both sets.
+func TestGitHubWorkflowAuditorListsIssueWorkflows(t *testing.T) {
+	t.Parallel()
+	baseline := runAuditFixture(t, &auditFixtureServer{t: t})
+	if baseline.IssueWorkflows != nil {
+		t.Fatalf("repository without issues workflows listed %+v", baseline.IssueWorkflows)
+	}
+
+	const issuesWorkflow = `on: issues
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ./.github/actions/release
+  shared:
+    uses: ./.github/workflows/reusable.yml
+`
+	const reusableV1 = "on: workflow_call\njobs:\n  inner:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo v1\n"
+	const reusableV2 = "on: workflow_call\njobs:\n  inner:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo v2\n"
+	const actionV1 = "runs:\n  using: composite\n  steps:\n    - run: echo one\n      shell: bash\n"
+	const actionV2 = "runs:\n  using: composite\n  steps:\n    - run: echo two\n      shell: bash\n"
+
+	audited := func(workflow, reusable, action string) domain.WorkflowAudit {
+		rows := []string{`{"path":".github/workflows/base-only.yml","state":"active"}`}
+		if reusable != "" {
+			rows = append(rows, `{"path":".github/workflows/reusable.yml","state":"active"}`)
+		}
+		return runAuditFixture(t, &auditFixtureServer{
+			t:                 t,
+			baseOnlyWorkflow:  workflow,
+			reusableWorkflow:  reusable,
+			localAction:       action,
+			extraWorkflowRows: rows,
+		})
+	}
+	audit := audited(issuesWorkflow, reusableV1, actionV1)
+	if len(audit.IssueWorkflows) != 1 || audit.IssueWorkflows[0].Path != ".github/workflows/base-only.yml" ||
+		audit.IssueWorkflows[0].Digest == "" {
+		t.Fatalf("issues workflows = %+v, want base-only.yml with a digest", audit.IssueWorkflows)
+	}
+	if audit.IssueCommentWorkflows != nil {
+		t.Fatalf("issues-only workflow entered issue_comment set: %+v", audit.IssueCommentWorkflows)
+	}
+	if err := audit.Validate(); err != nil {
+		t.Fatalf("audit with an issues workflow invalid: %v", err)
+	}
+	if editedAction := audited(issuesWorkflow, reusableV1, actionV2); editedAction.IssueWorkflows[0].Digest == audit.IssueWorkflows[0].Digest {
+		t.Fatal("editing the composite action left the issues closure digest unchanged")
+	}
+	if editedReusable := audited(issuesWorkflow, reusableV2, actionV1); editedReusable.IssueWorkflows[0].Digest == audit.IssueWorkflows[0].Digest {
+		t.Fatal("editing the reusable workflow left the issues closure digest unchanged")
+	}
+
+	// One workflow triggered by both events carries the same closure digest in
+	// both sets.
+	both := audited("on: [issue_comment, issues]\n"+issuesWorkflow[len("on: issues\n"):], reusableV1, actionV1)
+	if len(both.IssueCommentWorkflows) != 1 || len(both.IssueWorkflows) != 1 ||
+		both.IssueCommentWorkflows[0] != both.IssueWorkflows[0] {
+		t.Fatalf("shared workflow diverged: issue_comment=%+v issues=%+v", both.IssueCommentWorkflows, both.IssueWorkflows)
+	}
+
+	// An unparsable listed workflow fails the audit closed.
+	broken := &auditFixtureServer{
+		t:                 t,
+		baseOnlyWorkflow:  "on: issues\njobs: [unclosed\n",
+		extraWorkflowRows: []string{`{"path":".github/workflows/base-only.yml","state":"active"}`},
+	}
+	server := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(broken.handler)))
+	defer server.Close()
+	auditor, err := publish.NewGitHubWorkflowAuditor(testTokenSource(), server.Client(), server.URL, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := auditor.Audit(t.Context(), "freeside-ai/evidence-repo", "main"); err == nil {
+		t.Fatal("unparsable issues workflow succeeded")
 	}
 }

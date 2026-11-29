@@ -292,3 +292,54 @@ jobs:
 		t.Fatal("cyclic closure produced an empty digest")
 	}
 }
+
+// TestIssueWorkflowsEnumerationAndSharedDigest checks that issueWorkflows
+// lists active workflows triggered by issues in every trigger form, ignores
+// inactive and non-issues workflows, fails closed on missing local
+// dependencies, and assigns a workflow triggered by both issue_comment and
+// issues the exact same closure digest in both sets.
+func TestIssueWorkflowsEnumerationAndSharedDigest(t *testing.T) {
+	t.Parallel()
+	const jobs = `
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ./.github/actions/a
+  shared:
+    uses: ./.github/workflows/shared.yml
+`
+	sources := []workflowSource{
+		{Path: ".github/workflows/both.yml", Active: true, Content: []byte("on: [issue_comment, issues]" + jobs)},
+		{Path: ".github/workflows/scalar.yml", Active: true, Content: []byte("on: issues" + jobs)},
+		{Path: ".github/workflows/map.yml", Active: true, Content: []byte("on:\n  issues:\n    types: [opened, labeled]" + jobs)},
+		{Path: ".github/workflows/comment-only.yml", Active: true, Content: []byte("on: issue_comment" + jobs)},
+		{Path: ".github/workflows/disabled.yml", Active: false, Content: []byte("on: issues" + jobs)},
+		{Path: ".github/workflows/shared.yml", Active: true, Content: []byte("on: workflow_call\njobs:\n  inner:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n")},
+	}
+	actions := []localActionSource{
+		{Path: ".github/actions/a/action.yml", Content: []byte("runs:\n  using: composite\n  steps:\n    - run: echo a\n      shell: bash\n")},
+	}
+	listed, err := issueWorkflows(sources, actions)
+	if err != nil {
+		t.Fatalf("issueWorkflows: %v", err)
+	}
+	var paths []string
+	for _, w := range listed {
+		paths = append(paths, w.Path)
+	}
+	want := []string{".github/workflows/both.yml", ".github/workflows/map.yml", ".github/workflows/scalar.yml"}
+	if !slices.Equal(paths, want) {
+		t.Fatalf("listed %v, want %v", paths, want)
+	}
+	comments, err := issueCommentWorkflows(sources, actions)
+	if err != nil {
+		t.Fatalf("issueCommentWorkflows: %v", err)
+	}
+	if len(comments) == 0 || comments[0].Path != ".github/workflows/both.yml" || comments[0].Digest != listed[0].Digest {
+		t.Fatalf("shared workflow digest diverged: issue_comment=%+v issues=%+v", comments, listed)
+	}
+	if _, err := issueWorkflows(sources[:1], nil); err == nil || !strings.Contains(err.Error(), "absent") {
+		t.Fatalf("missing local action error = %v, want absent error", err)
+	}
+}

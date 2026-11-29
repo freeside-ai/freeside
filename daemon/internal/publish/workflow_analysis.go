@@ -25,9 +25,10 @@ type workflowFacts struct {
 	ReusableWorkflows   bool
 	PackagePublishing   bool
 	ArtifactConsumers   bool
-	// IssueCommentWorkflows is filled by issueCommentWorkflows, not
-	// analyzeWorkflows: it lists workflows rather than deriving a privilege.
+	// IssueCommentWorkflows and IssueWorkflows are filled by workflowsForEvent,
+	// not analyzeWorkflows: they list workflows rather than deriving a privilege.
 	IssueCommentWorkflows []domain.IssueCommentWorkflow
+	IssueWorkflows        []domain.IssueCommentWorkflow
 }
 
 type workflowSource struct {

@@ -18,15 +18,29 @@ import (
 const issueCommentClosureVersion = "freeside-issue-comment-closure/v1"
 
 // issueCommentWorkflows lists every active workflow triggered by issue_comment
-// (plan §5.5, §5.11) with the digest of its local closure: the workflow file,
-// each local reusable workflow its jobs call, and each local composite action
-// its steps use (every audited file in the action's directory, so a script the
-// action runs from its own path is covered), followed transitively. Remote uses references are not
+// (plan §5.5, §5.11) with the digest of its local closure.
+func issueCommentWorkflows(sources []workflowSource, actionSources []localActionSource) ([]domain.IssueCommentWorkflow, error) {
+	return workflowsForEvent("issue_comment", sources, actionSources)
+}
+
+// issueWorkflows lists every active workflow triggered by issues (plan §5.5,
+// §5.17) with the digest of its local closure, using the same closure version
+// and digest as issueCommentWorkflows so a workflow on both events carries one
+// digest.
+func issueWorkflows(sources []workflowSource, actionSources []localActionSource) ([]domain.IssueCommentWorkflow, error) {
+	return workflowsForEvent("issues", sources, actionSources)
+}
+
+// workflowsForEvent lists every active workflow triggered by event with the
+// digest of its local closure: the workflow file, each local reusable workflow
+// its jobs call, and each local composite action its steps use (every audited
+// file in the action's directory, so a script the action runs from its own
+// path is covered), followed transitively. Remote uses references are not
 // followed; their ref strings are part of the file that names them. A listed
 // workflow that cannot be parsed, or names a local dependency the audited
 // files do not hold, fails the audit closed. The result is sorted by path and
 // nil when no workflow is listed.
-func issueCommentWorkflows(sources []workflowSource, actionSources []localActionSource) ([]domain.IssueCommentWorkflow, error) {
+func workflowsForEvent(event string, sources []workflowSource, actionSources []localActionSource) ([]domain.IssueCommentWorkflow, error) {
 	actions, err := indexLocalActions(actionSources)
 	if err != nil {
 		return nil, err
@@ -42,22 +56,22 @@ func issueCommentWorkflows(sources []workflowSource, actionSources []localAction
 		}
 		var doc workflowDocument
 		if err := decodeOneYAML(source.Content, &doc); err != nil {
-			return nil, fmt.Errorf("issue_comment workflows: %s: %w", source.Path, err)
+			return nil, fmt.Errorf("%s workflows: %s: %w", event, source.Path, err)
 		}
 		events, err := workflowEvents(doc.On)
 		if err != nil {
-			return nil, fmt.Errorf("issue_comment workflows: %s: %w", source.Path, err)
+			return nil, fmt.Errorf("%s workflows: %s: %w", event, source.Path, err)
 		}
-		if !events["issue_comment"] {
+		if !events[event] {
 			continue
 		}
 		files := map[string][]byte{}
 		if err := addWorkflowClosure(source, workflows, actions, actionSources, files, map[string]bool{}); err != nil {
-			return nil, fmt.Errorf("issue_comment workflows: %s: %w", source.Path, err)
+			return nil, fmt.Errorf("%s workflows: %s: %w", event, source.Path, err)
 		}
 		digest, err := issueCommentClosureDigest(source.Path, files)
 		if err != nil {
-			return nil, fmt.Errorf("issue_comment workflows: %s: %w", source.Path, err)
+			return nil, fmt.Errorf("%s workflows: %s: %w", event, source.Path, err)
 		}
 		listed = append(listed, domain.IssueCommentWorkflow{Path: source.Path, Digest: digest})
 	}
