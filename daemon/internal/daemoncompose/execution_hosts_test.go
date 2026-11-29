@@ -599,10 +599,12 @@ func TestCordonGateSendsNoTokenToAnUnreachableOrOtherBuildHost(t *testing.T) {
 }
 
 // shortTempDir is a temporary directory short enough to hold a Unix
-// socket, whose path is limited to 104 bytes.
+// socket, whose path is limited to 104 bytes. It is under /tmp because
+// check.sh puts the tests' TMPDIR under HOME, and the forward's socket path
+// under that can exceed the limit.
 func shortTempDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "eh")
+	dir, err := os.MkdirTemp("/tmp", "eh")
 	if err != nil {
 		t.Fatal(err)
 	}
