@@ -105,11 +105,44 @@ func digestProductionBytes(body []byte) domain.Digest {
 
 // verificationRoomAndRecipe constructs the networkless room for one cycle's
 // verification from the image the binding verifies in, and reads that image's
-// recipe through it.
+// recipe through it. A run with no project image has no such room: it returns
+// a nil room and the recipe at the run's recipe binding (recipeAtBinding).
 func (w *productionPublicationWorkflow) verificationRoomAndRecipe(
-	ctx context.Context, task productionPublicationTask, binding productionBinding,
+	ctx context.Context, task productionPublicationTask, binding productionBinding, checkoutDir string,
 ) (ProductionVerificationRoom, []byte, error) {
+	if binding.recipeBinding != nil {
+		recipe, err := w.recipeAtBinding(ctx, binding, checkoutDir)
+		return nil, recipe, err
+	}
 	return w.roomAndRecipe(ctx, task, binding, binding.verificationImage())
+}
+
+// recipeAtBinding is the Tier A read of a no-image run's recipe: the default
+// recipe at its recipe binding's reviewed commit, read from checkoutDir
+// through the verifier's hardened plumbing, and refused unless its digest is
+// the binding's. The commit is the base ref's tip the owner reviewed, so the
+// checkout, which holds the base branch's history, has it. A recipe that
+// commit lacks, or holds as anything but a regular blob within the size
+// limit, is durable. Every other read failure is retried, a commit the
+// checkout lacks among them: git's answer does not tell a commit the branch
+// lost from a transient fault.
+func (w *productionPublicationWorkflow) recipeAtBinding(
+	ctx context.Context, binding productionBinding, checkoutDir string,
+) ([]byte, error) {
+	readCtx, cancel := context.WithTimeout(ctx, w.recipeReadTimeout)
+	recipe, err := verify.ReadRecipeAtCommit(readCtx, "git", checkoutDir, binding.recipeBinding.CommitSHA)
+	cancel()
+	if err != nil {
+		if ctx.Err() != nil || !errors.Is(err, verify.ErrRecipeUnreadable) {
+			err = productionPublicationRetryableError(err)
+		}
+		return nil, fmt.Errorf("load the recipe at recipe binding commit %s: %w", binding.recipeBinding.CommitSHA, err)
+	}
+	if got := verify.RecipeDigest(recipe); got != binding.boundRecipe() {
+		return nil, fmt.Errorf("recipe at recipe binding commit %s has digest %s, want %s: %w",
+			binding.recipeBinding.CommitSHA, got, binding.boundRecipe(), domain.ErrParentKeyMismatch)
+	}
+	return recipe, nil
 }
 
 // verificationRoomSet is one verification's rooms by class, and the check
@@ -126,7 +159,16 @@ type verificationRoomSet struct {
 // commands go where candidateRoute sends the candidate, and only when one
 // will run against changes, the change set the caller passes to
 // verify.Verify, so a project_image-only recipe, or a change no macos_host
-// command's paths cover, never reaches a gate or the selection rule:
+// command's paths cover, never reaches a gate or the selection rule.
+//
+// A project with no image (a recipe binding, and imageRoom nil) has no ward
+// room: every command that will run, of either class, runs in one check
+// room, and the rule self-checks or holds. When the rule self-checks, such
+// a recipe with a history command that will run returns
+// *selfCheckHistoryRefused before any admission, since a check room gives
+// no history; a hold comes first, so a held candidate waits instead.
+//
+// The rooms a candidate can get:
 //
 //   - the slot executor (hostVerificationRoom). A refusal returns
 //     *hostVerificationUnavailable and no room for the class: nothing has
@@ -140,17 +182,29 @@ type verificationRoomSet struct {
 //   - the hold, the same retryable refusal, with nothing admitted.
 //
 // A recipe that does not parse returns only imageRoom, for verify to
-// refuse. workspaceSHA is the commit the workspace holds, for each check
+// refuse; with no image, the parse error. workspaceSHA is the commit the workspace holds, for each check
 // run's record.
 func (w *productionPublicationWorkflow) verificationRooms(
 	ctx context.Context, task productionPublicationTask, binding productionBinding,
 	imageRoom verify.Room, recipe []byte, changes []importer.Change, workspaceSHA string,
 ) (verificationRoomSet, error) {
-	set := verificationRoomSet{rooms: map[verify.ExecutionClass]verify.Room{
-		verify.ClassProjectImage: placeRoom(imageRoom, wardPlacement),
-	}}
+	noImage := binding.recipeBinding != nil
+	set := verificationRoomSet{rooms: map[verify.ExecutionClass]verify.Room{}}
+	routed := verify.AllExecutionClasses
+	if !noImage {
+		set.rooms[verify.ClassProjectImage] = placeRoom(imageRoom, wardPlacement)
+		routed = []verify.ExecutionClass{verify.ClassMacOSHost}
+	}
 	parsed, err := verify.ParseRecipe(recipe)
-	if err != nil || !parsed.RunsClass(verify.ClassMacOSHost, changes) {
+	if err != nil && noImage {
+		// No room is left for verify to refuse the recipe through, so the
+		// refusal is the parse's own.
+		return verificationRoomSet{}, fmt.Errorf("recipe at recipe binding commit %s: %w",
+			binding.recipeBinding.CommitSHA, err)
+	}
+	if err != nil || !slices.ContainsFunc(routed, func(class verify.ExecutionClass) bool {
+		return parsed.RunsClass(class, changes)
+	}) {
 		return set, nil
 	}
 	route, err := w.candidateRoute(ctx, task, binding)
@@ -166,12 +220,25 @@ func (w *productionPublicationWorkflow) verificationRooms(
 		set.rooms[verify.ClassMacOSHost] = room
 		return set, nil
 	case routeSelfCheck:
+		// A check has no history, and a project with no image has no ward
+		// room to send a history command to. The route comes first, so a
+		// candidate the rule holds waits under its hold instead.
+		if noImage {
+			skips := parsed.Skips(changes)
+			for i, command := range parsed.Commands {
+				if command.History && skips[i] == nil {
+					return verificationRoomSet{}, &selfCheckHistoryRefused{argv0: command.Argv[0]}
+				}
+			}
+		}
 		admission, err := w.admitChecks(ctx, task, len(parsed.Commands))
 		if err != nil {
 			return verificationRoomSet{}, err
 		}
-		set.rooms[verify.ClassMacOSHost] = newCordonedCheckRoom(
-			w.cordonedChecks, admission, binding, workspaceSHA, parsed, changes, verify.ClassMacOSHost)
+		room := newCordonedCheckRoom(w.cordonedChecks, admission, binding, workspaceSHA, parsed, changes, routed...)
+		for _, class := range routed {
+			set.rooms[class] = room
+		}
 		set.checks = &admission
 		return set, nil
 	case routeHold:
@@ -262,6 +329,53 @@ func (w *productionPublicationWorkflow) admitChecks(
 	return domain.CordonedCheckAdmission{}, refused
 }
 
+// selfCheckHistoryRefused is a no-image recipe with a history command that
+// will run. Its commands all run as cordoned checks, and a check room gives no
+// git history, so no retry can run it. No command ran. A first cycle or
+// remediation round records it as a failed verification
+// (selfCheckHistoryRefusedVerification); a re-entry or handoff stops on it.
+type selfCheckHistoryRefused struct {
+	argv0 string
+}
+
+func (e *selfCheckHistoryRefused) Error() string {
+	return fmt.Sprintf("recipe command %q asks for git history, which a project with no project image can't give: "+
+		"its commands run as cordoned checks", e.argv0)
+}
+
+// selfCheckHistoryRefusedLine is the first line of every account of the
+// refusal, so a reader finds the command and the cause in one place on each
+// path.
+func selfCheckHistoryRefusedLine(refused *selfCheckHistoryRefused) string {
+	return fmt.Sprintf("History refused: %s.", refused.Error())
+}
+
+// selfCheckHistoryRefusedVerification is the verification account of a
+// no-image candidate whose recipe asks for history: failed, with one
+// daemon-produced evidence artifact naming the command, and no command run.
+// It takes the place of verify's result, so the refusal blocks and recovers
+// as any failed verification does.
+func selfCheckHistoryRefusedVerification(
+	task productionPublicationTask, binding productionBinding, headSHA string,
+	refused *selfCheckHistoryRefused, approvedRecipes map[domain.Digest]bool,
+) (verify.Result, error) {
+	content := fmt.Sprintf(
+		"%s\n\n"+
+			"Freeside did not verify candidate %s. No verification command ran.\n\n"+
+			"Remove \"history\" from the command in .freeside/verify.json, or give the project a project image, then rerun the work.\n",
+		selfCheckHistoryRefusedLine(refused), headSHA)
+	recipe := binding.boundRecipe()
+	evidence, err := daemonVerificationEvidence(task.verificationInvocationID(), headSHA, recipe,
+		content, binding.export.RecordedAt, approvedRecipes)
+	if err != nil {
+		return verify.Result{}, err
+	}
+	return verify.Result{
+		HeadSHA: headSHA, RecipeDigest: recipe, Outcome: verify.OutcomeFailed,
+		Evidence: []verify.Evidence{evidence},
+	}, nil
+}
+
 // hostVerificationUnavailable is a recipe that names macos_host meeting a
 // host executor that did not admit its job. No verification command ran. A
 // first cycle or remediation round records it as a failed verification
@@ -330,6 +444,20 @@ func reentryHostVerificationRefusedReason(
 		task.HeadSHA, baseSHA, hostVerificationRefusedLine(unavailable)), true
 }
 
+// reentryHistoryRefusedReason reports a no-image re-entry whose recipe asks
+// for history, with the reason the cycle stops on.
+func reentryHistoryRefusedReason(
+	task productionPublicationTask, baseSHA string, err error,
+) (string, bool) {
+	var refused *selfCheckHistoryRefused
+	if !errors.As(err, &refused) {
+		return "", false
+	}
+	return fmt.Sprintf(
+		"Readiness re-entry stopped because pull request head %s could not be verified against base %s: %s No verification command ran. Remove \"history\" from the command in .freeside/verify.json, or give the project a project image, then rerun the work.",
+		task.HeadSHA, baseSHA, selfCheckHistoryRefusedLine(refused)), true
+}
+
 // reserveVerification reserves the verification job's memory before its
 // first container, the recipe read (plan §5.4). A job takes no pool slot, so
 // the memory gate is its whole scheduling decision. One that does not fit yet
@@ -363,6 +491,11 @@ func (w *productionPublicationWorkflow) reserveVerification(
 			began()
 		}
 	}()
+	// A run with no project image starts no ward room, so its job reserves
+	// no memory. Its checks hold a cordoned place instead (admitCordonedCheck).
+	if binding.recipeBinding != nil {
+		return began, nil
+	}
 	// Read before the gate's write, so an unbudgeted job writes nothing. No
 	// command clears a recorded budget, so a budget read here still applies
 	// in the gate. The gate reads the budget again in its own transaction, so
@@ -530,9 +663,6 @@ func (w *productionPublicationWorkflow) roomAndRecipe(
 	ctx context.Context, task productionPublicationTask, binding productionBinding,
 	image domain.ProjectImage,
 ) (ProductionVerificationRoom, []byte, error) {
-	if err := binding.requireVerificationRoom(); err != nil {
-		return nil, nil, err
-	}
 	// The writer start already resolved this durable policy, so a failure
 	// here means the stored policy changed under the run.
 	sizes, err := ward.ResolveLaunchSizes(binding.resolvedPolicy.Keys, ward.LaunchBound{})
@@ -590,19 +720,21 @@ func (w *productionPublicationWorkflow) storeVerificationEvidence(
 	return artifacts, nil
 }
 
-func (w *productionPublicationWorkflow) verifyAndCheckpoint(
-	ctx context.Context,
-	task productionPublicationTask,
-	binding productionBinding,
-	imported importer.Result,
-	checkoutDir string,
-) (productionVerificationCheckpoint, error) {
-	if err := binding.requireVerificationRoom(); err != nil {
-		return productionVerificationCheckpoint{}, err
+// bindFirstCycleImage binds the image a first cycle or remediation round
+// verifies in, after the gates that admit it, and returns a rebuild refusal
+// in place of a room when the head needs an image Freeside may not build. A
+// run with no project image has no image to bind and no gate to take: it
+// returns the binding as it is.
+func (w *productionPublicationWorkflow) bindFirstCycleImage(
+	ctx context.Context, task productionPublicationTask, binding productionBinding,
+	imported importer.Result, checkoutDir string,
+) (productionBinding, *rebuildRefusal, error) {
+	if binding.recipeBinding != nil {
+		return binding, nil, nil
 	}
 	repair, err := w.repairVerification(ctx, binding, binding.admission.Base.BaseSHA)
 	if err != nil {
-		return productionVerificationCheckpoint{}, err
+		return productionBinding{}, nil, err
 	}
 	var refusal *rebuildRefusal
 	if repair {
@@ -621,7 +753,7 @@ func (w *productionPublicationWorkflow) verifyAndCheckpoint(
 				err = fmt.Errorf("production publication binding disagrees with durable authority: %w",
 					errors.Join(domain.ErrParentKeyMismatch, err))
 			}
-			return productionVerificationCheckpoint{}, err
+			return productionBinding{}, nil, err
 		}
 		binding, refusal, err = w.bindVerificationImage(
 			ctx, task, binding, checkoutDir, binding.admission.Base.BaseSHA, imported.CommitSHA)
@@ -633,6 +765,20 @@ func (w *productionPublicationWorkflow) verifyAndCheckpoint(
 			err = fmt.Errorf("production publication binding disagrees with durable authority: %w",
 				errors.Join(domain.ErrParentKeyMismatch, err))
 		}
+		return productionBinding{}, nil, err
+	}
+	return binding, refusal, nil
+}
+
+func (w *productionPublicationWorkflow) verifyAndCheckpoint(
+	ctx context.Context,
+	task productionPublicationTask,
+	binding productionBinding,
+	imported importer.Result,
+	checkoutDir string,
+) (productionVerificationCheckpoint, error) {
+	binding, refusal, err := w.bindFirstCycleImage(ctx, task, binding, imported, checkoutDir)
+	if err != nil {
 		return productionVerificationCheckpoint{}, err
 	}
 	recipes, err := w.recipes(ctx, task.RunID)
@@ -728,7 +874,8 @@ func (w *productionPublicationWorkflow) verifyAndCheckpoint(
 // under the job's one memory reservation, taken before the recipe read and
 // released once every room it used proved its work absent. A recipe that
 // needs the host executor and did not get it releases the reservation, since
-// nothing ran, and becomes a failed verification naming the class. A job whose
+// nothing ran, and becomes a failed verification naming the class; so does a
+// no-image recipe that asks for history. A job whose
 // host command the executor did not refuse for quarantined slots retires the
 // run's quarantined-executor notice (retireHostSlotsNotice).
 func (w *productionPublicationWorkflow) runVerification(
@@ -744,7 +891,7 @@ func (w *productionPublicationWorkflow) runVerification(
 		return verify.Result{}, err
 	}
 	defer end()
-	room, recipe, err := w.verificationRoomAndRecipe(ctx, task, binding)
+	room, recipe, err := w.verificationRoomAndRecipe(ctx, task, binding, checkoutDir)
 	if err != nil {
 		return verify.Result{}, errors.Join(err, w.releaseVerification(ctx, task, binding.run, err))
 	}
@@ -756,6 +903,10 @@ func (w *productionPublicationWorkflow) runVerification(
 		var unavailable *hostVerificationUnavailable
 		if errors.As(err, &unavailable) {
 			return hostVerificationRefusedVerification(task, binding, imported.CommitSHA, unavailable, recipes)
+		}
+		var history *selfCheckHistoryRefused
+		if errors.As(err, &history) {
+			return selfCheckHistoryRefusedVerification(task, binding, imported.CommitSHA, history, recipes)
 		}
 		return verify.Result{}, err
 	}

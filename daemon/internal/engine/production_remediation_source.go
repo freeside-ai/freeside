@@ -105,6 +105,9 @@ func (w *productionPublicationWorkflow) loadRemediationSourceTree(
 		return "", errors.Join(errRemediationSourceIdentity, err)
 	}
 	authorization := checkpoint.Authorization
+	// A run with no project image verifies under its recipe binding, so its
+	// checkpoint names no image to look up.
+	noImage := binding.recipeBinding != nil
 	var (
 		storedAuthorization domain.CandidateAuthorization
 		sourceImage         domain.ProjectImage
@@ -112,7 +115,7 @@ func (w *productionPublicationWorkflow) loadRemediationSourceTree(
 	err = w.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
 		storedAuthorization, err = tx.GetCandidateAuthorization(ctx, authorization.ID)
-		if err != nil {
+		if err != nil || noImage {
 			return err
 		}
 		sourceImage, err = tx.GetProjectImage(ctx, checkpoint.ProjectImage)
@@ -133,6 +136,16 @@ func (w *productionPublicationWorkflow) loadRemediationSourceTree(
 	if task.Successor != nil && authorization.InvocationID == productionVerificationInvocationIDForProducer(task.RunID, task.Successor.FeedbackInvocationID) {
 		sourceVerificationValid = true
 	}
+	// The source verified under the image its checkpoint names, a record of
+	// the admitted repository that binds the recipe the authorization names;
+	// with no project image, under no image and the run's bound recipe.
+	sourceRecipeValid := checkpoint.ProjectImage == "" &&
+		authorization.VerificationRecipeDigest == binding.boundRecipe()
+	if !noImage {
+		sourceRecipeValid = sourceImage.ID == checkpoint.ProjectImage && sourceImage.Repository == authorization.Repo &&
+			sourceImage.RepositoryID == binding.admission.Base.RepositoryID &&
+			sourceImage.RecipeDigest == authorization.VerificationRecipeDigest
+	}
 	if !versionMatches || checkpoint.TaskKey != sourceTaskKey ||
 		checkpoint.Imported.CommitSHA != request.HeadSHA ||
 		!validCommitSHA(checkpoint.Imported.TreeSHA) ||
@@ -146,9 +159,7 @@ func (w *productionPublicationWorkflow) loadRemediationSourceTree(
 		authorization.VerificationOutcome != domain.VerificationPassed ||
 		!sourceVerificationValid ||
 		!reflect.DeepEqual(storedAuthorization, authorization) ||
-		sourceImage.ID != checkpoint.ProjectImage || sourceImage.Repository != authorization.Repo ||
-		sourceImage.RepositoryID != binding.admission.Base.RepositoryID ||
-		sourceImage.RecipeDigest != authorization.VerificationRecipeDigest {
+		!sourceRecipeValid {
 		return "", errors.Join(errRemediationSourceIdentity, domain.ErrParentKeyMismatch)
 	}
 	for _, artifact := range checkpoint.Artifacts {

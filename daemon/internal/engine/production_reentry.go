@@ -590,8 +590,8 @@ func quotedWithin(text string, limit int) string {
 func reentryVerificationStopReason(task productionPublicationTask, baseSHA string, err error) (string, bool) {
 	for _, classify := range []func(productionPublicationTask, string, error) (string, bool){
 		reentryUnverifiableTreeReason, reentryRebuildRefusedReason,
-		reentryHostVerificationRefusedReason, reentryUnservedBaseReason,
-		reentryMemoryLimitReason,
+		reentryHostVerificationRefusedReason, reentryHistoryRefusedReason,
+		reentryUnservedBaseReason, reentryMemoryLimitReason,
 	} {
 		if reason, stop := classify(task, baseSHA, err); stop {
 			return reason, true
@@ -807,32 +807,20 @@ func reentryWorkspaceSHA(task productionPublicationTask, binding productionBindi
 	return task.HeadSHA
 }
 
-// verifyReentry verifies the cycle's workspace commit in the networkless room
-// and persists the result under checkpointKey. The checkout already holds
-// every commit involved. A handoff verifies its merge with it too.
-func (w *productionPublicationWorkflow) verifyReentry(
-	ctx context.Context,
-	checkpointKey string,
-	task productionPublicationTask,
-	binding productionBinding,
-	checkoutDir string,
-) (productionReentryCheckpoint, error) {
-	if err := binding.requireVerificationRoom(); err != nil {
-		return productionReentryCheckpoint{}, err
+// bindReentryImage binds the image a re-entry or handoff verifies
+// workspaceSHA in, after the gates that admit it. A run with no project image
+// has no image to bind and no gate to take: it returns the binding as it is.
+func (w *productionPublicationWorkflow) bindReentryImage(
+	ctx context.Context, task productionPublicationTask, binding productionBinding,
+	checkoutDir, workspaceSHA string,
+) (productionBinding, error) {
+	if binding.recipeBinding != nil {
+		return binding, nil
 	}
 	baseSHA := binding.admission.Base.BaseSHA
-	workspaceSHA := reentryWorkspaceSHA(task, binding)
-	changes, diffStats, err := w.reentryDiff(ctx, checkoutDir, baseSHA, workspaceSHA, task.HeadSHA)
-	if err != nil {
-		return productionReentryCheckpoint{}, err
-	}
-	treeSHA, err := w.reentryTreeSHA(ctx, checkoutDir, workspaceSHA)
-	if err != nil {
-		return productionReentryCheckpoint{}, err
-	}
 	repair, err := w.repairVerification(ctx, binding, baseSHA)
 	if err != nil {
-		return productionReentryCheckpoint{}, err
+		return productionBinding{}, err
 	}
 	// The cycle's own base, not the one its producer was admitted at. When
 	// the admitted image cannot serve it, a recorded image that does
@@ -843,10 +831,10 @@ func (w *productionPublicationWorkflow) verifyReentry(
 	if repair {
 		bound, refusal, err := w.bindRepairVerificationImage(ctx, task, binding, checkoutDir, workspaceSHA)
 		if err != nil {
-			return productionReentryCheckpoint{}, err
+			return productionBinding{}, err
 		}
 		if refusal != nil {
-			return productionReentryCheckpoint{}, &reentryRebuildRefusal{refusal: *refusal}
+			return productionBinding{}, &reentryRebuildRefusal{refusal: *refusal}
 		}
 		binding = bound
 	} else if refused := requireProjectImageServesBase(
@@ -857,14 +845,14 @@ func (w *productionPublicationWorkflow) verifyReentry(
 		// there would rebind that cycle's checkpoint. Only a prospective
 		// merge, a commit of this cycle's own, takes the fallback.
 		if !errors.Is(refused, domain.ErrProjectImageIncompatible) || workspaceSHA == task.HeadSHA {
-			return productionReentryCheckpoint{}, refused
+			return productionBinding{}, refused
 		}
 		served, found, err := w.bindBaseServingImage(ctx, binding, checkoutDir, baseSHA, workspaceSHA)
 		if err != nil {
-			return productionReentryCheckpoint{}, err
+			return productionBinding{}, err
 		}
 		if !found {
-			return productionReentryCheckpoint{}, w.unservedReentryBase(
+			return productionBinding{}, w.unservedReentryBase(
 				ctx, binding.admission.Base.RepositoryID, baseSHA, refused)
 		}
 		binding = served
@@ -872,12 +860,39 @@ func (w *productionPublicationWorkflow) verifyReentry(
 		// The same gate a first cycle takes, at the commit this cycle verifies.
 		bound, refusal, err := w.bindVerificationImage(ctx, task, binding, checkoutDir, baseSHA, workspaceSHA)
 		if err != nil {
-			return productionReentryCheckpoint{}, err
+			return productionBinding{}, err
 		}
 		if refusal != nil {
-			return productionReentryCheckpoint{}, &reentryRebuildRefusal{refusal: *refusal}
+			return productionBinding{}, &reentryRebuildRefusal{refusal: *refusal}
 		}
 		binding = bound
+	}
+	return binding, nil
+}
+
+// verifyReentry verifies the cycle's workspace commit in the networkless room
+// and persists the result under checkpointKey. The checkout already holds
+// every commit involved. A handoff verifies its merge with it too.
+func (w *productionPublicationWorkflow) verifyReentry(
+	ctx context.Context,
+	checkpointKey string,
+	task productionPublicationTask,
+	binding productionBinding,
+	checkoutDir string,
+) (productionReentryCheckpoint, error) {
+	baseSHA := binding.admission.Base.BaseSHA
+	workspaceSHA := reentryWorkspaceSHA(task, binding)
+	changes, diffStats, err := w.reentryDiff(ctx, checkoutDir, baseSHA, workspaceSHA, task.HeadSHA)
+	if err != nil {
+		return productionReentryCheckpoint{}, err
+	}
+	treeSHA, err := w.reentryTreeSHA(ctx, checkoutDir, workspaceSHA)
+	if err != nil {
+		return productionReentryCheckpoint{}, err
+	}
+	binding, err = w.bindReentryImage(ctx, task, binding, checkoutDir, workspaceSHA)
+	if err != nil {
+		return productionReentryCheckpoint{}, err
 	}
 	recipes, err := w.recipes(ctx, task.RunID)
 	if err != nil {
@@ -890,11 +905,12 @@ func (w *productionPublicationWorkflow) verifyReentry(
 		return productionReentryCheckpoint{}, err
 	}
 	defer end()
-	room, recipe, err := w.verificationRoomAndRecipe(ctx, task, binding)
+	room, recipe, err := w.verificationRoomAndRecipe(ctx, task, binding, checkoutDir)
 	if err != nil {
 		return productionReentryCheckpoint{}, errors.Join(err, w.releaseVerification(ctx, task, binding.run, err))
 	}
-	// A refused host executor returns *hostVerificationUnavailable, which
+	// A refused host executor returns *hostVerificationUnavailable, and a
+	// no-image recipe that asks for history *selfCheckHistoryRefused, which
 	// the caller stops the cycle on: nothing ran, and a re-entry records no
 	// failed checkpoint without a verifier report.
 	rooms, err := w.verificationRooms(ctx, task, binding, room, recipe, changes, workspaceSHA)

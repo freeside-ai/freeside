@@ -276,6 +276,9 @@ type productionPublicationHarness struct {
 	// engineOptions are added to every engine the harness builds after its
 	// own, such as the host verification executor.
 	engineOptions []engine.Option
+	// checks, when set, is the cordon's check port a project with no image
+	// verifies through (newNoImageHarness).
+	checks *checkPort
 	// reentryGate is the project readiness gate the re-entry helpers start
 	// cycles under; a refusal leaves the cycle unstarted.
 	reentryGate engine.ProjectReadinessGate
@@ -579,8 +582,9 @@ func buildProductionReplayWithFilesAt(
 	t.Helper()
 	workspace := t.TempDir()
 	// The export is the candidate's whole tree, so it carries the base's npm
-	// manifests unchanged; a test that edits one names it in files.
-	for name := range productionBaseManifests() {
+	// manifests and in-tree recipe unchanged; a test that edits one names it
+	// in files.
+	for _, name := range append(slices.Collect(maps.Keys(productionBaseManifests())), verify.DefaultRecipePath) {
 		if content, ok := h.baseFiles[name]; ok {
 			writeFile(t, workspace, name, content)
 		}
@@ -2560,8 +2564,8 @@ func testProductionAdjudicatedRemediation(t *testing.T, p *productionPublication
 	if completed.PublicationTasksCompleted != 1 || completed.ReadyItemsCreated != 1 {
 		t.Fatalf("remediation convergence = %#v", completed)
 	}
-	if p.room.runs != 2 {
-		t.Fatalf("verification runs = %d, want one per head", p.room.runs)
+	if runs := p.verificationRuns(); runs != 2 {
+		t.Fatalf("verification runs = %d, want one per head", runs)
 	}
 	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
 		disposition, err := tx.GetFindingDisposition(p.ctx, finding.ID, 1)

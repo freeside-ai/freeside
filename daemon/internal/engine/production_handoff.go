@@ -391,9 +391,11 @@ func (w *productionPublicationWorkflow) blockHandoff(
 // handoffStopAccount reports whether verifying merge, the head merged into
 // the tip, failed on a cause the tip itself decides, with the evidence text
 // that names it: a rebuild trust refuses, a tree the image cannot verify, an
-// image that does not serve the tip, or a recipe naming macos_host with no
-// admitted host executor. imageRef is the image the run was
-// admitted with. Candidate-written text reaches the account only as the
+// image that does not serve the tip, a recipe naming macos_host with no
+// admitted host executor, or a no-image recipe that asks for history.
+// imageRef is the image the run was admitted with, empty for a run with no
+// project image, which takes no image gate and so never meets the causes
+// that name it. Candidate-written text reaches the account only as the
 // rebuild gate already bounded and quoted it, or through reentryQuoted.
 //
 // Each first line is fixed, so a reader finds the cause in one place. A
@@ -417,6 +419,14 @@ func handoffStopAccount(
 				"Freeside did not verify %s. No verification command ran, and nothing was published.\n\n"+
 				"Configure and prove the executor (freesided -macverify-root and -run-conformance), then rerun the work against the current base.\n",
 			hostVerificationRefusedLine(unavailable), subject), true
+	}
+	var history *selfCheckHistoryRefused
+	if errors.As(err, &history) {
+		return fmt.Sprintf(
+			"%s\n\n"+
+				"Freeside did not verify %s. No verification command ran, and nothing was published.\n\n"+
+				"Remove \"history\" from the command in .freeside/verify.json, or give the project a project image, then rerun the work against the current base.\n",
+			selfCheckHistoryRefusedLine(history), subject), true
 	}
 	if cause, ok := unverifiableTreeCause(err); ok {
 		return fmt.Sprintf(
