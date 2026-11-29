@@ -259,6 +259,7 @@ public struct MockServerTransport: ClientTransport {
             }
             if let breach = MockContractValidation.runOutcomesBreach(timeline.outcomes)
                 ?? MockContractValidation.runTimeBreach(timeline)
+                ?? MockContractValidation.cordonedLaunchBreach(timeline.hold?.value1)
             {
                 return try Self.json(
                     status: .internalServerError,

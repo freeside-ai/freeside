@@ -1,7 +1,8 @@
 import Foundation
-import FreesideAPI
 import OpenAPIRuntime
 import Testing
+
+@testable import FreesideAPI
 
 @Suite struct MockServerTests {
     @Test func backupHealthChangesHeartbeatAndBootstrapWithoutMovingRevision() async throws {
@@ -102,6 +103,87 @@ import Testing
         await server.setExecutionHosts([studio, MockServer.daemonHost])
         #expect(try await client.listExecutionHosts().ok.body.json == [MockServer.daemonHost, studio])
         #expect(try await client.getSyncRevision().ok.body.json.revision > before)
+    }
+
+    /// The several-host mock passes its own contract checks, and between them
+    /// its hosts are in every condition a daemon records.
+    @Test func severalHostsServesAValidHoldAdmissionsAndLossNotice() async throws {
+        let client = APIClientFactory.mock(server: await MockServer.severalHosts())
+        let hosts = try await client.listExecutionHosts().ok.body.json
+        #expect(
+            Set(hosts.flatMap { $0.conditions.map(\.condition) })
+                == Set(MockContractValidation.knownHostConditions))
+        #expect(hosts.contains { $0.conditions.isEmpty })
+
+        let run = RunFixtures.activeRunID
+        let timeline = try await client.getRunTimeline(path: .init(run_id: run)).ok.body.json
+        #expect(timeline.hold?.value1.cordoned_launch?.value1.ahead == 2)
+        #expect(
+            timeline.admissions.filter { $0.kind == .execution }.map(\.execution_host_id)
+                == ["daemon", ExecutionHostFixtures.studioID])
+        #expect(
+            try await client.getRun(path: .init(run_id: run)).ok.body.json.run.hold_reason?.value1
+                == .cordoned_launch_cap)
+        for notice in [ExecutionHostFixtures.unreachableNotice(), ExecutionHostFixtures.declaredLostNotice()] {
+            #expect(MockContractValidation.itemValidityBreach(notice.item) == nil)
+        }
+    }
+
+    /// Declaring a host lost (signet applyDeclareHostLost) adds the condition
+    /// to the bound host under the next revision and concludes the notice,
+    /// which keeps its binding.
+    @Test func declaringAHostLostMarksTheHostAndConcludesTheNotice() async throws {
+        let server = await MockServer.severalHosts()
+        let client = APIClientFactory.mock(server: server)
+        let notice = ExecutionHostFixtures.unreachableNotice()
+        let before = try await client.getSyncRevision().ok.body.json.revision
+
+        _ = try await client.submitCommand(
+            body: .json(Self.command(id: "cmd-lost", against: notice, action: .declare_host_lost))
+        ).ok
+
+        let hosts = try await client.listExecutionHosts().ok.body.json
+        let lost = try #require(hosts.first { $0.id == ExecutionHostFixtures.atticID })
+        #expect(lost.conditions.map(\.condition) == [.unreachable, .lost])
+        #expect(try await client.getSyncRevision().ok.body.json.revision == before + 1)
+        let item = try await client.getAttentionItem(path: .init(item_id: notice.item.id)).ok.body.json.item
+        #expect(item.status == .resolved)
+        #expect(item.host_loss_binding == notice.item.host_loss_binding)
+    }
+
+    /// Each refusal answers 400 and leaves the item, the hosts, and the
+    /// revision as they were.
+    @Test(
+        arguments: [
+            ("a host that isn't listed", nil),
+            ("a host that answers", []),
+            ("a host in another condition", [.no_desktop_session]),
+            ("a host already lost", [.unreachable, .lost]),
+        ] as [(String, [Components.Schemas.ExecutionHostCondition]?)])
+    func declaringAHostLostRefuses(
+        _ name: String, _ conditions: [Components.Schemas.ExecutionHostCondition]?
+    ) async throws {
+        let server = await MockServer.severalHosts()
+        let client = APIClientFactory.mock(server: server)
+        await server.setExecutionHosts(
+            ExecutionHostFixtures.hosts().compactMap { host in
+                guard host.id == ExecutionHostFixtures.atticID else { return host }
+                guard let conditions else { return nil }
+                var host = host
+                host.conditions = conditions.map { .init(condition: $0, since: RunFixtures.screenshotInstant) }
+                return host
+            })
+        let hosts = try await client.listExecutionHosts().ok.body.json
+        let notice = ExecutionHostFixtures.unreachableNotice()
+        let before = try await client.getAttentionItem(path: .init(item_id: notice.item.id)).ok.body.json
+        let revision = try await client.getSyncRevision().ok.body.json.revision
+
+        let refused = try await client.submitCommand(
+            body: .json(Self.command(id: "cmd-lost", against: notice, action: .declare_host_lost)))
+        #expect(refused.refusalStatus == 400, "\(name)")
+        #expect(try await client.listExecutionHosts().ok.body.json == hosts)
+        #expect(try await client.getSyncRevision().ok.body.json.revision == revision)
+        #expect(try await client.getAttentionItem(path: .init(item_id: notice.item.id)).ok.body.json == before)
     }
 
     @Test func bootstrapCarriesEveryUsagePoolAndTheRoutingPolicy() async throws {
