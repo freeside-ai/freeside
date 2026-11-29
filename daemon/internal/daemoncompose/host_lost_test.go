@@ -52,6 +52,14 @@ func (s *silentLauncher) Recover(ctx context.Context, _ cordon.RecoverRequest) (
 	return cordon.RecoveryResult{}, s.wait(ctx, "recover")
 }
 
+func (s *silentLauncher) Check(ctx context.Context, _ cordon.CheckRequest) (cordon.CheckResult, error) {
+	return cordon.CheckResult{}, s.wait(ctx, "check")
+}
+
+func (s *silentLauncher) RecoverCheck(ctx context.Context, _ cordon.CheckRecoverRequest) (cordon.CheckResult, error) {
+	return cordon.CheckResult{}, s.wait(ctx, "recover check")
+}
+
 func (s *silentLauncher) RequestCancellation(ctx context.Context, _ string) error {
 	return s.wait(ctx, "cancel")
 }
@@ -73,6 +81,22 @@ var gateCalls = map[string]func(context.Context, *cordonGate) error{
 	},
 	"recover": func(ctx context.Context, g *cordonGate) error {
 		_, err := g.Recover(ctx, stage.CordonExportRequest{RunID: "run"})
+		return err
+	},
+	"check": func(ctx context.Context, g *cordonGate) error {
+		_, err := g.Check(ctx, testCheck("workspace", domain.ModeAttendedDev))
+		return err
+	},
+	"check probe": func(ctx context.Context, g *cordonGate) error {
+		launcher := g.backend.(*silentLauncher)
+		g.probe = func(ctx context.Context, _ domain.RunnerBackendClass) error {
+			return launcher.wait(ctx, "probe")
+		}
+		_, err := g.Check(ctx, testCheck("workspace", domain.ModeUnattended))
+		return err
+	},
+	"recover check": func(ctx context.Context, g *cordonGate) error {
+		_, err := g.RecoverCheck(ctx, "check-run-0")
 		return err
 	},
 	"cancel": func(ctx context.Context, g *cordonGate) error { return g.RequestCancellation(ctx, "run") },
@@ -151,7 +175,7 @@ func TestGateRefusesALostHost(t *testing.T) {
 			if err := gate.PreJob(ctx, testCordonInvocation); !errors.Is(err, tc.want) {
 				t.Errorf("PreJob = %v, want %v", err, tc.want)
 			}
-			for _, name := range []string{"launch", "recover"} {
+			for _, name := range []string{"launch", "recover", "check", "recover check"} {
 				if err := gateCalls[name](ctx, gate); !errors.Is(err, tc.want) {
 					t.Errorf("%s = %v, want %v", name, err, tc.want)
 				}
@@ -161,6 +185,27 @@ func TestGateRefusesALostHost(t *testing.T) {
 				t.Errorf("a lost host got %d calls after %d token reads", len(launcher.calls), len(*reads))
 			}
 		})
+	}
+}
+
+// TestProbePastADeclarationStartsNoCheck: a probe that outlasts a declaration
+// the wait hasn't looked for yet is followed by no check.
+func TestProbePastADeclarationStartsNoCheck(t *testing.T) {
+	t.Parallel()
+	launcher := newSilentLauncher()
+	gate, _ := newTestCordonGate(t, launcher.fakeCordonLauncher, true)
+	gate.backend, gate.host = launcher, "h0123456789abcdef"
+	lost := false
+	gate.lost = func(context.Context) (bool, error) { return lost, nil }
+	gate.probe = func(context.Context, domain.RunnerBackendClass) error {
+		lost = true
+		return nil
+	}
+	if _, err := gate.Check(t.Context(), testCheck("workspace", domain.ModeUnattended)); !errors.Is(err, stage.ErrCordonHostLost) {
+		t.Errorf("Check = %v, want %v", err, stage.ErrCordonHostLost)
+	}
+	if len(launcher.calls) != 0 {
+		t.Error("a lost host got the check")
 	}
 }
 

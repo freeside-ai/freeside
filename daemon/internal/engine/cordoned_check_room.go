@@ -28,9 +28,9 @@ func cordonedCheckRunID(invocation domain.InvocationID, ordinal int) string {
 	return "check-" + hex.EncodeToString(sum[:12]) + "-" + strconv.Itoa(ordinal)
 }
 
-// cordonedCheckRunIDs names every check run a verification whose recipe has
+// CordonedCheckRunIDs names every check run a verification whose recipe has
 // commands commands can have started.
-func cordonedCheckRunIDs(invocation domain.InvocationID, commands int) []string {
+func CordonedCheckRunIDs(invocation domain.InvocationID, commands int) []string {
 	ids := make([]string, commands)
 	for ordinal := range commands {
 		ids[ordinal] = cordonedCheckRunID(invocation, ordinal)
@@ -104,7 +104,7 @@ func (r *cordonedCheckRoom) Run(ctx context.Context, workdir string, argv []stri
 	if !r.settled {
 		// Every name, not only the next one: a later check an earlier pass
 		// started may still run, and the admission holds one place.
-		for _, runID := range cordonedCheckRunIDs(r.admission.InvocationID, r.admission.Commands) {
+		for _, runID := range CordonedCheckRunIDs(r.admission.InvocationID, r.admission.Commands) {
 			if err := r.settle(ctx, runID); err != nil {
 				return verify.StepResult{}, err
 			}
@@ -114,7 +114,7 @@ func (r *cordonedCheckRoom) Run(ctx context.Context, workdir string, argv []stri
 	runID := cordonedCheckRunID(r.admission.InvocationID, r.ordinals[r.next])
 	r.next++
 	end, err := r.port.Check(ctx, CordonedCheck{
-		RunID: runID, Workspace: workdir,
+		Class: r.admission.IsolationClass, RunID: runID, Workspace: workdir,
 		Repository: r.repository, BaseRef: r.baseRef, BaseSHA: r.workspaceSHA,
 		Argv: argv, OperatingMode: r.admission.OperatingMode,
 	})
@@ -179,7 +179,7 @@ func (w *productionPublicationWorkflow) releaseCordonedChecks(
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ward.VerificationCleanupTimeout)
 	defer cancel()
 	var ended []string
-	for _, runID := range cordonedCheckRunIDs(admission.InvocationID, admission.Commands) {
+	for _, runID := range CordonedCheckRunIDs(admission.InvocationID, admission.Commands) {
 		_, err := w.cordonedChecks.RecoverCheck(ctx, runID)
 		if errors.Is(err, stage.ErrCordonNoRun) {
 			continue

@@ -216,7 +216,7 @@ func TestCordonedSelfCheckAdmitsRunsAndReleases(t *testing.T) {
 	settled := []string{cordonedCheckRunID(invocation, 0), runID}
 	checks, recovered, released := port.snapshot()
 	wantCheck := CordonedCheck{
-		RunID: runID, Workspace: "/work/step", Repository: "acme/widgets", BaseRef: "main",
+		Class: domain.BackendCordonedHostProcess, RunID: runID, Workspace: "/work/step", Repository: "acme/widgets", BaseRef: "main",
 		BaseSHA: "candidate-sha", Argv: []string{"/usr/bin/make", "test"}, OperatingMode: domain.ModeUnattended,
 	}
 	if len(checks) != 1 || !checksEqual(checks[0], wantCheck) {
@@ -399,7 +399,7 @@ func TestCordonedSelfCheckAdmitsRunsAndReleases(t *testing.T) {
 }
 
 func checksEqual(a, b CordonedCheck) bool {
-	return a.RunID == b.RunID && a.Workspace == b.Workspace && a.Repository == b.Repository &&
+	return a.Class == b.Class && a.RunID == b.RunID && a.Workspace == b.Workspace && a.Repository == b.Repository &&
 		a.BaseRef == b.BaseRef && a.BaseSHA == b.BaseSHA && slices.Equal(a.Argv, b.Argv) &&
 		a.OperatingMode == b.OperatingMode
 }

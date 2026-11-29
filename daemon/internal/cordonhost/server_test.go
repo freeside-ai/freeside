@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -255,7 +256,7 @@ func launchRequest(t *testing.T, runID string) cordon.LaunchRequest {
 
 func checkRequest(runID string) cordon.CheckRequest {
 	return cordon.CheckRequest{
-		RunID: runID, Repository: "owner/repo", BaseRef: "main", BaseSHA: "0123456789abcdef0123456789abcdef01234567",
+		Class: domain.BackendCordonedHostProcess, RunID: runID, Repository: "owner/repo", BaseRef: "main", BaseSHA: "0123456789abcdef0123456789abcdef01234567",
 		Argv: []string{"make", "test"}, MaxOutputBytes: 1 << 10,
 	}
 }
@@ -496,6 +497,56 @@ func TestServedLaunchCarriesItsClass(t *testing.T) {
 	want := []domain.RunnerBackendClass{domain.BackendCordonedHostProcess, domain.BackendUncordonedSimulatorHostProcess}
 	if !slices.Equal(got, want) {
 		t.Fatalf("the backends launched %v, want %v", got, want)
+	}
+}
+
+// TestServedCheckCarriesItsClass is TestServedLaunchCarriesItsClass for a
+// check: a class nothing serves is refused by the launcher, and a class that
+// doesn't run under the cordon before the client sends anything.
+func TestServedCheckCarriesItsClass(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var got []domain.RunnerBackendClass
+	serving := func(class domain.RunnerBackendClass) *fakeServed {
+		fake := &fakeServed{class: class, digest: digestOf(string(class))}
+		fake.check = func(_ context.Context, req cordon.CheckRequest) (cordon.CheckResult, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if req.Class != class {
+				t.Errorf("the %s backend was handed a check of class %s", class, req.Class)
+			}
+			got = append(got, req.Class)
+			return cordon.CheckResult{EndedBy: cordon.EndedByExited}, nil
+		}
+		return fake
+	}
+	s := serve(t, "build", serving(domain.BackendCordonedHostProcess), serving(domain.BackendUncordonedSimulatorHostProcess))
+	c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	for _, row := range []struct {
+		class domain.RunnerBackendClass
+		ok    bool
+	}{
+		{domain.BackendCordonedHostProcess, true},
+		{domain.BackendUncordonedSimulatorHostProcess, true},
+		{domain.BackendUncordonedDesktopHostProcess, false},
+		{"", false},
+	} {
+		req := checkRequest("check-" + string(row.class))
+		req.Class = row.class
+		if _, err := c.Check(t.Context(), req); (err == nil) != row.ok {
+			t.Fatalf("Check of class %q = %v, want it run: %v", row.class, err, row.ok)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	want := []domain.RunnerBackendClass{domain.BackendCordonedHostProcess, domain.BackendUncordonedSimulatorHostProcess}
+	if !slices.Equal(got, want) {
+		t.Fatalf("the backends checked %v, want %v", got, want)
+	}
+	// A cordoned check's frame names no class.
+	body, err := json.Marshal(checkBody{RunnerClass: wireClass(domain.BackendCordonedHostProcess)})
+	if err != nil || strings.Contains(string(body), "runner_class") {
+		t.Fatalf("a cordoned check's frame = %s, %v", body, err)
 	}
 }
 

@@ -360,16 +360,12 @@ func (c *Client) Launch(ctx context.Context, req cordon.LaunchRequest) (cordon.L
 	if !req.Class.RunsUnderCordon() {
 		return cordon.LaunchResult{}, fmt.Errorf("cordonhost: runner class %q doesn't run under the cordon", req.Class)
 	}
-	wireClass := req.Class
-	if wireClass == domain.BackendCordonedHostProcess {
-		wireClass = ""
-	}
 	reply, err := c.start(ctx, req.Class, nil, req.RunID, req.Repository, req.BaseRef, req.BaseSHA, func(cc *clientConn, seed string) error {
 		// The token's one crossing, cleared once written.
 		token := req.Token.Reveal()
 		defer clear(token)
 		return cc.send(frame{Kind: kindLaunch, Launch: &launchBody{
-			RunnerClass: wireClass, RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
+			RunnerClass: wireClass(req.Class), RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
 			Prompt: req.Prompt, Args: req.Args, Token: token, RequireProof: req.RequireProof,
 		}}, seed)
 	})
@@ -402,11 +398,14 @@ func (c *Client) Check(ctx context.Context, req cordon.CheckRequest) (cordon.Che
 	if err := checkOutputBound(req.MaxOutputBytes); err != nil {
 		return cordon.CheckResult{}, err
 	}
-	// A check runs as the cordoned class on every host.
-	class := domain.BackendCordonedHostProcess
-	reply, err := c.start(ctx, class, req.Seeder, req.RunID, req.Repository, req.BaseRef, req.BaseSHA, func(cc *clientConn, seed string) error {
+	// As for a launch, a missing class is refused rather than sent as the
+	// cordoned one.
+	if !req.Class.RunsUnderCordon() {
+		return cordon.CheckResult{}, fmt.Errorf("cordonhost: runner class %q doesn't run under the cordon", req.Class)
+	}
+	reply, err := c.start(ctx, req.Class, req.Seeder, req.RunID, req.Repository, req.BaseRef, req.BaseSHA, func(cc *clientConn, seed string) error {
 		return cc.send(frame{Kind: kindCheck, Check: &checkBody{
-			RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
+			RunnerClass: wireClass(req.Class), RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
 			Argv: req.Argv, MaxOutputBytes: req.MaxOutputBytes, RequireProof: req.RequireProof,
 		}}, seed)
 	})

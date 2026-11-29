@@ -145,7 +145,7 @@ func TestLiveForwardReachesTheHost(t *testing.T) {
 
 	runID := "live-restart-" + rand.Text()[:8]
 	request := cordon.CheckRequest{
-		RunID: runID, Repository: "owner/repo", BaseRef: "main", BaseSHA: "0123456789abcdef0123456789abcdef01234567",
+		Class: domain.BackendCordonedHostProcess, RunID: runID, Repository: "owner/repo", BaseRef: "main", BaseSHA: "0123456789abcdef0123456789abcdef01234567",
 		Argv: []string{"/bin/sleep", "30"}, MaxOutputBytes: 1 << 10,
 	}
 	checked := make(chan error, 1)

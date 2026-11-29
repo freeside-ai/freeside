@@ -13,11 +13,13 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
 func checkRequest(id string) CheckRequest {
 	return CheckRequest{
-		RunID: id, Repository: "owner/repo", BaseRef: "main", BaseSHA: "0123456789abcdef0123456789abcdef01234567",
+		Class: domain.BackendCordonedHostProcess, RunID: id, Repository: "owner/repo", BaseRef: "main", BaseSHA: "0123456789abcdef0123456789abcdef01234567",
 		Argv: []string{"make", "test"}, MaxOutputBytes: 1 << 20,
 	}
 }
@@ -128,6 +130,9 @@ func TestCheckRefusesAnInvalidRequestBeforeCreatingAnything(t *testing.T) {
 		}
 		useFakes(b, l)
 		for name, edit := range map[string]func(*CheckRequest){
+			"no class":    func(r *CheckRequest) { r.Class = "" },
+			"ward class":  func(r *CheckRequest) { r.Class = domain.BackendFreshVMReadOnlyVolumeHandoff },
+			"other class": func(r *CheckRequest) { r.Class = domain.BackendUncordonedSimulatorHostProcess },
 			"run id":      func(r *CheckRequest) { r.RunID = "../escape" },
 			"repository":  func(r *CheckRequest) { r.Repository = "" },
 			"base ref":    func(r *CheckRequest) { r.BaseRef = "" },
@@ -431,5 +436,138 @@ func TestLaunchKindRegistration(t *testing.T) {
 	}
 	if launchKind("").valid() {
 		t.Fatal("the zero launchKind is valid")
+	}
+}
+
+// TestAHeldCheckKeepsItsExit cancels a Simulator check whose command exited
+// and whose end a device holds, as the verifier's step timeout does: the hold
+// stays, and the check's end is its command's.
+func TestAHeldCheckKeepsItsExit(t *testing.T) {
+	t.Parallel()
+	const id = "check-held"
+	cfg := testConfig(t)
+	synctest.Test(t, func(t *testing.T) {
+		l := layoutFor(cfg.RunsRoot, id)
+		f := ownedHost(id)
+		b, _ := simulatorRun(t, cfg, newFakeHost(), f, func(_ processSpec, p *fakeProcess) {
+			f.change(func(f *fakeSimulator) { f.boot(madeTwo, "phone", 710) })
+			p.exit(0)
+		})
+		req := checkRequest(id)
+		req.Class = domain.BackendUncordonedSimulatorHostProcess
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		type end struct {
+			res CheckResult
+			err error
+		}
+		done := make(chan end, 1)
+		go func() {
+			res, err := b.Check(ctx, req)
+			done <- end{res, err}
+		}()
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+		if canceled, err := cancellationRequested(l, id); err != nil || !canceled || exists(t, l.ended) {
+			t.Fatalf("canceled = %t, %v; the check must be canceled and still held", canceled, err)
+		}
+		f.stop(madeTwo)
+		if got := <-done; got.err != nil || got.res.EndedBy != EndedByExited || got.res.ExitCode != 0 {
+			t.Fatalf("Check = %+v, %v; want the command's clean exit", got.res, got.err)
+		}
+	})
+}
+
+// TestSimulatorCheckTakesTheDeviceStep: a Simulator check's command starts
+// over a recorded baseline with the run's prefix, and however the check
+// ended, its supervisor's death included, no end is recorded until the
+// devices it left have stopped.
+func TestSimulatorCheckTakesTheDeviceStep(t *testing.T) {
+	t.Parallel()
+	const id = "check-simulator"
+	for _, row := range []struct {
+		name string
+		exit bool
+		// end ends a running command.
+		end  func(b *Backend, cancel func())
+		want EndedBy
+	}{
+		{"exited", true, nil, EndedByExited},
+		{"canceled", false, func(_ *Backend, cancel func()) { cancel() }, EndedByCanceled},
+		{"stalled", false, func(b *Backend, _ func()) { time.Sleep(b.cfg.StallLimit + time.Second) }, EndedByStalled},
+		{"lost", true, nil, EndedByLost},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := testConfig(t)
+			synctest.Test(t, func(t *testing.T) {
+				l := layoutFor(cfg.RunsRoot, id)
+				f, host := ownedHost(id), newFakeHost()
+				boot := func() {
+					f.change(func(f *fakeSimulator) {
+						f.boot(madeOne, simulatorPrefix(id)+"phone", 700)
+						f.boot(madeTwo, "phone", 710)
+					})
+				}
+				var env []string
+				recorded := false
+				b, launcher := simulatorRun(t, cfg, host, f, func(spec processSpec, p *fakeProcess) {
+					env, recorded = spec.env, exists(t, l.baseline)
+					if row.want != EndedByLost {
+						boot()
+					}
+					if row.exit {
+						p.exit(0)
+					}
+				})
+				launcher.obeyTerm = true
+				req := checkRequest(id)
+				req.Class = domain.BackendUncordonedSimulatorHostProcess
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				check := func() (CheckResult, error) { return b.Check(ctx, req) }
+				if row.want == EndedByLost {
+					if _, err := check(); err != nil {
+						t.Fatal(err)
+					}
+					removeAll(t, l.ended)
+					removeAll(t, l.simulatorEnd)
+					removeAll(t, l.held)
+					boot()
+					next := fakeBackend(t, cfg, &fakeLauncher{host: host, simulator: f})
+					check = func() (CheckResult, error) {
+						return next.RecoverCheck(ctx, CheckRecoverRequest{RunID: id, MaxOutputBytes: 1 << 20})
+					}
+				}
+				type end struct {
+					res CheckResult
+					err error
+				}
+				done := make(chan end, 1)
+				go func() {
+					res, err := check()
+					done <- end{res, err}
+				}()
+				synctest.Wait()
+				if row.end != nil {
+					row.end(b, cancel)
+				}
+				time.Sleep(10 * time.Minute)
+				synctest.Wait()
+				if !recorded || !slices.Contains(env, SimulatorPrefixVariable+"="+simulatorPrefix(id)) {
+					t.Fatalf("the command started over a baseline %v with environment %q", recorded, env)
+				}
+				if exists(t, l.ended) {
+					t.Fatal("a check whose device runs has an end record")
+				}
+				f.stop(madeTwo)
+				if got := <-done; got.err != nil || got.res.EndedBy != row.want {
+					t.Fatalf("the check's end = %+v, %v; want %s", got.res, got.err, row.want)
+				}
+				if !slices.Contains(f.commands, "delete "+madeOne) || slices.Contains(f.commands, "delete "+madeTwo) {
+					t.Fatalf("commands = %q, want only the run's own device deleted", f.commands)
+				}
+			})
+		})
 	}
 }

@@ -19,8 +19,10 @@ import (
 //
 // Errors follow the stage cordon port's: stage.ErrCordonNoRun for a run the
 // cordon never claimed, stage.ErrCordonEndUnproven for a run whose end it
-// could not prove, and stage.ErrCordonDetached once the daemon is shutting
-// down. None of them is a command's outcome.
+// could not prove, stage.ErrCordonHostLost for a call a host declared lost
+// was not sent, and stage.ErrCordonDetached once the daemon is shutting down
+// or the host is declared lost during the wait. None of them is a command's
+// outcome, and only ErrCordonNoRun says that a check isn't running.
 type CordonedCheckPort interface {
 	// Check runs check and returns once no process from it is alive.
 	// Canceling ctx cancels the run and waits for its end, until the daemon
@@ -48,9 +50,11 @@ type CordonedCheck struct {
 	// holds, for the run's own record.
 	Repository, BaseRef, BaseSHA string
 	Argv                         []string
+	// Class is the admission's class, which the check runs as.
+	Class domain.RunnerBackendClass
 	// OperatingMode is the mode the verification's admission was granted
-	// under; under unattended the check runs only under the cordoned class's
-	// recorded proof.
+	// under; under unattended the check runs only under the class's recorded
+	// proof.
 	OperatingMode domain.OperatingMode
 }
 

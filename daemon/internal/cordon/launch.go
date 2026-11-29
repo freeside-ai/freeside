@@ -307,11 +307,8 @@ func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 		return LaunchResult{}, err
 	}
 	// Before the probe, which starts a process of its own.
-	if req.Class != b.class {
-		if req.Class.Uncordoned() {
-			return LaunchResult{}, fmt.Errorf("runner class %q: %w", req.Class, ErrUncordonedClass)
-		}
-		return LaunchResult{}, fmt.Errorf("cordon: a %s backend can't launch runner class %q", b.class, req.Class)
+	if err := b.classRefusal(req.Class); err != nil {
+		return LaunchResult{}, err
 	}
 	// Whatever RequireProof says: an approval the launching program holds
 	// reaches the run whether or not a pass declared the class.
@@ -336,12 +333,8 @@ func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 	if err := os.Mkdir(l.messages, 0o700); err != nil {
 		return LaunchResult{}, fmt.Errorf("cordon: create the inbox: %w", err)
 	}
-	env := agentEnv(b.cfg, l)
-	var sim *simulatorRequest
-	if b.class.NeedsSimulator() {
-		sim = &simulatorRequest{Prefix: simulatorPrefix(req.RunID), Env: simctlEnv(b.cfg)}
-		env = append(env, SimulatorPrefixVariable+"="+sim.Prefix)
-	}
+	sim, simEnv := b.simulatorPart(req.RunID)
+	env := append(agentEnv(b.cfg, l), simEnv...)
 	token := req.Token.Reveal()
 	defer clear(token)
 	return b.supervise(ctx, l, supervisorRequest{
@@ -354,6 +347,29 @@ func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 		Kind:      kindWriter,
 		Simulator: sim,
 	}, token)
+}
+
+// classRefusal refuses a class the backend doesn't launch.
+func (b *Backend) classRefusal(class domain.RunnerBackendClass) error {
+	if class == b.class {
+		return nil
+	}
+	if class.Uncordoned() {
+		return fmt.Errorf("runner class %q: %w", class, ErrUncordonedClass)
+	}
+	return fmt.Errorf("cordon: a %s backend can't launch runner class %q", b.class, class)
+}
+
+// simulatorPart is what a launch of a Simulator class adds: its request's
+// Simulator part, which makes its supervisor record a device baseline and take
+// the device step, and the variable that gives its program the prefix its
+// devices carry. A launch of any other class adds neither.
+func (b *Backend) simulatorPart(runID string) (*simulatorRequest, []string) {
+	if !b.class.NeedsSimulator() {
+		return nil, nil
+	}
+	sim := &simulatorRequest{Prefix: simulatorPrefix(runID), Env: simctlEnv(b.cfg)}
+	return sim, []string{SimulatorPrefixVariable + "=" + sim.Prefix}
 }
 
 func (r LaunchRequest) validate() error {

@@ -173,15 +173,33 @@ type launchBody struct {
 }
 
 // checkBody is a check's request. It carries no token: a check gets
-// none. The base follows the frame as a seed stream, as a launch's does.
+// none. The base follows the frame as a seed stream, as a launch's does, and
+// RunnerClass crosses as a launch's does.
 type checkBody struct {
-	RunID          string   `json:"run_id"`
-	Repository     string   `json:"repository"`
-	BaseRef        string   `json:"base_ref"`
-	BaseSHA        string   `json:"base_sha"`
-	Argv           []string `json:"argv"`
-	MaxOutputBytes int64    `json:"max_output_bytes"`
-	RequireProof   bool     `json:"require_proof"`
+	RunnerClass    domain.RunnerBackendClass `json:"runner_class,omitempty"`
+	RunID          string                    `json:"run_id"`
+	Repository     string                    `json:"repository"`
+	BaseRef        string                    `json:"base_ref"`
+	BaseSHA        string                    `json:"base_sha"`
+	Argv           []string                  `json:"argv"`
+	MaxOutputBytes int64                     `json:"max_output_bytes"`
+	RequireProof   bool                      `json:"require_proof"`
+}
+
+// wireClass is class as a launch's or a check's frame carries it: the
+// cordoned class is omitted. requestClass reads it back.
+func wireClass(class domain.RunnerBackendClass) domain.RunnerBackendClass {
+	if class == domain.BackendCordonedHostProcess {
+		return ""
+	}
+	return class
+}
+
+func requestClass(wire domain.RunnerBackendClass) domain.RunnerBackendClass {
+	if wire == "" {
+		return domain.BackendCordonedHostProcess
+	}
+	return wire
 }
 
 type recoverCheckBody struct {
