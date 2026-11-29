@@ -1,6 +1,6 @@
 ---
 name: plan-wave
-description: Run the wave-planning session for a numbered wave of the docs/plan.md §11 coordination table. Verify the prior wave closed, reconcile the §11 row against the repository, create the wave tracker (`Wave N: <Name>`, per docs/tracker-format.md), sweep the deferral queue incrementally, and decompose the wave into code-grounded, sized unit issues that include the exit proof. Use when the user asks to "plan wave N", "run wave planning", "schedule wave N", or "create the Wave N tracking issue". Not for executing a scheduled unit (ordinary work-unit flow) and not for editing docs/plan.md (a plan revision is its own gated work).
+description: Run the wave-planning session for a numbered wave of the docs/plan.md §11 coordination table. Verify the prior wave closed, reconcile the §11 row against the repository, create the wave tracker (`Wave N: <Name>`, per docs/tracker-format.md), sweep the deferral queue incrementally, and decompose the wave into code-grounded unit issues that include the exit proof. Use when the user asks to "plan wave N", "run wave planning", "schedule wave N", or "create the Wave N tracking issue". Not for executing a scheduled unit (ordinary work-unit flow) and not for editing docs/plan.md (a plan revision is its own gated work).
 ---
 
 # Wave Planning
@@ -30,17 +30,17 @@ contract and capability gaps found at implementation start, and every wave
 since Wave 2 failed its first exit attempt. Both came from a plan derived
 from prose and never checked against the code or a live run
 (`devlog/2026-10-21-2333-plan-wave-from-code.md`). The steps below that
-read the repository, size against merged PRs, and schedule the exit proof
-exist to catch those gaps here.
+read the repository and schedule the exit proof exist to catch those gaps
+here.
 
 ## Keep the Session Lean
 
-Write the derivation, the drift list, and each unit's estimate to a scratch
-file as you go, not to chat. Hand bulk reads (the prior tracker's history,
-the sweep queue, per-unit premise checks) to delegates, each with a return
-contract that names the fields to bring back, and keep their raw output out
-of this session's context. A Wave 8 planning session lost its context twice
-in its first hour.
+Write the derivation and the drift list to a scratch file as you go, not to
+chat. Hand bulk reads (the prior tracker's history, the sweep queue,
+per-unit premise checks) to delegates, each with a return contract that
+names the fields to bring back, and keep their raw output out of this
+session's context. A Wave 8 planning session lost its context twice in its
+first hour.
 
 Before the first delegate, tell the user how many you expect to run and
 what each reads, and go ahead on their word or within a budget they have
@@ -85,56 +85,36 @@ Units and reads the tracker's comments and its units' issue histories,
 returning one line per event: the issue, the class, and one sentence of
 cause. The classes are a unit added after planning (contract gap, capability
 gap, exit finding, other), a split, a rescope, a removal, and an exit-run or
-audit finding. Note which classes recurred; the premise check and sizing
-below look for them first.
+audit finding. Note which classes recurred; the premise check below
+looks for them first.
 
-Two measured records join that read. Both cover the span since the prior
-planning date (the prior tracker's creation), and both go to the scratch
-directory, not to chat:
+One measured record joins that read: the landing measures, the four
+AGENTS.md (Coordination model, Reassess when) asks for after a wave under
+the current rules. They cover the span since the prior planning date (the
+prior tracker's creation) and go to the scratch directory, not to chat. The
+script keeps fetched PR heads and merge objects in the repository it reads,
+so run it on a scratch clone, as its header asks for a large run:
 
-- **Estimates against actuals.** A merged PR whose issue carried an
-  estimate records its authored count beside it (docs/coordination.md,
-  Unit Sizing). Collect the pairs:
+```sh
+git clone -q --no-checkout \
+  --reference "$(git rev-parse --git-common-dir)" \
+  "$(git remote get-url origin)" "$SCRATCH/landing-repo"
+python3 -I scripts/landing-measures.py --since DATE \
+  --repo-path "$SCRATCH/landing-repo" --snapshot "$SCRATCH/landing" \
+  > "$SCRATCH/landing-measures.md"
+```
 
-  ```sh
-  gh pr list --repo freeside-ai/freeside --state merged --limit 500 \
-    --search '"authored lines" estimate in:body merged:>DATE' \
-    --json number,body --jq '.[] | [.number,
-      ([.body | scan("[^\n]*authored lines[^\n]*estimate[^\n]*")]
-       | join(" "))] | select(.[1] != "") | @tsv' \
-    > "$SCRATCH/estimate-pairs.tsv"
-  ```
-
-  A PR that words its bullet another way is missed, so count the pairs
-  and treat a handful as a weak sample. For each pair, divide the actual
-  by the estimate, taking the middle of an estimated range. Keep the
-  median ratio, and list each pair that ran past double with what kind of
-  unit it was. Sizing below applies both.
-- **Landing measures.** The four measures AGENTS.md (Coordination model,
-  Reassess when) asks for after a wave under the current rules. The
-  script keeps fetched PR heads and merge objects in the repository it
-  reads, so run it on a scratch clone, as its header asks for a large run:
-
-  ```sh
-  git clone -q --no-checkout \
-    --reference "$(git rev-parse --git-common-dir)" \
-    "$(git remote get-url origin)" "$SCRATCH/landing-repo"
-  python3 -I scripts/landing-measures.py --since DATE \
-    --repo-path "$SCRATCH/landing-repo" --snapshot "$SCRATCH/landing" \
-    > "$SCRATCH/landing-measures.md"
-  ```
-
-  Start it in the background and read it at Close Out: it reads every
-  merged PR's check runs, which took over two minutes for a single day of
-  merges. The script's header says what each measure can't see. This
-  session reports the measures and reassesses nothing: whether the
-  coordination rules change is the owner's decision.
+Start it in the background and read it at Close Out: it reads every merged
+PR's check runs, which took over two minutes for a single day of merges. The
+script's header says what each measure can't see. This session reports the
+measures and reassesses nothing: whether the coordination rules change is
+the owner's decision.
 
 Before proceeding, write down: the wave's units in order; each unit's
 acceptance source; wave-specific preconditions; any rescoping or splitting
 the plan assigns to this wave's scheduling; any open owner decision the wave
-must anchor to as the plan says it stands; the Row drift list; the
-calibration classes; and the estimate ratio with the pairs behind it.
+must anchor to as the plan says it stands; the Row drift list; and the
+calibration classes.
 
 ## Preconditions (Stop on Failure)
 
@@ -279,41 +259,11 @@ milestones exist is the half-scheduled state the sweep detects.
 - **Shared packages.** A unit that changes a shared-package surface is a
   contract unit (AGENTS.md, Contract Changes); a unit that only consumes an
   unchanged surface is not.
-- **Size against a merged reference.** Estimate each unit's authored lines
-  per docs/coordination.md (Unit Sizing), including its amplifiers. Name the
-  most similar merged PR and its authored count, measured as:
-
-  ```sh
-  m=$(gh pr view <PR> --repo freeside-ai/freeside \
-    --json mergeCommit --jq .mergeCommit.oid)
-  git fetch -q origin "$m"
-  git log --no-merges --numstat --format='@%H' "$m^1..$m^2" \
-    | awk -F '\t' -v re="$REGENERATED" -v ignore="$(git show \
-        "$m:.git-blame-ignore-revs" | grep -E '^[0-9a-f]{40}$' | tr '\n' ' ')" '
-        /^@/ { skip = index(ignore, substr($0, 2)) > 0; next }
-        NF == 3 && !skip && $3 !~ re { n += $1 + $2 }
-        END { print n + 0 }'
-  ```
-
-  `REGENERATED` is a non-empty extended regex of the paths Unit Sizing
-  lists as regenerated output. The count sums the PR's own commits, skipping
-  each mechanical commit listed in `.git-blame-ignore-revs` at the merge,
-  all under one rename setting. On PRs with no mechanical commit it matches
-  the forge's file totals to within a few lines. A listed SHA that a rebase
-  rewrote is not skipped, so the count errs high, never to zero.
-
-  Then correct that figure with the pairs the calibration read collected:
-  multiply it by their median ratio. Recorded estimates have run low, and
-  an uncorrected one repeats the error (docs/coordination.md, Unit
-  Sizing). The corrected figure is the unit's estimate: the one read
-  against the budget, and the one its PR later records its actual count
-  beside. Keep the raw figure and the ratio in parentheses after it, and
-  say so there when the unit resembles one that ran past double. With no
-  pairs to read, say so and leave the figure as it is. Write the estimate,
-  the reference PR, and declared regenerated output and mechanical
-  commits into the unit's Scope. A unit over budget is split now along a
-  Unit Sizing seam, or kept larger only by a recorded owner decision; ask,
-  don't decide.
+- **Split only for a reason.** Keep a unit whole unless docs/coordination.md
+  (Splitting a Unit) gives a reason to split it, its contract default
+  included. An owner's recorded decision to keep a unit whole overrides
+  both, here and wherever this skill says to split. Name the reason and its
+  evidence in each part. Size is not one, so units carry no line estimate.
 
 ## Ground the Units
 
@@ -330,10 +280,11 @@ return contract is one line per surface: the surface, exists or not, and
   unit that needs it, before anything publishes. Look first for the
   classes the calibration read found.
 - **Pre-plan contract units and chain heads.** Each contract unit and the
-  head of each `starts-after` chain gets a code-grounded estimate: the files
-  it changes, read, and a size from them. Over budget, record a concrete
-  split on the issue before the schedule publishes. A late split of one of
-  these delays everything behind it.
+  head of each `starts-after` chain is read against the code: the files it
+  changes. When that read shows a reason to split, or the contract default
+  applies (docs/coordination.md, Splitting a Unit), apply the split before
+  the schedule publishes. A proposal left on the issue holds nothing, and a
+  late split of one of these delays everything behind it.
 - **Schedule the exit proof.** The integrated exit proof is a unit, with
   Dependencies on the units that supply its criteria; it runs
   `.claude/skills/exit-run/SKILL.md`. A mid-wave exit rehearsal is a second
@@ -368,7 +319,7 @@ resolve it.
 | --- | --- |
 | Row drift | The tracker's Notes; a stop for owner direction when it changes units, order, or the close condition. |
 | A missing surface | Its own unit, ordered before the unit that assumed it. |
-| A unit over budget | A split proposal on the issue: split now, or a recorded owner decision to keep it larger. |
+| A reason to split a unit, the contract default included (docs/coordination.md, Splitting a Unit) | Split before the schedule publishes, the reason named in each part. |
 | Width over what was demonstrated | A split-or-slip proposal, and a stop. |
 | A cluster no unit or wave can place | A plan-revision request issue (AGENTS.md, Document Gating), and a stop for owner direction. |
 | A maintainer-only prerequisite | A `needs-human` issue under Owner-run. |
@@ -378,7 +329,7 @@ resolve it.
 ## Close Out
 
 - **Publish the schedule together.** Only now that every unit exists with
-  final dependencies, scope, estimate, and premise check, assign each unit's
+  final dependencies, scope, and premise check, assign each unit's
   milestone and add it to the tracker's Units as one planning operation
   (docs/coordination.md, Work-Unit Issues). Rerun the scheduling-state
   report afterward; it should list no `milestone-unlisted` or
@@ -395,10 +346,9 @@ resolve it.
   drops its unit from **Startable now**.
 - **Notes.** In the collapsed Notes block: the Row drift list; one
   paragraph of calibration naming the classes from the prior wave the
-  planner looked for and what the premise check found; each reference PR
-  behind a size estimate, and the ratio that corrected the estimates with
-  the number of pairs behind it; the four landing measures in one
-  paragraph; sweep dispositions; surfaced forks; and scheduling rationale.
+  planner looked for and what the premise check found; the four landing
+  measures in one paragraph; sweep dispositions; surfaced forks; and
+  scheduling rationale.
 - **Decision note.** Only when a trigger in AGENTS.md (Decision Notes)
   applies. Decomposition and sweep status live on the tracker, never in a
   note.

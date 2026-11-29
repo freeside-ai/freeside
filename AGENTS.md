@@ -1593,9 +1593,9 @@ other unit and no limit on how many contract units are open. A contract PR
 carries its required generated consumers and mechanical adapters (the
 cross-component one-work-unit rule under Monorepo Scope Discipline). It may
 also carry its first behavioral consumer, under the conditions in
-`docs/coordination.md` (Unit Sizing); all other downstream feature work waits
-for the merge. Other work never edits shared packages in passing: needing a
-contract change means filing the contract issue and listing it as
+`docs/coordination.md` (Splitting a Unit); all other downstream feature work
+waits for the merge. Other work never edits shared packages in passing:
+needing a contract change means filing the contract issue and listing it as
 `starts-after`.
 
 Contract units need no coordination rule beyond rule 3, because of how a
