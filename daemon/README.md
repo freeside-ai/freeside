@@ -8359,8 +8359,9 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
 - **A pass and a run never share the console.** The joining and scheduled
   passes of a desktop class skip, and record nothing, while a desktop-control
   run has started on the host, or may have because the host doesn't answer.
-  The class is proved after the run, at the next hello when it was due. The
-  passes of the two desktop classes never overlap on one host, a job of
+  The class is proved after the run, at the next hello when it was due. They
+  skip the same way while the host is declared lost, whose runs may be alive
+  with their attempts ended. The passes of the two desktop classes never overlap on one host, a job of
   either is refused while one runs, in every operating mode, and a launch
   that began meanwhile waits for it. An admitted run that never started
   skips no pass: after a launcher restart it waits for one. The launcher
@@ -8782,6 +8783,46 @@ place when its launches change and resolves it when the host leaves the
 condition, so no operator action is needed. One host's trouble closes only
 that host. The recorded `proof_not_current` is the cordoned class's, so its
 notice says only that the host takes no new cordoned launches.
+
+### Declare a Host Lost
+
+Declare a host lost only when it won't come back, or not soon enough to wait
+for. Until it returns or is declared lost, each attempt on it has no result
+and no card, and keeps its identity lease and its place.
+
+The unreachable notice of a named host that holds a launch offers
+`declare_host_lost` (`internal/signet/host_loss.go`). The daemon accepts it
+only while the host is unreachable and holds exactly the launches the notice
+names; anything else is refused as stale, and the notice is rewritten or
+resolved at the next pass. Accepting it:
+
+1. Gives the host the `lost` condition and concludes the notice. The notice
+   keeps the enrollments the host's launches ran under, since a lost machine
+   holds sign-ins you may want to revoke.
+2. Ends each of those attempts without asking the host, as lost, or as failed
+   if its launch was never handed over. Each gets an `execution_failure` card
+   that offers a retry, and its lease and place are free. The daemon never
+   retries one by itself. A launch still waiting for the host's desktop ends
+   as lost too.
+
+A lost host takes no launches, even once it answers again. When it does, the
+daemon asks it every 30 seconds what is left of its runs, and asks it to
+cancel each run still alive. `lost` clears by itself once the reports have
+named nothing for three minutes and the daemon holds no attempt on the host.
+Until then the daemon logs what keeps it:
+
+| Left on the host | What to do |
+| --- | --- |
+| A run that is alive | Nothing: the daemon asks the host to cancel it. If its supervisor died and left a process running, end that process. |
+| A Simulator device a run made | Nothing while the run's own end deletes it. Delete the device if that run's supervisor is gone, as after a reboot. |
+| A device that started running during a lost run | Shut the device down. |
+| A run with no process on the machine | Its seed arrived in part before the connection dropped: restart the host launcher. |
+| An incomplete report | Read the launcher's log on the host: it says what couldn't be read. |
+| No report (an error, or a launcher of another build) | Repair the host or update its launcher. |
+
+To give up on a lost host instead, remove it with `freesided execution-host
+remove`. A machine added again is a new host that isn't lost, and nobody asks
+what the old one's runs left there, so make sure none is still alive first.
 
 The fleet repository installs, besides the launcher layout above:
 

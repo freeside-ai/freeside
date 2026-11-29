@@ -565,7 +565,10 @@ lists only the names resolved against it. All under `daemon/`:
   to the daemon), `internal/daemoncompose/execution_hosts.go` (makes the
   daemon's SSH key, writes each named host's known-hosts file from its
   pinned key, and builds the forward and the gate that carry a launch's
-  token to that host), `cmd/freesided/execution_host.go` (scans and pins
+  token to that host),
+  `internal/daemoncompose/host_lost.go` (refuses a lost host's launches, and
+  decides from the host's report when it may have launches again),
+  `cmd/freesided/execution_host.go` (scans and pins
   the host key that forward trusts, and prints the daemon's public key),
   and
   `cmd/freesided/cordon.go` (the probe verb a probe launch runs, the
@@ -786,7 +789,10 @@ lists only the names resolved against it. All under `daemon/`:
   current-authority re-check, and runs that re-check off the driver's
   lock), `internal/exec/stage/cordon.go` (routes a start by its runner
   class, holds a cordoned launch to its intent, and decides what a
-  cordoned run's end or recovery commits), and
+  cordoned run's end or recovery commits),
+  `internal/exec/stage/lost_host.go` and `internal/engine/lost_host.go` (end
+  an attempt on a host declared lost without asking the host, and keep it
+  from being placed again), and
   `internal/daemoncompose/task_stop.go` (decides by runner class whether a
   never-launched proof may confirm a task Stop).
 - **Live writer transcript:** the display-only read of a running
@@ -865,6 +871,9 @@ lists only the names resolved against it. All under `daemon/`:
   `internal/store/effect_proposal.go`,
   `internal/store/image_policy_adoption.go`,
   `internal/signet/image_policy_adoption.go`,
+  `internal/domain/host_loss.go` and `internal/signet/host_loss.go` (what
+  declaring a host lost covers, and the accepting write that compares it
+  with the launches the host holds),
   `internal/engine/image_upkeep_adoption.go`,
   `internal/projectimage/rebuild_gate.go` (repository manifests gate image
   rebuilds), `internal/daemoncompose/project_loops.go` (chooses the
