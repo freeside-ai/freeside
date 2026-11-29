@@ -759,3 +759,209 @@ func TestReleasedCordonedWriterWaitsOutMemoryPressure(t *testing.T) {
 		t.Fatalf("hold after the start = %+v", hold)
 	}
 }
+
+// A cordoned writer is offered on each named host whose gate is composed and
+// whose newest proof of the configuration it last named passed at the class's
+// floor, binding that digest and that proof, beside the daemon's own offer and
+// without it. Each other composed host is closed as proof_not_current, and a
+// host with no gate, or whose record is gone, is neither (#3784).
+func TestCordonedWriterIsOfferedOnEachProvenNamedHost(t *testing.T) {
+	t.Parallel()
+	const class = domain.BackendCordonedHostProcess
+	var (
+		named   = agentTestDigest("5")
+		moved   = agentTestDigest("6")
+		floor   = domain.CordonedCapabilities()
+		below   = domain.NewCapabilitySnapshot(floor[1:]...)
+		digests = map[domain.ExecutionHostID]domain.Digest{
+			"below": named, "moved": moved, "other": named, "proven": named, "removed": named, "uncomposed": named,
+		}
+	)
+	daemon := execfake.RunnerBackend{BackendName: string(class), Caps: exec.NewCapabilitySet(floor...)}
+	for name, cordons := range map[string]map[domain.ExecutionHostID]hostCordon{
+		"daemon proven":      daemonCordon(daemon),
+		"daemon below floor": daemonCordon(execfake.RunnerBackend{BackendName: string(class)}),
+		"no daemon cordon":   nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newInputFilesFixture(t)
+			f.setProjectWriterClass(nil)
+			env := &f.engine.admission.environment
+			env.OperatingMode, env.ReviewConfigurationDigest = domain.ModeUnattended, "sha256:review-config"
+			seedUnattendedAdmissionTrust(t, f.store, env.Base)
+			f.engine.admission.cordons = cordons
+			f.engine.admission.hostConfiguration = func(
+				host domain.ExecutionHostID, got domain.RunnerBackendClass,
+			) domain.Digest {
+				if got != class {
+					return ""
+				}
+				return digests[host]
+			}
+			composed := []domain.ExecutionHostID{"silent", "removed", "proven", "other", "moved", "below"}
+			if err := WithNamedHosts(composed)(f.engine); err != nil {
+				t.Fatal(err)
+			}
+			for _, host := range []domain.ExecutionHostID{
+				"below", "moved", "other", "proven", "silent", "uncomposed",
+			} {
+				addRunnerHost(t, f.store, host)
+			}
+			proveHost(t, f.store, "below", class, named, below)
+			proveHost(t, f.store, "moved", class, named, floor)
+			proveHost(t, f.store, "proven", class, named, floor)
+			proveHost(t, f.store, "silent", class, named, floor)
+			proveHost(t, f.store, "uncomposed", class, named, floor)
+
+			offers, _, admitted, err := f.engine.admitAttemptOffers(
+				t.Context(), f.binding, f.stage, f.binding.invocation.ID)
+			if err != nil || !admitted {
+				t.Fatalf("admit = %t, %v", admitted, err)
+			}
+			unproven := []domain.ExecutionHostCondition{domain.ExecutionHostProofNotCurrent}
+			closed := map[domain.ExecutionHostID][]domain.ExecutionHostCondition{
+				"below": unproven, "moved": unproven, "other": unproven, "silent": unproven,
+			}
+			want := map[domain.ExecutionHostID]domain.Digest{"proven": named}
+			switch name {
+			case "daemon proven":
+				want[domain.DaemonHostID] = daemon.ConfigurationDigest()
+			case "daemon below floor":
+				closed[domain.DaemonHostID] = unproven
+			}
+			if !reflect.DeepEqual(offers.Closed, closed) {
+				t.Errorf("closed = %v, want %v", offers.Closed, closed)
+			}
+			got := make(map[domain.ExecutionHostID]domain.Digest)
+			for _, offer := range offers.Admissions {
+				got[offer.Host()] = offer.BackendConfigurationDigest
+				if !slices.Equal(offer.Capabilities, domain.NewCapabilitySnapshot(floor...)) {
+					t.Errorf("offer on %s declares %v, want the proof's %v", offer.Host(), offer.Capabilities, floor)
+				}
+				// The start authority reads what the offer binds.
+				if running := f.engine.admission.runningConfigurationDigest(
+					offer.Host(), offer.Backend, offer.ImageRef); running != offer.BackendConfigurationDigest {
+					t.Errorf("%s runs %s, the offer binds %s", offer.Host(), running, offer.BackendConfigurationDigest)
+				}
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("offers = %v, want %v", got, want)
+			}
+
+			// With no host left to offer, the writer still holds as unproven.
+			if name != "daemon proven" {
+				delete(f.engine.admission.cordons, domain.DaemonHostID)
+				f.engine.admission.namedHosts = []domain.ExecutionHostID{"silent"}
+				_, _, admitted, err := f.engine.admitAttemptOffers(
+					t.Context(), f.binding, f.stage, f.binding.invocation.ID)
+				if reason, ok := dispatchHoldReason(err); admitted || !ok || reason != domain.HoldBackendNotConformant ||
+					!invocationDispatchHold(err) {
+					t.Errorf("with no proven host: admit = %t, %v; want backend_not_conformant", admitted, err)
+				}
+			}
+		})
+	}
+}
+
+// Under attended_dev a cordoned offer on a named host binds neither a digest
+// nor a proof, as one on the daemon's host needs none.
+func TestAttendedCordonedOfferOnANamedHostBindsNoProof(t *testing.T) {
+	t.Parallel()
+	f := newInputFilesFixture(t)
+	f.setProjectWriterClass(nil)
+	addRunnerHost(t, f.store, "studio")
+	f.engine.admission.namedHosts = []domain.ExecutionHostID{"studio"}
+	f.engine.admission.hostConfiguration = func(domain.ExecutionHostID, domain.RunnerBackendClass) domain.Digest {
+		return agentTestDigest("5")
+	}
+	admission, admitted, err := f.admitAs(t, domain.RoleImplementer)
+	if err != nil || !admitted {
+		t.Fatalf("admit = %t, %v", admitted, err)
+	}
+	if admission.Backend != string(domain.BackendCordonedHostProcess) || admission.Host() != "studio" ||
+		admission.BackendConfigurationDigest != "" || len(admission.Capabilities) != 0 {
+		t.Fatalf("admission = %s on %s binding %q with %v, want the cordon on studio binding neither",
+			admission.Backend, admission.Host(), admission.BackendConfigurationDigest, admission.Capabilities)
+	}
+	f.record(t, admission)
+}
+
+// A pass starts a cordoned writer on a proven named host while the daemon's
+// host is full, unproven, or composes no cordon (#3784).
+func TestCordonedWriterStartsOnANamedHostWhenTheDaemonsHostCant(t *testing.T) {
+	t.Parallel()
+	for _, daemon := range []string{"full", "unproven", "not composed"} {
+		t.Run(daemon, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			c := newCordonedImplementer(t)
+			digest := agentTestDigest("5")
+			addRunnerHost(t, c.store, "studio")
+			proveHost(t, c.store, "studio", domain.BackendCordonedHostProcess, digest, domain.CordonedCapabilities())
+			c.engine.admission.namedHosts = []domain.ExecutionHostID{"studio"}
+			c.engine.admission.hostConfiguration = func(
+				host domain.ExecutionHostID, _ domain.RunnerBackendClass,
+			) domain.Digest {
+				if host != "studio" {
+					return ""
+				}
+				return digest
+			}
+			switch daemon {
+			case "full":
+				if err := c.store.Write(ctx, func(tx *store.WriteTx) error {
+					one := 1
+					if _, err := tx.SetExecutionHostCordonedCountOverride(ctx, domain.DaemonHostID, &one); err != nil {
+						return err
+					}
+					_, err := tx.AdmitCordonedCheck(ctx, domain.CordonedCheckAdmission{
+						InvocationID: "verify-other", RunID: "specification-run",
+						IsolationClass:  domain.BackendCordonedHostProcess,
+						ExecutionHostID: domain.DaemonHostID, BackendConfigurationDigest: c.cordon.ConfigurationDigest(),
+						OperatingMode: domain.ModeUnattended, Commands: 1, AdmittedAt: *c.now,
+					}, domain.CordonedCapabilities())
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			case "unproven":
+				c.engine.admission.cordons = daemonCordon(boundCordon{
+					RunnerBackend: c.cordon, digest: agentTestDigest("7"),
+				})
+			case "not composed":
+				c.engine.admission.cordons = nil
+			}
+			if _, err := c.engine.Reconcile(ctx); err != nil {
+				t.Fatal(err)
+			}
+			spec, started := c.driver.StartSpec(c.id)
+			if !started || spec.RunnerClass != domain.BackendCordonedHostProcess || spec.ExecutionHostID != "studio" {
+				t.Fatalf("started %t as %q on %q, want the cordon on studio; hold %+v",
+					started, spec.RunnerClass, spec.ExecutionHostID, storedRunHold(t, c.store, c.runID))
+			}
+			if err := c.store.Read(ctx, func(tx *store.ReadTx) error {
+				admission, err := tx.GetExecutionAdmissionRecord(ctx, c.id)
+				if err == nil && admission.BackendConfigurationDigest != digest {
+					t.Errorf("admission binds %s, want studio's %s", admission.BackendConfigurationDigest, digest)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestWithNamedHostsRefusesAHostThatIsNotNamed(t *testing.T) {
+	t.Parallel()
+	if err := WithNamedHosts([]domain.ExecutionHostID{"studio"})(&Engine{}); err == nil {
+		t.Error("accepted named hosts with no admission configured")
+	}
+	for _, host := range []domain.ExecutionHostID{"", domain.DaemonHostID} {
+		e := &Engine{admission: &admitter{}}
+		if err := WithNamedHosts([]domain.ExecutionHostID{"studio", host})(e); err == nil || e.admission.namedHosts != nil {
+			t.Errorf("accepted %q: %v, composed %v", host, err, e.admission.namedHosts)
+		}
+	}
+}
