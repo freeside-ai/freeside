@@ -611,6 +611,8 @@ lists only the names resolved against it. All under `daemon/`:
   the proof its admission binds there),
   `internal/store/simulator_launch.go` (refuses, in the admitting write, a
   Simulator run on a host another one holds),
+  `internal/store/desktop_control.go` (refuses, in the admitting write, a
+  desktop-control run on a host another one holds),
   `internal/store/task_writer_class.go` (stores a
   task's requirement and refuses a stored row naming any class but the
   warded one), `cmd/freesided/task_writer_class.go` (the operator command
