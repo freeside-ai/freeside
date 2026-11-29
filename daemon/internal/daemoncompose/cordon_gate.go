@@ -39,6 +39,7 @@ type cordonLauncher interface {
 	RecoverCheck(context.Context, cordon.CheckRecoverRequest) (cordon.CheckResult, error)
 	Detach()
 	DeviceHold(ctx context.Context, runID string) (*cordon.DeviceHold, error)
+	Leftovers(context.Context) (cordon.Leftovers, error)
 }
 
 // cordonGate is the stage driver's cordon port over the composed backend.

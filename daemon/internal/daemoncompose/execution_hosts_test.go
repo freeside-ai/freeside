@@ -131,7 +131,7 @@ func TestHostObserverFollowsDesktopControl(t *testing.T) {
 		calls []string
 	)
 	o := newHostObserver(namedTestHost, func(context.Context) (cordonhost.Hello, error) { return hello, err },
-		st, slog.New(slog.DiscardHandler), func() { calls = append(calls, "regained") },
+		nil, st, slog.New(slog.DiscardHandler), func() { calls = append(calls, "regained") },
 		func(_ context.Context, class domain.RunnerBackendClass, _ func() domain.Digest, _ string) {
 			calls = append(calls, string(class))
 		})
@@ -205,7 +205,7 @@ func TestHostObserverRecordsTheHello(t *testing.T) {
 		err   error
 	)
 	o := newHostObserver(namedTestHost, func(context.Context) (cordonhost.Hello, error) { return hello, err },
-		st, slog.New(slog.DiscardHandler), nil, nil)
+		nil, st, slog.New(slog.DiscardHandler), nil, nil)
 	noFacts := testHello(true)
 	noFacts.Facts = nil
 	zero, warning := cordon.MemoryPressure(0), cordon.MemoryPressure(2)
@@ -342,7 +342,7 @@ func TestHostObserverJoinsAndStopsForARemovedHost(t *testing.T) {
 		on     string
 	}
 	joins := make(chan join, 8)
-	o := newHostObserver(namedTestHost, hello, st, slog.New(slog.DiscardHandler), func() {},
+	o := newHostObserver(namedTestHost, hello, nil, st, slog.New(slog.DiscardHandler), func() {},
 		func(_ context.Context, class domain.RunnerBackendClass, digest func() domain.Digest, launcher string) {
 			joins <- join{class, digest, launcher}
 		})

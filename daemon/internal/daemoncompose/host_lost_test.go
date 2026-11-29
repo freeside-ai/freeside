@@ -3,12 +3,15 @@ package daemoncompose
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"path/filepath"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
+	"github.com/freeside-ai/freeside/daemon/internal/cordonhost"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -194,4 +197,162 @@ func TestHostLostReadsTheStore(t *testing.T) {
 	check(host, true)
 	check("hfedcba9876543210", false)
 	check(domain.DaemonHostID, false)
+}
+
+// fakeLeftovers answers what is left on a host and records what the daemon
+// asked it to cancel.
+type fakeLeftovers struct {
+	left     cordon.Leftovers
+	err      error
+	asked    int
+	canceled []string
+	starting bool
+	// during runs while the host makes its report.
+	during func()
+}
+
+func (f *fakeLeftovers) Leftovers(context.Context) (cordon.Leftovers, error) {
+	f.asked++
+	if f.during != nil {
+		f.during()
+	}
+	return f.left, f.err
+}
+
+func (f *fakeLeftovers) RequestCancellation(_ context.Context, runID string) error {
+	f.canceled = append(f.canceled, runID)
+	return cordon.ErrNoRun
+}
+
+func (f *fakeLeftovers) Starting() bool { return f.starting }
+
+// A lost host stays lost on every report but a valid, empty one, and while
+// the daemon holds an attempt on it. Each report's live runs are canceled,
+// and an observation that changes nothing opens no Write.
+func TestLostClearsOnlyOnAnEmptyReport(t *testing.T) {
+	t.Parallel()
+	const device = "00000000-0000-0000-0000-00000000000A"
+	st := troubleStore(t)
+	var helloErr error
+	hello := testHello(true)
+	left := &fakeLeftovers{}
+	o := newHostObserver(namedTestHost, func(context.Context) (cordonhost.Hello, error) { return hello, helloErr },
+		left, st, slog.New(slog.DiscardHandler), nil, nil)
+	changes := 0
+	o.changed = func() { changes++ }
+	now := activeResourceTestTime.Add(time.Hour)
+	o.now = func() time.Time { return now }
+	observe := func(after time.Duration) {
+		t.Helper()
+		now = now.Add(after)
+		if _, err := o.observe(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	observe(hostSettleTime)
+	if left.asked != 0 {
+		t.Fatal("a host that isn't lost was asked what is left on it")
+	}
+	// Admission refuses a host in any condition, so the attempt comes first.
+	held := holdLaunch(t, st.Store, "held")
+	setHostCondition(t, st.Store, namedTestHost, domain.ExecutionHostUnreachable, true)
+	setHostCondition(t, st.Store, namedTestHost, domain.ExecutionHostLost, true)
+	changes = 0
+	none := cordon.Leftovers{Complete: true}
+	for _, step := range []struct {
+		name     string
+		helloErr error
+		left     cordon.Leftovers
+		err      error
+		during   func()
+		before   func()
+		starting bool
+		early    bool
+		asked    bool
+		canceled []string
+		want     []domain.ExecutionHostCondition
+		writes   int32
+	}{
+		{
+			name: "still unreachable", helloErr: errors.New("connection refused"),
+			want: []domain.ExecutionHostCondition{domain.ExecutionHostLost, domain.ExecutionHostUnreachable},
+		},
+		{
+			name: "returned, with a live run", left: cordon.Leftovers{Complete: true, Runs: []string{"run-1", "run-2"}}, asked: true,
+			canceled: []string{"run-1", "run-2"}, writes: 1,
+		},
+		{name: "asked again", left: cordon.Leftovers{Complete: true, Runs: []string{"run-1"}}, asked: true, canceled: []string{"run-1"}},
+		{name: "a marked device", left: cordon.Leftovers{Complete: true, Marked: []string{device}}, asked: true},
+		{name: "a running device", left: cordon.Leftovers{Complete: true, Running: []string{device}}, asked: true},
+		{name: "unreadable", err: errors.New("simctl failed"), asked: true},
+		{name: "an older launcher or an invalid report", err: cordonhost.ErrProtocol, asked: true},
+		{name: "the connection lost", err: cordon.ErrDetached, asked: true},
+		{name: "an incomplete report that names nothing", left: cordon.Leftovers{}, asked: true},
+		{
+			name: "an incomplete report beside a live run", left: cordon.Leftovers{Runs: []string{"run-1"}}, asked: true,
+			canceled: []string{"run-1"},
+		},
+		{name: "nothing left, but an attempt held", left: none, asked: true},
+		{name: "again, with the attempt still held", left: none, asked: true},
+		{
+			name: "an abandoned launch still on its way", left: none, asked: true, starting: true,
+			before: func() { cancelLaunch(t, st.Store, held) },
+		},
+		{name: "a first empty report", left: none, asked: true},
+		{
+			name: "unreachable again", helloErr: errors.New("connection refused"), writes: 1,
+			want: []domain.ExecutionHostCondition{domain.ExecutionHostLost, domain.ExecutionHostUnreachable},
+		},
+		{name: "a first empty report after its return", left: none, asked: true, writes: 1},
+		{name: "a device stopped it", left: cordon.Leftovers{Complete: true, Running: []string{device}}, asked: true},
+		{name: "a first empty report after the device", left: none, asked: true},
+		{
+			name: "declared again while the host reported", left: none, asked: true,
+			during: func() {
+				setHostCondition(t, st.Store, namedTestHost, domain.ExecutionHostLost, false)
+				if _, err := applyHostConditions(t.Context(), st.Store, namedTestHost, now,
+					[]hostConditionWant{{domain.ExecutionHostLost, true}}); err != nil {
+					t.Fatal(err)
+				}
+			},
+			writes: 1,
+		},
+		{name: "a first empty report after the second declaration", left: none, asked: true},
+		{name: "an empty report before the settle time is over", left: none, asked: true, early: true},
+		{
+			name: "nothing left", left: none, asked: true,
+			want: []domain.ExecutionHostCondition{}, writes: 1,
+		},
+		{name: "no longer lost", want: []domain.ExecutionHostCondition{}},
+	} {
+		if step.before != nil {
+			step.before()
+		}
+		if step.want == nil {
+			step.want = []domain.ExecutionHostCondition{domain.ExecutionHostLost}
+		}
+		helloErr, left.left, left.err, left.during = step.helloErr, step.left, step.err, step.during
+		left.starting = step.starting
+		left.asked, left.canceled = 0, nil
+		writes := st.writes.Load()
+		// The settle time passes before each report, unless the step says less.
+		after := hostSettleTime
+		if step.early {
+			after -= hostObserveInterval
+		}
+		observe(after)
+		if got := hostConditions(t, st.Store); !slices.Equal(got, step.want) {
+			t.Errorf("%s: the host carries %v, want %v", step.name, got, step.want)
+		}
+		if got := st.writes.Load() - writes; got != step.writes {
+			t.Errorf("%s: %d writes, want %d", step.name, got, step.writes)
+		}
+		if (left.asked == 1) != step.asked || !slices.Equal(left.canceled, step.canceled) {
+			t.Errorf("%s: asked %d times and canceled %v, want %t and %v",
+				step.name, left.asked, left.canceled, step.asked, step.canceled)
+		}
+	}
+	if changes != 4 {
+		t.Errorf("the conditions changed %d times, want 4: reached, not, reached, and no longer lost", changes)
+	}
 }

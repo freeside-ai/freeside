@@ -134,6 +134,12 @@ func (b *Backend) RequestCancellation(ctx context.Context, runID string) error {
 	if err != nil {
 		return err
 	}
+	// A process that died while it claimed the directory may have left no
+	// ctl/, which a launch makes last. One that is still claiming it fails on
+	// the directory made here, and starts nothing.
+	if err := os.Mkdir(l.ctl, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("cordon: create %s: %w", l.ctl, err)
+	}
 	err = writeRecord(l.cancel, cancelMarker{Version: cancelVersion, RunID: runID})
 	if err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
@@ -277,9 +283,7 @@ func (b *Backend) awaitEnd(ctx context.Context, l layout, runID string) (endReco
 // the run's supervisor was holding, if it recorded one.
 func (b *Backend) endLost(ctx context.Context, l layout, runID string, host hostProcesses, reason string) (endRecord, string, error) {
 	if host != nil {
-		target := proofTarget{tag: l.tag, control: l.control}
-		c, err := startCanary(b.start, host, &target,
-			processSpec{argv: confinedArgv(b.cfg, l, canaryProgram), dir: l.runRoot, env: launchEnv(b.cfg, l)}, b.cfg.EndProofTimeout)
+		c, target, err := b.proofCanary(l, host)
 		if err == nil {
 			err = endLaunch(context.WithoutCancel(ctx), host, target, b.cfg.EndProofTimeout)
 			c.close()
@@ -312,6 +316,16 @@ func (b *Backend) endLost(ctx context.Context, l layout, runID string, host host
 		return endRecord{}, "", err
 	}
 	return end, reason, nil
+}
+
+// proofCanary starts a fresh canary under a run's rule file, for a proof of a
+// run whose supervisor, and so whose own canary, is gone. The caller closes
+// it.
+func (b *Backend) proofCanary(l layout, host hostProcesses) (*canary, proofTarget, error) {
+	target := proofTarget{tag: l.tag, control: l.control}
+	c, err := startCanary(b.start, host, &target,
+		processSpec{argv: confinedArgv(b.cfg, l, canaryProgram), dir: l.runRoot, env: launchEnv(b.cfg, l)}, b.cfg.EndProofTimeout)
+	return c, target, err
 }
 
 // endHeldDevices takes the device step of a run whose program started over a

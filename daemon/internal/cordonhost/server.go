@@ -32,6 +32,7 @@ type served interface {
 	Check(context.Context, cordon.CheckRequest) (cordon.CheckResult, error)
 	Started(context.Context, string) (bool, error)
 	DeviceHold(context.Context, string) (*cordon.DeviceHold, error)
+	Leftovers(context.Context) (cordon.Leftovers, error)
 	RequestCancellation(context.Context, string) error
 	Recover(context.Context, cordon.RecoverRequest) (cordon.RecoveryResult, error)
 	Export(context.Context, cordon.ExportRequest) (cordon.ExportResult, error)
@@ -109,7 +110,8 @@ type Server struct {
 	// as well, but a connection that drops ends its knowledge of both: a
 	// pass may go on until this process reads the drop, and a launch goes on
 	// past it. A run this launcher only recovered doesn't take it: the daemon
-	// skips the passes for a run its own store lists.
+	// skips the passes for a run its own store lists, and on a host declared
+	// lost, whose runs' attempts it ended while they may be alive.
 	desktop chan struct{}
 	// onFrame, when set, sees each frame's kind as the server reads it.
 	// Only this package's tests set it.
@@ -413,7 +415,8 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 		runID = req.Check.RunID
 		staged, refusal = s.receiveCheck(c.conn, req.Check)
 	case kindHello, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation, kindRecover,
-		kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold, kindReply:
+		kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold,
+		kindLeftovers, kindReply:
 		// No seed follows these.
 	}
 	if refusal != nil {
@@ -454,6 +457,8 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 			body.Reason, body.Devices = hold.Reason, hold.Devices
 		}
 		return &replyBody{DeviceHold: body}, ""
+	case kindLeftovers:
+		return s.leftovers(ctx), ""
 	case kindRequestCancellation:
 		return refuse(s.backend.RequestCancellation(ctx, req.RunID)), ""
 	case kindReleaseFinished:
@@ -566,6 +571,31 @@ func (s *Server) read(c *connection, cancel context.CancelFunc, starts bool) {
 			return
 		}
 	}
+}
+
+// leftovers reports what is left on the host: what the backend finds, and
+// each run whose seed is staged, since such a launch may not have claimed its
+// directory yet.
+func (s *Server) leftovers(ctx context.Context) *replyBody {
+	left, err := s.backend.Leftovers(ctx)
+	if err != nil {
+		// The report still names what was read, so the daemon can cancel it.
+		s.logger.Warn("cordon host: read what is left on the host", "error", err)
+		left.Complete = false
+	}
+	// Read after the backend's, so a launch that arrived meanwhile is in one
+	// of the two.
+	entries, err := os.ReadDir(s.seedRoot)
+	if err != nil {
+		return refuse(fmt.Errorf("cordonhost: seed root: %w", err))
+	}
+	for _, e := range entries {
+		if cordon.ValidRunID(e.Name()) {
+			left.Runs = append(left.Runs, e.Name())
+		}
+	}
+	left = left.Bounded()
+	return &replyBody{Leftovers: &leftoversBody{Complete: left.Complete, Runs: left.Runs, Marked: left.Marked, Running: left.Running}}
 }
 
 // receiveLaunch takes a launch's token and stages its seed, which follows

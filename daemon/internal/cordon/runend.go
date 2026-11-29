@@ -129,9 +129,26 @@ func endLaunch(ctx context.Context, host hostProcesses, target proofTarget, time
 // each member. It returns how many members it found and how many listed
 // processes were gone, or replaced, by the time it asked about them.
 func killMembers(host hostProcesses, target proofTarget, self int) (found, unresolved int, _ error) {
+	unresolved, err := eachMember(host, target, self, func(p hostProcess) error {
+		found++
+		if err := host.kill(p.pid); err != nil {
+			return fmt.Errorf("%w: kill %d: %w", ErrRunEndUnproven, p.pid, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	return found, unresolved, nil
+}
+
+// eachMember lists the host's live processes and calls do on each member,
+// right after the query that found it. It returns how many listed processes
+// were gone, or replaced, by the time it asked about them.
+func eachMember(host hostProcesses, target proofTarget, self int, do func(hostProcess) error) (unresolved int, _ error) {
 	procs, err := host.live()
 	if err != nil {
-		return 0, 0, fmt.Errorf("%w: list processes: %w", ErrRunEndUnproven, err)
+		return 0, fmt.Errorf("%w: list processes: %w", ErrRunEndUnproven, err)
 	}
 	for _, p := range procs {
 		if p.pid <= 1 || p.pid == self {
@@ -143,14 +160,14 @@ func killMembers(host hostProcesses, target proofTarget, self int) (found, unres
 		}
 		isMember, err := host.member(p.pid, target)
 		if err != nil {
-			return 0, 0, fmt.Errorf("%w: query %d: %w", ErrRunEndUnproven, p.pid, err)
+			return 0, fmt.Errorf("%w: query %d: %w", ErrRunEndUnproven, p.pid, err)
 		}
 		// Checked after the query, so a yes means the process the listing
 		// saw settled was still alive and settled when it was asked about:
 		// a process can't return from exiting.
 		same, err := host.same(p)
 		if err != nil {
-			return 0, 0, fmt.Errorf("%w: recheck %d: %w", ErrRunEndUnproven, p.pid, err)
+			return 0, fmt.Errorf("%w: recheck %d: %w", ErrRunEndUnproven, p.pid, err)
 		}
 		if !same {
 			unresolved++
@@ -159,12 +176,11 @@ func killMembers(host hostProcesses, target proofTarget, self int) (found, unres
 		if !isMember {
 			continue
 		}
-		found++
-		if err := host.kill(p.pid); err != nil {
-			return 0, 0, fmt.Errorf("%w: kill %d: %w", ErrRunEndUnproven, p.pid, err)
+		if err := do(p); err != nil {
+			return 0, err
 		}
 	}
-	return found, unresolved, nil
+	return unresolved, nil
 }
 
 // targetFilesPresent checks that the tag and control files are both there,

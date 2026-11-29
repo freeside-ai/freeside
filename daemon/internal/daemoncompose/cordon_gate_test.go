@@ -71,6 +71,10 @@ func (f *fakeCordonLauncher) SendMessage(context.Context, string, int64, string,
 	return f.err
 }
 
+func (f *fakeCordonLauncher) Leftovers(context.Context) (cordon.Leftovers, error) {
+	return cordon.Leftovers{}, f.err
+}
+
 func (f *fakeCordonLauncher) DeviceHold(context.Context, string) (*cordon.DeviceHold, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

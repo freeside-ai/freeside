@@ -78,19 +78,20 @@ const (
 	kindFull                kind = "full"
 	kindProbeBeforeJob      kind = "probe_before_job"
 	kindDeviceHold          kind = "device_hold"
+	kindLeftovers           kind = "leftovers"
 	kindReply               kind = "reply"
 )
 
 // allKinds is the single registration point for kind.
 var allKinds = []kind{
 	kindHello, kindLaunch, kindCheck, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation,
-	kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold, kindReply,
+	kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold, kindLeftovers, kindReply,
 }
 
 func (k kind) valid() bool {
 	switch k {
 	case kindHello, kindLaunch, kindCheck, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation,
-		kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold, kindReply:
+		kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold, kindLeftovers, kindReply:
 		return true
 	default:
 		return false
@@ -213,8 +214,9 @@ type recordedBody struct {
 }
 
 // replyBody ends an operation: an error, a run's end, a check's end,
-// Started's answer, a device hold, or an export. An export reply, and a recovery's that
-// exported, carries Export, and the export's stream follows the frame.
+// Started's answer, a device hold, what is left on the host, or an export.
+// An export reply, and a recovery's that exported, carries Export, and the
+// export's stream follows the frame.
 type replyBody struct {
 	Error    *wireError       `json:"error,omitempty"`
 	End      *endBody         `json:"end,omitempty"`
@@ -223,6 +225,8 @@ type replyBody struct {
 	Export   *exportReplyBody `json:"export,omitempty"`
 	// DeviceHold answers device_hold.
 	DeviceHold *deviceHoldBody `json:"device_hold,omitempty"`
+	// Leftovers answers leftovers.
+	Leftovers *leftoversBody `json:"leftovers,omitempty"`
 }
 
 // deviceHoldBody is what holds a Simulator run's end. Both fields are empty
@@ -230,6 +234,16 @@ type replyBody struct {
 type deviceHoldBody struct {
 	Reason  cordon.HoldReason `json:"reason,omitempty"`
 	Devices []string          `json:"devices,omitempty"`
+}
+
+// leftoversBody is what is left on the host (cordon.Leftovers). Every list
+// is present, and complete is named for what clears lost, so a reply that
+// left a field out doesn't read as nothing left.
+type leftoversBody struct {
+	Complete bool     `json:"complete"`
+	Runs     []string `json:"runs"`
+	Marked   []string `json:"marked"`
+	Running  []string `json:"running"`
 }
 
 // exportReplyBody is what the launcher says of an export besides its
@@ -295,7 +309,7 @@ func fieldsOf(k kind) []string {
 		return []string{"reply"}
 	case kindFull, kindProbeBeforeJob:
 		return []string{"runner_class"}
-	case kindCancel:
+	case kindCancel, kindLeftovers:
 		return nil
 	}
 	return nil
