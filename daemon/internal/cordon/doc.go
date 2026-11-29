@@ -108,13 +108,14 @@
 // connect to its socket or write its binary or plist (WithLauncher).
 // Rationale: devlog/2026-11-26-0409-cordon-host-launcher.md.
 //
-// A backend is of one class, the cordoned one or the uncordoned Simulator
-// class (NewForClass), which names its rule file, its suite, and its
-// configuration digest. Backends of several classes share one runs root,
-// and what acts on a run by its ID (Recover, Export, ReleaseFinished) is
-// any one's, since it reads the run's own records. The Simulator rule file
-// is the cordon's without the CoreSimulator denial; the desktop class and
-// the combined one are refused with ErrUncordonedClass (#3631).
+// A backend is of one class, the cordoned one or one of the uncordoned three
+// (NewForClass), which names its rule file, its suite, and its configuration
+// digest. Backends of several classes share one runs root, and what acts on
+// a run by its ID (Recover, Export, ReleaseFinished) is any one's, since it
+// reads the run's own records. The Simulator class and the combined one run
+// under the cordon's rule file without the CoreSimulator denial; the desktop
+// class runs under the cordon's own, because its approvals are the launching
+// program's and no rule grants them.
 //
 // A Simulator device runs outside every launch's sandbox, so the run-end
 // proof can't find it. A Simulator launch's supervisor records the devices
