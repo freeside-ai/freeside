@@ -408,7 +408,10 @@ func (r *ProjectImageRebuild) RunBuild(
 	}
 	var absence error
 	defer func() {
-		err = errors.Join(err, reservation.Release(ctx, absence))
+		// The builder proves its containers gone uncanceled, so a failed
+		// proof is conclusive. Release reads a canceled context as a proof
+		// cut short, and the caller may cancel while the daemon runs on.
+		err = errors.Join(err, reservation.Release(context.WithoutCancel(ctx), absence))
 	}()
 	if err := r.gate.acquire(ctx, r.BuildLimit); err != nil {
 		return domain.ProjectImage{}, err

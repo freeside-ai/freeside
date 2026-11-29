@@ -53,8 +53,10 @@
 //   - specifier_triage.go the triager's one call per task, before the
 //     specifier's first admission, and the line an escalation writes (§5.13)
 //   - machine_capacity.go launch bounds under the instance's memory budget
-//   - daemon_memory.go the daemon's own work's reservations, which wait ahead
-//     of task launches and release only on proof (#3206)
+//   - daemon_memory.go, daemon_memory_held.go
+//     the daemon's own work's reservations, which wait ahead of task launches
+//     and release only on proof (#3206), and the daemon_memory_held alert for
+//     kept reservations (#3227)
 //   - quota_park.go   the refused window's hold on a parked attempt
 //   - readmission.go  the fresh admission of a never-started attempt after
 //     the backend configuration changed, and the notice for a started one

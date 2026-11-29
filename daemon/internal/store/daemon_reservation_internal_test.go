@@ -292,3 +292,62 @@ func TestMachineCapacityGrantsAnOpenDaemonReservationAgain(t *testing.T) {
 		t.Fatalf("re-reserve an open registry behind a daemon wait = %v, want it held", err)
 	}
 }
+
+// TestGetOpenDaemonReservationTracksReservedAt: reading an open daemon
+// reservation returns its row and reserved_at; releasing hides it, re-reserving
+// moves reserved_at forward, and a run's reservation is not returned.
+func TestGetOpenDaemonReservationTracksReservedAt(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st := openSlotStore(t)
+	seedCapacityRuns(t, st, "1-run")
+	registry := daemonLaunch("image-registry-5102", domain.ReservationImageRegistry, 1024)
+	verification := verificationLaunch("1-run", 1024)
+	if err := reserveAt(t, st, registry, slotAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := reserveAt(t, st, verification, slotAt); err != nil {
+		t.Fatal(err)
+	}
+	readOpen := func(id domain.InvocationID) (domain.LaunchReservation, time.Time, bool) {
+		t.Helper()
+		var (
+			got   domain.LaunchReservation
+			at    time.Time
+			found bool
+		)
+		if err := st.Read(ctx, func(tx *ReadTx) error {
+			var err error
+			got, at, found, err = tx.GetOpenDaemonReservation(ctx, id)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return got, at, found
+	}
+	if got, at, found := readOpen(registry.InvocationID); !found || got != registry || !at.Equal(slotAt) {
+		t.Fatalf("open daemon reservation = %+v, %v, %t; want %+v at %v", got, at, found, registry, slotAt)
+	}
+	if _, _, found := readOpen(verification.InvocationID); found {
+		t.Fatal("GetOpenDaemonReservation returned a run's reservation")
+	}
+	// Re-reserving while open keeps the original reserved_at.
+	if err := reserveAt(t, st, registry, slotAt.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, at, found := readOpen(registry.InvocationID); !found || !at.Equal(slotAt) {
+		t.Fatalf("reserved_at after open re-reserve = %v, %t; want %v", at, found, slotAt)
+	}
+	// Releasing hides it; reserving again updates reserved_at.
+	releaseDaemon(t, st, registry, slotAt.Add(2*time.Minute))
+	if _, _, found := readOpen(registry.InvocationID); found {
+		t.Fatal("GetOpenDaemonReservation returned a released reservation")
+	}
+	reopenedAt := slotAt.Add(3 * time.Minute)
+	if err := reserveAt(t, st, registry, reopenedAt); err != nil {
+		t.Fatal(err)
+	}
+	if got, at, found := readOpen(registry.InvocationID); !found || got != registry || !at.Equal(reopenedAt) {
+		t.Fatalf("reopened daemon reservation = %+v, %v, %t; want %+v at %v", got, at, found, registry, reopenedAt)
+	}
+}

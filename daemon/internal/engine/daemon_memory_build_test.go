@@ -484,3 +484,32 @@ func TestALaneBuildsReservationCoversTheBuilder(t *testing.T) {
 		}
 	}
 }
+
+// A build whose caller cancels while the daemon runs on still alerts when its
+// containers are not proved gone, because the builder proves them uncanceled.
+func TestRunBuildAlertsOnUnprovenAbsenceAfterCallerCancels(t *testing.T) {
+	t.Parallel()
+	memory := newDaemonMemory(t, 16384)
+	rebuild := &ProjectImageRebuild{BuildLimit: 1, Memory: memory}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var heldID domain.InvocationID
+	_, err := rebuild.RunBuild(ctx, memory.Store, NewRunningWork(), func(buildCtx context.Context) (domain.ProjectImage, error) {
+		heldID, _ = ward.LaunchReservationFrom(buildCtx)
+		cancel()
+		return domain.ProjectImage{}, errors.Join(buildCtx.Err(), projectimage.ErrContainerAbsenceUnproven)
+	})
+	if !errors.Is(err, projectimage.ErrContainerAbsenceUnproven) {
+		t.Fatalf("RunBuild err = %v, want ErrContainerAbsenceUnproven", err)
+	}
+	if !openReservation(t, memory, heldID) {
+		t.Fatalf("reservation %q was released on an unproven absence", heldID)
+	}
+	alerts := daemonMemoryHeldAlerts(t, memory.Store)
+	if len(alerts) != 1 {
+		t.Fatalf("daemon_memory_held alerts = %d, want 1", len(alerts))
+	}
+	if id, ok := daemonMemoryHeldReservation(alerts[0].ID); !ok || id != heldID {
+		t.Fatalf("alert %s names reservation %q, want %q", alerts[0].ID, id, heldID)
+	}
+}

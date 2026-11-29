@@ -221,6 +221,67 @@ func TestDaemonWorkRunnerKeepsAReservationWhoseContainerRuns(t *testing.T) {
 	}
 }
 
+// TestDaemonWorkRunnerReservedFilesAlertWhenWorkCancelsContext: work whose
+// caller context is canceled before it returns still runs its absence proof
+// uncanceled to completion, so a container left running keeps the reservation
+// and files one open daemon_memory_held item rather than treating the
+// conclusive proof failure as cut short.
+func TestDaemonWorkRunnerReservedFilesAlertWhenWorkCancelsContext(t *testing.T) {
+	t.Parallel()
+	runtime := filepath.Join(t.TempDir(), "container")
+	execfixture.Write(t, runtime, []byte(leftContainerRuntime), 0o755)
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	memory := &engine.DaemonMemory{
+		Store: st,
+		Bound: ward.LaunchBound{BudgetMiB: 16384, RuntimeVersion: ward.RuntimeNone},
+		Now:   time.Now,
+	}
+	runner := daemonWorkRunner{store: st, memory: memory, containerPath: runtime}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	work := engine.DaemonWork{
+		Kind: domain.ReservationProbe,
+		ID:   "probe-kept",
+		Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024},
+		VMs:  1,
+	}
+	if err := runner.reserved(ctx, work, false, func(context.Context) error {
+		cancel()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	left, err := memory.ListLeft(t.Context())
+	if err != nil || len(left) != 1 || left[0].InvocationID != "probe-kept" {
+		t.Fatalf("left = %+v, %v; want probe-kept reservation kept", left, err)
+	}
+
+	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+		items, err := tx.ListAttentionItems(t.Context())
+		if err != nil {
+			return err
+		}
+		var openIDs []string
+		for _, item := range items {
+			if !strings.HasPrefix(string(item.Value.ID), "daemon-memory-held-") {
+				continue
+			}
+			if item.Value.Status != domain.StatusOpen {
+				t.Fatalf("daemon_memory_held item %q status = %q, want open", item.Value.ID, item.Value.Status)
+			}
+			openIDs = append(openIDs, string(item.Value.ID))
+		}
+		if len(openIDs) != 1 || !strings.HasPrefix(openIDs[0], "daemon-memory-held-probe-kept-") {
+			t.Fatalf("open daemon_memory_held items = %v, want one item for probe-kept", openIDs)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestScheduledConformanceSkipsAPassTheBudgetRefusesForGood: a scheduled
 // proof pass whose memory the budget can never grant, after a lowered budget
 // or on a runtime with no recorded overhead, runs nothing and fails no

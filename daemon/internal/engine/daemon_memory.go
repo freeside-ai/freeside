@@ -92,26 +92,46 @@ func (r DaemonReservation) ID() domain.InvocationID { return r.id }
 
 // Release ends the reservation once proof shows every container the work
 // started is gone; proof is the caller's error from that check, nil when it
-// passed. A failed proof keeps the reservation, logged, because an unproven
-// container may still hold its memory, and releasing would let the budget
-// overcommit; a start or a later pass of the same work releases it once
-// proved. It runs detached from ctx, so work canceled at shutdown still
+// passed. A failed proof keeps the reservation, logs it, and files one
+// daemon_memory_held system-health item naming the reservation and its release
+// command, because an unproven container may still hold its memory, and
+// releasing would let the budget overcommit. A failed proof whose caller
+// context is already done, as at shutdown, files no item and leaves the
+// reservation for the next start to prove. A passing proof releases the
+// reservation and concludes any open daemon_memory_held item for it in the
+// same write, running detached from ctx so work canceled at shutdown still
 // releases what it proved. Releasing nothing does nothing.
 func (r DaemonReservation) Release(ctx context.Context, proof error) error {
 	if r.id == "" {
 		return nil
 	}
 	// The work is done either way; a reservation it keeps is left for a
-	// sweep to prove.
+	// sweep or the operator's release to prove.
 	r.memory.unmarkHeld(r.id)
+	callerDone := ctx.Err() != nil
 	ctx = context.WithoutCancel(ctx)
 	if proof != nil {
 		r.memory.logger().WarnContext(ctx, "daemon memory reservation kept: its containers are not proved gone",
 			"reservation", r.id, "error", proof)
-		return nil
+		if callerDone {
+			return nil
+		}
+		now := r.memory.now()
+		return r.memory.Store.Write(ctx, func(tx *store.WriteTx) error {
+			reservation, reservedAt, found, err := tx.GetOpenDaemonReservation(ctx, r.id)
+			if err != nil || !found {
+				return err
+			}
+			return fileDaemonMemoryHeld(ctx, tx, reservation, reservedAt, proof, now)
+		})
 	}
+	now := r.memory.now()
 	return r.memory.Store.Write(ctx, func(tx *store.WriteTx) error {
-		return tx.ReleaseDaemonReservation(ctx, r.id, r.memory.now())
+		if err := tx.ReleaseDaemonReservation(ctx, r.id, now); err != nil {
+			return err
+		}
+		return concludeDaemonMemoryHeld(ctx, tx, r.id, now,
+			"Resolved when the daemon reservation's containers were proved gone and the reservation was released.")
 	})
 }
 

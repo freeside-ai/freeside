@@ -3,7 +3,9 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -209,6 +211,200 @@ func TestDaemonMemoryKeepsAnUnprovenReservation(t *testing.T) {
 	}
 	if openReservation(t, m, "pass") {
 		t.Fatal("a proved release kept the reservation")
+	}
+}
+
+func daemonMemoryHeldAlerts(t *testing.T, st *store.Store) []domain.AttentionItem {
+	t.Helper()
+	var found []domain.AttentionItem
+	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+		items, err := tx.ListAttentionItems(t.Context())
+		for _, item := range items {
+			if strings.HasPrefix(string(item.Value.ID), daemonMemoryHeldItemPrefix) {
+				found = append(found, item.Value)
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return found
+}
+
+// TestDaemonMemoryHeldAlertLifecycle: a failed proof files one
+// daemon_memory_held item naming kind, id, MiB (memory plus overhead),
+// flattened proof error, and release command; keeping the same reservation
+// again files no second item even after acknowledgement; a passing release
+// concludes it; a canceled context files none; a reused registry id alerts
+// again after release and re-reservation; and a reservation that is not open
+// files nothing.
+func TestDaemonMemoryHeldAlertLifecycle(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	m := &DaemonMemory{
+		Store: storetest.Open(t, filepath.Join(t.TempDir(), "state.db"), store.Options{}),
+		// Apple container 1.1.0 adds 256 MiB overhead per VM, verifying
+		// TotalMiB (memory + overhead) in the alert reason.
+		Bound: ward.LaunchBound{BudgetMiB: 8192, RuntimeVersion: "apple-container 1.1.0"},
+		Now:   func() time.Time { return now },
+	}
+	// A failed proof on a reservation that is not open files nothing.
+	if err := m.Recovered("unknown-probe").Release(t.Context(), errors.New("still running")); err != nil {
+		t.Fatal(err)
+	}
+	if alerts := daemonMemoryHeldAlerts(t, m.Store); len(alerts) != 0 {
+		t.Fatalf("alerts for unknown reservation = %+v, want none", alerts)
+	}
+
+	probe, err := m.TryReserve(t.Context(), DaemonWork{
+		Kind: domain.ReservationProbe, ID: "probe-kept",
+		Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A canceled context, as at shutdown, files no alert.
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := probe.Release(canceled, errors.New("proof canceled")); err != nil {
+		t.Fatal(err)
+	}
+	if !openReservation(t, m, "probe-kept") || len(daemonMemoryHeldAlerts(t, m.Store)) != 0 {
+		t.Fatalf("canceled release: open=%t alerts=%d, want open and no alert",
+			openReservation(t, m, "probe-kept"), len(daemonMemoryHeldAlerts(t, m.Store)))
+	}
+
+	// Keeping with a live context files one open daemon_memory_held item.
+	now = now.Add(time.Minute)
+	if err := m.Recovered("probe-kept").Release(t.Context(), errors.New("line one\nline two")); err != nil {
+		t.Fatal(err)
+	}
+	alerts := daemonMemoryHeldAlerts(t, m.Store)
+	if len(alerts) != 1 || alerts[0].Status != domain.StatusOpen {
+		t.Fatalf("alerts after failed proof = %+v, want one open item", alerts)
+	}
+	alert := alerts[0]
+	if alert.Type != domain.AttentionSystemHealth || alert.Subject.Type != domain.SubjectSystem ||
+		alert.Subject.ID != "daemon" || alert.HealthDiagnostic == nil ||
+		alert.HealthDiagnostic.Code != daemonMemoryHeldCode ||
+		alert.HealthDiagnostic.Impairs != domain.ImpairedCapabilityUnattendedAdmission {
+		t.Fatalf("alert metadata = %+v, want system daemon_memory_held health item", alert)
+	}
+	for _, want := range []string{
+		string(domain.ReservationProbe), "probe-kept", "1280 MiB",
+		"line one; line two", "freesided release-daemon-memory -reservation probe-kept",
+	} {
+		if !strings.Contains(alert.Reason, want) {
+			t.Fatalf("alert reason %q does not name %q", alert.Reason, want)
+		}
+	}
+
+	// Keeping the same reservation again files no second item.
+	now = now.Add(time.Minute)
+	if err := m.Recovered("probe-kept").Release(t.Context(), errors.New("still held")); err != nil {
+		t.Fatal(err)
+	}
+	if alerts := daemonMemoryHeldAlerts(t, m.Store); len(alerts) != 1 {
+		t.Fatalf("alerts after second keep = %d, want 1", len(alerts))
+	}
+
+	// Acknowledging the item and keeping the same reservation still files no second item.
+	now = now.Add(time.Minute)
+	acked, err := alert.ConcludeByCommand(domain.StatusResolved, now, domain.ConclusionDecision{
+		CommandID: "cmd-ack-1", Action: domain.ActionAcknowledge, DeviceID: "dev-1", DeviceDisplayName: "Operator",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	acked.ItemVersion++
+	if err := m.Store.Write(t.Context(), func(tx *store.WriteTx) error {
+		return tx.PutAttentionItem(t.Context(), acked)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	if err := m.Recovered("probe-kept").Release(t.Context(), errors.New("still held after ack")); err != nil {
+		t.Fatal(err)
+	}
+	if alerts := daemonMemoryHeldAlerts(t, m.Store); len(alerts) != 1 {
+		t.Fatalf("alerts after keep post-ack = %d, want 1", len(alerts))
+	}
+
+	// A passing release concludes an open item.
+	pass, err := m.TryReserve(t.Context(), DaemonWork{
+		Kind: domain.ReservationProofPass, ID: "proof-pass-1",
+		Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	if err := pass.Release(t.Context(), errors.New("container c1 running")); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	if err := m.Recovered("proof-pass-1").Release(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	var passAlerts []domain.AttentionItem
+	for _, item := range daemonMemoryHeldAlerts(t, m.Store) {
+		if id, ok := daemonMemoryHeldReservation(item.ID); ok && id == "proof-pass-1" {
+			passAlerts = append(passAlerts, item)
+		}
+	}
+	if len(passAlerts) != 1 || passAlerts[0].Status != domain.StatusResolved {
+		t.Fatalf("proof-pass-1 alerts after release = %+v, want one resolved item", passAlerts)
+	}
+
+	// A reused registry id (ending in digits) alerts again after release and re-reservation.
+	regID := domain.InvocationID("image-registry-5000")
+	regWork := DaemonWork{
+		Kind: domain.ReservationImageRegistry, ID: regID,
+		Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
+	}
+	now = now.Add(time.Minute)
+	reg1, err := m.TryReserve(t.Context(), regWork)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	if err := reg1.Release(t.Context(), errors.New("inspect failed 1")); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	if err := m.Recovered(regID).Release(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	reg2, err := m.TryReserve(t.Context(), regWork)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	if err := reg2.Release(t.Context(), errors.New("inspect failed 2")); err != nil {
+		t.Fatal(err)
+	}
+	var regAlerts []domain.AttentionItem
+	for _, item := range daemonMemoryHeldAlerts(t, m.Store) {
+		if id, ok := daemonMemoryHeldReservation(item.ID); ok && id == regID {
+			regAlerts = append(regAlerts, item)
+		}
+	}
+	if len(regAlerts) != 2 {
+		t.Fatalf("registry alerts across reuse = %d (%+v), want 2", len(regAlerts), regAlerts)
+	}
+	openCount := 0
+	for _, item := range regAlerts {
+		if item.Status == domain.StatusOpen {
+			openCount++
+		}
+	}
+	if openCount != 1 {
+		t.Fatalf("open registry alerts = %d, want 1 (first resolved, second open); alerts = %+v", openCount, regAlerts)
+	}
+	// Verify item id parsing exactness for digit-suffixed registry ids.
+	if got, ok := daemonMemoryHeldReservation(domain.ItemID(fmt.Sprintf("daemon-memory-held-%s-17", regID))); !ok || got != regID {
+		t.Fatalf("parse registry item id = %q, %t; want %q, true", got, ok, regID)
 	}
 }
 

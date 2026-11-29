@@ -168,11 +168,15 @@ func (d daemonWorkRunner) reserved(
 		return err
 	}
 	defer func() {
+		// The proof runs uncanceled to completion, so its failure is
+		// conclusive; pass the same uncanceled context to Release, which
+		// reads a canceled context as a proof cut short.
+		releaseCtx := context.WithoutCancel(ctx)
 		var proof error
 		if reservation.Held() {
-			proof = proveHoldsNoMemory(context.WithoutCancel(ctx), d.containerPath, reservation.ID())
+			proof = proveHoldsNoMemory(releaseCtx, d.containerPath, reservation.ID())
 		}
-		if releaseErr := reservation.Release(ctx, proof); releaseErr != nil {
+		if releaseErr := reservation.Release(releaseCtx, proof); releaseErr != nil {
 			err = errors.Join(err, releaseErr)
 		}
 	}()
