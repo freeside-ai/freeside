@@ -179,15 +179,15 @@ func TestRecordRegistryBuildLifecycle(t *testing.T) {
 		t.Fatal("reuse build with corrupt record succeeded")
 	}
 
-	// Starting build fails when the record cannot be written.
-	readOnlyDir := filepath.Join(t.TempDir(), "ro")
-	if err := os.MkdirAll(readOnlyDir, 0o500); err != nil {
+	// Starting build fails when the record cannot be written. A regular file
+	// as the lock directory fails the write for every user; a read-only
+	// directory would not stop root, and the project-image room runs this
+	// package's tests as root (#3835).
+	notADirectory := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(notADirectory, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = os.Chmod(readOnlyDir, 0o700) //nolint:gosec // G302: restore owner permissions so t.TempDir can remove the read-only directory
-	})
-	if err := recordRegistryBuild(readOnlyDir, port, "owner-3", db1, true); err == nil {
-		t.Fatal("starting build in read-only lock dir succeeded")
+	if err := recordRegistryBuild(notADirectory, port, "owner-3", db1, true); err == nil {
+		t.Fatal("starting build with a regular file as the lock dir succeeded")
 	}
 }
