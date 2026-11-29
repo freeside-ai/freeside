@@ -78,6 +78,9 @@ struct UnifiedListView: View {
     /// The run list, so a task's stage line can follow its newest run
     /// (`TaskDisplay.position`) and a slot narrowing finds its tasks.
     var runs: [Components.Schemas.RunSnapshot] = []
+    /// The daemon's configured project ids, so the project filter popover
+    /// offers a listed project before it has a task.
+    var configuredProjects: [String] = []
     var taskTimelines: [String: Components.Schemas.TaskTimeline] = [:]
     /// Run timelines by run id, whose review rounds tell the task rail a
     /// remediation from a review, as the task detail header reads them.
@@ -116,9 +119,10 @@ struct UnifiedListView: View {
         @FocusState private var listFocused: Bool
     #endif
 
-    private var list: UnifiedList {
+    var list: UnifiedList {
         UnifiedList(
             open: store.openSnapshots, closed: store.closedSnapshots, tasks: tasks, runs: runs,
+            configuredProjects: configuredProjects,
             projectFilter: store.projectID, narrowing: store.narrowing, keeping: store.keptTaskID)
     }
 

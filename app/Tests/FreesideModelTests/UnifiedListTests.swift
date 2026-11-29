@@ -313,12 +313,49 @@ import Testing
         #expect(list.knownProjects == ["alpha", "beta", "gamma"])
     }
 
+    @Test func knownProjectsUnionsConfiguredProjectsWithSyncedEntities() {
+        let list = UnifiedList(
+            open: [projectItem("item", project: "beta")],
+            closed: [],
+            tasks: [task("task-a", project: "alpha")],
+            configuredProjects: ["delta", "alpha"],
+            projectFilter: "delta")
+
+        #expect(list.knownProjects == ["alpha", "beta", "delta"])
+    }
+
+    @Test func composerProjectsUsesConfiguredListWhenPresentAndFallsBackWhenAbsent() {
+        let tasks = [task("task-a", project: "retired"), task("task-b", project: "freeside")]
+        let configured: [Components.Schemas.ConfiguredProject] = [
+            .init(project_id: "empty-project", display_name: .init(text: "empty-project", source: .identifier)),
+            .init(project_id: "freeside", display_name: .init(text: "freeside-ai/freeside", source: .name)),
+        ]
+
+        // Present list: offers exact configured ids, including one with no
+        // task and excluding a project that only has tasks.
+        #expect(TaskDisplay.composerProjects(configured: configured, tasks: tasks) == ["empty-project", "freeside"])
+        // Present empty list: offers nothing even when tasks exist.
+        #expect(TaskDisplay.composerProjects(configured: [], tasks: tasks) == [])
+        // Absent list (older daemon): falls back to synced tasks.
+        #expect(TaskDisplay.composerProjects(configured: nil, tasks: tasks) == ["freeside", "retired"])
+    }
+
     @Test func projectRepositoriesComeFromNamedProjectDisplayNames() {
         var named = task("task-a", project: "alpha")
         named.task.display_names.project = .init(text: "freeside-ai/freeside", source: .name)
         var fallback = task("task-b", project: "beta")
         fallback.task.display_names.project = .init(text: "beta", source: .identifier)
         #expect(TaskDisplay.projectRepositories(in: [named, fallback]) == ["alpha": "freeside-ai/freeside"])
+
+        let configured: [Components.Schemas.ConfiguredProject] = [
+            .init(project_id: "empty-named", display_name: .init(text: "owner/empty-named", source: .name)),
+            .init(project_id: "empty-id", display_name: .init(text: "empty-id", source: .identifier)),
+        ]
+        #expect(
+            TaskDisplay.projectRepositories(configured: configured, in: [named, fallback]) == [
+                "alpha": "freeside-ai/freeside",
+                "empty-named": "owner/empty-named",
+            ])
     }
 
     @Test func nextItemSkipsTheConcludedItemAndOneConcludedLocally() {

@@ -135,9 +135,9 @@ public final class InboxStore {
     package var positionFilter: WorkStatus.Position? { narrowing?.position }
     private var pendingLaunchProjectID: String?
 
-    /// The project ids the tasks name, so a filter on a project that holds
-    /// tasks and no item survives repair. Supplied by the coordinator, which
-    /// owns the tasks.
+    /// The project ids the tasks and configured-project list name, so a filter
+    /// on a configured project or a project with tasks and no item survives
+    /// repair. Supplied by the coordinator, which owns both.
     var taskProjectsProvider: (() -> [String])?
 
     public var projects: [String] {
