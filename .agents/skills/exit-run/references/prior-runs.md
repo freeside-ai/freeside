@@ -42,7 +42,8 @@ Look for each of these before and during the run; most have bitten twice.
   evidence on the SHA that ran.
 - **Stale inputs.** A prompt package, settings file, or client build from an
   earlier run proves the earlier run. Take prompts from the approved
-  default-branch commit and rebuild both clients from the tip.
+  default-branch commit and rebuild each client the contract names from the
+  tip.
 - **A copied settings file carries its lineup.** Wave 9's real root copied
   the previous root's settings, so gh-imgup#147 was written by Haiku at
   `low` and the go-ahead never named it (#3024). Choose the lineup under

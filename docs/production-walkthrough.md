@@ -60,7 +60,9 @@ section it links.
    then run any seeded pass the operator checks on a device.
 6. Enroll the reviewer when the real root's review store doesn't exist yet
    ([Enroll The Reviewer Before The First Start](#enroll-the-reviewer-before-the-first-start)),
-   then start the deputy on the real root, pair both clients, set up and test
+   then start the deputy on the real root, pair the clients the run needs (in
+   an exit run, the ones its contract names or a row's own condition brings
+   in), set up and test
    the iPhone's notifications when a gate names one, and resolve a retained
    root's health items
    ([Start And Verify](#start-and-verify)). When the exit contract routes,
@@ -69,9 +71,11 @@ section it links.
 7. Submit the target from the CLI ([Start And Verify](#start-and-verify)),
    or, in client-target mode, the visibility seed and then the composer's
    task ([Submit A New Task From A Client](#submit-a-new-task-from-a-client)).
-8. Follow the task record through the specification approval to
-   publication ([Start And Verify](#start-and-verify)); a client-composed
-   task follows [The Exercise](#the-exercise).
+8. Follow the task record through the specification, approved by a person when
+   the exit contract tests that gate and accepted by policy otherwise (the
+   exit-run skill, Run the Deputy, step 4), to publication ([Start And
+   Verify](#start-and-verify)); a client-composed task follows [The
+   Exercise](#the-exercise).
 9. Decide the closure card, walk through the ready card, and merge
    ([Walk Through, Merge, And Raise The Alerts](#walk-through-merge-and-raise-the-alerts)).
 10. Wait for the completion fact and raise the alerts (same section).
@@ -199,7 +203,9 @@ pairing code, and the code's `expires_at`, and stderr names the
 is private: the database, the adoption report and log, the agent-tree patch,
 and the attached app's credential. Do not upload it.
 
-Attach the Mac client before the submit, from a second terminal, with the
+When the run uses the Mac (in an exit run, when its contract names it or
+a Mac row's own condition holds),
+attach the Mac client before the submit, from a second terminal, with the
 `client=` command `exit-root.sh` printed:
 
 ```sh
@@ -281,14 +287,13 @@ workflow attempt, restart the deputy, or authorize another submission. Any
 campaign-specific minting budget still applies.
 
 When a run has to show that a card's notification arrives, set the iPhone
-up for it once both clients are paired and before that card opens. A newly
-paired device's notifications switch is off, the daemon notifies a device
-only for items opened after its switch went on, and a phone paired to a
-fresh root has a topic it has never subscribed to (app/README.md, Phone
-Notifications). The operator turns the iPhone's switch on, in Settings
-under Notifications, and follows the steps shown below it: subscribe the
-ntfy app to the topic **Copy Topic** copies. Then send a test notification,
-as the deputy's OS user:
+up for it once it is paired and before that card opens. A newly paired
+device's notifications switch is off, the daemon notifies a device only for
+items opened after its switch went on, and a phone paired to a fresh root has
+a topic it has never subscribed to (app/README.md, Phone Notifications). The
+operator turns the iPhone's switch on, in Settings under Notifications, and
+follows the steps shown below it: subscribe the ntfy app to the topic **Copy
+Topic** copies. Then send a test notification, as the deputy's OS user:
 
 ```sh
 freesided notify-test -state-dir <root>/daemon
@@ -377,19 +382,19 @@ with the deputy still serving:
    `decision` once the operator decides. While it is open,
    `freesided inspect proposals` lists it too
    ([Read A Task's Record](../daemon/README.md#read-a-tasks-record)).
-2. **The walkthrough.** Fetch the run on both paired clients and exercise
-   the ready-card actions the run needs; in an exit run, the ones its
-   contract lists. Record which actions ran, the task and
-   run IDs, the endpoint, and the published head the record shows. Later
-   actions can change the run, so an earlier read does not prove a later
-   head. Health from the default service on port 7331 does not prove this
-   run is still available at its paired endpoint.
-3. **The stopped-daemon check.** Right before the merge, look on the Mac for
-   the Stopped notice above the list, or an open `daemon_durable_stop`
+2. **The walkthrough.** Fetch the run on each paired client and exercise the
+   ready-card actions the run needs; in an exit run, the ones its contract
+   lists. Record which actions ran, the task and run IDs, the endpoint, and
+   the published head the record shows. Later actions can change the run, so
+   an earlier read does not prove a later head. Health from the default
+   service on port 7331 does not prove this run is still available at its
+   paired endpoint.
+3. **The stopped-daemon check.** Right before the merge, look on a paired Mac
+   for the Stopped notice above the list, or an open `daemon_durable_stop`
    finding in Settings > System Health. A daemon that stopped itself records
-   no completion, and the review-growth alert depends on that fact. The
-   notice names the daemon, not a task, so the task record never shows it;
-   `freesided inspect health` lists it among the root's open items.
+   no completion, and the review-growth alert depends on that fact. The notice
+   names the daemon, not a task, so the task record never shows it; `freesided
+   inspect health` lists it among the root's open items.
 4. **The merge.** The pull request merges; on real work in an exit run, the
    owner merges it.
 5. **The completion fact.** Wait for the run's `publication.completion` in
@@ -882,15 +887,17 @@ proof session runs the ones the delegation covers
   On failure, run the app's `daemon start` (app/README.md, Control The
   Supervised Daemon From A Command), or install the current app when the
   installed one predates #2080.
-- **Both clients come from the run's tip.** Rebuild and install the client on
-  the Mac and on the physical iPhone from the commit the run uses
+- **Each client the run uses comes from its tip.** The exit contract says
+  which devices a run asks for, one, both, or none (the exit-run skill,
+  Derive the Exit Contract). Rebuild and install the client on each, the Mac
+  or the physical iPhone, from the commit the run uses
   (app/README.md, Installing the Operator Client and Installing on an iOS
   Device). A client built from an older commit proves the older commit.
-- **The iPhone reaches the daemon.** Both devices are on the tailnet the
-  daemon will listen on. A VPN on the Mac can cut the iPhone off (#1930):
-  turn it off, or confirm the tailnet route. Pairing comes after the start,
-  against the deputy's `api_url`, so a fresh root has no paired endpoint to
-  check yet.
+- **The iPhone reaches the daemon,** when the contract names it. Both devices
+  are on the tailnet the daemon will listen on. A VPN on the Mac can cut the
+  iPhone off (#1930): turn it off, or confirm the tailnet route. Pairing comes
+  after the start, against the deputy's `api_url`, so a fresh root has no
+  paired endpoint to check yet.
 - **Credentials need nothing from the operator** once preflight passes
   `claude_credentials` and `codex_credentials`. A Codex reviewer's first
   store comes from enrollment before the first start
@@ -1403,26 +1410,28 @@ trade-off while the procedure keeps the step (#1405).
    creates.
 2. Enter that source in the client composer and submit. Record the command
    result, the new task ID, its specification-run ID, and the returned sync
-   state. Verify the task name and run timeline on the Mac and physical
-   iPhone.
+   state. Verify the task name and run timeline on each client the exit
+   contract names, or in the task record when it names none.
 3. Read the task's record with `freesided inspect task` and confirm it is the
    client's task, not the seed's, in the configured project.
-4. Follow the normal clarification or specification flow for that task. Leave
-   the human specification approval gate in place. Each deliberate client
+4. Follow the normal clarification or specification flow for that task. The
+   exit contract decides whether a person approves the specification (the
+   exit-run skill, Run the Deputy, step 4); the manual-submission file's
+   `gates.spec_approval` carries the setting. Each deliberate client
    submission of the same project and source creates a distinct task, so a
    second submission is a second task, not proof of reuse; record exactly one
    as the target.
 
 The deputy runs the client's task like any other: after the specification is
-approved, it runs implementation, review, and publication, and the task record
-shows each step. A ready publication continues to the walkthrough on both
-clients. Under the human closure gate, the operator decides the closure card
-in a client inbox before the merge, and the pull request stays a draft until
-then. `gh pr view <number> --repo <owner/repo> --json isDraft,body` confirms
-it left draft with the final reference; the merge waits for that. Record the
-target task's evidence separately from the seed's, and
-leave live acceptance outstanding if the approved inputs or either physical
-client are unavailable.
+accepted, it runs implementation, review, and publication, and the task record
+shows each step. A ready publication continues to the walkthrough on the
+clients the exit contract names. Under the human closure gate, the operator
+decides the closure card in a client inbox before the merge, and the pull
+request stays a draft until then. `gh pr view <number> --repo <owner/repo>
+--json isDraft,body` confirms it left draft with the final reference; the
+merge waits for that. Record the target task's evidence separately from the
+seed's, and leave live acceptance outstanding if the approved inputs or a
+physical client the exit contract names is unavailable.
 
 ### Next Exit-Run Commands
 

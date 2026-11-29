@@ -3,10 +3,11 @@
 The mechanics behind AGENTS.md's coordination gates: the work-unit issue
 shape and wave-state terms, the claim-lease protocol, the session-start
 queries, session end, deferral escalation, the relationship types, the
-migration protocol, reading a rebase, and Freeside's additions to the tracker
-format in `docs/tracker-format.md`. Read this file before claiming a unit,
-filing a deferral, starting an issue-backed session, or creating or updating
-a tracking issue.
+migration protocol, reading a rebase, Freeside's additions to the tracker
+format in `docs/tracker-format.md`, and the shape of a proof unit. Read this
+file before claiming a unit, filing a deferral, starting an issue-backed
+session, creating or updating a tracking issue, or writing or changing a
+proof unit.
 
 AGENTS.md holds the binding gates and is the authority where the two
 disagree; this file carries only the procedure that implements them. Section
@@ -699,6 +700,8 @@ own additions to that format.
   never appears in **Startable now**. An Owner-run entry isn't a scheduling
   listing: the unit stays unmilestoned and fiat-only, and the half-scheduled
   check skips it.
+- **Owner-run proofs.** An owner-run proof's Acceptance, on any tracker,
+  follows Proof Units.
 - **Relationships in the diagram.** The diagram draws `starts-after` edges as
   the format says. Freeside's other typed relationships appear this way:
   - `merges-after` draws as the format's dotted `-.->` edge, because it never
@@ -759,6 +762,109 @@ own additions to that format.
   owner picks which tracker to unpin. The plan-wave skill's artifact check
   catches an interrupted wave-planning run: it stops for resume-or-repair
   direction rather than creating a second wave tracker.
+
+## Proof Units
+
+A **proof unit** is a unit whose Acceptance a live run on a real host
+evidences: a wave's exit-proof unit, or an owner-run proof on an ad hoc
+tracker. A mid-wave rehearsal unit isn't one, because it runs only the
+fixture pass, which is already the cheaper option.
+
+A live run costs real spend, and often the owner's time, so a proof unit's
+author says clause by clause why the claim needs one and who acts. Decision
+record: `devlog/2026-11-29-1215-proof-clause-fields.md`.
+
+### Clause Fields
+
+A clause is one top-level list item under the issue's Acceptance heading.
+Its text is the claim, and three labeled lines sit under it, in this shape:
+
+```markdown
+- [ ] <the claim, in one sentence>
+  - Why live: <why no test, fixture pass, or rehearsal shows it, naming each one considered>
+  - Host: <what the host must have, each with its evidence, or `none`>
+  - Actor: <one or more of: owner's judgment, owner's authority, owner's device (iPhone), owner's device (Mac), agent>
+```
+
+- **`Why live:`** says why nothing cheaper than a live run shows the claim,
+  and names each cheaper option considered: a test, a fixture pass, a
+  rehearsal.
+- **`Host:`** says what the host must have, or `none`. A host or code
+  precondition counts only with its evidence: a `file:line`, a quoted fact
+  from `python3 -I scripts/read-host.py` output read on that host, or
+  `created by #N`. A precondition no unit creates becomes a unit, and the
+  proof lists every unit it waits on as `starts-after`.
+- **`Actor:`** names who acts, separated by commas. `owner's judgment` is a
+  decision only the owner can make, `owner's authority` an act only the
+  owner may perform, such as a merge, and `owner's device` something only
+  the owner's own iPhone or Mac shows or does. The device is always named,
+  because the run asks only for the devices its clauses name.
+
+A clause that only records the run or files its findings carries the same
+lines, and its `Why live:` says which clauses it follows. For example, with
+made-up numbers:
+
+```markdown
+- [ ] The iPhone shows the parked task's reset time while the task waits.
+  - Why live: the client tests show the screen over a stand-in daemon, and the fixture pass pairs no device, so neither shows a real park reaching the phone; the real-configuration rehearsal starts no daemon.
+  - Host: Apple's `container` CLI (`read-host.py`: `"version": "1.1.0"`); the reset time in the sync record, created by #1234
+  - Actor: owner's device (iPhone), agent
+- [ ] A comment on the tracker records the run, and each finding has an issue.
+  - Why live: follows clause 1, whose run it records.
+  - Host: none
+  - Actor: agent
+```
+
+**A proof unit isn't ready, and no exit run starts on it, until the check
+passes on its body:**
+
+```sh
+gh issue view <n> --repo freeside-ai/freeside --json body --jq .body |
+  python3 -I scripts/check-proof-clauses.py
+```
+
+The check sees that the fields are there, not that they are right. Its
+header says what it refuses.
+
+### Replacing a Clause
+
+A cheaper substitute replaces a clause only when it evidences the same
+claim, and in this order:
+
+1. **The agent proposes it,** naming the clause, the substitute's unit, and
+   what the live run stops showing. Nothing changes yet.
+2. **The owner accepts it.** Without an answer, the clause stands as
+   written.
+3. **One operation records the acceptance,** made by the planner or by a
+   work unit whose scope declares these edits (AGENTS.md, Forge Edits):
+   - Add `- Replaced by: #N once merged` under the clause, where #N is the
+     substitute's unit. The clause keeps its other lines.
+   - Edit the tracker's Exit text that cites the clause, so that it still
+     ends in the `Evidence:` form `docs/tracker-format.md` (§exit)
+     requires, and repair the tracker's derived parts (Tracking Issues). For
+     an Exit bullet that cited the proof #M alone, that is
+     `Evidence: #N, then #M` while other clauses of #M still support the
+     bullet, and `Evidence: #N` when none do. Until #N merges, the bullet
+     says the live clause stands until then.
+   - Ask the owner, in the same report, for one start covering every
+     substitute unit. An acceptance starts nothing by itself.
+4. **The clause stays live until #N has merged and its evidence exists.** A
+   run that starts sooner runs the clause. The exit-run skill reads each
+   `Replaced by:` line and checks this when it derives the contract, so the
+   merge itself needs no further edit.
+
+A substitution that changes a plan-level phase exit goes through its own
+plan change (AGENTS.md, Document Gating), and the `Replaced by:` line waits
+for that change to merge.
+
+### The Measure
+
+The rule is working when a proof gets shorter and asks less of the owner:
+live clauses per proof, and the share of clauses whose actor is the owner.
+The check's `summary:` line gives the clause count, the count marked
+replaced, and the count with an owner actor. A run takes a replaced clause
+out of both its counts, the live clauses and those with an owner actor, only
+once step 4 holds.
 
 ## Repository Skills
 
