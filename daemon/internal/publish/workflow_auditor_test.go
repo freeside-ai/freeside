@@ -46,6 +46,8 @@ type auditFixtureServer struct {
 	reusableWorkflow  string
 	runnerOverflow    bool
 	extraWorkflowRows []string
+	workflow          string
+	protection        string
 }
 
 func (f *auditFixtureServer) handler(w http.ResponseWriter, r *http.Request) {
@@ -95,7 +97,11 @@ func (f *auditFixtureServer) handler(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("ref") == "" {
 			f.t.Error("workflow content request is not SHA-pinned")
 		}
-		encoded := base64.StdEncoding.EncodeToString([]byte(auditedWorkflowYAML))
+		workflow := f.workflow
+		if workflow == "" {
+			workflow = auditedWorkflowYAML
+		}
+		encoded := base64.StdEncoding.EncodeToString([]byte(workflow))
 		_, _ = fmt.Fprintf(w, `{"type":"file","encoding":"base64","content":%q,"sha":"workflow-blob","path":".github/workflows/publish.yml"}`, encoded)
 	case "/repos/freeside-ai/evidence-repo/contents/.github/actions/release/action.yml":
 		encoded := base64.StdEncoding.EncodeToString([]byte(f.localAction))
@@ -128,7 +134,11 @@ func (f *auditFixtureServer) handler(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = w.Write([]byte(`{"total_count":1,"runners":[{"name":"runner-1","labels":[{"name":"self-hosted"},{"name":"linux"}]}]}`))
 	case "/repos/freeside-ai/evidence-repo/branches/main/protection":
-		_, _ = w.Write([]byte(`{"required_status_checks":{"contexts":["ci"]},"enforce_admins":{"enabled":true}}`))
+		protection := f.protection
+		if protection == "" {
+			protection = `{"required_status_checks":{"contexts":["ci"]},"enforce_admins":{"enabled":true}}`
+		}
+		_, _ = w.Write([]byte(protection))
 	case "/repos/freeside-ai/evidence-repo/rulesets":
 		_, _ = w.Write([]byte(`[{"id":42,"name":"main","enforcement":"active"}]`))
 	case "/repos/freeside-ai/evidence-repo/rulesets/42":
@@ -361,6 +371,29 @@ func TestGitHubWorkflowAuditorDigestCoversLiveSettings(t *testing.T) {
 // issue_comment workflow yields an audit whose set lists it with a closure
 // digest that covers the local action it uses, and a repository with none
 // lists nothing.
+// TestGitHubWorkflowAuditorRecordsPullRequestChecks: every audit says whether
+// it found CI, reading the workflow files and the live protection, and a
+// platform-managed workflow is not CI.
+func TestGitHubWorkflowAuditorRecordsPullRequestChecks(t *testing.T) {
+	t.Parallel()
+	const manual = "on: workflow_dispatch\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n"
+	const reviewsOnly = `{"required_pull_request_reviews":{}}`
+	dynamic := []string{`{"path":"dynamic/github-code-scanning/codeql","state":"active"}`}
+	for name, tt := range map[string]struct {
+		fixture *auditFixtureServer
+		want    bool
+	}{
+		"pull request workflow": {&auditFixtureServer{t: t, protection: reviewsOnly}, true},
+		"required check":        {&auditFixtureServer{t: t, workflow: manual}, true},
+		"dynamic workflow only": {&auditFixtureServer{t: t, workflow: manual, protection: reviewsOnly, extraWorkflowRows: dynamic}, false},
+	} {
+		audit := runAuditFixture(t, tt.fixture)
+		if audit.PullRequestChecks == nil || *audit.PullRequestChecks != tt.want {
+			t.Errorf("%s: pull request checks = %v, want %t", name, audit.PullRequestChecks, tt.want)
+		}
+	}
+}
+
 func TestGitHubWorkflowAuditorListsIssueCommentWorkflows(t *testing.T) {
 	t.Parallel()
 	baseline := runAuditFixture(t, &auditFixtureServer{t: t})

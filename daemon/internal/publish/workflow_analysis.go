@@ -29,6 +29,9 @@ type workflowFacts struct {
 	// not analyzeWorkflows: they list workflows rather than deriving a privilege.
 	IssueCommentWorkflows []domain.IssueCommentWorkflow
 	IssueWorkflows        []domain.IssueCommentWorkflow
+	// PullRequestChecks is filled by pullRequestChecks, not analyzeWorkflows:
+	// it also reads the required checks, and it is not a privilege.
+	PullRequestChecks bool
 }
 
 type workflowSource struct {

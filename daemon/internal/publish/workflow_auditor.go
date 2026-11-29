@@ -151,6 +151,7 @@ func (a *GitHubWorkflowAuditor) Audit(ctx context.Context, repoName, baseRef str
 				PackagePublishing: facts.PackagePublishing, ArtifactConsumers: facts.ArtifactConsumers,
 				IssueCommentWorkflows: facts.IssueCommentWorkflows,
 				IssueWorkflows:        facts.IssueWorkflows,
+				PullRequestChecks:     &facts.PullRequestChecks,
 			}
 			if err := audit.Validate(); err != nil {
 				return domain.WorkflowAudit{}, fmt.Errorf("workflow audit: construct observation: %w", err)
@@ -211,6 +212,10 @@ func (a *GitHubWorkflowAuditor) collect(ctx context.Context, repo repoRef, sha, 
 		return workflowAuditEvidence{}, workflowFacts{}, err
 	}
 	facts.IssueWorkflows, err = issueWorkflows(sources, actionSources)
+	if err != nil {
+		return workflowAuditEvidence{}, workflowFacts{}, err
+	}
+	facts.PullRequestChecks, err = pullRequestChecks(sources, branchProtection, rulesets)
 	if err != nil {
 		return workflowAuditEvidence{}, workflowFacts{}, err
 	}

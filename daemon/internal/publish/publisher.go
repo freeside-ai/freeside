@@ -398,7 +398,16 @@ func (p *Publisher) ConvergeOutcome(
 	if err != nil {
 		return fmt.Errorf("converge publication outcome: %w", err)
 	}
-	title, body, err := desiredPRContent(identity, c, closure)
+	// No audit runs before this composes, so the fact comes from the audit
+	// the publication recorded. Publish composed with the same one: both
+	// audits carry the candidate profile's digest, and one digest has one
+	// answer. Only a publication from before audits recorded the fact differs,
+	// and one body edit brings it up to date.
+	checks, err := p.recordedPullRequestChecks(ctx, c)
+	if err != nil {
+		return fmt.Errorf("converge publication outcome: %w", err)
+	}
+	title, body, err := desiredPRContent(identity, c, closure, checks)
 	if err != nil {
 		return fmt.Errorf("converge publication outcome: %w", err)
 	}
@@ -415,6 +424,22 @@ func (p *Publisher) ConvergeOutcome(
 			number, outcome.PRNumber, ErrPublicationConflict)
 	}
 	return nil
+}
+
+// recordedPullRequestChecks reads whether the candidate's repository has CI
+// from the audits its trust profile was approved against. Nil means no
+// recorded audit says, so the body says nothing about it.
+func (p *Publisher) recordedPullRequestChecks(ctx context.Context, c Candidate) (*bool, error) {
+	if p.storeDecision == nil || c.TrustProfileDigest == nil {
+		return nil, nil
+	}
+	var checks *bool
+	err := p.storeDecision.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		checks, err = tx.PullRequestChecks(ctx, c.Repo, *c.TrustProfileDigest)
+		return err
+	})
+	return checks, err
 }
 
 func (p *Publisher) gateOutcomeRepair(
@@ -731,24 +756,25 @@ func (p *Publisher) publishWithTransport(
 	if err != nil {
 		return Result{}, fmt.Errorf("publish: %w", err)
 	}
-	// The composed PR content must parse back to exactly this identity,
-	// or the publisher's own PR would later be classified as foreign and
-	// convergence would deadlock: prose carrying a marker-shaped line
-	// (quoted from another PR, say) fails here, before any effect.
-	title, body, err := desiredPRContent(identity, c, closure)
-	if err != nil {
-		return Result{}, fmt.Errorf("publish: %w", err)
-	}
-	if parsed, ok := ParseMarker(body); !ok || parsed != identity.Digest() {
-		return Result{}, errors.New("publish: candidate body would not parse back to the publication identity marker")
-	}
-
 	// Re-audit immediately before the decision transaction. GitHub reads are
 	// external observations, not effects; a failure or incomplete observation
 	// aborts without recording an audit or intent.
 	audit, err := p.auditor.Audit(ctx, c.Repo, c.BaseRef)
 	if err != nil {
 		return Result{}, fmt.Errorf("publish: fresh workflow audit: %w", err)
+	}
+	// The composed PR content must parse back to exactly this identity,
+	// or the publisher's own PR would later be classified as foreign and
+	// convergence would deadlock: prose carrying a marker-shaped line
+	// (quoted from another PR, say) fails here, before any effect. It composes
+	// after the audit because the Verification section says when the audit
+	// found no CI.
+	title, body, err := desiredPRContent(identity, c, closure, audit.PullRequestChecks)
+	if err != nil {
+		return Result{}, fmt.Errorf("publish: %w", err)
+	}
+	if parsed, ok := ParseMarker(body); !ok || parsed != identity.Digest() {
+		return Result{}, errors.New("publish: candidate body would not parse back to the publication identity marker")
 	}
 	if err := p.preparePublication(
 		ctx, c, audit, identity, producingInvocationID,
@@ -1339,7 +1365,10 @@ func prMatchesPublicationCoordinates(
 // concluded), advisories and scope decision, and the identity marker as the
 // final line (plan §5.15 rule 4). Operator prose is never truncated. The final
 // ceiling check remains a fail-closed guard over the complete composition.
-func desiredPRContent(identity Identity, c Candidate, closure closureResolution) (title, body string, err error) {
+// pullRequestChecks is the audit's fact, nil when no audit carries it.
+func desiredPRContent(
+	identity Identity, c Candidate, closure closureResolution, pullRequestChecks *bool,
+) (title, body string, err error) {
 	parts := make([]string, 0, 6)
 	// The source-issue reference is a publisher-owned section the human merge
 	// gate reads without the diff (#1419 Part D, #1540). It closes the prose's
@@ -1367,7 +1396,7 @@ func desiredPRContent(identity Identity, c Candidate, closure closureResolution)
 		ran = &report
 	}
 	if ran != nil || c.DispositionHistory != nil {
-		section, err := renderVerification(ran, c.DispositionHistory)
+		section, err := renderVerification(ran, c.DispositionHistory, pullRequestChecks != nil && !*pullRequestChecks)
 		if err != nil {
 			return "", "", err
 		}

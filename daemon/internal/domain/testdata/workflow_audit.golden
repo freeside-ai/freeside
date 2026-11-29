@@ -25,5 +25,6 @@
       "digest": "sha256:label-closure"
     }
   ],
+  "pull_request_checks": true,
   "review_decision_ref": "decision-1"
 }

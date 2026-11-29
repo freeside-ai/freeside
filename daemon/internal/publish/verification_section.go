@@ -32,6 +32,11 @@ const (
 	// change still fits beside the declined and deferred findings.
 	maxRenderedVerificationSectionBytes = publicationtext.MaxRenderedVerificationBytes +
 		publicationtext.MinRenderedDispositionHistoryBytes
+	// verificationNoCILine says what Freeside found, not that nothing else
+	// checks the pull request: a service that only reports optional statuses
+	// leaves nothing for the audit to find.
+	verificationNoCILine = "- Not run: an independent check; " +
+		"Freeside found no CI for this repository\n"
 	verificationClosingLine = "Freeside ran only the checks listed here. " +
 		"The rest of this description is its author's account."
 )
@@ -96,7 +101,9 @@ func validateVerificationCandidate(c Candidate, auth domain.CandidateAuthorizati
 // renderVerification writes the publisher-owned Verification section for the
 // target repository's reviewer (#3022): one bullet per recipe command, which
 // Freeside ran at the head or skipped because no changed path can affect it,
-// one bullet for the independent review's outcome with each
+// one line when the workflow audit found no CI for the repository (noCI), so
+// a reader knows the commands above are the only checks, one bullet for the
+// independent review's outcome with each
 // declined or deferred finding under it, and a closing line that labels
 // everything else in the body as its author's account. rep is nil when the
 // candidate carries no bound report, and history is nil when it carries no
@@ -106,7 +113,7 @@ func validateVerificationCandidate(c Candidate, auth domain.CandidateAuthorizati
 // those stay in the store and the clients. Every recorded string is rendered
 // inert through inertClaim, and every cap is a fixed byte or count bound,
 // so third-party volume shortens the section and never fails it.
-func renderVerification(rep *verify.Report, history *DispositionHistory) (string, error) {
+func renderVerification(rep *verify.Report, history *DispositionHistory, noCI bool) (string, error) {
 	var out strings.Builder
 	fmt.Fprintf(&out, "%s\n\n%s\n\n", verificationOpenMarker, verificationHeading)
 	if rep != nil {
@@ -127,6 +134,9 @@ func renderVerification(rep *verify.Report, history *DispositionHistory) (string
 				fmt.Fprintf(&out, "- Attempted: %s, run by Freeside at %s, exit %d\n", command, dispositionCode(at), step.ExitCode)
 			}
 		}
+	}
+	if noCI {
+		out.WriteString(verificationNoCILine)
 	}
 	tail := "\n" + verificationClosingLine + "\n\n" + verificationCloseMarker
 	if history != nil {

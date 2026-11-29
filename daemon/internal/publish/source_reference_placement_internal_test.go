@@ -160,7 +160,7 @@ func TestDesiredPRContentFitsTheWhyPlacement(t *testing.T) {
 	_, body, err := desiredPRContent(identity, Candidate{
 		Title: "Sized Why", Body: prose, RunID: "run-aggregate-findings", HeadSHA: head,
 		DispositionHistory: &history, Advisories: advisories,
-	}, closure)
+	}, closure, nil)
 	if err != nil {
 		t.Fatalf("compose the Why placement at full size: %v", err)
 	}

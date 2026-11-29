@@ -402,6 +402,49 @@ func TestStorePublicationDecisionCommitsFreshAuditWithIntent(t *testing.T) {
 	}
 }
 
+// TestPublishThenConvergeSaysTheSameAboutCI: convergence takes no audit before
+// it composes, so it must read the fact Publish's own audit recorded and
+// render the same bytes, or every recovery would edit the pull request.
+func TestPublishThenConvergeSaysTheSameAboutCI(t *testing.T) {
+	t.Parallel()
+	found, none := true, false
+	for name, tt := range map[string]struct {
+		checks *bool
+		said   bool
+	}{
+		"no CI": {&none, true}, "CI": {&found, false}, "CI not read": {nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newTestStore(t)
+			seedDecisionRecords(t, s)
+			audit := testWorkflowAudit(t)
+			audit.PullRequestChecks = tt.checks
+			gh := newFakeGitHub(t)
+			p := storeBackedPublisher(t, s, gh, fixedWorkflowAuditor{audit: audit})
+			candidate := testCandidate(t)
+			published, err := p.Publish(t.Context(), candidate, testApprovedRecipes())
+			if err != nil {
+				t.Fatalf("Publish: %v", err)
+			}
+			if got := strings.Contains(gh.prs[0].Body, "Freeside found no CI for this repository"); got != tt.said {
+				t.Fatalf("body says no CI was found = %t, want %t:\n%s", got, tt.said, gh.prs[0].Body)
+			}
+			outcome := fixtureOutcome()
+			outcome.Branch, outcome.PRNumber = published.Branch, published.PRNumber
+			writes := len(gh.writeRequests())
+			if err := p.ConvergeOutcome(
+				t.Context(), candidate, testApprovedRecipes(), published.Identity, outcome,
+			); err != nil {
+				t.Fatalf("ConvergeOutcome: %v", err)
+			}
+			if after := gh.writeRequests(); len(after) != writes {
+				t.Fatalf("convergence repaired an unchanged body: %v", after[writes:])
+			}
+		})
+	}
+}
+
 func TestPublishExecutionHoldsSourceHeadAgainstRecordedExport(t *testing.T) {
 	t.Parallel()
 	matchingHead := testHeadSHA

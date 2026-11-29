@@ -137,6 +137,15 @@ FROM workflow_audits WHERE repo = ? ORDER BY id DESC LIMIT 1`
 SELECT id, repo, audited_commit_sha, audited_ref, workflow_audit_digest, body
 FROM workflow_audits
 WHERE repo = ? AND workflow_audit_digest = ? ORDER BY id DESC LIMIT 1`
+	// The activation names the audit digest a profile was approved against, so
+	// this read needs no profile body and survives an encoding-version bump.
+	listWorkflowAuditsForProfileSQL = `
+SELECT id, repo, audited_commit_sha, audited_ref, workflow_audit_digest, body
+FROM workflow_audits
+WHERE repo = ?1 AND workflow_audit_digest = (
+    SELECT workflow_audit_digest FROM trust_profile_activations
+    WHERE repo = ?1 AND profile_digest = ?2 ORDER BY id DESC LIMIT 1
+) ORDER BY id DESC`
 	getWorkflowAuditSQL = `
 SELECT id, repo, audited_commit_sha, audited_ref, workflow_audit_digest, body
 FROM workflow_audits WHERE id = ?`
@@ -669,6 +678,34 @@ func (tx *ReadTx) ListWorkflowAudits(ctx context.Context, repo string) ([]Workfl
 		return nil, fmt.Errorf("list workflow audits %q: %w", repo, err)
 	}
 	return recs, nil
+}
+
+// PullRequestChecks returns whether the repository, as audited under the
+// named trust profile, has CI that would check a pull request. It answers from
+// the newest audit with the profile's audit digest that carries the fact, and
+// nil when none does: the profile was never activated, or every such audit
+// predates the fact.
+func (tx *ReadTx) PullRequestChecks(
+	ctx context.Context, repo string, profile domain.Digest,
+) (*bool, error) {
+	rows, err := tx.tx.QueryContext(ctx, listWorkflowAuditsForProfileSQL, repo, profile)
+	if err != nil {
+		return nil, fmt.Errorf("pull request checks %q: %w", repo, err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		rec, err := scanWorkflowAuditRow(rows)
+		if err != nil {
+			return nil, fmt.Errorf("pull request checks %q: %w", repo, err)
+		}
+		if rec.Audit.PullRequestChecks != nil {
+			return rec.Audit.PullRequestChecks, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("pull request checks %q: %w", repo, err)
+	}
+	return nil, nil
 }
 
 // WorkflowAuditReview reconstructs the active approved and latest observed
