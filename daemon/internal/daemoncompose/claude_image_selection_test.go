@@ -65,6 +65,13 @@ func selectorImage(t *testing.T, commit, manifest, fill string) domain.ProjectIm
 func selectorStore(t *testing.T, images ...domain.ProjectImage) *store.Store {
 	t.Helper()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	seedSelectorImages(t, st, images...)
+	return st
+}
+
+// seedSelectorImages is selectorStore on a store the test opened.
+func seedSelectorImages(t *testing.T, st *store.Store, images ...domain.ProjectImage) {
+	t.Helper()
 	if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
 		for _, image := range images {
 			if err := tx.RecordProjectImage(t.Context(), image); err != nil {
@@ -78,7 +85,6 @@ func selectorStore(t *testing.T, images ...domain.ProjectImage) *store.Store {
 	if err := seedAdmittedImagePointer(t.Context(), st, images[0], time.Now().UTC(), slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
-	return st
 }
 
 // selectorTips is the start's tips when the fixture's repository is the only
