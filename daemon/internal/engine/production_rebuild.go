@@ -122,7 +122,7 @@ func (r *ProjectImageRebuild) laneBuildUnproven(id domain.InvocationID) bool {
 // (RecoverBuild). The caller holds a build slot. The stop runs under the
 // builder VM's turn, so it never ends another build's builder, and the lane
 // never waits for that turn: one another build holds fails the proof with
-// errProjectImageBuilderBusy, for a later try. An error wraps
+// ErrProjectImageBuilderBusy, for a later try. An error wraps
 // projectimage.ErrContainerAbsenceUnproven.
 func (r *ProjectImageRebuild) proveLaneBuildGone(ctx context.Context, id domain.InvocationID) error {
 	if r.RecoverBuild == nil {
@@ -139,11 +139,11 @@ func (r *ProjectImageRebuild) proveLaneBuildGone(ctx context.Context, id domain.
 
 // proveLaneBuildGoneOutsideGate is proveLaneBuildGone for a caller that does
 // not hold a build slot. It takes one, so the proof counts as build work;
-// with none free it returns errProjectImageBuilderBusy, and the reservation
+// with none free it returns ErrProjectImageBuilderBusy, and the reservation
 // stays held for a later try.
 func (r *ProjectImageRebuild) proveLaneBuildGoneOutsideGate(ctx context.Context, id domain.InvocationID) error {
 	if !r.gate.tryAcquire(r.BuildLimit) {
-		return errProjectImageBuilderBusy
+		return ErrProjectImageBuilderBusy
 	}
 	defer r.gate.release()
 	return r.proveLaneBuildGone(ctx, id)
@@ -156,7 +156,7 @@ const defaultProjectImageRebuildTimeout = time.Hour
 // laneTurnBusy is the lane's answer to a builder VM turn another build
 // holds: give up, so the task stays queued, because the lane never waits on
 // another build.
-func laneTurnBusy() (func(), error) { return nil, errProjectImageBuilderBusy }
+func laneTurnBusy() (func(), error) { return nil, ErrProjectImageBuilderBusy }
 
 // errBuildBoundExceeded is the cause a build's bound cancels it with.
 var errBuildBoundExceeded = errors.New("the project-image build bound is exceeded")
@@ -824,7 +824,7 @@ func (w *productionPublicationWorkflow) rebuildUnderGate(
 ) (domain.ProjectImage, *rebuildRefusal, error) {
 	if !w.rebuild.gate.tryAcquire(w.rebuild.BuildLimit) {
 		return domain.ProjectImage{}, nil, fmt.Errorf("rebuild project image at %s: %w",
-			verifiedSHA, productionPublicationRetryableError(errProjectImageBuilderBusy))
+			verifiedSHA, productionPublicationRetryableError(ErrProjectImageBuilderBusy))
 	}
 	defer w.rebuild.gate.release()
 	// An update drain or an execution pause holds the build like a busy

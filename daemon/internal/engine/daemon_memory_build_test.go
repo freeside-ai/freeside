@@ -264,8 +264,8 @@ func TestALaneBuildsKeptReservationIsReleasedOnlyOnTheBuildsProof(t *testing.T) 
 	if !rf.w.rebuild.gate.tryAcquire(rf.w.rebuild.BuildLimit) {
 		t.Fatal("gate busy")
 	}
-	if err := rf.w.proveHeldVerification(t.Context(), rf.run, invocation, false); !errors.Is(err, errProjectImageBuilderBusy) {
-		t.Fatalf("end-of-task proof beside another build = %v, want %v", err, errProjectImageBuilderBusy)
+	if err := rf.w.proveHeldVerification(t.Context(), rf.run, invocation, false); !errors.Is(err, ErrProjectImageBuilderBusy) {
+		t.Fatalf("end-of-task proof beside another build = %v, want %v", err, ErrProjectImageBuilderBusy)
 	}
 	rf.w.rebuild.gate.release()
 	if !slices.Equal(recovered, []domain.InvocationID{invocation, invocation}) {

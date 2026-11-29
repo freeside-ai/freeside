@@ -175,7 +175,7 @@ func TestRetryableImageWaitsHoldUnderImageUpkeep(t *testing.T) {
 	task := productionPublicationTask{RunID: "specification-run", PublicationID: h.invocationID}
 	proposal := domain.ItemID("proposal-1")
 	refusal := domain.Digest("sha256:" + strings.Repeat("5", 64))
-	busy := productionPublicationRetryableError(errProjectImageBuilderBusy)
+	busy := productionPublicationRetryableError(ErrProjectImageBuilderBusy)
 	pending := productionPublicationRetryableError(&ImageUpkeepPendingError{Hold: domain.ImageUpkeepHold{
 		Pending: domain.ImageUpkeepPendingAdoptionProposal, RefusalRecordID: &refusal, ProposalItemID: &proposal,
 	}})

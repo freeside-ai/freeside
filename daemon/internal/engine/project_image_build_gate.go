@@ -7,10 +7,10 @@ import (
 	"sync"
 )
 
-// errProjectImageBuilderBusy is a publication rebuild that found every build
+// ErrProjectImageBuilderBusy is a publication rebuild that found every build
 // slot held. The lane does not wait: the task stays queued, and its next
 // pass finds the image a holder built if that one serves its commit.
-var errProjectImageBuilderBusy = errors.New("the project-image builder is busy with other builds")
+var ErrProjectImageBuilderBusy = errors.New("the project-image builder is busy with other builds")
 
 // projectImageBuildGate lets at most a limit of project-image builds run at
 // once per daemon (plan §5.7, Project-image upkeep); a limit below one means
