@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # read-host.py against stand-ins: a temporary home with or without an
 # exit-root machine file, a PATH holding only a git wrapper and, per case, a
-# `container` stand-in that logs its arguments, a temporary git repository,
-# and a closed loopback port as prod's /health. Proves each section, that
-# nothing from the machine file is printed, that the home is unchanged, and
-# that the prod section is read-prod.py's report as it prints it. No network
-# beyond loopback.
+# `container` or `sysctl` stand-in that logs its arguments, a temporary git
+# repository, and a closed loopback port as prod's /health. Proves each
+# section, that nothing from the machine file is printed, that the home is
+# unchanged, and that the prod section is read-prod.py's report as it prints
+# it. No network beyond loopback.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 python3 -I -B - "$root" <<'PY'
@@ -27,7 +27,7 @@ read_prod = root / 'scripts/read-prod.py'
 
 SENTINEL = 'MACHINE-FILE-SENTINEL'
 VERSION_OUTPUT = 'container CLI version 1.1.0 (build: release, commit: 5973b9c)'
-SECTIONS = ['read_at', 'platform', 'container', 'exit_root_machine', 'prod']
+SECTIONS = ['read_at', 'platform', 'container', 'memory', 'exit_root_machine', 'prod']
 
 
 def git(repo, *args):
@@ -74,18 +74,23 @@ class ReadHost(unittest.TestCase):
         self.repo.mkdir()
         git(self.repo, 'init', '-q', '-b', 'main')
         git(self.repo, 'commit', '-q', '--allow-empty', '-m', 'main')
-        # PATH holds only this directory, so a real container CLI on the
-        # host can't answer; read-prod.py still needs git.
+        # PATH holds only this directory, so a real container CLI or sysctl
+        # on the host can't answer; read-prod.py still needs git.
         self.bin = self.tmp / 'bin'
         self.bin.mkdir()
         write_executable(self.bin / 'git', f'#!/bin/sh\nexec {shutil.which("git")} "$@"\n')
         self.container_log = self.tmp / 'container.log'
+        self.sysctl_log = self.tmp / 'sysctl.log'
         self.prod_args = ['--home', str(self.home), '--health-url', f'http://127.0.0.1:{closed_port()}',
                           '--repo', str(self.repo), '--main', 'main']
 
     def container(self, body):
         write_executable(self.bin / 'container',
                          f'#!/bin/sh\nprintf "%s\\n" "$@" >> {self.container_log}\n{body}\n')
+
+    def sysctl(self, body):
+        write_executable(self.bin / 'sysctl',
+                         f'#!/bin/sh\nprintf "%s\\n" "$@" >> {self.sysctl_log}\n{body}\n')
 
     def run_script(self, path, *extra):
         before = snapshot(self.home)
@@ -121,6 +126,38 @@ class ReadHost(unittest.TestCase):
                 self.container(body)
                 report, _ = self.read()
                 self.assertTrue(report['container'].startswith('not read: '), report['container'])
+                self.assertIsInstance(report['exit_root_machine'], dict)
+                self.assertIsInstance(report['prod'], dict)
+
+    def test_memory_reads_three_keys_in_one_call(self):
+        self.sysctl(r'printf "25769803776\n1\n81\n"')
+        report, _ = self.read()
+        self.assertEqual(report['memory'],
+                         {'physical_bytes': 25769803776, 'pressure_level': 1, 'free_percent': 81})
+        self.assertEqual(self.sysctl_log.read_text(),
+                         '-n\nhw.memsize\nkern.memorystatus_vm_pressure_level\nkern.memorystatus_level\n')
+
+    def test_missing_sysctl(self):
+        report, _ = self.read()
+        self.assertEqual(report['memory'], 'not read: no sysctl on PATH')
+        self.assertIsInstance(report['prod'], dict)
+
+    def test_unread_memory(self):
+        cases = {
+            # Linux's sysctl, which knows none of the keys.
+            'non-Darwin host': 'echo "sysctl: cannot stat /proc/sys/hw/memsize" >&2; exit 255',
+            'failed after a full answer': r'printf "25769803776\n1\n81\n"; exit 1',
+            'a key missing': r'printf "25769803776\n1\n"',
+            'not a number': r'printf "25769803776\nnormal\n81\n"',
+            'a negative number': r'printf "25769803776\n-1\n81\n"',
+            'not UTF-8': r'printf "25769803776\n1\n\377\n"',
+            'no output': 'exit 0',
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                self.sysctl(body)
+                report, _ = self.read()
+                self.assertTrue(report['memory'].startswith('not read: '), report['memory'])
                 self.assertIsInstance(report['exit_root_machine'], dict)
                 self.assertIsInstance(report['prod'], dict)
 
