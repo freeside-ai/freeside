@@ -208,7 +208,7 @@ func (tx *WriteTx) placeAdmission(ctx context.Context, offers AdmissionOffers) (
 				if proven == nil {
 					proven = &offer
 				}
-			case conformanceRefusal(err):
+			case ConformanceRefusal(err):
 				closed[domain.ExecutionHostProofNotCurrent] = true
 			default:
 				return cordonedPlacement{}, fmt.Errorf("place cordoned launch %q: %w", first.InvocationID, err)
@@ -299,9 +299,9 @@ func (tx *WriteTx) requireCordonedPlace(ctx context.Context, placement cordonedP
 	return nil
 }
 
-// conformanceRefusal reports whether err is the conformance gate refusing an
+// ConformanceRefusal reports whether err is the conformance gate refusing an
 // admission's proof, rather than failing to read it.
-func conformanceRefusal(err error) bool {
+func ConformanceRefusal(err error) bool {
 	return errors.Is(err, ErrBackendNotConformant) ||
 		errors.Is(err, domain.ErrConformanceConfigurationUnbound) ||
 		errors.Is(err, domain.ErrAdmissionConfigurationMismatch) ||
@@ -356,9 +356,28 @@ type runningCordonedLaunch struct {
 
 // runningCordonedLaunches returns every cordoned execution admission that
 // holds a pool slot and has no recorded export or outcome, with the host it
-// runs on. The stored body is the authority for the class and the host, as it
-// is for the slot's identity.
+// runs on, and every cordoned check admission that holds its place
+// (AdmitCordonedCheck), so writers and a verification's checks share each
+// host's count. The stored body is the authority for the class and the host,
+// as it is for the slot's identity.
 func (tx *ReadTx) runningCordonedLaunches(ctx context.Context) ([]runningCordonedLaunch, error) {
+	checks, err := tx.openCordonedChecks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	running := make([]runningCordonedLaunch, 0, len(checks))
+	for _, check := range checks {
+		running = append(running, runningCordonedLaunch{invocation: check.InvocationID, host: check.ExecutionHostID})
+	}
+	writers, err := tx.runningCordonedWriters(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return append(running, writers...), nil
+}
+
+// runningCordonedWriters is runningCordonedLaunches' writers.
+func (tx *ReadTx) runningCordonedWriters(ctx context.Context) ([]runningCordonedLaunch, error) {
 	candidates, err := queryIDs[domain.InvocationID](ctx, tx, listSlotCandidateExecutionsSQL, "")
 	if err != nil {
 		return nil, fmt.Errorf("list slot-holding executions: %w", err)

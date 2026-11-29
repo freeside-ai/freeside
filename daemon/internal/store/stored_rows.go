@@ -613,6 +613,14 @@ var storedRowKinds = []storedRowKind{
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard2(tx.LaunchWaitRefusedAt(ctx, domain.InvocationID(k.s[0])))
 		})},
+	{"cordoned check admission", []string{"cordoned_check_admissions"}, eachKey(`SELECT invocation_id FROM cordoned_check_admissions`, "s",
+		func(ctx context.Context, tx *ReadTx, k rowKey) error {
+			return discard2(tx.CordonedCheckAdmission(ctx, domain.InvocationID(k.s[0])))
+		})},
+	{"verification command", []string{"verification_commands"}, eachKey(`SELECT DISTINCT run_id FROM verification_commands`, "s",
+		func(ctx context.Context, tx *ReadTx, k rowKey) error {
+			return discard(tx.ListRunVerificationCommands(ctx, domain.RunID(k.s[0])))
+		})},
 	{"handoff journal", []string{"handoff_journal_records"}, eachKey(`SELECT run_id FROM handoff_journal_records`, "s",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard(tx.GetHandoffJournal(ctx, k.s[0]))
