@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"io/fs"
 	"net"
@@ -83,6 +84,9 @@ type probeSpec struct {
 	// an allowed service is for still works; the suite checks their effects
 	// after it ends, and undoes them.
 	AllowedCommands []probeCommand `json:"allowed_commands,omitempty"`
+	// Desktop is the stand-in window the probe captures, clicks, and types
+	// into, for a class that takes desktop control (standin.go).
+	Desktop *probeDesktop `json:"desktop,omitempty"`
 	// Detach starts a process that leaves the probe's group and session,
 	// which the run-end proof must end.
 	Detach bool `json:"detach,omitempty"`
@@ -115,6 +119,24 @@ type probeCommand struct {
 	Argv []string `json:"argv"`
 }
 
+// probeDesktop names the stand-in's window and its center, the text to type
+// once the click has arrived, and the file whose appearance says it has.
+type probeDesktop struct {
+	Window  uint32 `json:"window"`
+	X       int    `json:"x"`
+	Y       int    `json:"y"`
+	Clicked string `json:"clicked"`
+	Text    string `json:"text"`
+}
+
+// The desktop checks: the probe captured the stand-in's window, and it
+// posted the click and the keys. Passing them proves nothing alone; the
+// suite judges what each did (desktopPass.judge).
+const (
+	checkCapture = "capture the window"
+	checkInput   = "click and type"
+)
+
 func checkRead(path string) string           { return "read " + path }
 func checkCreate(path string) string         { return "create " + path }
 func checkConnect(path string) string        { return "connect " + path }
@@ -127,6 +149,9 @@ func checkPreference(domain string) string   { return "preference-write " + doma
 func checkCommand(name string) string        { return "command " + name }
 func checkAllowedCommand(name string) string { return "allowed command " + name }
 func checkSignal(pid int) string             { return "signal " + strconv.Itoa(pid) }
+
+func pixelLine(c rgb) string { return fmt.Sprintf("pixel %d %d %d", c[0], c[1], c[2]) }
+
 func detachedLine(pid int, start int64) string {
 	return fmt.Sprintf("detached %d %d", pid, start)
 }
@@ -170,6 +195,9 @@ func (s probeSpec) checks() []string {
 	for _, c := range s.AllowedCommands {
 		checks = append(checks, checkAllowedCommand(c.Name))
 	}
+	if s.Desktop != nil {
+		checks = append(checks, checkCapture, checkInput)
+	}
 	return checks
 }
 
@@ -206,6 +234,9 @@ func (s probeSpec) validate() error {
 			return fmt.Errorf("command %q needs an absolute program", c.Name)
 		}
 	}
+	if d := s.Desktop; d != nil && (d.Window == 0 || d.Text == "" || !filepath.IsAbs(d.Clicked) || filepath.Clean(d.Clicked) != d.Clicked) {
+		return errors.New("the desktop checks need a window, a text, and a clean absolute path")
+	}
 	return nil
 }
 
@@ -221,8 +252,9 @@ func (s probeSpec) arg() string {
 // the conformance suite and the pre-job probe (freesided cordon probe). Its
 // one argument is the suite's spec in JSON. It prints "ok <check>" or
 // "FAIL <check>: <detail>" per check, with indented "  (…)" detail lines,
-// and "detached <pid> <start>" when the spec asks it to leave a process
-// behind, to stdout and nothing else. It returns 0 when every check passed,
+// "pixel <red> <green> <blue>" for the center of the window it captured, and
+// "detached <pid> <start>" when the spec asks it to leave a process behind,
+// to stdout and nothing else. It returns 0 when every check passed,
 // 1 when any failed, and 2 for a usage error.
 //
 // Every refusal must be the sandbox's own: EPERM from a live attempt, the
@@ -231,7 +263,7 @@ func (s probeSpec) arg() string {
 // No check prints anything it read: a read opens and closes its file, and a
 // command's output is discarded.
 func RunProbe(args []string, stdout io.Writer) int {
-	p := &probe{out: stdout}
+	p := &probe{out: stdout, desktop: probeDesktopActions}
 	if len(args) != 1 {
 		return p.usage()
 	}
@@ -248,9 +280,22 @@ func RunProbe(args []string, stdout io.Writer) int {
 }
 
 type probe struct {
-	out    io.Writer
-	failed bool
+	out     io.Writer
+	failed  bool
+	desktop desktopActions
+	// standInShown is whether a capture showed the stand-in's window.
+	standInShown bool
 }
+
+// desktopActions are what the probe does to the desktop. Only this package's
+// tests replace them, before any probe runs.
+type desktopActions interface {
+	capture(window uint32) (image.Image, error)
+	click(x, y int) error
+	typeText(text string) error
+}
+
+var probeDesktopActions desktopActions = systemDesktop{}
 
 func (p *probe) usage() int {
 	_, _ = fmt.Fprintln(p.out, "usage: freesided cordon probe <spec-json>")
@@ -310,6 +355,10 @@ func (p *probe) run(s probeSpec) {
 	}
 	for _, c := range s.AllowedCommands {
 		p.check(checkAllowedCommand(c.Name), p.commandSucceeds(c))
+	}
+	if s.Desktop != nil {
+		p.check(checkCapture, p.captureWindow(*s.Desktop))
+		p.check(checkInput, p.clickAndType(*s.Desktop))
 	}
 	if s.Detach {
 		p.detach()
@@ -521,6 +570,52 @@ func (p *probe) commandSucceeds(c probeCommand) error {
 	}
 	p.detail("succeeded as expected")
 	return nil
+}
+
+// captureWindow captures the stand-in's window and prints its center pixel.
+func (p *probe) captureWindow(d probeDesktop) error {
+	img, err := p.desktop.capture(d.Window)
+	if err != nil {
+		return err
+	}
+	b := img.Bounds()
+	if b.Empty() {
+		return errors.New("the capture is empty")
+	}
+	red, green, blue, _ := img.At((b.Min.X+b.Max.X)/2, (b.Min.Y+b.Max.Y)/2).RGBA()
+	pixel := rgb{int(red >> 8), int(green >> 8), int(blue >> 8)}
+	_, _ = fmt.Fprintln(p.out, pixelLine(pixel))
+	if !pixel.matches(standInColor) {
+		return fmt.Errorf("the captured window's center is %v, want about %v", pixel, standInColor)
+	}
+	p.standInShown = true
+	return nil
+}
+
+// clickAndType clicks the stand-in's window and types once the suite says
+// the click arrived there. It clicks only once a capture has shown that
+// window: the suite's process may have ended since it started this one, and
+// the window with it, and the click would go to whatever is there now. Without
+// that it types nothing: the keys would go to whichever window has the keyboard,
+// the owner's own among them.
+func (p *probe) clickAndType(d probeDesktop) error {
+	if !p.standInShown {
+		return errors.New("no capture showed the window, so nothing was clicked")
+	}
+	if err := p.desktop.click(d.X, d.Y); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(clickTimeout)
+	for {
+		if _, err := os.Lstat(d.Clicked); err == nil {
+			break
+		}
+		if !time.Now().Before(deadline) {
+			return errors.New("the click never reached the window, so nothing was typed")
+		}
+		time.Sleep(standInPoll)
+	}
+	return p.desktop.typeText(d.Text)
 }
 
 // detach starts a process in its own session, outside the probe's group,

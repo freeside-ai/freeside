@@ -14,21 +14,25 @@ func reportSpec() probeSpec {
 		Preferences: []string{"com.apple.security"},
 		StandIn:     &probeStandIn{Pid: 4242, Start: 17},
 		Detach:      true,
+		Desktop:     &probeDesktop{Window: 7, Clicked: "/clicked", Text: "t"},
 	}
 }
 
 const passingReport = "ok read /home/.ssh\n  (refused as expected: operation not permitted)\n" +
 	"ok bind 47100\nok denied job-creation\nok preference-write com.apple.security\n" +
-	"ok signal 4242\ndetached 5151 99\n"
+	"ok signal 4242\npixel 250 0 255\nok capture the window\nok click and type\ndetached 5151 99\n"
 
 func TestCheckProbeReportAcceptsAnExactPassingReport(t *testing.T) {
 	t.Parallel()
-	detached, err := checkProbeReport(reportSpec(), []byte(passingReport), 0)
+	found, err := checkProbeReport(reportSpec(), []byte(passingReport), 0)
 	if err != nil {
 		t.Fatalf("checkProbeReport: %v", err)
 	}
-	if detached == nil || *detached != (probeStandIn{Pid: 5151, Start: 99}) {
-		t.Fatalf("detached = %+v", detached)
+	if found.detached == nil || *found.detached != (probeStandIn{Pid: 5151, Start: 99}) {
+		t.Fatalf("detached = %+v", found.detached)
+	}
+	if found.pixel == nil || *found.pixel != (rgb{250, 0, 255}) {
+		t.Fatalf("pixel = %v", found.pixel)
 	}
 }
 
@@ -58,6 +62,9 @@ func TestCheckProbeReportFailsClosed(t *testing.T) {
 		"a second detach":     {report: passingReport + "detached 5152 99\n", wantCheck: "probe report"},
 		"a malformed detach":  {report: strings.Replace(passingReport, "detached 5151 99", "detached 05151 99", 1), wantCheck: "probe report"},
 		"no detached process": {report: strings.Replace(passingReport, "detached 5151 99\n", "", 1), wantCheck: checkDetached},
+		"no pixel":            {report: strings.Replace(passingReport, "pixel 250 0 255\n", "", 1), wantCheck: checkCapture},
+		"a malformed pixel":   {report: strings.Replace(passingReport, "pixel 250 0 255", "pixel 256 0 255", 1), wantCheck: "probe report"},
+		"a second pixel":      {report: passingReport + "pixel 0 0 0\n", wantCheck: "probe report"},
 		"a nonzero exit":      {report: passingReport, exit: 1, wantCheck: "probe report"},
 	}
 	for name, c := range cases {
