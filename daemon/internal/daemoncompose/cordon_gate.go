@@ -35,6 +35,8 @@ type cordonLauncher interface {
 	AuthenticateReleasedExport(context.Context, string, string) error
 	ReleaseFinished(context.Context, []string) error
 	SendMessage(ctx context.Context, runID string, ordinal int64, commandID, text string) error
+	Check(context.Context, cordon.CheckRequest) (cordon.CheckResult, error)
+	RecoverCheck(context.Context, cordon.CheckRecoverRequest) (cordon.CheckResult, error)
 	Detach()
 	DeviceHold(ctx context.Context, runID string) (*cordon.DeviceHold, error)
 }

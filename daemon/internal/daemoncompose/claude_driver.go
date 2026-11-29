@@ -821,8 +821,11 @@ type ClaudeComposition struct {
 	// uncordoned is the configuration each uncordoned class runs under on
 	// each host, which admission binds (namedHosts.uncordonedConfiguration).
 	uncordoned engine.UncordonedConfiguration
-	Closer     SessionCloser
-	janitor    *janitorSession
+	// daemonCordonGate is the daemon's host's cordon gate, nil when no
+	// cordon is configured; cordoned self-checks run through it (#3627).
+	daemonCordonGate *cordonGate
+	Closer           SessionCloser
+	janitor          *janitorSession
 	// observeRepositoryTip is the conditional ref read through the publish
 	// reconciler (§5.11 conditional requests) for the active-resource
 	// reconciler's tip watch and image upkeep, which feed project-image
@@ -1272,11 +1275,14 @@ func composeClaudeDriver(
 	// its sessions. Without one the driver lives on ctx as before.
 	driverLifetime := ctx
 	cordons := map[domain.ExecutionHostID]stage.CordonGate{}
-	var gates []*cordonGate
+	var (
+		gates      []*cordonGate
+		daemonGate *cordonGate
+	)
 	if cordonBackend != nil {
-		gate := newCordonGate(cordonBackend.Backend, domain.DaemonHostID, proofs, gateConfig)
-		cordons[domain.DaemonHostID] = gate
-		gates = append(gates, gate)
+		daemonGate = newCordonGate(cordonBackend.Backend, domain.DaemonHostID, proofs, gateConfig)
+		cordons[domain.DaemonHostID] = daemonGate
+		gates = append(gates, daemonGate)
 	}
 	if named != nil {
 		for id, gate := range named.gates {
@@ -1498,6 +1504,7 @@ func composeClaudeDriver(
 			return errors.Join(follower.runScheduled(runCtx), proofs.RunScheduled(runCtx))
 		},
 		cordon: cordonBackend, uncordoned: named.uncordonedConfiguration,
+		daemonCordonGate: daemonGate,
 		// The cordon detaches first, so no session the driver cancels
 		// cancels a cordoned run. The follower and the base fetches stop
 		// next, so a pass or fetch in flight ends before the janitor its

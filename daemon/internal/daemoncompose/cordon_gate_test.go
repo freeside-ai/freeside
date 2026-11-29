@@ -23,6 +23,8 @@ import (
 type fakeCordonLauncher struct {
 	mu       sync.Mutex
 	launchFn func(context.Context, cordon.LaunchRequest) (cordon.LaunchResult, error)
+	checkFn  func(context.Context, cordon.CheckRequest) (cordon.CheckResult, error)
+	checks   []cordon.CheckRequest
 	recover  cordon.RecoveryResult
 	// hold and holdErr are what DeviceHold answers.
 	hold     *cordon.DeviceHold
@@ -73,6 +75,26 @@ func (f *fakeCordonLauncher) DeviceHold(context.Context, string) (*cordon.Device
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.hold, f.holdErr
+}
+
+func (f *fakeCordonLauncher) Check(ctx context.Context, req cordon.CheckRequest) (cordon.CheckResult, error) {
+	f.mu.Lock()
+	f.checks = append(f.checks, req)
+	f.mu.Unlock()
+	if f.checkFn != nil {
+		return f.checkFn(ctx, req)
+	}
+	return cordon.CheckResult{EndedBy: cordon.EndedByExited}, f.err
+}
+
+func (f *fakeCordonLauncher) RecoverCheck(context.Context, cordon.CheckRecoverRequest) (cordon.CheckResult, error) {
+	return cordon.CheckResult{EndedBy: cordon.EndedByLost, ExitCode: -1, Reason: "no supervisor"}, f.err
+}
+
+func (f *fakeCordonLauncher) checked() []cordon.CheckRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]cordon.CheckRequest(nil), f.checks...)
 }
 
 func (f *fakeCordonLauncher) Detach() { f.once.Do(func() { close(f.detached) }) }
