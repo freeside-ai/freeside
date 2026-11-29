@@ -18465,7 +18465,7 @@ public enum Components {
             case exceptional = "exceptional"
             case unknown = "unknown"
         }
-        /// A decision a client can take on an attention item (plan §4). answer_and_retry and answer_without_retry carry the answer in DecisionPayload.message; return_to_agent carries required feedback there. declare_host_lost is refused with 400, changing nothing, when the host is reachable again, is already lost, or no longer holds exactly the launches and enrollments the item's host_loss_binding names.
+        /// A decision a client can take on an attention item (plan §4). answer_and_retry and answer_without_retry carry the answer in DecisionPayload.message; return_to_agent carries required feedback there. declare_host_lost is refused with 400, changing nothing, when the host is neither unreachable nor on another build, is already lost, or no longer holds exactly the launches and enrollments the item's host_loss_binding names.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/Action`.
@@ -19655,7 +19655,7 @@ public enum Components {
                 case access_token_expires_at
             }
         }
-        /// Every launch an execution host held when its unreachable notice was last written, and the enrollment each has a lease on (mirrors domain.HostLossBinding). declare_host_lost ends exactly these launches.
+        /// Every launch an execution host held when its unreachable or other-build notice was last written, and the enrollment each has a lease on (mirrors domain.HostLossBinding). declare_host_lost ends exactly these launches.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/HostLossBinding`.
