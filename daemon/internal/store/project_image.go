@@ -27,6 +27,10 @@ SELECT id, repository, repository_id, commit_sha, recipe_digest, base_image_ref,
 FROM project_images WHERE image_ref = ?`
 	projectImageRefRecordedSQL = `SELECT EXISTS(
 SELECT 1 FROM project_images WHERE image_ref = ?)`
+	projectImageRefsOnRegistrySQL = `
+SELECT image_ref FROM project_images
+WHERE substr(image_ref, 1, length(?)) = ?
+ORDER BY rowid`
 	listProjectImagesSQL = `
 SELECT id, repository, repository_id, commit_sha, recipe_digest, base_image_ref, image_ref,
     environment_digest, body
@@ -69,6 +73,35 @@ func (tx *ReadTx) ProjectImageRefRecorded(
 		return false, fmt.Errorf("lookup project image ref %q: %w", imageRef, err)
 	}
 	return recorded, nil
+}
+
+// ProjectImageRefsOnRegistry returns the recorded project-image references
+// whose registry is exactly registry (for example "127.0.0.1:5216"), in
+// insertion order. It reads the image_ref column only and decodes no body.
+func (tx *ReadTx) ProjectImageRefsOnRegistry(
+	ctx context.Context, registry string,
+) ([]domain.ImageRef, error) {
+	return tx.imageRefsOnRegistry(ctx, projectImageRefsOnRegistrySQL, "project image", registry)
+}
+
+// imageRefsOnRegistry runs a registry-prefix query using exact substr matching
+// rather than LIKE, so metacharacters in registry never broaden the match.
+func (tx *ReadTx) imageRefsOnRegistry(
+	ctx context.Context, query, kind, registry string,
+) ([]domain.ImageRef, error) {
+	if registry == "" {
+		return nil, fmt.Errorf("list %s refs on registry: empty registry", kind)
+	}
+	prefix := registry + "/"
+	refs, err := queryAll(ctx, tx.tx, func(row scanner) (domain.ImageRef, error) {
+		var ref string
+		err := row.Scan(&ref)
+		return domain.ImageRef(ref), err
+	}, query, prefix, prefix)
+	if err != nil {
+		return nil, fmt.Errorf("list %s refs on registry %q: %w", kind, registry, err)
+	}
+	return refs, nil
 }
 
 // GetProjectImageByRef reconstructs the immutable project-image record that

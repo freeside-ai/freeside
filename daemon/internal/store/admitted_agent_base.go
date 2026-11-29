@@ -24,6 +24,11 @@ FROM admitted_agent_bases WHERE id = ?`
 	getAdmittedAgentBaseByImageSQL = `SELECT ` + admittedAgentBaseColumns + `
 FROM admitted_agent_bases WHERE image_ref = ?
 ORDER BY admitted_at DESC, id LIMIT 1`
+	admittedAgentBaseRefsOnRegistrySQL = `
+SELECT image_ref FROM admitted_agent_bases
+WHERE substr(image_ref, 1, length(?)) = ?
+GROUP BY image_ref
+ORDER BY MIN(rowid)`
 	upsertAdmittedAgentBasePointerSQL = `
 INSERT INTO admitted_agent_base_pointers (harness, base_id, advanced_at)
 VALUES (?, ?, ?)
@@ -94,6 +99,15 @@ func (tx *ReadTx) FindAdmittedAgentBaseByImage(
 		return domain.AdmittedAgentBase{}, false, fmt.Errorf("find admitted agent base for %s: %w", ref, errRowInconsistent)
 	}
 	return base, true, nil
+}
+
+// AdmittedAgentBaseRefsOnRegistry returns each distinct recorded admitted
+// agent-base reference whose registry is exactly registry (for example
+// "127.0.0.1:5216"), in first-insertion order.
+func (tx *ReadTx) AdmittedAgentBaseRefsOnRegistry(
+	ctx context.Context, registry string,
+) ([]domain.ImageRef, error) {
+	return tx.imageRefsOnRegistry(ctx, admittedAgentBaseRefsOnRegistrySQL, "admitted agent base", registry)
 }
 
 func scanAdmittedAgentBase(row *sql.Row) (domain.AdmittedAgentBase, error) {
