@@ -100,6 +100,14 @@ public final class SyncCoordinator {
     /// tree moves no revision, so a heartbeat whose lineup revision differs
     /// triggers another bootstrap, never direct adoption.
     public private(set) var agentCatalog: Components.Schemas.AgentCatalog?
+    /// The configured projects the daemon accepts client task submissions for,
+    /// from the last adopted bootstrap; nil until a bootstrap supplies the
+    /// list or against an older daemon that omits it. An empty array is
+    /// distinct from nil: it means the daemon accepts submissions for no
+    /// project. A restart on a changed client-task policy file moves no
+    /// revision, so a heartbeat carrying a different list triggers another
+    /// bootstrap, never direct adoption.
+    public private(set) var configuredProjects: [Components.Schemas.ConfiguredProject]?
     /// The current routing policy; nil when none was ever set. Every change
     /// advances the revision, so the revision check alone refreshes it.
     public private(set) var routingPolicy: Components.Schemas.RoutingPolicySnapshot?
@@ -324,6 +332,7 @@ public final class SyncCoordinator {
                 schedules = cached.schedules
                 unattendedOperation = cached.unattendedOperation
                 agentCatalog = cached.agentCatalog
+                configuredProjects = cached.configuredProjects
                 routingPolicy = cached.routingPolicy
                 workflowPolicy = cached.workflowPolicy
                 usagePools = cached.usagePools
@@ -364,7 +373,10 @@ public final class SyncCoordinator {
             self?.observe(revision: revision)
         }
         store.syncCursorsProvider = { [weak self] in self?.cursors }
-        store.taskProjectsProvider = { [weak self] in self?.tasks.map(\.task.project_id) ?? [] }
+        store.taskProjectsProvider = { [weak self] in
+            guard let self else { return [] }
+            return self.tasks.map(\.task.project_id) + (self.configuredProjects?.map(\.project_id) ?? [])
+        }
         store.snapshotObserver = { [weak self] revision in
             self?.observe(snapshotRevision: revision)
         }
@@ -453,8 +465,9 @@ public final class SyncCoordinator {
     /// The periodic loss detector (plan §5.14: push and WebSocket are
     /// latency-only; the heartbeat is what catches a missed
     /// invalidation). An epoch mismatch or a revision past the last
-    /// full snapshot resyncs, as does a changed admission verdict even with
-    /// no revision gap. Otherwise the heartbeat confirms the cache current.
+    /// full snapshot resyncs, as does a changed admission verdict, lineup
+    /// revision, or configured project list even with no revision gap.
+    /// Otherwise the heartbeat confirms the cache current.
     public func heartbeat() async {
         if let heartbeatTask {
             await heartbeatTask.value
@@ -518,6 +531,12 @@ public final class SyncCoordinator {
                     } else if server.lineup_revision?.value1 != agentCatalog?.lineup_revision?.value1 {
                         // A restart on a changed agent tree moves no
                         // revision; only bootstrap replaces the catalog.
+                        await bootstrap()
+                    } else if let serverProjects = server.projects, serverProjects != configuredProjects {
+                        // A restart on a changed client-task policy file moves
+                        // no revision, and an older cache restores nil. Only
+                        // bootstrap adopts the list; an absent heartbeat list
+                        // means an older daemon and never triggers one.
                         await bootstrap()
                     } else {
                         publish(.fresh)
@@ -1106,6 +1125,10 @@ public final class SyncCoordinator {
         }
         cacheGeneration += 1
         taskReviewRequests = [:]
+        // Set configuredProjects and tasks before replaceAll so its project
+        // filter repair sees both the new configured list and the new tasks.
+        configuredProjects = snapshot.projects
+        tasks = snapshot.tasks
         store.replaceAll(with: snapshot.attention_items)
         store.replaceAllConversations(with: snapshot.conversations)
         runs = snapshot.runs
@@ -1115,7 +1138,6 @@ public final class SyncCoordinator {
         routingPolicy = snapshot.routing_policy?.value1
         workflowPolicy = snapshot.workflow_policy
         usagePools = snapshot.usage_pools
-        tasks = snapshot.tasks
         // Timelines are not in the bootstrap payload, so a same-epoch
         // bootstrap can neither replace nor invalidate a cached one: keep
         // every timeline whose run the snapshot still lists and drop the
@@ -1212,6 +1234,7 @@ public final class SyncCoordinator {
         schedules = []
         unattendedOperation = nil
         agentCatalog = nil
+        configuredProjects = nil
         routingPolicy = nil
         workflowPolicy = nil
         usagePools = []
@@ -1263,6 +1286,7 @@ public final class SyncCoordinator {
                     schedules: cursors == nil ? [] : schedules,
                     unattendedOperation: cursors == nil ? nil : unattendedOperation,
                     agentCatalog: cursors == nil ? nil : agentCatalog,
+                    configuredProjects: cursors == nil ? nil : configuredProjects,
                     routingPolicy: cursors == nil ? nil : routingPolicy,
                     workflowPolicy: cursors == nil ? nil : workflowPolicy,
                     usagePools: cursors == nil ? [] : usagePools,

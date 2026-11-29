@@ -167,6 +167,7 @@ package struct UnifiedList {
         closed allClosed: [Components.Schemas.AttentionItemSnapshot],
         tasks: [Components.Schemas.TaskSnapshot],
         runs: [Components.Schemas.RunSnapshot] = [],
+        configuredProjects: [String] = [],
         projectFilter: String?,
         narrowing: Narrowing? = nil,
         keeping keptTaskID: String? = nil
@@ -245,7 +246,7 @@ package struct UnifiedList {
         }.map(\.element.row)
 
         let items = (open + closed).map(\.item)
-        knownProjects = Set(tasks.map(\.task.project_id) + items.map(\.project_id))
+        knownProjects = Set(configuredProjects + tasks.map(\.task.project_id) + items.map(\.project_id))
             .subtracting([Self.noProject]).sorted()
         offersNoProject = items.contains { $0.project_id == Self.noProject && heldTaskID($0) == nil }
         openItemIDs = Set(open.map(\.item.id))
@@ -385,6 +386,7 @@ extension SyncCoordinator {
     package var unifiedList: UnifiedList {
         UnifiedList(
             open: store.openSnapshots, closed: store.closedSnapshots, tasks: tasks, runs: runs,
+            configuredProjects: configuredProjects?.map(\.project_id) ?? [],
             projectFilter: store.projectID, narrowing: store.narrowing, keeping: store.keptTaskID)
     }
 

@@ -403,8 +403,8 @@ public struct FreesideRootView: View {
             }
             .sheet(isPresented: Bindable(navigation).newTaskComposerPresented) {
                 NewTaskSheet(
-                    projects: TaskDisplay.knownProjects(in: coordinator.tasks),
-                    projectRepositories: TaskDisplay.projectRepositories(in: coordinator.tasks),
+                    projects: coordinator.composerProjects,
+                    projectRepositories: coordinator.composerProjectRepositories,
                     model: TaskSubmissionModel(coordinator: coordinator),
                     draftStore: coordinator.newTaskDraft,
                     onSubmitted: { routeToSubmittedTask($0, coordinator: coordinator) }
@@ -467,6 +467,7 @@ public struct FreesideRootView: View {
             store: coordinator.store,
             tasks: coordinator.tasks,
             runs: coordinator.runs,
+            configuredProjects: coordinator.configuredProjects?.map(\.project_id) ?? [],
             taskTimelines: coordinator.taskTimelinesByTaskID,
             runTimelines: coordinator.timelinesByRunID,
             cursors: coordinator.cursors,
@@ -567,8 +568,8 @@ public struct FreesideRootView: View {
                         .toolbar(.hidden, for: .navigationBar)
                         .sheet(isPresented: Bindable(navigation).newTaskComposerPresented) {
                             NewTaskSheet(
-                                projects: TaskDisplay.knownProjects(in: coordinator.tasks),
-                                projectRepositories: TaskDisplay.projectRepositories(in: coordinator.tasks),
+                                projects: coordinator.composerProjects,
+                                projectRepositories: coordinator.composerProjectRepositories,
                                 model: TaskSubmissionModel(coordinator: coordinator),
                                 draftStore: coordinator.newTaskDraft,
                                 onSubmitted: { routeToSubmittedTask($0, coordinator: coordinator) }

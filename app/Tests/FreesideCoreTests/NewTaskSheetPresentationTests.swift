@@ -101,7 +101,7 @@ import Testing
     /// Sends the store's draft as Submit does: detached first, settled by
     /// the result.
     private func submit(_ drafts: NewTaskDraftStore, through model: TaskSubmissionModel) async -> Bool {
-        let sent = NewTaskSheet.detach(drafts)
+        let sent = NewTaskSheet.detach(drafts, browse: TaskPromptBrowseState())
         #expect(drafts.draft.isEmpty)
         let taskID = await NewTaskSheet.send(
             NewTaskSheet.submission(source: sent.source), projectID: "project-1", choices: [:], through: model)
@@ -156,7 +156,7 @@ import Testing
     /// rejection of the first.
     @Test func aDraftStartedWhileSubmittingSurvivesTheSubmitsResult() {
         let drafts = filledDraft()
-        let sent = NewTaskSheet.detach(drafts)
+        let sent = NewTaskSheet.detach(drafts, browse: TaskPromptBrowseState())
         #expect(drafts.draft.isEmpty)
         drafts.draft.source = "Something new"
         #expect(!NewTaskSheet.settle(drafts, sent: sent, after: .rejected("No."), taskID: nil))
@@ -212,5 +212,96 @@ import Testing
         #expect(NewTaskSheet.resolvedProject("gone", in: ["a", "b"]) == "a")
         #expect(NewTaskSheet.resolvedProject(nil, in: ["a", "b"]) == "a")
         #expect(NewTaskSheet.resolvedProject("gone", in: []) == "")
+    }
+
+    /// Once pinned, a project that leaves the offered list resolves to "" so
+    /// the draft cannot silently submit to another project; if it returns, it
+    /// resolves again.
+    @Test func aPinnedProjectThatLeavesResolvesEmptyAndReturnsWhenReadded() {
+        let drafts = NewTaskDraftStore(deploymentID: "mock", deviceID: "device")
+        drafts.draft.source = "Fix beta"
+        drafts.draft.projectID = "beta"
+        var pinned = false
+
+        NewTaskSheet.pinProject(in: drafts, projects: ["alpha", "beta"], pinned: &pinned, hasSentDraft: false)
+        #expect(pinned)
+        #expect(drafts.draft.projectID == "beta")
+
+        // Shrink drops beta: must not fall back to alpha.
+        NewTaskSheet.pinProject(in: drafts, projects: ["alpha"], pinned: &pinned, hasSentDraft: false)
+        #expect(NewTaskSheet.resolvedProject(drafts.draft.projectID, in: ["alpha"], pinned: pinned) == "")
+        #expect(drafts.draft.projectID == "beta")
+
+        // Return puts beta back: resolves to beta again.
+        #expect(NewTaskSheet.resolvedProject(drafts.draft.projectID, in: ["alpha", "beta"], pinned: pinned) == "beta")
+    }
+
+    /// Opening on an empty list pins the first non-empty list's first project
+    /// once; a later list sorting a new project ahead does not move it.
+    @Test func openingOnEmptyListPinsFirstNonEmptyOnce() {
+        let drafts = NewTaskDraftStore(deploymentID: "mock", deviceID: "device")
+        var pinned = false
+
+        NewTaskSheet.pinProject(in: drafts, projects: [], pinned: &pinned, hasSentDraft: false)
+        #expect(!pinned)
+        #expect(drafts.draft.projectID == nil)
+        #expect(NewTaskSheet.resolvedProject(drafts.draft.projectID, in: [], pinned: pinned) == "")
+
+        // First non-empty list pins beta once.
+        NewTaskSheet.pinProject(in: drafts, projects: ["beta", "gamma"], pinned: &pinned, hasSentDraft: false)
+        #expect(pinned)
+        #expect(drafts.draft.projectID == "beta")
+        #expect(NewTaskSheet.resolvedProject(drafts.draft.projectID, in: ["beta", "gamma"], pinned: pinned) == "beta")
+
+        // A later list sorting alpha ahead does not move the pinned draft.
+        NewTaskSheet.pinProject(
+            in: drafts, projects: ["alpha", "beta", "gamma"], pinned: &pinned, hasSentDraft: false)
+        #expect(drafts.draft.projectID == "beta")
+        #expect(
+            NewTaskSheet.resolvedProject(drafts.draft.projectID, in: ["alpha", "beta", "gamma"], pinned: pinned)
+                == "beta")
+    }
+
+    /// Submitting ends prompt browsing without writing pre-recall text back,
+    /// keeps the displayed project frozen while in flight, and leaves a
+    /// rejected draft at the sent text across later project changes and close.
+    @Test func sentDraftStaysFrozenAndUnmodifiedOnProjectChanges() {
+        let drafts = filledDraft()
+        let browse = TaskPromptBrowseState()
+        drafts.draft.source = browse.up(from: "Typed text", history: ["Recalled prompt"]) ?? ""
+        let sent = NewTaskSheet.detach(drafts, browse: browse)
+        #expect(drafts.draft.isEmpty)
+        #expect(!browse.isBrowsing)
+
+        // List shrinks and removes sent's project: displayed project stays fixed.
+        #expect(
+            NewTaskSheet.displayedProject(draft: drafts.draft, sentDraft: sent, in: ["other"], pinned: true)
+                == "project-1")
+
+        // Project-change handler must not write into the detached store while
+        // sentDraft is set, or a subsequent rejection could not restore sent.
+        NewTaskSheet.handleProjectChange(in: drafts, browse: browse, hasSentDraft: true)
+        #expect(drafts.draft.isEmpty)
+        #expect(!NewTaskSheet.settle(drafts, sent: sent, after: .rejected("No."), taskID: nil))
+        #expect(drafts.draft == sent)
+
+        // After rejection, a project change or sheet close keeps the sent text.
+        NewTaskSheet.handleProjectChange(in: drafts, browse: browse, hasSentDraft: false)
+        #expect(drafts.draft == sent)
+        NewTaskSheet.close(drafts, browse: browse, submitted: false)
+        #expect(drafts.draft == sent)
+    }
+
+    /// Changing the project while browsing history with no submit writes the
+    /// operator's pre-recall typed text back into the draft.
+    @Test func projectChangeMidBrowseRestoresTypedText() {
+        let drafts = filledDraft()
+        let browse = TaskPromptBrowseState()
+        drafts.draft.source = browse.up(from: "Typed text", history: ["Recalled prompt"]) ?? ""
+        #expect(drafts.draft.source == "Recalled prompt")
+
+        NewTaskSheet.handleProjectChange(in: drafts, browse: browse, hasSentDraft: false)
+        #expect(drafts.draft.source == "Typed text")
+        #expect(!browse.isBrowsing)
     }
 }

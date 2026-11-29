@@ -49,14 +49,6 @@ func WithWorkflowPolicySetter(setter WorkflowPolicySetter) Option {
 	return func(s *Service) { s.workflowPolicySetter = setter }
 }
 
-// WithWorkflowPolicyProjects names the projects the daemon serves: the
-// bootstrap projection lists one section for each, and a set_workflow_policy
-// at project scope must name one of them. None leaves only the general
-// layer settable.
-func WithWorkflowPolicyProjects(projects []domain.ProjectID) Option {
-	return func(s *Service) { s.workflowPolicyProjects = slices.Clone(projects) }
-}
-
 // WorkflowPolicyRejectionError refuses a change prepared against a revision
 // that is no longer current, with the current projection.
 type WorkflowPolicyRejectionError struct {
@@ -112,7 +104,7 @@ func (s *Service) workflowPolicySnapshot(
 	if err != nil {
 		return WorkflowPolicySnapshot{}, err
 	}
-	return renderWorkflowPolicy(layers, s.workflowPolicyProjects, asOfRevision), nil
+	return renderWorkflowPolicy(layers, s.servedProjects, asOfRevision), nil
 }
 
 // renderWorkflowPolicy projects layers for the general section and each
@@ -164,7 +156,7 @@ func (s *Service) setWorkflowPolicy(ctx context.Context, in ClientCommand) (Comm
 			// Checked only for a new command, so a replay still answers after
 			// the daemon stops serving the project. The error never repeats
 			// the id, which is request text.
-			if p.ProjectID != nil && !slices.Contains(s.workflowPolicyProjects, *p.ProjectID) {
+			if p.ProjectID != nil && !slices.Contains(s.servedProjects, *p.ProjectID) {
 				return domain.CommandReceipt{}, domain.ErrWorkflowPolicyProjectUnserved
 			}
 			layers, err := tx.WorkflowPolicyLayers(ctx)

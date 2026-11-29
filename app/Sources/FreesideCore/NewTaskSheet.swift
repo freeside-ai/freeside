@@ -51,12 +51,13 @@ struct NewTaskSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    /// The projects the picker offers: the sorted unique ids of the synced
-    /// tasks (`TaskDisplay.knownProjects`), the same set the Tasks filter uses.
+    /// The projects the picker offers: the daemon's configured projects when
+    /// the bootstrap carried the list, or the synced tasks' project ids
+    /// against an older daemon (`TaskDisplay.composerProjects`).
     let projects: [String]
-    /// Each project's `owner/repo`, where the client knows it
-    /// (`TaskDisplay.projectRepositories`), to tell a dropped folder inside
-    /// the project's repository.
+    /// Each project's `owner/repo`, where the client knows it from the
+    /// configured list or synced tasks (`TaskDisplay.projectRepositories`), to
+    /// tell a dropped folder inside the project's repository.
     let projectRepositories: [String: String]
     /// Sheet-owned so the idempotency key survives a parent recompose. The
     /// presenter builds this inside the `.sheet` content closure, which re-runs
@@ -97,6 +98,9 @@ struct NewTaskSheet: View {
     /// What Submit took out of the store, shown while the request is in
     /// flight and while the sheet stays frozen on a lost response.
     @State private var sentDraft: NewTaskDraft?
+    /// True once the sheet has pinned a project from its first non-empty
+    /// project list, so a later sync cannot fall back to another project.
+    @State private var hasPinnedProject = false
     @State private var promptBrowse = TaskPromptBrowseState()
     /// Each image attachment's chip thumbnail, by digest, decoded once when
     /// it is added.
@@ -157,13 +161,56 @@ struct NewTaskSheet: View {
     private var choices: [Role: AgentChoiceDisplay.Selection] { shown.choices }
     private var agentsOpen: Bool { shown.agentsOpen }
     private var attachments: TaskAttachmentDraft { shown.attachments }
-    /// The draft's project when the synced projects still hold it, else the
-    /// first of them, as a fresh composer starts.
-    private var projectID: String { Self.resolvedProject(shown.projectID, in: projects) }
+    /// The draft's project when the offered projects still hold it; falls back
+    /// to the first offered project only before the sheet pins one, and stays
+    /// fixed on the sent draft's project while frozen.
+    private var projectID: String {
+        Self.displayedProject(draft: draftStore.draft, sentDraft: sentDraft, in: projects, pinned: hasPinnedProject)
+    }
 
-    static func resolvedProject(_ stored: String?, in projects: [String]) -> String {
+    /// Resolves a draft's stored project against the offered list. Before a
+    /// project is pinned (at sheet open, or on the first non-empty list), a
+    /// missing or absent project falls back to the first offered one; once
+    /// pinned, a project that leaves the list resolves to "" until the
+    /// operator picks another or it returns.
+    static func resolvedProject(_ stored: String?, in projects: [String], pinned: Bool = false) -> String {
         if let stored, projects.contains(stored) { return stored }
+        if pinned { return "" }
         return projects.first ?? ""
+    }
+
+    /// The project the sheet displays: while a submit holds `sentDraft`, the
+    /// sent draft's project stays unchanged even if `projects` changes.
+    static func displayedProject(
+        draft: NewTaskDraft, sentDraft: NewTaskDraft?, in projects: [String], pinned: Bool
+    ) -> String {
+        if let sentDraft { return sentDraft.projectID ?? "" }
+        return resolvedProject(draft.projectID, in: projects, pinned: pinned)
+    }
+
+    /// Pins the draft's project once from the first non-empty list the sheet
+    /// sees, so a later sync that adds a project ahead of it or removes it
+    /// cannot move the draft. Does nothing while a submit holds `sentDraft`.
+    static func pinProject(
+        in draftStore: NewTaskDraftStore, projects: [String], pinned: inout Bool, hasSentDraft: Bool
+    ) {
+        guard !pinned, !hasSentDraft, !projects.isEmpty else { return }
+        let chosen = resolvedProject(draftStore.draft.projectID, in: projects, pinned: false)
+        if !chosen.isEmpty {
+            if draftStore.draft.projectID != chosen {
+                draftStore.draft.projectID = chosen
+            }
+            pinned = true
+        }
+    }
+
+    /// Ends prompt browsing on a project change, writing the typed text back
+    /// only while no submit holds the detached draft.
+    static func handleProjectChange(
+        in draftStore: NewTaskDraftStore, browse: TaskPromptBrowseState, hasSentDraft: Bool
+    ) {
+        guard !hasSentDraft, let typed = browse.end() else { return }
+        draftStore.draft.source = typed
     }
 
     private var sourceBinding: Binding<String> {
@@ -171,7 +218,12 @@ struct NewTaskSheet: View {
     }
 
     private var projectBinding: Binding<String> {
-        Binding(get: { projectID }, set: { draftStore.draft.projectID = $0 })
+        Binding(
+            get: { projectID },
+            set: {
+                draftStore.draft.projectID = $0
+                hasPinnedProject = true
+            })
     }
 
     /// Whether a submit's result ends the draft: a created task, or a lost
@@ -188,8 +240,10 @@ struct NewTaskSheet: View {
     }
 
     /// Takes the draft out of the store as Submit sends it, so nothing can
-    /// send it twice while the request is in flight.
-    static func detach(_ draftStore: NewTaskDraftStore) -> NewTaskDraft {
+    /// send it twice while the request is in flight, and ends prompt browsing
+    /// without restoring pre-recall text so the sent text stays the draft.
+    static func detach(_ draftStore: NewTaskDraftStore, browse: TaskPromptBrowseState) -> NewTaskDraft {
+        browse.edited()
         let sent = draftStore.draft
         draftStore.clear()
         return sent
@@ -297,15 +351,19 @@ struct NewTaskSheet: View {
                 submitTask?.cancel()
                 Self.close(draftStore, browse: promptBrowse, submitted: sentDraft != nil)
             }
-            // Pin the project the composer shows, so a later sync can't
-            // move a draft whose stored project is gone or was never chosen.
+            // Pin the project once on open, or on the first non-empty list if
+            // the sheet opened empty, so a later sync that adds a project ahead
+            // of it or removes it cannot move the draft.
             .onAppear {
-                if draftStore.draft.projectID != projectID, !projectID.isEmpty {
-                    draftStore.draft.projectID = projectID
-                }
+                Self.pinProject(
+                    in: draftStore, projects: projects, pinned: &hasPinnedProject, hasSentDraft: sentDraft != nil)
+            }
+            .onChange(of: projects) {
+                Self.pinProject(
+                    in: draftStore, projects: projects, pinned: &hasPinnedProject, hasSentDraft: sentDraft != nil)
             }
             .onChange(of: projectID) {
-                if let draft = promptBrowse.end() { draftStore.draft.source = draft }
+                Self.handleProjectChange(in: draftStore, browse: promptBrowse, hasSentDraft: sentDraft != nil)
             }
             .modifier(AttachmentPickers(sheet: self))
     }
@@ -982,7 +1040,8 @@ struct NewTaskSheet: View {
         guard canSubmit else { return false }
         isSubmitting = true
         let projectID = projectID
-        let sent = Self.detach(draftStore)
+        var sent = Self.detach(draftStore, browse: promptBrowse)
+        sent.projectID = projectID
         sentDraft = sent
         submitTask = Task {
             let taskID = await Self.send(

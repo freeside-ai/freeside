@@ -77,12 +77,12 @@ type Service struct {
 	usageOperator       UsageOperator
 	taskLineChanger     TaskLineChanger
 	routingPolicySetter RoutingPolicySetter
-	// workflowPolicySetter applies set_workflow_policy, and
-	// workflowPolicyProjects are the projects the daemon serves, which the
-	// command checks and the bootstrap projection lists
-	// (workflow_policy.go).
-	workflowPolicySetter   WorkflowPolicySetter
-	workflowPolicyProjects []domain.ProjectID
+	// workflowPolicySetter applies set_workflow_policy, and servedProjects are
+	// the projects the daemon accepts client task submissions for, which
+	// bootstrap, heartbeat, workflow_policy, and set_workflow_policy share
+	// (projects.go, workflow_policy.go).
+	workflowPolicySetter WorkflowPolicySetter
+	servedProjects       []domain.ProjectID
 	// parkedTaskMover and alternateAgentRetrier apply an alternate-agent
 	// choice (alternate_agent_retry.go, operator_commands.go). Nil fails the
 	// command closed, after replay.

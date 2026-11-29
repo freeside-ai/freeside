@@ -138,26 +138,48 @@ package enum TaskDisplay {
             }.joined(separator: ", "))
     }
 
-    /// The sorted, unique project ids the synced tasks name: the set the
-    /// Tasks filter offers and the same set the New Task composer's project
-    /// picker draws from, so a task's home project appears once the client
-    /// has synced a task in it. A configured project with no synced task is
-    /// not offered until #1332 lists configured projects in the bootstrap.
+    /// The sorted, unique project ids the synced tasks name. Used as the
+    /// composer's fallback against an older daemon whose bootstrap omits
+    /// `projects`.
     package static func knownProjects(in tasks: [Components.Schemas.TaskSnapshot]) -> [String] {
         Array(Set(tasks.map(\.task.project_id))).sorted()
     }
 
-    /// Each project's repository (`owner/repo`), from a synced task whose
-    /// project display name is the daemon's name for it rather than the id
-    /// fallback. The composer uses it to tell a folder inside the project's
-    /// repository (#2591); a project with no such task is absent.
-    package static func projectRepositories(in tasks: [Components.Schemas.TaskSnapshot]) -> [String: String] {
-        tasks.reduce(into: [:]) { repositories, snapshot in
+    /// The project ids the New Task composer offers: exactly the daemon's
+    /// configured projects when the bootstrap carried the list (an empty list
+    /// offers nothing), falling back to the synced tasks' project ids against
+    /// an older daemon that omits it.
+    package static func composerProjects(
+        configured: [Components.Schemas.ConfiguredProject]?,
+        tasks: [Components.Schemas.TaskSnapshot]
+    ) -> [String] {
+        if let configured {
+            return configured.map(\.project_id)
+        }
+        return knownProjects(in: tasks)
+    }
+
+    /// Each project's repository (`owner/repo`), taking a configured project's
+    /// display name when its source is `name` and falling back to the synced
+    /// tasks' project display names for any project not named there. The
+    /// composer uses it to tell a folder inside the project's repository
+    /// (#2591); a project with neither is absent.
+    package static func projectRepositories(
+        configured: [Components.Schemas.ConfiguredProject]? = nil,
+        in tasks: [Components.Schemas.TaskSnapshot]
+    ) -> [String: String] {
+        var repositories = tasks.reduce(into: [String: String]()) { repositories, snapshot in
             let project = snapshot.task.display_names.project
             if project.source == .name, repositories[snapshot.task.project_id] == nil {
                 repositories[snapshot.task.project_id] = project.text
             }
         }
+        if let configured {
+            for project in configured where project.display_name.source == .name {
+                repositories[project.project_id] = project.display_name.text
+            }
+        }
+        return repositories
     }
 
     /// Newest activity first, the id as the tie-breaker. A task always
@@ -841,5 +863,18 @@ package enum TaskDisplay {
         agent: String?, selection: Components.Schemas.TaskLineSelection?
     ) -> String? {
         agent ?? selection.map(AgentChoiceDisplay.selectionLabel)
+    }
+}
+
+extension SyncCoordinator {
+    /// The project ids the New Task composer offers (`TaskDisplay.composerProjects`).
+    package var composerProjects: [String] {
+        TaskDisplay.composerProjects(configured: configuredProjects, tasks: tasks)
+    }
+
+    /// Each project's repository (`owner/repo`) for the New Task composer
+    /// (`TaskDisplay.projectRepositories`).
+    package var composerProjectRepositories: [String: String] {
+        TaskDisplay.projectRepositories(configured: configuredProjects, in: tasks)
     }
 }

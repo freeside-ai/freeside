@@ -1377,16 +1377,18 @@ admission. Upgrading does not infer closure from historical abandonment.
 
 ### The Visibility Seed
 
-Until #1332 lists configured projects in the sync bootstrap, the client
-composer offers a project only once it holds a task. For a fresh root, submit
-a seed task for the project from the CLI, as in
-[Start And Verify](#start-and-verify), before the client exercise. The seed
-spends one real specification execution and produces a spec-approval
-attention item; leave it unapproved, since approving it would run the
-throwaway seed to implementation. The writer identity has a single execution
-slot, so the client task's specification run queues behind the seed's until
-the seed reaches that gate, a few minutes. This is an accepted trade-off,
-tracked in #1405 and removed by #1332.
+The client composer now reads configured projects from `/sync/bootstrap` and
+offers a configured project even before it holds a task (#1332), so a seed
+task is no longer required to make a project visible in the composer. #1405
+tracks removing the visibility seed from the exit-run procedure and skill.
+Until #1405 lands, for a fresh root, submit a seed task for the project from
+the CLI, as in [Start And Verify](#start-and-verify), before the client
+exercise. The seed spends one real specification execution and produces a
+spec-approval attention item; leave it unapproved, since approving it would
+run the throwaway seed to implementation. The writer identity has a single
+execution slot, so the client task's specification run queues behind the
+seed's until the seed reaches that gate, a few minutes. This is an accepted
+trade-off while the procedure keeps the step (#1405).
 
 ### The Exercise
 

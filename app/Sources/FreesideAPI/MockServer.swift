@@ -21,6 +21,8 @@ public actor MockServer {
         @Sendable (Components.Schemas.ConversationSnapshot) -> Components.Schemas.ConversationSnapshot
     public typealias BootstrapTransform =
         @Sendable (Components.Schemas.BootstrapSnapshot) -> Components.Schemas.BootstrapSnapshot
+    public typealias ServerRevisionTransform =
+        @Sendable (Components.Schemas.ServerRevision) -> Components.Schemas.ServerRevision
     public typealias EffectProposalFactsTransform =
         @Sendable (Components.Schemas.EffectProposalFactsSnapshot) -> Components.Schemas.EffectProposalFactsSnapshot
 
@@ -155,6 +157,7 @@ public actor MockServer {
     private var commandResultTransform: CommandResultTransform?
     private var conversationTransform: ConversationTransform?
     private var bootstrapTransform: BootstrapTransform?
+    private var serverRevisionTransform: ServerRevisionTransform?
     private var effectProposalFactsTransform: EffectProposalFactsTransform?
     private let automaticallyCompletesAgentWork: Bool
     /// The trusted approved-recipe set the evidence gate re-runs
@@ -212,9 +215,12 @@ public actor MockServer {
     /// serving revision because the policy row stores none of its own.
     private var routingPolicy: Components.Schemas.RoutingPolicy?
     /// The workflow policy layers, and the projects the daemon serves, which
-    /// the projection lists and a project-scope change must name.
+    /// bootstrap, heartbeat, and workflow_policy share and a project-scope
+    /// change must name. Repository bindings map a served project id to its
+    /// `owner/repo` display name.
     private var workflowPolicy: WorkflowPolicyLayers
-    private let workflowProjects: [String]
+    private var workflowProjects: [String]
+    private var projectRepositories: [String: String]
     /// The agent catalog: the enrollments a line's selection is checked
     /// against, and the committed tree's half. A catalog with a null
     /// lineup_revision models a daemon that holds no tree (the fake driver),
@@ -280,6 +286,7 @@ public actor MockServer {
         routingPolicy: Components.Schemas.RoutingPolicy? = UsageFixtures.defaultRoutingPolicy(),
         workflowPolicy: WorkflowPolicyLayers = WorkflowPolicyFixtures.defaultLayers(),
         workflowProjects: [String] = [WorkflowPolicyFixtures.projectID],
+        projectRepositories: [String: String] = [:],
         agentCatalog: Components.Schemas.AgentCatalog = UsageFixtures.defaultAgentCatalog(),
         approvedRecipes: Set<String> = [AttentionFixtures.approvedRecipeDigest],
         authMode: AuthMode = .permissive,
@@ -326,7 +333,8 @@ public actor MockServer {
         }
         self.routingPolicy = routingPolicy
         self.workflowPolicy = workflowPolicy
-        self.workflowProjects = workflowProjects
+        self.workflowProjects = Array(Set(workflowProjects)).sorted()
+        self.projectRepositories = projectRepositories
         self.agentCatalog = agentCatalog
         // The server revision starts at or beyond every seeded snapshot's
         // as_of_revision, so the heartbeat and the next CommandResult can
@@ -462,6 +470,12 @@ public actor MockServer {
         bootstrapTransform = transform
     }
 
+    /// Mutates only the returned heartbeat, never the server's stored rows,
+    /// so tests can simulate an older daemon that omits optional fields.
+    public func setServerRevisionTransform(_ transform: ServerRevisionTransform?) {
+        serverRevisionTransform = transform
+    }
+
     /// Mutates only the returned effect-proposal facts, never the server's
     /// stored rows, so a client can exercise the facts-versus-item version
     /// match gate that keeps a stale facts snapshot off the card.
@@ -553,6 +567,19 @@ public actor MockServer {
     /// revision at the same sync revision.
     public func setAgentCatalog(_ catalog: Components.Schemas.AgentCatalog) {
         agentCatalog = catalog
+    }
+
+    /// Replaces the served project list without a synchronized write, as a
+    /// daemon restarted on a changed client-task policy file serves a new
+    /// project list at the same sync revision.
+    public func setWorkflowProjects(_ projects: [String], repositories: [String: String]? = nil) {
+        workflowProjects = Array(Set(projects)).sorted()
+        if let repositories { projectRepositories = repositories }
+    }
+
+    /// Sets or clears one project's repository display name (`owner/repo`).
+    public func setProjectRepository(_ repo: String?, for projectID: String) {
+        projectRepositories[projectID] = repo
     }
 
     /// Shortens how long a `getSyncRevision` long poll waits with no change
@@ -1143,11 +1170,25 @@ public actor MockServer {
             blockers: [], as_of: currentTime)
     }
 
+    private func configuredProjects() -> [Components.Schemas.ConfiguredProject] {
+        workflowProjects.map { projectID in
+            let displayName: Components.Schemas.DisplayName =
+                if let repo = projectRepositories[projectID] {
+                    .init(text: repo, source: .name)
+                } else {
+                    .init(text: projectID, source: .identifier)
+                }
+            return .init(project_id: projectID, display_name: displayName)
+        }
+    }
+
     func serverRevision() -> Components.Schemas.ServerRevision {
-        return .init(
+        let value = Components.Schemas.ServerRevision(
             sync_epoch: syncEpoch, revision: revision,
             unattended_operation: unattendedOperationSnapshot(),
-            lineup_revision: agentCatalog.lineup_revision.map { .init(value1: $0.value1) })
+            lineup_revision: agentCatalog.lineup_revision.map { .init(value1: $0.value1) },
+            projects: configuredProjects())
+        return serverRevisionTransform?(value) ?? value
     }
 
     /// The heartbeat with the daemon's long-poll rule: a request whose
@@ -1215,7 +1256,8 @@ public actor MockServer {
             usage_pools: listUsagePools(),
             routing_policy: routingPolicySnapshot().map { .init(value1: $0) },
             workflow_policy: workflowPolicy.snapshot(projects: workflowProjects, asOfRevision: revision),
-            agent_catalog: agentCatalog
+            agent_catalog: agentCatalog,
+            projects: configuredProjects()
         )
         return bootstrapTransform?(snapshot) ?? snapshot
     }

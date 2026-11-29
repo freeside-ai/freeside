@@ -351,6 +351,18 @@ func TestHarnessPairingFlowOverTheWire(t *testing.T) {
 	if epoch, rev := revision(t, r, token); epoch == "" || rev < 1 {
 		t.Fatalf("revision = (%q, %d), want a seeded epoch and revision", epoch, rev)
 	}
+	response, payload := getJSON(t, r.APIURL+"/sync/bootstrap", token)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("bootstrap status = %d body=%s, want 200", response.StatusCode, payload)
+	}
+	bootstrap := decode[struct {
+		Projects []struct {
+			ProjectID string `json:"project_id"`
+		} `json:"projects"`
+	}](t, payload)
+	if len(bootstrap.Projects) != 1 || bootstrap.Projects[0].ProjectID != string(convergenceSubmissionProject) {
+		t.Fatalf("bootstrap projects = %+v, want [%s]", bootstrap.Projects, convergenceSubmissionProject)
+	}
 }
 
 // TestControlPutItemPolicyBoundary drives the per-type action policy through the

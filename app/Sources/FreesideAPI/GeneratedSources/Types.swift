@@ -66,7 +66,11 @@ public protocol APIProtocol: Sendable {
     /// transaction. The client never adopts the heartbeat's verdict directly.
     /// Likewise, a same-epoch `lineup_revision` that differs from the
     /// adopted `agent_catalog`'s triggers a bootstrap: a daemon restarted on
-    /// a changed agent tree moves no revision.
+    /// a changed agent tree moves no revision. A same-epoch `projects` list
+    /// that is present and differs from the adopted snapshot's also triggers
+    /// a bootstrap: a daemon restarted with a changed client-task policy file
+    /// moves no revision. The client never adopts `projects` from the
+    /// heartbeat.
     ///
     /// Without `after` the read answers at once. With `after` it is a long
     /// poll, a latency channel only (plan §5.14): the daemon holds the
@@ -75,9 +79,9 @@ public protocol APIProtocol: Sendable {
     /// seconds after the request arrived. A revision above or below `after`
     /// answers at once, so a cursor from an earlier epoch (a restore can
     /// lower the revision) is never held. Every answer is the same
-    /// `ServerRevision`, read when the daemon answers, so a verdict or
-    /// lineup change that moves no revision reaches the client by the
-    /// 25-second bound at the latest.
+    /// `ServerRevision`, read when the daemon answers, so a verdict, lineup,
+    /// or project-list change that moves no revision reaches the client by
+    /// the 25-second bound at the latest.
     ///
     ///
     /// - Remark: HTTP `GET /sync/revision`.
@@ -615,7 +619,11 @@ extension APIProtocol {
     /// transaction. The client never adopts the heartbeat's verdict directly.
     /// Likewise, a same-epoch `lineup_revision` that differs from the
     /// adopted `agent_catalog`'s triggers a bootstrap: a daemon restarted on
-    /// a changed agent tree moves no revision.
+    /// a changed agent tree moves no revision. A same-epoch `projects` list
+    /// that is present and differs from the adopted snapshot's also triggers
+    /// a bootstrap: a daemon restarted with a changed client-task policy file
+    /// moves no revision. The client never adopts `projects` from the
+    /// heartbeat.
     ///
     /// Without `after` the read answers at once. With `after` it is a long
     /// poll, a latency channel only (plan §5.14): the daemon holds the
@@ -624,9 +632,9 @@ extension APIProtocol {
     /// seconds after the request arrived. A revision above or below `after`
     /// answers at once, so a cursor from an earlier epoch (a restore can
     /// lower the revision) is never held. Every answer is the same
-    /// `ServerRevision`, read when the daemon answers, so a verdict or
-    /// lineup change that moves no revision reaches the client by the
-    /// 25-second bound at the latest.
+    /// `ServerRevision`, read when the daemon answers, so a verdict, lineup,
+    /// or project-list change that moves no revision reaches the client by
+    /// the 25-second bound at the latest.
     ///
     ///
     /// - Remark: HTTP `GET /sync/revision`.
@@ -1408,6 +1416,11 @@ public enum Components {
             public var workflow_policy: Components.Schemas.WorkflowPolicySnapshot
             /// - Remark: Generated from `#/components/schemas/BootstrapSnapshot/agent_catalog`.
             public var agent_catalog: Components.Schemas.AgentCatalog
+            /// Every project the daemon accepts client task submissions for, in project id order. Optional so an app built from this spec still syncs with a daemon built before it; an absent list is unknown, not empty. A daemon built from this spec always sends it, empty when no project is configured.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/BootstrapSnapshot/projects`.
+            public var projects: [Components.Schemas.ConfiguredProject]?
             /// Creates a new `BootstrapSnapshot`.
             ///
             /// - Parameters:
@@ -1424,6 +1437,7 @@ public enum Components {
             ///   - routing_policy: The current routing policy revision; null until one is set.
             ///   - workflow_policy:
             ///   - agent_catalog:
+            ///   - projects: Every project the daemon accepts client task submissions for, in project id order. Optional so an app built from this spec still syncs with a daemon built before it; an absent list is unknown, not empty. A daemon built from this spec always sends it, empty when no project is configured.
             public init(
                 sync_epoch: Swift.String,
                 revision: Swift.Int64,
@@ -1437,7 +1451,8 @@ public enum Components {
                 usage_pools: [Components.Schemas.UsagePoolSnapshot],
                 routing_policy: Components.Schemas.BootstrapSnapshot.routing_policyPayload? = nil,
                 workflow_policy: Components.Schemas.WorkflowPolicySnapshot,
-                agent_catalog: Components.Schemas.AgentCatalog
+                agent_catalog: Components.Schemas.AgentCatalog,
+                projects: [Components.Schemas.ConfiguredProject]? = nil
             ) {
                 self.sync_epoch = sync_epoch
                 self.revision = revision
@@ -1452,6 +1467,7 @@ public enum Components {
                 self.routing_policy = routing_policy
                 self.workflow_policy = workflow_policy
                 self.agent_catalog = agent_catalog
+                self.projects = projects
             }
             public enum CodingKeys: String, CodingKey {
                 case sync_epoch
@@ -1467,6 +1483,33 @@ public enum Components {
                 case routing_policy
                 case workflow_policy
                 case agent_catalog
+                case projects
+            }
+        }
+        /// One project the daemon accepts client task submissions for, as loaded from its client-task policy file at start. display_name is the repository's owner/repo with source name once the daemon has bound the project to a repository, and the project id with source identifier until then.
+        ///
+        ///
+        /// - Remark: Generated from `#/components/schemas/ConfiguredProject`.
+        public struct ConfiguredProject: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ConfiguredProject/project_id`.
+            public var project_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ConfiguredProject/display_name`.
+            public var display_name: Components.Schemas.DisplayName
+            /// Creates a new `ConfiguredProject`.
+            ///
+            /// - Parameters:
+            ///   - project_id:
+            ///   - display_name:
+            public init(
+                project_id: Swift.String,
+                display_name: Components.Schemas.DisplayName
+            ) {
+                self.project_id = project_id
+                self.display_name = display_name
+            }
+            public enum CodingKeys: String, CodingKey {
+                case project_id
+                case display_name
             }
         }
         /// Whether the daemon admits new unattended work, and what stops it (plan §4 stop_unattended, §5.7). It is the verdict of the one gate admission enforces at the read that produced it. Live inputs can change the verdict without moving the sync revision, so it carries no sync metadata of its own. A client renders it as a standing indicator and never infers the state from attention items: acknowledging or dismissing an item does not change it.
@@ -9388,7 +9431,7 @@ public enum Components {
             case credential_lease = "credential_lease"
             case unknown = "unknown"
         }
-        /// The revision heartbeat's payload (plan §5.14; sync test 11): the daemon's current ServerState and unattended-admission verdict from one read transaction, and the committed agent tree's revision. A revision gap, a changed verdict, or a changed lineup_revision tells the client to bootstrap, never to adopt state from this payload.
+        /// The revision heartbeat's payload (plan §5.14; sync test 11): the daemon's current ServerState, unattended-admission verdict, and configured project list from one read transaction, plus the committed agent tree's revision. A revision gap, a changed verdict, a changed lineup_revision, or a present projects list that differs from the adopted snapshot's tells the client to bootstrap, never to adopt state from this payload.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/ServerRevision`.
@@ -9430,6 +9473,11 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ServerRevision/lineup_revision`.
             public var lineup_revision: Components.Schemas.ServerRevision.lineup_revisionPayload?
+            /// Every project the daemon accepts client task submissions for, in project id order, matching BootstrapSnapshot.projects. Optional so an app built from this spec still syncs with a daemon built before it; an absent list is unknown, not empty. A same-epoch heartbeat whose list differs from the adopted snapshot's tells the client to bootstrap; the client never adopts the list from the heartbeat.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/ServerRevision/projects`.
+            public var projects: [Components.Schemas.ConfiguredProject]?
             /// Creates a new `ServerRevision`.
             ///
             /// - Parameters:
@@ -9437,22 +9485,26 @@ public enum Components {
             ///   - revision: The server revision at the moment of the read.
             ///   - unattended_operation:
             ///   - lineup_revision: The committed agent tree's digest, as the bootstrap's agent_catalog carries it; null when the daemon holds no committed tree. It changes only when the daemon restarts on a changed tree.
+            ///   - projects: Every project the daemon accepts client task submissions for, in project id order, matching BootstrapSnapshot.projects. Optional so an app built from this spec still syncs with a daemon built before it; an absent list is unknown, not empty. A same-epoch heartbeat whose list differs from the adopted snapshot's tells the client to bootstrap; the client never adopts the list from the heartbeat.
             public init(
                 sync_epoch: Swift.String,
                 revision: Swift.Int64,
                 unattended_operation: Components.Schemas.UnattendedOperationSnapshot,
-                lineup_revision: Components.Schemas.ServerRevision.lineup_revisionPayload? = nil
+                lineup_revision: Components.Schemas.ServerRevision.lineup_revisionPayload? = nil,
+                projects: [Components.Schemas.ConfiguredProject]? = nil
             ) {
                 self.sync_epoch = sync_epoch
                 self.revision = revision
                 self.unattended_operation = unattended_operation
                 self.lineup_revision = lineup_revision
+                self.projects = projects
             }
             public enum CodingKeys: String, CodingKey {
                 case sync_epoch
                 case revision
                 case unattended_operation
                 case lineup_revision
+                case projects
             }
         }
         /// A resource snapshot wrapping one paired device (plan §5.14).
@@ -20025,7 +20077,11 @@ public enum Operations {
     /// transaction. The client never adopts the heartbeat's verdict directly.
     /// Likewise, a same-epoch `lineup_revision` that differs from the
     /// adopted `agent_catalog`'s triggers a bootstrap: a daemon restarted on
-    /// a changed agent tree moves no revision.
+    /// a changed agent tree moves no revision. A same-epoch `projects` list
+    /// that is present and differs from the adopted snapshot's also triggers
+    /// a bootstrap: a daemon restarted with a changed client-task policy file
+    /// moves no revision. The client never adopts `projects` from the
+    /// heartbeat.
     ///
     /// Without `after` the read answers at once. With `after` it is a long
     /// poll, a latency channel only (plan §5.14): the daemon holds the
@@ -20034,9 +20090,9 @@ public enum Operations {
     /// seconds after the request arrived. A revision above or below `after`
     /// answers at once, so a cursor from an earlier epoch (a restore can
     /// lower the revision) is never held. Every answer is the same
-    /// `ServerRevision`, read when the daemon answers, so a verdict or
-    /// lineup change that moves no revision reaches the client by the
-    /// 25-second bound at the latest.
+    /// `ServerRevision`, read when the daemon answers, so a verdict, lineup,
+    /// or project-list change that moves no revision reaches the client by
+    /// the 25-second bound at the latest.
     ///
     ///
     /// - Remark: HTTP `GET /sync/revision`.

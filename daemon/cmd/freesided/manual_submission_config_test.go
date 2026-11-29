@@ -294,6 +294,9 @@ func TestManualSubmissionHTTPRestartAndReplay(t *testing.T) {
 	if len(bootstrap.Tasks) != 1 || bootstrap.Tasks[0].Task.ID != first.TaskID || !slices.Contains(bootstrap.Tasks[0].Task.RunIDs, first.SpecificationRunID) {
 		t.Fatal("sync did not return submitted task and run")
 	}
+	if len(bootstrap.Projects) != 1 || bootstrap.Projects[0].ProjectID != "project-client" {
+		t.Fatalf("bootstrap.Projects = %+v, want [project-client]", bootstrap.Projects)
+	}
 	var originalAttempt domain.ProductionAttempt
 	var originalRun domain.Run
 	if err := h.Store.Read(context.Background(), func(tx *store.ReadTx) error {

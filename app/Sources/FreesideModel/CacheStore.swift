@@ -74,6 +74,12 @@ public struct CachedState: Codable, Equatable, Sendable {
     /// a cache without it loads nil, and the next heartbeat's lineup revision
     /// triggers the bootstrap that fills it, so no format bump.
     public var agentCatalog: Components.Schemas.AgentCatalog?
+    /// The configured projects as of `cursors`; nil when no bootstrap has
+    /// supplied the list (an older daemon or a cache written before this field
+    /// joined). Additive: a cache without it loads nil, distinct from an empty
+    /// list, and the next heartbeat carrying a list triggers the bootstrap
+    /// that fills it, so no format bump.
+    public var configuredProjects: [Components.Schemas.ConfiguredProject]?
     /// The routing policy as of `cursors`; nil when none was ever set.
     public var routingPolicy: Components.Schemas.RoutingPolicySnapshot?
     /// The workflow policy layers as of `cursors`; nil in a cache written
@@ -111,6 +117,7 @@ public struct CachedState: Codable, Equatable, Sendable {
         schedules: [Components.Schemas.ScheduleSnapshot] = [],
         unattendedOperation: Components.Schemas.UnattendedOperationSnapshot? = nil,
         agentCatalog: Components.Schemas.AgentCatalog? = nil,
+        configuredProjects: [Components.Schemas.ConfiguredProject]? = nil,
         routingPolicy: Components.Schemas.RoutingPolicySnapshot? = nil,
         workflowPolicy: Components.Schemas.WorkflowPolicySnapshot? = nil,
         usagePools: [Components.Schemas.UsagePoolSnapshot] = [],
@@ -144,6 +151,7 @@ public struct CachedState: Codable, Equatable, Sendable {
         self.schedules = schedules
         self.unattendedOperation = unattendedOperation
         self.agentCatalog = agentCatalog
+        self.configuredProjects = configuredProjects
         self.routingPolicy = routingPolicy
         self.workflowPolicy = workflowPolicy
         self.usagePools = usagePools
@@ -203,6 +211,7 @@ public struct CachedState: Codable, Equatable, Sendable {
         unattendedOperation = try snapshot(
             Components.Schemas.UnattendedOperationSnapshot.self, .unattendedOperation)
         agentCatalog = try snapshot(Components.Schemas.AgentCatalog.self, .agentCatalog)
+        configuredProjects = try snapshot([Components.Schemas.ConfiguredProject].self, .configuredProjects)
         routingPolicy = try snapshot(Components.Schemas.RoutingPolicySnapshot.self, .routingPolicy)
         workflowPolicy = try snapshot(Components.Schemas.WorkflowPolicySnapshot.self, .workflowPolicy)
         usagePools = try snapshots([Components.Schemas.UsagePoolSnapshot].self, .usagePools)
