@@ -1230,6 +1230,10 @@ func (d *Daemon) startClaudeLoops(
 	d.Go(func() {
 		upkeepTrigger.Run(ctx, logger)
 	})
+	// The build cache builds that follow upkeep's passes.
+	d.Go(func() {
+		loops.BuildCacheTrigger.Run(ctx, logger)
+	})
 	// Each project's readiness loop, which makes the daemon's first GitHub
 	// observation of its readiness; like the trigger it logs a failed
 	// observation and runs until ctx ends.
