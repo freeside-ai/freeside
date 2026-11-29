@@ -25,7 +25,8 @@ func writeSweepFixtureFile(t *testing.T, path string) {
 	}
 }
 
-func runSweepGit(t *testing.T, dir string, args ...string) {
+// runSweepGit runs git in dir and returns its trimmed output.
+func runSweepGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...) //nolint:gosec // G204: fixed test git arguments
 	cmd.Env = append(gitenv.Scrubbed(),
@@ -36,9 +37,11 @@ func runSweepGit(t *testing.T, dir string, args ...string) {
 		"GIT_COMMITTER_NAME=test",
 		"GIT_COMMITTER_EMAIL=test@example.test",
 	)
-	if out, err := cmd.CombinedOutput(); err != nil {
+	out, err := cmd.CombinedOutput()
+	if err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
+	return strings.TrimSpace(string(out))
 }
 
 func TestSweepImageScratchRemovesOnlyPrefixedDirectories(t *testing.T) {

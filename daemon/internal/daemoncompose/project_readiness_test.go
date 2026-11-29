@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 const readinessProject = domain.ProjectID("project-widgets")
@@ -60,9 +62,16 @@ type readinessFixture struct {
 
 func newReadinessFixture(t *testing.T) *readinessFixture {
 	t.Helper()
+	return readinessFixtureOn(t, storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{}))
+}
+
+// readinessFixtureOn is newReadinessFixture over a store the test opened.
+func readinessFixtureOn(t *testing.T, st *store.Store) *readinessFixture {
+	t.Helper()
 	image := selectorImage(t, selectorBase, "a", "e")
+	seedSelectorImages(t, st, image)
 	f := &readinessFixture{
-		t: t, store: selectorStore(t, image),
+		t: t, store: st,
 		now:     time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC),
 		fetchID: selectorRepositoryID, bot: &fakeBotIdentity{},
 		base: selectorBaseInputs("a", nil),
