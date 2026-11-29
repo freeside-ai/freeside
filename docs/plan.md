@@ -3604,8 +3604,8 @@ only a license term, and the reference host cannot hold even two Xcode guests
 **A cordoned candidate is checked on a host, after import, on a fresh checkout
 of the imported commit** (revision 137, replacing revision 135's cordoned
 verifier, tracker #3619; built for cordoned candidates on the daemon's host
-in #3627, and not yet for extra hosts, uncordoned candidates, or the
-operator's slot-executor setting). Local verification is the agent's own
+in #3627, and for uncordoned candidates and the operator's slot-executor
+setting in #3628, and not yet for cordoned candidates on extra hosts). Local verification is the agent's own
 work checked again. Its verdict proves that the recipe's commands passed on
 that host for that commit, and no more: it doesn't prove a clean room. The
 independent check is the project's CI and the owner's review of the pull

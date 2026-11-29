@@ -1880,6 +1880,7 @@ stays true for a run Codex reviews, because Codex reports tokens only.
 | `items` | Every attention item of the task or one of its runs, open or closed, and the writer-stall and stalled-recovery notices for the task's invocations: type, status, `created_at`, `decided_at`, the `conclusion` (how it closed: the cause, when, the daemon's reason, the successor item, and for a decision the command, action, device and its name, and the applied routes), the typed cause (`health_diagnostic`, `execution_failure` with its outcome and failure `cause`, the `handoff_check` that refused it (`check`, screened `evidence`, and `content_evidence`), the first gauntlet findings of an `export_rejection` (`kind` and screened `path`, with the `total`), and its `retry_outlook` (`would_repeat` or `may_succeed`; absent on an item raised before it existed), `interpretation_failure` with the `cause` of a failure found after the invocation exported, `publish_block`, `blocked_on`), the item's `conversation_id` (`null` when it has none), the `alternate_agents` a card offers to retry its failed role on (`enrollment`, `pool`, `harness`, `model`, `qualification`, and a pre-#2735 offer's `agent`; empty when it offers none), the commands applied (command id, action, device id), and the deliveries. |
 | `task_lines` | Every line version of the task, ordered by role then version: `id`, `role`, `version`, `predecessor_id`, `agent` (a v1 line's agent name), `selection` (a v2 line's `enrollment_id`, `model_id`, and `effort`), `source`, `set_by`, `set_at`, `provenance` (a router or alternate-agent-move line's routing reading), and `cleared`. |
 | `writer_class` | The task's requirement that its writers run warded, from `freesided task-writer-class`: `class`, `set_by`, and `set_at`; `null` when it has none and its writers take the project's class. |
+| `slot_verification` | The task's setting that the host executor's slots verify its cordoned candidates, from `freesided task-slot-verification`: `set_by` and `set_at`; `null` when it has none and its project's setting decides. |
 | `counts` | Items by type, with every type listed; health notices by code; refused item rows not placed in this task; runs held now; and failed stops. |
 
 Only an unknown task id or a failed read fails the command (exit status 1; a
@@ -1887,9 +1888,10 @@ usage error exits 2). A section that fails a store check stays in the record
 as `null`, with an error that says why. An empty list was read and holds
 nothing.
 
-- **`task_error`, `timeline_error`, `items_error`, `task_lines_error`, and
-  `writer_class_error`** sit beside `task`, `timeline`, `items`,
-  `task_lines`, and `writer_class`. `items_error` means the item list itself could
+- **`task_error`, `timeline_error`, `items_error`, `task_lines_error`,
+  `writer_class_error`, and `slot_verification_error`** sit beside `task`,
+  `timeline`, `items`, `task_lines`, `writer_class`, and
+  `slot_verification`. `items_error` means the item list itself could
   not be read. The item counts are `null` when the items are, and
   `failed_stops` when the task is.
 - **`error` on an item** says why the store refused that one item. A refused
@@ -3361,6 +3363,28 @@ The count is a ceiling, not a target: a host whose memory pressure isn't
 normal takes no new launch however few it runs, and a normal reading never
 admits one above the count (Cordoned Launches, The Pressure Hold).
 
+### Send A Task's Cordoned Candidates To Slots
+
+`freesided task-slot-verification` makes the macOS host executor's slots
+verify one task's cordoned candidates instead of cordoned checks, or clears
+that. A candidate goes to the slots when its project's `slot_verification`
+is on or its task has this setting, so clearing the task's doesn't undo the
+project's. It moves only candidates that would be checked as cordoned
+launches (Verify A Cordoned Candidate), and applies at the task's next
+verification. It works with the daemon running or stopped, as
+`task-writer-class` does. It prints the task, the setting (`null` after a
+clear), and whether a clear `removed` one.
+
+```sh
+freesided task-slot-verification -db "$DB" -task "$TASK" -set
+freesided task-slot-verification -db "$DB" -task "$TASK" -clear
+```
+
+It refuses a task the store doesn't hold and a task whose project binds its
+recipe with no project image, which has no slot, and records nothing then. A
+setting made before the project lost its image moves nothing. The task's
+record shows it as `slot_verification`.
+
 ### Store Instance And Project Settings
 
 `freesided settings` stores the settings a run takes from configuration
@@ -3397,7 +3421,8 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   `repository`; Keep Project Images Current); a project holds `repository`
   (`repo`, `repository_id`, `base_ref`), `allowed_paths`,
   `approved_recipe`, `agent_image`, `recipe_binding`, `hand_back_label`,
-  `writer_class`, `simulator`, `desktop_control`, and `enabled`. A value
+  `writer_class`, `simulator`, `desktop_control`, `slot_verification`, and
+  `enabled`. A value
   takes the fields its `settings.json` key
   has, less the launch-only ones `import` lists below; `agent_image` is
   the file's `images.agent`, and `host_tools.container` is new, because
@@ -3408,8 +3433,9 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   project with no project image: the recipe read from the repository at
   the reviewed commit and bound by its digest. A set that would leave both
   set is refused, and so is a binding with a warded `writer_class`, since
-  the warded writer runs in the project image; to switch, clear one, then
-  set the other. `freesided onboard -no-image` writes the binding the owner
+  the warded writer runs in the project image, and one with
+  `slot_verification` on, since a project with no image has no slot; to
+  switch, clear one, then set the other. `freesided onboard -no-image` writes the binding the owner
   approved, through the same write as `set`. The binding's
   `repository_id` must match the project's
   `projects` row, and a run also refuses a binding whose repository is not
@@ -3459,7 +3485,8 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   clears `judgment`, `manual_submission_config`, `macos_verification`,
   `cordoned_launches`, `image_builds`, `execution`, or a project's
   `agent_image`, `recipe_binding`, `hand_back_label`, `writer_class`,
-  `simulator`, `desktop_control`, or `enabled`; clearing any other section
+  `simulator`, `desktop_control`, `slot_verification`, or `enabled`;
+  clearing any other section
   is refused. A cleared switch reads
   as off, and a project left with neither `agent_image` nor
   `recipe_binding` fails the loader, which names both.
@@ -3478,6 +3505,16 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   never moves (Cordoned Launches, Uncordoned Classes). `writer_class`
   can't name an uncordoned class. The deputy's `settings.json` has no key
   for either, so `import` sets neither.
+- **`slot_verification` sends cordoned candidates to the slot executor.** It
+  takes `{"enabled": true}` or `{"enabled": false}`, and an unset section
+  reads as off. With it on, the `macos_host` commands of a candidate that
+  would be checked as cordoned launches run on the macOS host executor's
+  slots instead, and the verdict records that class. It moves no other
+  candidate: an uncordoned one still runs only as its own checks (Verify A
+  Cordoned Candidate). One task can have it too (Send A Task's Cordoned
+  Candidates To Slots). It needs a project image: a `set` in a project with
+  a `recipe_binding` is refused, so is a binding set while it is on, and a
+  stored record that holds both fails the loader. `import` never sets it.
 - **`cordoned_launches` is retired.** Each host's cordoned count replaced
   it (#2166; Bound Container Memory), and nothing reads it. A stored
   revision still folds and shows, and `-clear` removes it, but `set`
@@ -3500,7 +3537,9 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   with a repository mismatch. `writer_class`, `simulator`, and
   `desktop_control` apply at the next admission, which reads them from the
   store; a run whose first writer already ran keeps its class (Cordoned
-  Launches, Uncordoned Classes). Every other
+  Launches, Uncordoned Classes). `slot_verification` applies at the next
+  verification, which reads it when it picks where a candidate's commands
+  run. Every other
   section, `agent_image` and `enabled` included, takes effect at the
   daemon's next start, so `freesided execution resume` restarts it on
   them.
@@ -8561,10 +8600,13 @@ cd daemon && FREESIDE_CORDON_CREDENTIAL_LIVE_TEST=1 \
 
 A candidate that only cordoned runs wrote is verified by running its
 recipe's commands as check launches on the daemon's host, after import, on
-a copy of the imported commit (#3627). The verdict proves that the commands
+a copy of the imported commit (#3627). A candidate an uncordoned run helped
+write is verified by check launches of its uncordoned class on a named host
+(#3628). The verdict proves that the commands
 passed there for that commit, and no more; the independent check is the
 project's CI and the owner's review (plan §5.7, Cordoned Verification).
-Decision record: `devlog/2026-11-28-2153-cordoned-self-check.md`.
+Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md` and
+`devlog/2026-11-29-1107-uncordoned-candidate-check.md`.
 
 - **Which room runs which command.** The engine picks from its own record
   of the runs that wrote the candidate, the run's execution admissions and
@@ -8573,18 +8615,40 @@ Decision record: `devlog/2026-11-28-2153-cordoned-self-check.md`.
 
   | Candidate (the first row that matches) | `project_image` commands | `macos_host` commands |
   | --- | --- | --- |
-  | A writer of a class other than cordoned or warded, such as uncordoned | held | held |
+  | A writer of a class that isn't cordoned, warded, or uncordoned | held | held |
+  | An uncordoned writer helped | ward, or check with no project image | uncordoned check |
   | A project with no project image, an adopted head included | check | check |
-  | Only cordoned writers, no hand-back | ward | check |
+  | Only cordoned writers, no hand-back, the slot setting off | ward | check |
+  | Only cordoned writers, no hand-back, the slot setting on | ward | slot executor |
   | A warded writer helped, a hand-back adopted the head, or no writer | ward | slot executor |
 
-  The held row waits under `backend_not_conformant` until a later unit names
-  a room for that class (#3628). A command never moves to another room on
-  its own.
+  The held row waits under `backend_not_conformant`. The slot setting is the
+  project's `slot_verification` or the task's own (Store Instance And
+  Project Settings; Send A Task's Cordoned Candidates To Slots). Each
+  verification reads it, so clearing it sends the next one back to checks.
+  One that changes rooms first proves every check of its earlier class ended
+  and holds until then, so no command of it runs in two rooms at once.
+  Settings that current policy refuses hold the verification instead of
+  reading as unset. A command never moves to another room on its own.
+- **An uncordoned check needs the class, a host, and the resource.** Its
+  class covers every resource any uncordoned writer of the candidate had, so
+  a Simulator writer and a desktop-control writer together need the combined
+  class. The project's current settings must allow that class; while they
+  don't, the verification holds under `backend_not_conformant` with a notice
+  naming the setting that is off, and no command runs as a weaker class. The
+  host is chosen as an uncordoned writer's is (Cordoned Launches, An
+  uncordoned launch never runs on the daemon owner's account), re-checked in
+  the write that admits it. With every host closed it holds under
+  `cordoned_launch_cap`, naming each host and what closes it. A Simulator or
+  desktop-control check and a writer that needs the same resource are never
+  open on one host together, whichever came first. Recovery and release ask
+  the admission's own host; one that can't be reached, or that the daemon
+  composes no port to, is never read as a check that ended. An unattended
+  uncordoned check runs under its class's own proof on that host.
 - **One admission per verification.** Before any command runs, the
-  verification is admitted to its checks once, on the daemon's host, the
-  only host a check is offered today. The admission records the class
-  (`cordoned_host_process`), the host, the cordon's configuration digest,
+  verification is admitted to its checks once. A cordoned check is offered
+  the daemon's host alone today, and an uncordoned one every named host open
+  to it. The admission records the class, the host, the cordon's configuration digest,
   the operating mode, and how many commands it covers, and it holds one
   place in the host's cordoned count beside the cordoned writers there. A
   full host, or one under memory pressure, holds the verification under
@@ -8620,8 +8684,24 @@ Decision record: `devlog/2026-11-28-2153-cordoned-self-check.md`.
   failed verification, and a re-entry or handoff check stops on it.
 - **The record.** Each command's room, class, and host are stored when the
   report is (`verification_commands`), and the run timeline shows them as
-  `verifications`: one entry per verification, shown as
-  `cordoned_host_process` when any command ran as a check.
+  `verifications`: one entry per verification, shown as its checks' class
+  when any command ran as a check.
+- **A project with no CI.** The project's CI is the independent check, so
+  the pull request's Verification section says `Not run: an independent
+  check; Freeside found no CI for this repository` when the audit taken at
+  publication found none. What counts as CI is an active workflow file
+  triggered by `pull_request` or `pull_request_target`; one triggered by a
+  `push` that can reach the pull request's branch; or a status check or
+  workflow that branch protection or an enforced ruleset requires. A `push`
+  with a `branches` list counts only when an entry that isn't an exclusion
+  has a wildcard (`*`, `?`, `+`, or `[`), one with only `tags` or
+  `tags-ignore` doesn't count, and any other does, `branches-ignore` and
+  path filters included. A platform-managed
+  (`dynamic/`) workflow doesn't count, and protection the repository's plan
+  doesn't offer requires nothing. A service that only reports optional
+  statuses isn't seen, so its project's pull requests carry the line. The
+  audit records the answer as `pull_request_checks`; an audit from before
+  that field says nothing, and its pull request has no line.
 
 #### Serve Cordoned Launches From A Host
 
@@ -8839,6 +8919,12 @@ Until then the daemon logs what keeps it:
 To give up on a lost host instead, remove it with `freesided execution-host
 remove`. A machine added again is a new host that isn't lost, and nobody asks
 what the old one's runs left there, so make sure none is still alive first.
+
+A declaration doesn't end a check the host holds. The check's verification
+waits, and its place stays taken, until the host has returned, `lost` has
+cleared, and the host says how the check ended. A host that holds an open
+check can't be removed, and one that holds only checks can't be declared lost
+(#3849).
 
 The fleet repository installs, besides the launcher layout above:
 
