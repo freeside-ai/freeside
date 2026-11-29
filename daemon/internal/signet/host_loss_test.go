@@ -23,9 +23,9 @@ type hostLossFixture struct {
 	notice domain.AttentionItem
 }
 
-// newHostLossFixture is an unreachable host that holds inv-a and inv-b, and
-// its open notice that offers to declare it lost.
-func newHostLossFixture(t *testing.T) hostLossFixture {
+// newHostLossFixture is a host in the given conditions that holds inv-a and
+// inv-b, and its open notice that offers to declare it lost.
+func newHostLossFixture(t *testing.T, conditions ...domain.ExecutionHostCondition) hostLossFixture {
 	t.Helper()
 	f := hostLossFixture{fixture: newFixture(t)}
 	account := "runner"
@@ -40,8 +40,12 @@ func newHostLossFixture(t *testing.T) hostLossFixture {
 	f.hold(t, "a")
 	f.hold(t, "b")
 	f.write(t, func(tx *store.WriteTx) error {
-		_, err := tx.SetExecutionHostCondition(t.Context(), lossHost, domain.ExecutionHostUnreachable, *f.now)
-		return err
+		for _, condition := range conditions {
+			if _, err := tx.SetExecutionHostCondition(t.Context(), lossHost, condition, *f.now); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	f.notice = f.putNotice(t, domain.NewHostLossBinding(lossHost, f.held(t)))
 	return f
@@ -154,10 +158,22 @@ func (f hostLossFixture) state(t *testing.T) (conditions []domain.HostObservedCo
 }
 
 // One Write sets the host lost and concludes the notice, which keeps its
-// binding as the record of the enrollments the host had.
+// binding as the record of the enrollments the host had. Either state that
+// offers the declaration is enough.
 func TestDeclareHostLost(t *testing.T) {
 	t.Parallel()
-	f := newHostLossFixture(t)
+	for _, condition := range []domain.ExecutionHostCondition{
+		domain.ExecutionHostUnreachable, domain.ExecutionHostOtherBuild,
+	} {
+		t.Run(string(condition), func(t *testing.T) {
+			t.Parallel()
+			declaresHostLost(t, newHostLossFixture(t, condition))
+		})
+	}
+}
+
+func declaresHostLost(t *testing.T, f hostLossFixture) {
+	t.Helper()
 	before := f.revision(t)
 	if _, err := f.service.Submit(t.Context(), commandOn(f.notice, "declare", domain.ActionDeclareHostLost)); err != nil {
 		t.Fatal(err)
@@ -185,9 +201,18 @@ func TestDeclareHostLostRefusesAStaleOffer(t *testing.T) {
 		name  string
 		stale func(*testing.T, *hostLossFixture)
 	}{
-		{"host answers again", func(t *testing.T, f *hostLossFixture) {
+		{"host answers again on the daemon's build", func(t *testing.T, f *hostLossFixture) {
 			f.write(t, func(tx *store.WriteTx) error {
-				_, err := tx.ClearExecutionHostCondition(t.Context(), lossHost, domain.ExecutionHostUnreachable)
+				for _, condition := range []domain.ExecutionHostCondition{
+					domain.ExecutionHostUnreachable, domain.ExecutionHostOtherBuild,
+				} {
+					if _, err := tx.ClearExecutionHostCondition(t.Context(), lossHost, condition); err != nil {
+						return err
+					}
+				}
+				// Another state that closes the host offers nothing.
+				_, err := tx.SetExecutionHostCondition(
+					t.Context(), lossHost, domain.ExecutionHostProofNotCurrent, writerMessageAt)
 				return err
 			})
 		}},
@@ -218,7 +243,7 @@ func TestDeclareHostLostRefusesAStaleOffer(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			f := newHostLossFixture(t)
+			f := newHostLossFixture(t, domain.ExecutionHostUnreachable, domain.ExecutionHostOtherBuild)
 			test.stale(t, &f)
 			conditions, notice := f.state(t)
 			revision := f.revision(t)

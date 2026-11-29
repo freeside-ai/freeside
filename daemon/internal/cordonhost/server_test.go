@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -345,9 +346,8 @@ func TestBuildsRefuseEachOtherAtTheHello(t *testing.T) {
 	s := serve(t, "build-b", backend)
 	seeder := &countingSeeder{}
 	c := newTestClient(t, s.socket, "build-a", seeder, &collectingRecorder{})
-	if _, err := c.Launch(t.Context(), launchRequest(t, "run-1")); !errors.Is(err, ErrBuildMismatch) {
-		t.Fatalf("Launch = %v, want ErrBuildMismatch", err)
-	}
+	_, err := c.Launch(t.Context(), launchRequest(t, "run-1"))
+	wantMismatch(t, err, "build-b")
 	if got := s.kinds(); !slices.Equal(got, []kind{kindHello}) {
 		t.Fatalf("the launcher read %v, want the hello alone", got)
 	}
@@ -355,10 +355,73 @@ func TestBuildsRefuseEachOtherAtTheHello(t *testing.T) {
 		t.Fatalf("launched %d and seeded %d times", backend.launches, seeder.calls)
 	}
 
-	// A launcher of another build that answers anyway: the client sends
-	// nothing after the hellos.
-	dir := shortDir(t)
-	socket := filepath.Join(dir, "raw.sock")
+	// The launcher answers with its build and nothing else of its own.
+	conn, err := net.Dial("unix", s.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if err := writeFrame(conn, frame{Kind: kindHello, Hello: &helloBody{Build: "build-a"}}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := readFrame(conn, false)
+	if err != nil || f.Kind != kindHello || !reflect.DeepEqual(f.Hello, &helloBody{Build: "build-b"}) {
+		t.Fatalf("the launcher answered %+v, %v; want a hello with its build alone", f, err)
+	}
+	if _, err := readFrame(conn, false); !errors.Is(err, io.EOF) {
+		t.Fatalf("after its hello the launcher sent %v, want the connection closed", err)
+	}
+
+	// Launchers the client refuses itself: it sends nothing after the hellos.
+	full := helloBody{Build: "build-b", Configurations: cordonedConfiguration(), Account: &Account{Name: "run", UID: 501}}
+	long := full
+	long.Build = strings.Repeat("b", maxText+1)
+	for _, tc := range []struct {
+		name   string
+		answer frame
+		build  string
+	}{
+		{"a full hello of another build", frame{Kind: kindHello, Hello: &full}, "build-b"},
+		{"a build past the text bound", frame{Kind: kindHello, Hello: &long}, strings.Repeat("b", maxText)},
+		{"a hello with no build", frame{Kind: kindHello, Hello: &helloBody{}}, ""},
+		{"an older launcher's refusal", frame{Kind: kindReply, Reply: &replyBody{
+			Error: encodeError(fmt.Errorf("%w: the launcher is build-b", ErrBuildMismatch)),
+		}}, ""},
+	} {
+		socket, next := answeringLauncher(t, tc.answer)
+		c = newTestClient(t, socket, "build-a", seeder, &collectingRecorder{})
+		_, err := c.Launch(t.Context(), launchRequest(t, "run-1"))
+		if tc.answer.Kind == kindReply {
+			if !errors.Is(err, ErrBuildMismatch) || errors.As(err, new(*BuildMismatchError)) {
+				t.Fatalf("%s: Launch = %v, want a mismatch that names no build", tc.name, err)
+			}
+		} else {
+			wantMismatch(t, err, tc.build)
+		}
+		if err := <-next; err == nil {
+			t.Fatalf("%s: the client sent a frame after refusing the launcher's hello", tc.name)
+		}
+	}
+	if seeder.calls != 0 {
+		t.Fatalf("seeded %d times", seeder.calls)
+	}
+}
+
+// wantMismatch fails unless err names launcher as the other build.
+func wantMismatch(t *testing.T, err error, launcher string) {
+	t.Helper()
+	var mismatch *BuildMismatchError
+	if !errors.As(err, &mismatch) || !errors.Is(err, ErrBuildMismatch) ||
+		mismatch.Launcher != launcher || mismatch.Client != "build-a" {
+		t.Fatalf("error = %v, want a mismatch that names %q", err, launcher)
+	}
+}
+
+// answeringLauncher answers one client's hello with answer and reports how its read
+// of a second frame ended.
+func answeringLauncher(t *testing.T, answer frame) (string, <-chan error) {
+	t.Helper()
+	socket := filepath.Join(shortDir(t), "raw.sock")
 	ln, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
@@ -376,22 +439,11 @@ func TestBuildsRefuseEachOtherAtTheHello(t *testing.T) {
 			next <- err
 			return
 		}
-		_ = writeFrame(conn, frame{Kind: kindHello, Hello: &helloBody{
-			Build: "build-b", Configurations: cordonedConfiguration(), Account: &Account{Name: "run", UID: 501},
-		}})
+		_ = writeFrame(conn, answer)
 		_, err = readFrame(conn, false)
 		next <- err
 	}()
-	c = newTestClient(t, socket, "build-a", seeder, &collectingRecorder{})
-	if _, err := c.Launch(t.Context(), launchRequest(t, "run-1")); !errors.Is(err, ErrBuildMismatch) {
-		t.Fatalf("Launch against another build's hello = %v, want ErrBuildMismatch", err)
-	}
-	if err := <-next; err == nil {
-		t.Fatal("the client sent a frame after refusing the launcher's hello")
-	}
-	if seeder.calls != 0 {
-		t.Fatalf("seeded %d times", seeder.calls)
-	}
+	return socket, next
 }
 
 // TestServedLaunchSeedsFromTheConnection shows the launch the backend gets

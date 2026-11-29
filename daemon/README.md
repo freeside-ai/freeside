@@ -8884,12 +8884,14 @@ the daemon's host's suite proves a cordoned run can neither read the key
 nor connect to a socket in `<state-dir>/hosts`.
 
 The daemon reads each host's hello every 30 seconds and whenever its
-forward goes up or down. It sets `unreachable` while the forward is down,
-the hello fails, or the launcher runs another build, which the client
-refuses before anything else crosses (#3112 gives that its own
-condition), `no_desktop_session` when the hello reports no desktop
+forward goes up or down. It sets `unreachable` while the forward is down or
+the hello fails, `no_desktop_session` when the hello reports no desktop
 session, and `no_desktop_control` unless it reports both approvals and the
-console. It sets `memory_pressure` when the hello's level isn't normal or
+console. A launcher of another build sets `other_build` instead, and clears
+`unreachable`, since it answered: each side refuses the other's build before
+anything else crosses, and the launcher names its own in that answer. Only a
+hello of the daemon's build clears `other_build`, so a host that then stops
+answering carries both. It sets `memory_pressure` when the hello's level isn't normal or
 the hello carries none, and at each daemon start until that run's first
 hello (Cordoned Launches, The Pressure Hold). The first hello adds each class it names a digest for to the
 conformance runner, which runs that class's full pass on the host; only the
@@ -8898,28 +8900,71 @@ offers the host cordoned and uncordoned launches (Cordoned Launches). A start
 naming a host with no composed gate is refused. A launch whose forward drops mid-run records no outcome: its run
 keeps going on the host, and recovery reaches it once the forward is back.
 
-Each of `unreachable`, `no_desktop_session`, and `proof_not_current` raises
-one open advisory `system_health` notice per host, the daemon's own among
+Each of `unreachable`, `other_build`, `no_desktop_session`, and
+`proof_not_current` raises one open advisory `system_health` notice per host, the daemon's own among
 them (`internal/daemoncompose/host_trouble.go`). Its diagnostic code is
-`execution_host_` and the condition. It names the host, and an unreachable
-host's also names each launch the host holds, which keeps its identity
-lease and its place there. The daemon checks the notices every 30 seconds
+`execution_host_` and the condition. It names the host, and the notice for
+`unreachable` or `other_build` also names each launch the host holds, which
+keeps its identity lease and its place there. The other-build notice names
+both builds; the launcher's is the one it last named, which the daemon keeps
+only in memory, so after a restart an open notice keeps its text until the
+host's next hello. A launcher that predates this answer names none, and the
+notice says so. The daemon checks the notices every 30 seconds
 and after each change it makes to a host's conditions: it rewrites one in
 place when its launches change and resolves it when the host leaves the
 condition, so no operator action is needed. One host's trouble closes only
 that host. The recorded `proof_not_current` is the cordoned class's, so its
 notice says only that the host takes no new cordoned launches.
 
+### Check That a Host Holds No Launch
+
+Run this on a host before replacing its build. A host on another build takes
+no new launch, so the runs it holds end and it drains:
+
+```sh
+<the launcher's installed binary> cordon holds -socket <the launcher's socket>
+```
+
+| Exit | Says | Do |
+| --- | --- | --- |
+| 0 | `holds no launch` | Replace the build and restart the launcher, if the daemon's other-build notice for this host names no launch. If it names one, read the last point below first: replacing the build can strand that run. |
+| 1 | `holds <run>`, one line for each run alive, not yet started, or whose record or seed is unreadable or partial | Wait, then check again. A run that never clears has a record the launcher can't read, or a seed whose launch never came: read the launcher's log, and restart the launcher to drop a partial seed. |
+| 2 | Why it can't tell: no launcher answers, it runs another build than this binary, its answer isn't valid, or it couldn't read everything on the host, its devices among them | Replace nothing. Fix the cause and check again. |
+
+- **Update the daemon first.** The answer settles only while the daemon is on
+  another build and sends the host nothing. A daemon on the host's build may
+  hand it a launch right after the check.
+- **Run the launcher's own binary, as the run account**, before replacing it:
+  the check asks under its own build, and the socket is the run account's.
+- **A launcher older than this check has no `holds` verb** and exits 2 with a
+  usage error. Before its first update, drain the daemon (Drain For An Update)
+  and let its runs end.
+- **A run that ended isn't held**, even if the daemon hasn't read its end: the
+  end and the export stay in the control root. So exit 0 doesn't mean the
+  daemon has the run's work. Simulator devices and the suite's probes don't
+  count.
+- **An attended run is recovered once the builds match. An unattended one
+  isn't, if its host's build is what changed** (#3855): its admission binds the
+  launcher binary's hash, so a new binary holds the attempt under
+  `backend_not_conformant`, with its lease and place, until you stop the task,
+  and raises the held-work notice after 15 minutes. Drain the daemon before
+  updating it, so that no host holds a run, or declare the host lost while
+  it's still on the other build. Putting the old build back on both sides also
+  recovers the run.
+
 ### Declare a Host Lost
 
 Declare a host lost only when it won't come back, or not soon enough to wait
-for. Until it returns or is declared lost, each attempt on it has no result
-and no card, and keeps its identity lease and its place.
+for, or runs another build that nobody can update soon enough. Until it
+returns, or its build matches the daemon's, or it is declared lost, each
+attempt on it has no result and no card, and keeps its identity lease and its
+place.
 
-The unreachable notice of a named host that holds a launch offers
-`declare_host_lost` (`internal/signet/host_loss.go`). The daemon accepts it
-only while the host is unreachable and holds exactly the launches the notice
-names; anything else is refused as stale, and the notice is rewritten or
+The unreachable and other-build notices of a named host that holds a launch
+offer `declare_host_lost` (`internal/signet/host_loss.go`). A host in both
+states shows both, over the same launches, and either declares it. The daemon
+accepts it only while the host is unreachable or on another build, isn't lost,
+and holds exactly the launches the notice names; anything else is refused as stale, and the notice is rewritten or
 resolved at the next pass. Accepting it:
 
 1. Gives the host the `lost` condition and concludes the notice. The notice

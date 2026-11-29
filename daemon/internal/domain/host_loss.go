@@ -7,8 +7,8 @@ import (
 )
 
 // HostLossBinding is what declaring an execution host lost covers, on the
-// unreachable notice that offers the declaration (plan §5.7, Host states):
-// every launch the host held when the notice was last written, and the
+// unreachable or other-build notice that offers the declaration (plan §5.7,
+// Host states): every launch the host held when the notice was last written, and the
 // enrollment each holds a lease on. The accepting write compares it with
 // what the host holds then. On the concluded notice it stays as the record
 // of whose sign-ins the lost host had.

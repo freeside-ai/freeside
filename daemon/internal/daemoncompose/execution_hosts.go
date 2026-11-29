@@ -319,12 +319,17 @@ type hostConditionStore interface {
 //     being set unless the host holds both approvals and the console, and sets
 //     or clears memory_pressure from the level: one that isn't normal, or
 //     none, sets it.
-//   - A hello that fails, the forward being down, the launcher being on
-//     another build (until #3112 gives that its own state), or its facts
-//     unreadable (which refuses every launch), sets unreachable and leaves
-//     no_desktop_session, no_desktop_control, and memory_pressure as they
-//     were. unreachable closes the host meanwhile, and the hello that clears
-//     it records the others in the same write.
+//   - A hello the two builds refuse sets other_build and clears unreachable,
+//     since the launcher answered. It isn't a reach: nothing is joined, and
+//     a lost host stays lost. Any hello that isn't refused clears
+//     other_build, since it names the daemon's build.
+//   - A hello that fails otherwise, the forward being down, sets unreachable
+//     and leaves other_build as it was, since only a hello tells. One with its
+//     facts unreadable (which refuses every launch) sets unreachable too.
+//   - Until the host is reached, no_desktop_session, no_desktop_control, and
+//     memory_pressure stay as they were: unreachable or other_build closes
+//     the host meanwhile, and the hello that clears it records the others in
+//     the same write.
 //   - A hello with host facts from a host declared lost has the observer read
 //     what is left there, which is what clears lost (settleLost).
 //
@@ -350,6 +355,10 @@ type hostObserver struct {
 	// changed is told of each change to the host's conditions.
 	changed func()
 	newest  atomic.Pointer[cordonhost.Hello]
+	// launcherBuild is the build the launcher's newest refused hello named,
+	// empty when it named none. It's nil before one, and after a hello of the
+	// daemon's build. It's kept only here, since every hello tells it again.
+	launcherBuild atomic.Pointer[string]
 	// regained is set when no_desktop_control clears, for the next joins.
 	regained atomic.Bool
 	wake     chan struct{}
@@ -390,6 +399,21 @@ func (o *hostObserver) configurationDigest(class domain.RunnerBackendClass) doma
 		return hello.ConfigurationDigest(class)
 	}
 	return ""
+}
+
+// otherBuild is the build the host's launcher named when the daemon's refused
+// it, empty when it named none, and whether one has been heard from since the
+// daemon started.
+func (n *namedHosts) otherBuild(id domain.ExecutionHostID) (string, bool) {
+	if n == nil {
+		return "", false
+	}
+	if o := n.observers[id]; o != nil {
+		if build := o.launcherBuild.Load(); build != nil {
+			return *build, true
+		}
+	}
+	return "", false
 }
 
 // facts are the newest hello's, or nil.
@@ -475,7 +499,23 @@ func (o *hostObserver) observe(ctx context.Context) (bool, error) {
 	if err == nil {
 		o.newest.Store(&hello)
 	}
-	want := []hostConditionWant{{domain.ExecutionHostUnreachable, !reached}}
+	otherBuild := errors.Is(err, cordonhost.ErrBuildMismatch)
+	want := []hostConditionWant{{domain.ExecutionHostUnreachable, !reached && !otherBuild}}
+	if otherBuild || err == nil {
+		want = append(want, hostConditionWant{domain.ExecutionHostOtherBuild, otherBuild})
+	}
+	newBuild := false
+	if otherBuild {
+		// Kept before the condition is written, so the notice it raises can
+		// name the build.
+		var launcher string
+		var mismatch *cordonhost.BuildMismatchError
+		if errors.As(err, &mismatch) {
+			launcher = mismatch.Launcher
+		}
+		was := o.launcherBuild.Swap(&launcher)
+		newBuild = was == nil || *was != launcher
+	}
 	if reached {
 		want = append(want,
 			hostConditionWant{domain.ExecutionHostNoDesktopSession, !hello.Facts.DesktopSession},
@@ -486,12 +526,19 @@ func (o *hostObserver) observe(ctx context.Context) (bool, error) {
 	if writeErr == nil && slices.Contains(changed, hostConditionWant{domain.ExecutionHostNoDesktopControl, false}) {
 		o.regained.Store(true)
 	}
-	if len(changed) > 0 {
+	if writeErr == nil && err == nil {
+		o.launcherBuild.Store(nil)
+	}
+	if newBuild || len(changed) > 0 {
 		o.changed()
+	}
+	if len(changed) > 0 {
 		switch {
 		case reached:
 			o.logger.Info("execution host reached", "host", string(o.host), "desktop_session", hello.Facts.DesktopSession,
 				"desktop_control", hello.Facts.DesktopControl(), "memory_pressure", pressureLevel(hello.MemoryPressure))
+		case otherBuild:
+			o.logger.Warn("execution host on another build", "host", string(o.host), "error", err)
 		case err == nil:
 			o.logger.Warn("execution host unreachable: its launcher can't read its host facts", "host", string(o.host))
 		default:

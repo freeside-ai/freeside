@@ -149,7 +149,7 @@ func (c *Client) dial(ctx context.Context) (*clientConn, error) {
 	// the caller with it, for good: a forward accepts for its host whether
 	// or not the launcher there answers. Ending ctx closes the connection.
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	err = cc.exchangeHellos()
+	cc.hello, err = exchangeHellos(conn, c.cfg.Build)
 	if !stop() {
 		cc.close()
 		return nil, ctx.Err()
@@ -161,45 +161,47 @@ func (c *Client) dial(ctx context.Context) (*clientConn, error) {
 	return cc, nil
 }
 
-func (cc *clientConn) exchangeHellos() error {
-	if err := writeFrame(cc.conn, frame{Kind: kindHello, Hello: &helloBody{Build: cc.c.cfg.Build}}); err != nil {
-		return err
+// exchangeHellos sends a client's hello, its build alone, and reads the
+// launcher's, which must name the same build and be well formed.
+func exchangeHellos(conn net.Conn, build string) (Hello, error) {
+	if err := writeFrame(conn, frame{Kind: kindHello, Hello: &helloBody{Build: build}}); err != nil {
+		return Hello{}, err
 	}
-	f, err := readFrame(cc.conn, true)
+	f, err := readFrame(conn, true)
 	if err != nil {
-		return err
+		return Hello{}, err
 	}
 	if f.Kind == kindReply {
 		if f.Reply == nil || f.Reply.Error == nil {
-			return fmt.Errorf("%w: a reply where the launcher's hello belongs", ErrProtocol)
+			return Hello{}, fmt.Errorf("%w: a reply where the launcher's hello belongs", ErrProtocol)
 		}
-		return decodeError(f.Reply.Error, "")
+		return Hello{}, decodeError(f.Reply.Error, "")
 	}
 	h := f.Hello
 	if h == nil {
-		return fmt.Errorf("%w: a hello with no body", ErrProtocol)
+		return Hello{}, fmt.Errorf("%w: a hello with no body", ErrProtocol)
 	}
-	if h.Build != cc.c.cfg.Build {
-		return fmt.Errorf("%w: the launcher is %q, the client %q", ErrBuildMismatch, boundText(h.Build), cc.c.cfg.Build)
+	if h.Build != build {
+		return Hello{}, &BuildMismatchError{Launcher: boundText(h.Build), Client: build}
 	}
 	if !validConfigurations(h.Configurations) || h.Account == nil || h.Account.Name == "" || !shortText(h.Account.Name) {
-		return fmt.Errorf("%w: a malformed launcher hello", ErrProtocol)
+		return Hello{}, fmt.Errorf("%w: a malformed launcher hello", ErrProtocol)
 	}
-	cc.hello = Hello{Build: h.Build, Launcher: h.Launcher, Account: *h.Account}
+	hello := Hello{Build: h.Build, Launcher: h.Launcher, Account: *h.Account}
 	for _, c := range h.Configurations {
-		cc.hello.Configurations = append(cc.hello.Configurations, ClassConfiguration{Class: c.RunnerClass, Digest: c.Digest})
+		hello.Configurations = append(hello.Configurations, ClassConfiguration{Class: c.RunnerClass, Digest: c.Digest})
 	}
 	if h.Facts != nil {
-		cc.hello.Facts = &cordon.HostFacts{
+		hello.Facts = &cordon.HostFacts{
 			ScreenRecording: h.Facts.ScreenRecording, Accessibility: h.Facts.Accessibility,
 			DesktopSession: h.Facts.DesktopSession, Console: h.Facts.Console,
 		}
 	}
 	if h.MemoryPressure != nil {
 		level := cordon.MemoryPressure(*h.MemoryPressure)
-		cc.hello.MemoryPressure = &level
+		hello.MemoryPressure = &level
 	}
-	return nil
+	return hello, nil
 }
 
 // validConfigurations accepts a hello's list of classes: the cordoned one
@@ -737,6 +739,11 @@ func (c *Client) Leftovers(ctx context.Context) (cordon.Leftovers, error) {
 	if err != nil {
 		return cordon.Leftovers{}, err
 	}
+	return leftoversOf(reply)
+}
+
+// leftoversOf is what a leftovers reply says, refused unless it's whole.
+func leftoversOf(reply *replyBody) (cordon.Leftovers, error) {
 	if reply.Error != nil {
 		return cordon.Leftovers{}, decodeError(reply.Error, "")
 	}

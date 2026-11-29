@@ -3790,7 +3790,7 @@ revision 116's rule that a host needs only the runner protocol version: a host
 on any other build takes no new launch until the fleet updates it, and the
 fleet updates a host only once it holds no launch, so its runs drain first. A
 run whose end the daemon can't read from a host on another build is recovered
-as a returning host's runs are (A host lost mid-run, below; #3112).
+as a returning host's runs are (A host lost mid-run, below).
 
 **What import trusts.** Nothing new. What a host returns, an export and a
 check's artifacts, is untrusted input to import and the verifier on the
@@ -3855,8 +3855,9 @@ the host's count stay held, and the host's item names its launches. A
 returning host is recovered run by run: a run whose end the host shows is
 exported as usual, and everything else is ended, shown gone, and lost, with
 the ordinary `execution_failure` card offering the retry. The operator may
-declare the host lost, which fails every attempt on it, releases their leases
-and places, and refuses the host until it shows that no run of the daemon's is
+declare the host lost, or a host on another build, whose runs the daemon can't
+read either, which fails every attempt on it, releases their leases and
+places, and refuses the host until it shows that no run of the daemon's is
 alive there and no Simulator device a lost run marked remains, and no other
 that started running during it still runs. A stopped device without the
 run's prefix can't be told from the owner's, so it isn't covered. Declaring a
@@ -7861,7 +7862,7 @@ scopes are not the Workflow settings layers of Section
   installs where no run can write it, and a host on another build is
   ineligible (Section
   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Execution
-  Hosts; revision 137; not built yet, #3112).
+  Hosts; revision 137).
   The installer drains through the daemon before it swaps the bundle (Section
   [5.2](#52-the-daemon-and-its-supervisor), Update drain; revision 116). That drain is not built yet (tracker
   #3113): today the installer's re-run restarts the daemon with no drain.

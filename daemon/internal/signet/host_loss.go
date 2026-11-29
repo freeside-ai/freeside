@@ -10,8 +10,8 @@ import (
 )
 
 // ErrHostLossStale refuses a declare_host_lost whose item no longer
-// describes the host: it answers again, is already lost or gone, or holds
-// launches the item doesn't name. The refused command changes nothing, and
+// describes the host: it answers again on the daemon's build, is already
+// lost or gone, or holds launches the item doesn't name. The refused command changes nothing, and
 // the notice is rewritten or resolved by the daemon's next host pass.
 var ErrHostLossStale = errors.New("the host loss this item offers no longer matches the host")
 
@@ -23,7 +23,9 @@ var ErrHostLossStale = errors.New("the host loss this item offers no longer matc
 // part of the stored offer. It re-checks, against the store it writes:
 //
 //   - the item carries a binding;
-//   - the host exists, carries unreachable, and doesn't carry lost;
+//   - the host exists, carries unreachable or other_build, and doesn't carry
+//     lost. Either state means the daemon can't ask the host about its
+//     launches, and which of the two the item was raised for decides nothing;
 //   - the launches the host holds, and the enrollment of each, are exactly
 //     those the binding names, so the operator decided about every one.
 //
@@ -44,8 +46,9 @@ func (s *Service) applyDeclareHostLost(
 	if err != nil {
 		return err
 	}
-	if !host.Carries(domain.ExecutionHostUnreachable) || host.Carries(domain.ExecutionHostLost) {
-		return fmt.Errorf("host %q isn't unreachable and undeclared: %w", binding.HostID, ErrHostLossStale)
+	outOfReach := host.Carries(domain.ExecutionHostUnreachable) || host.Carries(domain.ExecutionHostOtherBuild)
+	if !outOfReach || host.Carries(domain.ExecutionHostLost) {
+		return fmt.Errorf("host %q isn't unreachable or on another build, and undeclared: %w", binding.HostID, ErrHostLossStale)
 	}
 	held, err := tx.ExecutionHostLaunches(ctx, binding.HostID)
 	if err != nil {

@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -29,7 +31,8 @@ import (
 // the daemon starts it in its own session so the launch outlives a daemon
 // restart. serve is the host launcher, run as a LaunchAgent in a run
 // account's desktop session: it serves the backend and its suite to
-// clients on the same host. None needs a daemon root.
+// clients on the same host. holds asks that launcher whether it holds a
+// launch. None needs a daemon root.
 func runCordonMain(args []string) {
 	if len(args) > 0 {
 		switch args[0] {
@@ -41,12 +44,15 @@ func runCordonMain(args []string) {
 			os.Exit(cordon.RunSupervisor(args[1:]))
 		case "serve":
 			os.Exit(runCordonServe(args[1:]))
+		case "holds":
+			os.Exit(runCordonHolds(context.Background(), args[1:], os.Stdout, os.Stderr))
 		}
 	}
 	fmt.Fprintln(os.Stderr, "usage: freesided cordon probe <spec-json>")
 	fmt.Fprintln(os.Stderr, "       freesided cordon stand-in <log>")
 	fmt.Fprintln(os.Stderr, "       freesided cordon supervise <runs-root> <run-id>")
 	fmt.Fprintln(os.Stderr, "       freesided cordon serve -control-root DIR -socket PATH -launch-agent-plist PATH [cordon flags]")
+	fmt.Fprintln(os.Stderr, "       freesided cordon holds -socket PATH")
 	os.Exit(2)
 }
 
@@ -79,6 +85,52 @@ func runCordonServe(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// cordonHoldsTimeout bounds the whole question. The launcher may list its
+// devices and processes for the answer, which the daemon's own read of it
+// allows as long (hostLeftoversTimeout).
+const cordonHoldsTimeout = 5 * time.Minute
+
+// runCordonHolds tells the fleet repository whether the launcher on this host
+// holds a launch, so it replaces the host's build only once none is alive:
+//
+//   - 0: it holds none;
+//   - 1: it holds the runs printed, one a line;
+//   - 2: the check can't tell, for the reason printed, so nothing may be
+//     replaced.
+//
+// It asks under this binary's build, so it must be the binary the launcher
+// serves from, run as the account that may open its socket.
+//
+// Tier A: exit 0 is what lets the fleet replace the build, so every failure
+// to learn the answer exits 2.
+func runCordonHolds(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("freesided cordon holds", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	socket := flags.String("socket", "", "the Unix socket the host's launcher serves on")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if flags.NArg() != 0 || *socket == "" {
+		_, _ = fmt.Fprintln(stderr, "freesided cordon holds: -socket is required")
+		return 2
+	}
+	ctx, cancel := context.WithTimeout(ctx, cordonHoldsTimeout)
+	defer cancel()
+	runs, err := cordonhost.Holds(ctx, *socket, buildVersion())
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "can't tell whether the launcher holds a launch: %v\n", err)
+		return 2
+	}
+	if len(runs) == 0 {
+		_, _ = fmt.Fprintln(stdout, "holds no launch")
+		return 0
+	}
+	for _, run := range runs {
+		_, _ = fmt.Fprintf(stdout, "holds %s\n", run)
+	}
+	return 1
 }
 
 func serveCordon(controlRoot, socket, plist string, backendConfig daemoncompose.CordonBackendConfig, logger *slog.Logger) error {

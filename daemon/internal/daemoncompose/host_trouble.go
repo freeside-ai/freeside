@@ -16,10 +16,10 @@ import (
 // The condition, the host's id, and the filing revision follow it.
 const hostTroubleItemPrefix = "execution-host-trouble-"
 
-// hostTroubleConditions are the conditions that raise a notice. A build
-// other than the daemon's gets its own with #3112.
+// hostTroubleConditions are the conditions that raise a notice.
 var hostTroubleConditions = []domain.ExecutionHostCondition{
 	domain.ExecutionHostUnreachable,
+	domain.ExecutionHostOtherBuild,
 	domain.ExecutionHostNoDesktopSession,
 	domain.ExecutionHostProofNotCurrent,
 }
@@ -38,15 +38,21 @@ type hostTrouble struct {
 	store  hostConditionStore
 	now    func() time.Time
 	logger *slog.Logger
-	wake   chan struct{}
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	// build is the daemon's, and launcherBuild a host's launcher's
+	// (namedHosts.otherBuild), for the other-build notice's text alone. Both
+	// are set before start.
+	build         string
+	launcherBuild func(domain.ExecutionHostID) (string, bool)
+	wake          chan struct{}
+	cancel        context.CancelFunc
+	wg            sync.WaitGroup
 }
 
 func newHostTrouble(st hostConditionStore, logger *slog.Logger) *hostTrouble {
 	return &hostTrouble{
 		store: st, now: func() time.Time { return time.Now().UTC() }, logger: logger,
-		wake: make(chan struct{}, 1),
+		launcherBuild: func(domain.ExecutionHostID) (string, bool) { return "", false },
+		wake:          make(chan struct{}, 1),
 	}
 }
 
@@ -59,7 +65,7 @@ func (h *hostTrouble) changed() {
 }
 
 // start runs a pass now, after each change, and every hostObserveInterval,
-// so the unreachable notice follows launches that join or leave the host.
+// so the notices that name launches follow those that join or leave the host.
 func (h *hostTrouble) start(ctx context.Context) {
 	ctx, h.cancel = context.WithCancel(ctx)
 	h.wg.Go(func() {
@@ -93,14 +99,14 @@ func (h *hostTrouble) stop() {
 func (h *hostTrouble) converge(ctx context.Context) error {
 	var plan hostTroublePlan
 	if err := h.store.Read(ctx, func(tx *store.ReadTx) (err error) {
-		plan, err = planHostTrouble(ctx, tx)
+		plan, err = h.plan(ctx, tx)
 		return err
 	}); err != nil || plan.empty() {
 		return err
 	}
 	return h.store.Write(ctx, func(tx *store.WriteTx) error {
 		// Read again: the records may have changed since.
-		plan, err := planHostTrouble(ctx, &tx.ReadTx)
+		plan, err := h.plan(ctx, &tx.ReadTx)
 		if err != nil {
 			return err
 		}
@@ -117,12 +123,16 @@ type hostTroubleNotice struct {
 	// loss is what declaring the host lost would cover, and nil when the
 	// notice doesn't offer that.
 	loss *domain.HostLossBinding
+	// keepReason leaves an open notice's text alone while its binding still
+	// holds: this process hasn't heard the launcher's build yet, and the open
+	// text may name it.
+	keepReason bool
 }
 
 // shows reports whether item already shows the notice. Its actions follow
 // from the binding, so they need no comparison of their own.
 func (n hostTroubleNotice) shows(item domain.AttentionItem) bool {
-	return item.Reason == n.reason && item.HostLossBinding.Equal(n.loss)
+	return (n.keepReason || item.Reason == n.reason) && item.HostLossBinding.Equal(n.loss)
 }
 
 // show puts the notice's content on item.
@@ -149,7 +159,7 @@ func (p hostTroublePlan) empty() bool {
 	return len(p.raise) == 0 && len(p.rewrite) == 0 && len(p.resolve) == 0
 }
 
-func planHostTrouble(ctx context.Context, tx *store.ReadTx) (hostTroublePlan, error) {
+func (h *hostTrouble) plan(ctx context.Context, tx *store.ReadTx) (hostTroublePlan, error) {
 	hosts, err := tx.ListExecutionHosts(ctx)
 	if err != nil {
 		return hostTroublePlan{}, err
@@ -170,7 +180,7 @@ func planHostTrouble(ctx context.Context, tx *store.ReadTx) (hostTroublePlan, er
 			if !hostIn(host, condition) {
 				continue
 			}
-			notice, err := hostTroubleNoticeFor(ctx, tx, host, condition)
+			notice, err := h.noticeFor(ctx, tx, host, condition)
 			if err != nil {
 				return hostTroublePlan{}, err
 			}
@@ -267,20 +277,23 @@ func hostTroubleItem(
 	return domain.NewAttentionItem(input, nil)
 }
 
-func hostTroubleNoticeFor(
+func (h *hostTrouble) noticeFor(
 	ctx context.Context, tx *store.ReadTx, host domain.ExecutionHost, condition domain.ExecutionHostCondition,
 ) (hostTroubleNotice, error) {
 	var launches []domain.ExecutionAdmission
-	if condition == domain.ExecutionHostUnreachable {
+	if condition == domain.ExecutionHostUnreachable || condition == domain.ExecutionHostOtherBuild {
 		var err error
 		if launches, err = tx.ExecutionHostLaunches(ctx, host.ID); err != nil {
 			return hostTroubleNotice{}, err
 		}
 	}
+	launcherBuild, heard := h.launcherBuild(host.ID)
 	notice := hostTroubleNotice{
 		key:       fmt.Sprintf("%s%s-%s", hostTroubleItemPrefix, condition, host.ID),
 		condition: condition,
-		reason:    hostTroubleReason(host, condition, launches),
+		reason:    h.reason(host, condition, launches, launcherBuild),
+		// The text of no other notice depends on the build.
+		keepReason: condition == domain.ExecutionHostOtherBuild && !heard,
 	}
 	if !hostIn(host, domain.ExecutionHostLost) {
 		notice.loss = domain.NewHostLossBinding(host.ID, launches)
@@ -288,17 +301,26 @@ func hostTroubleNoticeFor(
 	return notice, nil
 }
 
-// hostTroubleReason is a notice's text: what the state closes, what the host
-// holds, and what a person can do there.
-func hostTroubleReason(
+// reason is a notice's text: what the state closes, what the host holds, and
+// what a person can do there. launcherBuild is the launcher's own text, so it
+// is quoted, and empty when the launcher named none.
+func (h *hostTrouble) reason(
 	host domain.ExecutionHost, condition domain.ExecutionHostCondition, launches []domain.ExecutionAdmission,
+	launcherBuild string,
 ) string {
-	closes := "launches"
+	closes, until := "launches", "it returns"
 	var what, next string
 	switch condition {
 	case domain.ExecutionHostUnreachable:
 		what = "the daemon can't reach its launcher"
-		next = "Check that the host is awake and on the network, and that its launcher is running the daemon's build."
+		next = "Check that the host is awake and on the network, and that its launcher is running."
+	case domain.ExecutionHostOtherBuild:
+		until = "the builds match"
+		what = fmt.Sprintf("its launcher runs build %q and the daemon runs build %q", launcherBuild, h.build)
+		if launcherBuild == "" {
+			what = fmt.Sprintf("its launcher runs another build than the daemon's, %q, and hasn't said which", h.build)
+		}
+		next = "The fleet updates the host to the daemon's build once no launch is alive there."
 	case domain.ExecutionHostNoDesktopSession:
 		what = "no user is logged in to its desktop"
 		next = "Log the host's run account in at its desktop."
@@ -308,7 +330,7 @@ func hostTroubleReason(
 		what = "its proof of the cordoned class failed or lapsed"
 		next = "The daemon's log and `freesided doctor` name the check that failed. The scheduled doctor pass proves the " +
 			"host again. Simulator and desktop-control launches go by their own proofs."
-	case domain.ExecutionHostOtherBuild, domain.ExecutionHostLost, domain.ExecutionHostCordonedCountFull,
+	case domain.ExecutionHostLost, domain.ExecutionHostCordonedCountFull,
 		domain.ExecutionHostMemoryPressure, domain.ExecutionHostNoDesktopControl, domain.ExecutionHostNoSimulator:
 	}
 	var held string
@@ -322,10 +344,10 @@ func hostTroubleReason(
 			ids[i] = string(launch.InvocationID)
 		}
 		held = fmt.Sprintf("It holds %d launches that keep their identity and their place there "+
-			"until it returns or you declare it lost: %s. ", len(launches), strings.Join(ids, ", "))
+			"until %s or you declare it lost: %s. ", len(launches), until, strings.Join(ids, ", "))
 		if len(launches) == 1 {
 			held = fmt.Sprintf("It holds launch %s, which keeps its identity and its place there "+
-				"until it returns or you declare it lost. ", ids[0])
+				"until %s or you declare it lost. ", ids[0], until)
 		}
 	}
 	return fmt.Sprintf("Execution host %s (%s) takes no new %s: %s. %s%s "+

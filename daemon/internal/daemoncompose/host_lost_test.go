@@ -349,6 +349,11 @@ func TestLostClearsOnlyOnAnEmptyReport(t *testing.T) {
 			want: []domain.ExecutionHostCondition{domain.ExecutionHostLost, domain.ExecutionHostUnreachable},
 		},
 		{name: "a first empty report after its return", left: none, asked: true, writes: 1},
+		{
+			name: "on another build", helloErr: cordonhost.ErrBuildMismatch, writes: 1,
+			want: []domain.ExecutionHostCondition{domain.ExecutionHostLost, domain.ExecutionHostOtherBuild},
+		},
+		{name: "a first empty report once the builds match", left: none, asked: true, writes: 1},
 		{name: "a device stopped it", left: cordon.Leftovers{Complete: true, Running: []string{device}}, asked: true},
 		{name: "a first empty report after the device", left: none, asked: true},
 		{
@@ -397,7 +402,7 @@ func TestLostClearsOnlyOnAnEmptyReport(t *testing.T) {
 				step.name, left.asked, left.canceled, step.asked, step.canceled)
 		}
 	}
-	if changes != 4 {
-		t.Errorf("the conditions changed %d times, want 4: reached, not, reached, and no longer lost", changes)
+	if changes != 6 {
+		t.Errorf("the conditions changed %d times, want 6: reached, not, reached, another build, reached, and no longer lost", changes)
 	}
 }

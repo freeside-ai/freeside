@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -21,6 +22,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/cordonhost"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
@@ -227,14 +229,37 @@ func TestHostObserverRecordsTheHello(t *testing.T) {
 		{
 			"another build",
 			cordonhost.Hello{},
-			cordonhost.ErrBuildMismatch, false,
-			[]domain.ExecutionHostCondition{domain.ExecutionHostNoDesktopSession, domain.ExecutionHostUnreachable},
+			&cordonhost.BuildMismatchError{Launcher: "next", Client: "build"}, false,
+			[]domain.ExecutionHostCondition{domain.ExecutionHostNoDesktopSession, domain.ExecutionHostOtherBuild},
 			1,
 		},
 		{
-			"unreadable facts", noFacts, nil, false,
-			[]domain.ExecutionHostCondition{domain.ExecutionHostNoDesktopSession, domain.ExecutionHostUnreachable},
+			"another build, from an older launcher",
+			cordonhost.Hello{},
+			cordonhost.ErrBuildMismatch, false,
+			[]domain.ExecutionHostCondition{domain.ExecutionHostNoDesktopSession, domain.ExecutionHostOtherBuild},
 			0,
+		},
+		{
+			"another build, then the forward is down",
+			cordonhost.Hello{},
+			errors.New("no such file"), false,
+			[]domain.ExecutionHostCondition{
+				domain.ExecutionHostNoDesktopSession, domain.ExecutionHostOtherBuild, domain.ExecutionHostUnreachable,
+			},
+			1,
+		},
+		{
+			"still on another build when it answers",
+			cordonhost.Hello{},
+			cordonhost.ErrBuildMismatch, false,
+			[]domain.ExecutionHostCondition{domain.ExecutionHostNoDesktopSession, domain.ExecutionHostOtherBuild},
+			1,
+		},
+		{
+			"the builds match, with unreadable facts", noFacts, nil, false,
+			[]domain.ExecutionHostCondition{domain.ExecutionHostNoDesktopSession, domain.ExecutionHostUnreachable},
+			1,
 		},
 		{
 			"the forward is down",
@@ -316,6 +341,115 @@ func TestHostObserverRecordsTheHello(t *testing.T) {
 	if reached, err := o.observe(t.Context()); reached || err != nil || st.writes.Load() != before {
 		t.Fatalf("observe on a detached client = %t, %v, %d writes; want nothing recorded", reached, err, st.writes.Load()-before)
 	}
+}
+
+// A host's other build is what its newest refused hello named, until the
+// builds match. Each change to it is told, so the notice that names it
+// follows, and a hello that repeats it tells nothing.
+func TestHostObserverKeepsTheOtherBuild(t *testing.T) {
+	t.Parallel()
+	st := &countingStore{Store: namedHostStore(t)}
+	var (
+		hello cordonhost.Hello
+		err   error
+		calls int
+	)
+	o := newHostObserver(namedTestHost, func(context.Context) (cordonhost.Hello, error) { return hello, err },
+		nil, st, slog.New(slog.DiscardHandler), nil, nil)
+	named := &namedHosts{observers: map[domain.ExecutionHostID]*hostObserver{namedTestHost: o}}
+	failing := &failingHostStore{hostConditionStore: st}
+	o.store = failing
+	mismatch := func(build string) error { return &cordonhost.BuildMismatchError{Launcher: build, Client: "build"} }
+	down := errors.New("no such file")
+	for _, step := range []struct {
+		name    string
+		err     error
+		fail    bool
+		build   string
+		known   bool
+		changed bool
+	}{
+		{name: "before another build", err: down},
+		{name: "another build", err: mismatch("next"), build: "next", known: true, changed: true},
+		{name: "again", err: mismatch("next"), build: "next", known: true},
+		{name: "a third build", err: mismatch("third"), build: "third", known: true, changed: true},
+		{name: "down", err: down, build: "third", known: true, changed: true},
+		{name: "an older launcher", err: cordonhost.ErrBuildMismatch, known: true, changed: true},
+		{name: "the builds match, not recorded", fail: true, known: true, changed: true},
+		{name: "the builds match", changed: true},
+	} {
+		hello, err, failing.err = cordonhost.Hello{}, step.err, nil
+		if step.err == nil {
+			hello = testHello(true)
+		}
+		if step.fail {
+			failing.err = errors.New("the store is read-only")
+		}
+		calls = 0
+		o.changed = func() { calls++ }
+		if _, err := o.observe(t.Context()); (err != nil) != step.fail {
+			t.Fatalf("%s: observe = %v", step.name, err)
+		}
+		build, known := named.otherBuild(namedTestHost)
+		if build != step.build || known != step.known || (calls > 0) != step.changed {
+			t.Fatalf("%s: the other build is %q, %t, told %d times; want %q, %t, told %t",
+				step.name, build, known, calls, step.build, step.known, step.changed)
+		}
+	}
+	if _, known := (*namedHosts)(nil).otherBuild(namedTestHost); known {
+		t.Fatal("a composition with no named host knows another build")
+	}
+	if _, known := named.otherBuild(domain.DaemonHostID); known {
+		t.Fatal("the daemon's own host has another build")
+	}
+}
+
+// A launch a host holds when it turns to another build stays held there, and
+// is still the host's when the builds match again.
+func TestOtherBuildHoldsItsLaunches(t *testing.T) {
+	t.Parallel()
+	st := troubleStore(t)
+	invocation := holdLaunch(t, st.Store, "held")
+	var err error
+	o := newHostObserver(namedTestHost, func(context.Context) (cordonhost.Hello, error) { return testHello(true), err },
+		&fakeLeftovers{}, st, slog.New(slog.DiscardHandler), nil, nil)
+	for _, step := range []struct {
+		err  error
+		want []domain.ExecutionHostCondition
+	}{
+		{cordonhost.ErrBuildMismatch, []domain.ExecutionHostCondition{domain.ExecutionHostOtherBuild}},
+		{nil, nil},
+	} {
+		err = step.err
+		if _, err := o.observe(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := hostConditions(t, st.Store); !slices.Equal(got, step.want) {
+			t.Fatalf("after %v the host carries %v, want %v", step.err, got, step.want)
+		}
+		if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+			held, err := tx.ExecutionHostLaunches(t.Context(), namedTestHost)
+			if err == nil && (len(held) != 1 || held[0].InvocationID != invocation) {
+				err = fmt.Errorf("the host holds %v, want %s", held, invocation)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// failingHostStore fails each Write while err is set.
+type failingHostStore struct {
+	hostConditionStore
+	err error
+}
+
+func (f *failingHostStore) Write(ctx context.Context, fn func(*store.WriteTx) error) error {
+	if f.err != nil {
+		return f.err
+	}
+	return f.hostConditionStore.Write(ctx, fn)
 }
 
 // TestHostObserverJoinsAndStopsForARemovedHost runs the observer's
@@ -588,6 +722,23 @@ func TestCordonGateSendsNoTokenToAnUnreachableOrOtherBuildHost(t *testing.T) {
 	}
 	if len(*reads) > 1 {
 		t.Fatalf("token reads = %v", *reads)
+	}
+
+	// Recovery learns nothing there, so it decides nothing: no answer that
+	// ends the run, and none that the run never started.
+	socket, received = fakeLauncherSocket(t, "other-build")
+	gate.backend = newClient(socket)
+	_, recoverErr := gate.Recover(t.Context(), stage.CordonExportRequest{RunID: "run-1"})
+	started, startedErr := gate.Started(t.Context(), "run-1")
+	for what, err := range map[string]error{"Recover": recoverErr, "Started": startedErr} {
+		if !errors.Is(err, cordonhost.ErrBuildMismatch) || errors.Is(err, stage.ErrCordonNoRun) ||
+			errors.Is(err, stage.ErrCordonEndUnproven) || errors.Is(err, stage.ErrCordonDetached) ||
+			errors.Is(err, stage.ErrCordonHostLost) {
+			t.Fatalf("%s on another build = %v, want the plain mismatch", what, err)
+		}
+	}
+	if body := received(); started || strings.Contains(string(body), "run-1") {
+		t.Fatalf("recovery asked another build: %t, %q", started, body)
 	}
 
 	gate, _ = newTestCordonGate(t, newFakeCordonLauncher(), false)

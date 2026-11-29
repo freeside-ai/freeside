@@ -18,8 +18,13 @@
 //
 //   - The protocol's version is the build's. Each side decodes the
 //     other's hello leniently, so it can name a different build, and
-//     refuses it with ErrBuildMismatch before anything else crosses. No
-//     token crosses before the launcher's hello names the client's build.
+//     refuses it with ErrBuildMismatch before anything else crosses. A
+//     launcher answers a client of another build with a hello that carries
+//     its build alone, then closes. The client's BuildMismatchError carries
+//     that build, which the launcher chose, so it's shown and decides
+//     nothing. A launcher older than that answer refuses with a code, and
+//     its build isn't known. No token crosses before the launcher's hello
+//     names the client's build.
 //   - The launcher's hello carries the configuration digest of each class
 //     it serves, its run account, its host facts (the desktop session and
 //     whether the serving program holds the screen-recording or
@@ -40,6 +45,8 @@
 //     report isn't complete and still names what it read, so the daemon can
 //     cancel it. A reply with a list missing is refused, since complete,
 //     empty reports clear lost.
+//     The same frame answers Holds, the check on the host itself that says
+//     whether its launcher holds a launch.
 //   - A check crosses as a launch does, with no token. Its end carries the
 //     tail of the command's output, the command's own untrusted bytes, at
 //     most the request's bound, which is at most MaxCheckOutputBytes so it
