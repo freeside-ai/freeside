@@ -206,17 +206,29 @@ func TestScenarioTwoProjectsEachPublishTheirOwn(t *testing.T) {
 // scenarioPullRequest is the pull request the run opened.
 func scenarioPullRequest(t *testing.T, attention *signet.Service, task domain.TaskID, run domain.RunID) domain.PRReference {
 	t.Helper()
+	opened, found := findScenarioPullRequest(t, attention, task, run)
+	if !found {
+		timeline, err := attention.GetTaskTimeline(t.Context(), task)
+		t.Fatalf("run %s opened no pull request; events: %+v (%v)", run, timeline.Events, err)
+	}
+	return opened
+}
+
+// findScenarioPullRequest is the pull request the run opened, if it has.
+func findScenarioPullRequest(
+	t *testing.T, attention *signet.Service, task domain.TaskID, run domain.RunID,
+) (domain.PRReference, bool) {
+	t.Helper()
 	timeline, err := attention.GetTaskTimeline(t.Context(), task)
 	if err != nil {
 		t.Fatalf("task timeline: %v", err)
 	}
 	for _, event := range timeline.Events {
 		if event.Kind == domain.TaskEventPROpened && event.RunID != nil && *event.RunID == run && event.PRReference != nil {
-			return *event.PRReference
+			return *event.PRReference, true
 		}
 	}
-	t.Fatalf("run %s opened no pull request; events: %+v", run, timeline.Events)
-	return domain.PRReference{}
+	return domain.PRReference{}, false
 }
 
 // TestScenarioQuotaMoveMovesTheParkedTask plays the quota-move scenario: the
@@ -560,7 +572,14 @@ func recordScenarioDevice(t *testing.T, h *daemon) {
 // device submitScenario recorded, once its approval item is open.
 func approveScenarioSpecification(t *testing.T, h *daemon, run domain.RunID) {
 	t.Helper()
-	approval := waitForScenarioItem(t, h.Attention, scenarioSpecApprovalItem(run))
+	approveScenarioSpecificationItem(t, h, run, scenarioSpecApprovalItem(run))
+}
+
+// approveScenarioSpecificationItem approves the run's specification on the
+// named approval item, once it is open.
+func approveScenarioSpecificationItem(t *testing.T, h *daemon, run domain.RunID, item domain.ItemID) {
+	t.Helper()
+	approval := waitForScenarioItem(t, h.Attention, item)
 	if _, err := h.Attention.Submit(t.Context(), signet.ClientCommand{
 		CommandID: "approve-scenario-" + string(run), DeviceID: "device-scenario", ExpectedEntityVersion: approval.EntityVersion,
 		Payload: signet.DecisionPayload{

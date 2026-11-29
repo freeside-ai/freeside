@@ -2,6 +2,7 @@ package daemoncompose
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -42,6 +43,17 @@ type ScenarioComposition struct {
 	// projection for clients.
 	Agents  *engine.AgentSelection
 	Catalog signet.AgentCatalog
+	// baseInputs fetches bases for image selection, only under
+	// Scenario.Outbound.
+	baseInputs *baseInputsMemo
+}
+
+// Close ends the base fetches and waits for them.
+func (c *ScenarioComposition) Close(ctx context.Context) error {
+	if c.baseInputs == nil {
+		return nil
+	}
+	return c.baseInputs.Close(ctx)
 }
 
 // The prompt packages a scenario run's stage inputs name. The materializer
@@ -152,7 +164,7 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 		auditors   = fakeforge.Auditors{}
 	)
 	for _, project := range world.Projects {
-		token := scenarioForgeToken + "-" + string(project.ID)
+		token := project.forgeToken()
 		forges[project.Repo] = fakeforge.New(fakeforge.Config{
 			Repo: project.Repo, Token: token,
 			Report: func(format string, args ...any) {
@@ -169,9 +181,13 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 		}
 		transports[project.Repo] = &fakeforge.Transport{
 			BaseDir: project.BaseDir, BaseRef: scenarioBaseRef, Forge: forges[project.Repo], HeadsDir: headsDir,
+			Before: sc.Outbound.before(project.ID, OutboundGit),
 		}
-		tokens[project.Repo] = fakeforge.TokenSource{Secret: token, Repo: project.Repo, Now: now}
-		auditors[project.Repo] = fakeforge.Auditor{Result: project.Audit}
+		beforeGitHub := sc.Outbound.before(project.ID, OutboundGitHub)
+		tokens[project.Repo] = fakeforge.TokenSource{
+			Secret: token, Repo: project.Repo, Now: now, Before: beforeGitHub,
+		}
+		auditors[project.Repo] = fakeforge.Auditor{Result: project.Audit, Before: beforeGitHub}
 	}
 	ledger, err := publish.NewStoreLedger(st)
 	if err != nil {
@@ -185,11 +201,18 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 	if err != nil {
 		return nil, err
 	}
-	publisher := publish.NewPublisher(
-		tokens,
-		&http.Client{Timeout: 30 * time.Second}, "http://"+listener.Addr().String(),
-		auditors, ledger, trust, authorizations,
-	)
+	github := &http.Client{Timeout: 30 * time.Second}
+	if sc.Outbound != nil {
+		github.Transport = forges.RoundTripper(func(repo, call string) {
+			for _, project := range world.Projects {
+				if project.Repo == repo {
+					sc.Outbound.Before(project.ID, OutboundGitHub, call)
+				}
+			}
+		})
+	}
+	forgeURL := "http://" + listener.Addr().String()
+	publisher := publish.NewPublisher(tokens, github, forgeURL, auditors, ledger, trust, authorizations)
 
 	fakeStages, err := fake.NewStageDriverAt(filepath.Join(world.Dir, "stage-driver"))
 	if err != nil {
@@ -205,9 +228,33 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 		return nil, fmt.Errorf("open scenario review source: %w", err)
 	}
 	reviews := scenarioReviewSource{ReviewSource: fakeReviews}
-	fetcher, err := specify.NewFetcher(st, blobs, nil)
+	var research http.RoundTripper
+	if sc.Outbound != nil {
+		research = scenarioResearch{outbound: sc.Outbound, projects: world.Projects}
+	}
+	fetcher, err := specify.NewFetcher(st, blobs, research)
 	if err != nil {
 		return nil, err
+	}
+	var (
+		baseInputs     *baseInputsMemo
+		startAuthority func(context.Context, domain.InvocationID, exec.StartSpec) error
+	)
+	// Each repository's runs are admitted on the one image seeded for it.
+	selectImage := world.image
+	if sc.Outbound != nil {
+		baseInputs = newBaseInputsMemo(world.fetchBaseInputs(transports), cmp.Or(parts.Logger, slog.New(slog.DiscardHandler)))
+		selectImage = func(base domain.BaseRevision) (domain.ImageRef, error) {
+			_, err := baseInputs.lookup(base.RepositoryID, base.BaseSHA, domain.ProjectImageInputLayout{})
+			if err != nil && !errors.Is(err, engine.ErrBaseInputsPending) {
+				err = errors.Join(exec.ErrInputUnavailable, err)
+			}
+			if err != nil {
+				return "", fmt.Errorf("read scenario base %s: %w", base.BaseSHA, err)
+			}
+			return world.image(base)
+		}
+		startAuthority = scenarioStartAuthority(st, world, github, forgeURL)
 	}
 
 	production := ProductionEngine{
@@ -319,12 +366,14 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 			// container to bind to task ownership, so NewRoom serves.
 			NewBoundRoom: nil,
 		},
-		// Each repository's runs are admitted on the one image seeded for it.
 		SelectImage: func(
 			_ context.Context, _ domain.InvocationID, base domain.BaseRevision, _ *domain.ImageUpkeepRefusal,
 		) (domain.ImageRef, error) {
-			return world.image(base)
+			return selectImage(base)
 		},
+		// The scripted driver checks no authority of its own, so only
+		// Scenario.Outbound installs a check.
+		StartAuthority: startAuthority,
 		// No judgment runtime is composed; every judgment site takes its
 		// fail-safe.
 		Inference: nil,
@@ -349,8 +398,83 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 	return &ScenarioComposition{
 		Workflow: workflow, Scheduler: sched, Listener: listener,
 		forge:  &http.Server{Handler: forges, ReadHeaderTimeout: 5 * time.Second},
-		Agents: &agents, Catalog: catalog,
+		Agents: &agents, Catalog: catalog, baseInputs: baseInputs,
 	}, nil
+}
+
+// fetchBaseInputs fetches a base the way the Claude composition does before
+// it selects an image. The scenario's images record no inputs, so it reads
+// none.
+func (w scenarioWorld) fetchBaseInputs(transport engine.PublicationTransport) observeBaseInputs {
+	return func(
+		ctx context.Context, repositoryID int64, baseSHA string, _ domain.ProjectImageInputLayout,
+	) (_ domain.ProjectImageBaseInputs, err error) {
+		project, err := w.repository(repositoryID)
+		if err != nil {
+			return domain.ProjectImageBaseInputs{}, err
+		}
+		dir, err := os.MkdirTemp(w.Dir, "base-inputs-")
+		if err != nil {
+			return domain.ProjectImageBaseInputs{}, err
+		}
+		defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
+		_, err = transport.FetchBase(ctx, project.Repo, scenarioBaseRef, baseSHA, filepath.Join(dir, "checkout"))
+		return domain.ProjectImageBaseInputs{}, err
+	}
+}
+
+// scenarioStartAuthority stands in for the Claude stage driver's
+// start-authority check: one GitHub read of the invocation's repository. It
+// grants nothing. A read that fails holds the invocation.
+func scenarioStartAuthority(
+	st *store.Store, world scenarioWorld, github *http.Client, forgeURL string,
+) func(context.Context, domain.InvocationID, exec.StartSpec) error {
+	return func(ctx context.Context, id domain.InvocationID, spec exec.StartSpec) error {
+		var run domain.Run
+		if err := st.Read(ctx, func(tx *store.ReadTx) error {
+			var err error
+			run, err = tx.GetRun(ctx, spec.RunID)
+			return err
+		}); err != nil {
+			return fmt.Errorf("scenario start authority of %s: %w", id, err)
+		}
+		project, err := world.project(run.ProjectID)
+		if err != nil {
+			return err
+		}
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, forgeURL+"/repos/"+project.Repo, nil)
+		if err != nil {
+			return err
+		}
+		request.Header.Set("Authorization", "Bearer "+project.forgeToken())
+		response, err := github.Do(request)
+		if err != nil {
+			return fmt.Errorf("scenario start authority of %s: %w", id, errors.Join(exec.ErrInputUnavailable, err))
+		}
+		defer func() { _ = response.Body.Close() }()
+		if response.StatusCode != http.StatusOK {
+			return fmt.Errorf("scenario start authority of %s: forge answered %s: %w",
+				id, response.Status, exec.ErrInputUnavailable)
+		}
+		return nil
+	}
+}
+
+// scenarioResearch sends each project's research request through
+// ScenarioOutbound.
+type scenarioResearch struct {
+	outbound *ScenarioOutbound
+	projects []scenarioProjectWorld
+}
+
+func (r scenarioResearch) RoundTrip(request *http.Request) (*http.Response, error) {
+	for _, project := range r.projects {
+		if project.ResearchURL() == request.URL.String() {
+			r.outbound.Before(project.ID, OutboundResearch, request.URL.String())
+			return r.outbound.Research.RoundTrip(request)
+		}
+	}
+	return nil, fmt.Errorf("no scenario project asks for research %s", request.URL)
 }
 
 // The scenario lineup's writer models. They name no real model: the

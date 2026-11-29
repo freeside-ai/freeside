@@ -87,6 +87,10 @@ type Transport struct {
 	// HeadsDir is an empty directory that becomes the remote side of the
 	// pull request branches on first use.
 	HeadsDir string
+	// Before, when set, is called with the method's name ahead of every call
+	// Transports routes to this Transport. It takes no context, for the
+	// reason TokenSource.Before takes none.
+	Before func(call string)
 
 	// Faults the tests set before the call they shape.
 	ReturnDir              string

@@ -517,6 +517,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		defer func() {
 			if err != nil {
 				_ = scenarioWiring.Listener.Close()
+				_ = scenarioWiring.Close(context.Background())
 			}
 		}()
 		workflow = scenarioWiring.Workflow
@@ -584,6 +585,8 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 	)
 	if sessions != nil {
 		startupSessionCloser = sessions
+	} else if scenarioWiring != nil {
+		sessions = scenarioWiring
 	}
 	d := &Daemon{
 		Shell: daemonshell.New(daemonshell.Parts{

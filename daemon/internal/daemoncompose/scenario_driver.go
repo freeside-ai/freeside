@@ -82,13 +82,24 @@ func (d scenarioStageDriver) Start(ctx context.Context, id domain.InvocationID, 
 		return err
 	}
 	if engine.IsSpecificationInvocationIdentity(id, spec.RunID, spec.StageID) {
-		if err := specifyfake.Script(d.StageDriver, id, 0, 0, specificationOutput(project.ScenarioProject)); err != nil {
+		output := specificationOutput(project.ScenarioProject)
+		if d.scenario.Outbound != nil && id == domain.SpecificationInvocationID(spec.RunID, 1) {
+			output = specify.Output{FetchRequests: []specify.FetchRequest{{
+				URL: project.ResearchURL(), Purpose: "Read the scenario's research page.",
+			}}}
+		}
+		if err := specifyfake.Script(d.StageDriver, id, 0, 0, output); err != nil {
 			return err
 		}
 		return d.StageDriver.Start(ctx, id, spec)
 	}
 	if refused, err := d.refuseOnQuota(ctx, id, spec, run); err != nil || refused {
 		return err
+	}
+	// Before the delivery commits: from then on the publication lane may take
+	// the run in another goroutine.
+	if outbound := d.scenario.Outbound; outbound != nil {
+		outbound.Delivering(project.ID)
 	}
 	if err := d.deliver(ctx, id, spec, project); err != nil {
 		return fmt.Errorf("scenario %s: deliver %s: %w", d.scenario.Name, id, err)
