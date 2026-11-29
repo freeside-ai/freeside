@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -344,5 +345,71 @@ func TestProjectImageEnvironmentTamperingFailsClosed(t *testing.T) {
 				t.Fatalf("tampered read = %v, want %v", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestProjectImageRefsOnRegistry(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openProjectImageStore(t)
+	recordRef := func(ref string) domain.ImageRef {
+		t.Helper()
+		base := testProjectImage(t)
+		image, err := domain.NewProjectImage(domain.ProjectImageInput{
+			Repository: base.Repository, RepositoryID: base.RepositoryID,
+			CommitSHA: base.CommitSHA, RecipeDigest: base.RecipeDigest,
+			PreparationCommand: base.PreparationCommand, BaseImageRef: base.BaseImageRef,
+			ImageRef: domain.ImageRef(ref),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
+			return tx.RecordProjectImage(ctx, image)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return image.ImageRef
+	}
+	port5216First := recordRef("127.0.0.1:5216/project-a@sha256:" + strings.Repeat("1", 64))
+	port521 := recordRef("127.0.0.1:521/project-b@sha256:" + strings.Repeat("2", 64))
+	shared := recordRef("ghcr.io/acme/project-c@sha256:" + strings.Repeat("3", 64))
+	port5216Second := recordRef("127.0.0.1:5216/project-d@sha256:" + strings.Repeat("4", 64))
+
+	if err := s.Read(ctx, func(tx *ReadTx) error {
+		got5216, err := tx.ProjectImageRefsOnRegistry(ctx, "127.0.0.1:5216")
+		if err != nil {
+			return err
+		}
+		if want := []domain.ImageRef{port5216First, port5216Second}; !slices.Equal(got5216, want) {
+			t.Errorf("5216 refs = %v, want %v", got5216, want)
+		}
+		got521, err := tx.ProjectImageRefsOnRegistry(ctx, "127.0.0.1:521")
+		if err != nil {
+			return err
+		}
+		if want := []domain.ImageRef{port521}; !slices.Equal(got521, want) {
+			t.Errorf("521 refs = %v, want %v", got521, want)
+		}
+		gotShared, err := tx.ProjectImageRefsOnRegistry(ctx, "ghcr.io/acme")
+		if err != nil {
+			return err
+		}
+		if want := []domain.ImageRef{shared}; !slices.Equal(gotShared, want) {
+			t.Errorf("shared refs = %v, want %v", gotShared, want)
+		}
+		gotWildcard, err := tx.ProjectImageRefsOnRegistry(ctx, "127.0.0.1:521_")
+		if err != nil {
+			return err
+		}
+		if len(gotWildcard) != 0 {
+			t.Errorf("wildcard refs = %v, want none", gotWildcard)
+		}
+		if _, err := tx.ProjectImageRefsOnRegistry(ctx, ""); err == nil {
+			t.Error("empty registry was accepted")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

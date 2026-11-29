@@ -2331,3 +2331,112 @@ func TestDeleteOwnedContainerAcceptsAutoRemovalAfterOwnershipCheck(t *testing.T)
 		})
 	}
 }
+
+func TestApplePublishBuildRecordHook(t *testing.T) {
+	t.Parallel()
+	const port = 5109
+	lockDir := t.TempDir()
+	db1 := filepath.Join(lockDir, "db1.db")
+	db2 := filepath.Join(lockDir, "db2.db")
+
+	// Starting build produces a hook that writes the new registry's owner and db1.
+	runner := &managedRunner{next: func(_ context.Context, spec commandSpec) (commandOutput, error) {
+		switch {
+		case slices.Equal(spec.Args, []string{"list", "--all", "--format", "json"}):
+			return commandOutput{bytes: []byte("[]")}, nil
+		case slices.Equal(spec.Args, []string{"image", "inspect", registryImage}):
+			return inspectOutputFor(registryImage, registryImageDigest), nil
+		case len(spec.Args) == 3 && spec.Args[0] == "image" && spec.Args[1] == "inspect":
+			return inspectOutputFor(spec.Args[2], testImageDigest), nil
+		default:
+			return commandOutput{}, nil
+		}
+	}}
+	backend := appleBackend{
+		containerPath: "container", runner: runner, registryLockDir: lockDir,
+		probeRegistry: func(context.Context, string) error { return errors.New("not running") },
+		waitRegistry:  func(context.Context, string) error { return nil },
+	}
+	published, err := backend.Publish(t.Context(), publishSpec{
+		LocalRef: "project:local", Digest: testImageDigest,
+		ImageName: "project", RefTag: "v1", LocalRegistryPort: port,
+	})
+	if err != nil {
+		t.Fatalf("starting Publish: %v", err)
+	}
+	if published.recordBuild == nil {
+		t.Fatal("starting Publish returned nil recordBuild hook")
+	}
+	if err := published.recordBuild(db1); err != nil {
+		t.Fatalf("recordBuild(db1): %v", err)
+	}
+	if err := published.release(); err != nil {
+		t.Fatal(err)
+	}
+	var startedID, startedToken string
+	for id, tok := range runner.containers {
+		startedID, startedToken = id, tok
+	}
+	rec, err := readRegistryBuildRecord(lockDir, port)
+	if err != nil {
+		t.Fatalf("readRegistryBuildRecord: %v", err)
+	}
+	if rec.Owner != startedToken || !slices.Equal(rec.Databases, []string{db1}) {
+		t.Fatalf("record after start = %+v, want owner %q and [%s]", rec, startedToken, db1)
+	}
+
+	// Reuse build appends db2 and keeps the single registry.
+	retained := registryContainer(startedID, startedToken, port)
+	var listed containerInspect
+	listed.ID = startedID
+	listed.Configuration.ID = startedID
+	listed.Status.State = "running"
+	reuseRunner := &recordingRunner{run: func(spec commandSpec) (commandOutput, error) {
+		switch {
+		case slices.Equal(spec.Args, []string{"list", "--all", "--format", "json"}):
+			return containerInspectOutput(listed), nil
+		case slices.Equal(spec.Args, []string{"inspect", startedID}):
+			return containerInspectOutput(retained), nil
+		case len(spec.Args) == 3 && spec.Args[0] == "image" && spec.Args[1] == "inspect":
+			return inspectOutputFor(spec.Args[2], testImageDigest), nil
+		default:
+			return commandOutput{}, nil
+		}
+	}}
+	reuseBackend := appleBackend{
+		containerPath: "container", runner: reuseRunner, registryLockDir: lockDir,
+		probeRegistry: func(context.Context, string) error { return nil },
+	}
+	reused, err := reuseBackend.Publish(t.Context(), publishSpec{
+		LocalRef: "project:local", Digest: testImageDigest,
+		ImageName: "project", RefTag: "v2", LocalRegistryPort: port,
+	})
+	if err != nil {
+		t.Fatalf("reuse Publish: %v", err)
+	}
+	if err := reused.recordBuild(db2); err != nil {
+		t.Fatalf("recordBuild(db2): %v", err)
+	}
+	if err := reused.release(); err != nil {
+		t.Fatal(err)
+	}
+	rec, err = readRegistryBuildRecord(lockDir, port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Owner != startedToken || !slices.Equal(rec.Databases, []string{db1, db2}) {
+		t.Fatalf("record after reuse = %+v, want owner %q and [%s %s]", rec, startedToken, db1, db2)
+	}
+
+	// Shared registry Publish sets no build-record hook.
+	shared, err := reuseBackend.Publish(t.Context(), publishSpec{
+		LocalRef: "project:local", Digest: testImageDigest,
+		ImageName: "project", RefTag: "v3", Registry: "ghcr.io/acme",
+	})
+	if err != nil {
+		t.Fatalf("shared Publish: %v", err)
+	}
+	if shared.recordBuild != nil {
+		t.Fatal("shared registry Publish set a recordBuild hook")
+	}
+}

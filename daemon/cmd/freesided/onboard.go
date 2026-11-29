@@ -458,6 +458,7 @@ func newOnboardBuilder(
 	return projectimage.New(projectimage.Options{
 		GitPath: cfg.GitPath, ContainerPath: cfg.ContainerPath,
 		TempDir: cfg.TempDir, Log: stderr, Tokens: tokens,
+		DatabasePath: cfg.DBPath,
 		// The clone's token header file sits in the App credentials
 		// directory, which the cordon denies and checkpoints exclude.
 		CredentialDir: daemoncompose.GitCredentialDir(cfg.CredentialsDir),

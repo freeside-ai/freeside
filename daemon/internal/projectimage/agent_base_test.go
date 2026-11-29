@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -225,4 +226,42 @@ func TestBuildAgentBaseRefusesWhatItCannotProve(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBuildAgentBaseRecordsLoopbackBuildAndCleansUpOnFailure(t *testing.T) {
+	t.Parallel()
+	const dbPath = "/state/freeside.db"
+
+	t.Run("lists database on loopback build", func(t *testing.T) {
+		t.Parallel()
+		builder, backend := agentBaseFixture(t, agentBaseContainerfile(testClaudeVersion))
+		backend.logRecordBuild = true
+		builder.databasePath = dbPath
+		if _, err := builder.BuildAgentBase(t.Context(), agentBaseRequest()); err != nil {
+			t.Fatalf("BuildAgentBase: %v", err)
+		}
+		if !slices.Equal(backend.recordedDBs, []string{dbPath}) {
+			t.Fatalf("recordedDBs = %v, want [%s]", backend.recordedDBs, dbPath)
+		}
+		if want := []string{"record-build", "release"}; !slices.Equal(backend.publicationLog, want) {
+			t.Fatalf("publicationLog = %v, want %v", backend.publicationLog, want)
+		}
+	})
+
+	t.Run("fails and runs cleanup when build record fails", func(t *testing.T) {
+		t.Parallel()
+		builder, backend := agentBaseFixture(t, agentBaseContainerfile(testClaudeVersion))
+		backend.logRecordBuild = true
+		builder.databasePath = dbPath
+		backend.recordBuildErr = errors.New("write failed")
+		if _, err := builder.BuildAgentBase(t.Context(), agentBaseRequest()); err == nil {
+			t.Fatal("BuildAgentBase succeeded despite build-record failure")
+		}
+		if len(backend.pins) != 0 {
+			t.Fatalf("PinBase ran despite build-record failure: %v", backend.pins)
+		}
+		if want := []string{"record-build", "discard", "cleanup", "release"}; !slices.Equal(backend.publicationLog, want) {
+			t.Fatalf("publicationLog = %v, want %v", backend.publicationLog, want)
+		}
+	})
 }

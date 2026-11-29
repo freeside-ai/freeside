@@ -440,6 +440,11 @@ func (b *Builder) BuildAgentBase(ctx context.Context, request AgentBaseRequest) 
 	if err != nil {
 		return AgentBase{}, fmt.Errorf("published agent base allowlist: %w", proofFailure(err))
 	}
+	if published.recordBuild != nil {
+		if err := published.recordBuild(b.databasePath); err != nil {
+			return AgentBase{}, fmt.Errorf("record loopback registry build: %w", err)
+		}
+	}
 	tag := AgentBaseLocalTag(ref)
 	if err := b.backend.PinBase(ctx, localRef, tag, localDigest); err != nil {
 		return AgentBase{}, fmt.Errorf("tag admitted agent base: %w", err)

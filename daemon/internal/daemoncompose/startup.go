@@ -210,7 +210,7 @@ func ComposeClaudeWorkflow(
 	// (plan §5.4). What an earlier process left is recovered before any
 	// site here reserves.
 	memory := &engine.DaemonMemory{Store: st, Bound: bound, Now: cfg.Now, Logger: cfg.Logger}
-	rebuild, err := newProjectImageRebuild(*cfg.Claude, st, memory)
+	rebuild, err := newProjectImageRebuild(*cfg.Claude, cfg.DBPath, st, memory)
 	if err != nil {
 		return nil, err
 	}

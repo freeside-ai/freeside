@@ -76,7 +76,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	defer s.Close() //nolint:errcheck // primary command error wins
 	builder, err := projectimage.New(projectimage.Options{
 		GitPath: cfg.GitPath, ContainerPath: cfg.ContainerPath,
-		TempDir: cfg.TempDir, Log: stderr,
+		TempDir: cfg.TempDir, Log: stderr, DatabasePath: cfg.DBPath,
 		Record: func(recordCtx context.Context, image domain.ProjectImage) error {
 			return s.WriteInternal(recordCtx, func(tx *store.InternalTx) error {
 				return tx.RecordProjectImage(recordCtx, image)

@@ -552,6 +552,8 @@ func (a appleBackend) Publish(
 	scheme := "auto"
 	registryContainer := ""
 	registryToken := ""
+	registryOwner := ""
+	portLockDir := ""
 	reusedRegistry := false
 	var releaseRegistryLease func() error
 	cleanup := func() error {
@@ -585,6 +587,7 @@ func (a appleBackend) Publish(
 		if dirErr != nil {
 			return publication{}, dirErr
 		}
+		portLockDir = lockDir
 		releaseRegistryLease, err = acquireLocalRegistryLease(
 			ctx, lockDir, spec.LocalRegistryPort,
 		)
@@ -621,6 +624,8 @@ func (a appleBackend) Publish(
 			}
 			// This invocation verified but did not create the retained
 			// service, so it must not inherit cleanup ownership.
+			// Keep the owner label for the build record.
+			registryOwner = registryToken
 			registryContainer = ""
 			registryToken = ""
 			reusedRegistry = true
@@ -672,6 +677,7 @@ func (a appleBackend) Publish(
 			if identityErr == nil {
 				registryContainer = containerID
 				registryToken = token
+				registryOwner = token
 			} else {
 				recoverErr = a.recoverOwnedContainer(context.WithoutCancel(ctx), token)
 				if runErr == nil {
@@ -796,6 +802,12 @@ func (a appleBackend) Publish(
 	// until the recorder disarms it.
 	published.discard = discardResidue
 	discardTransferred = true
+	if spec.LocalRegistryPort != 0 {
+		lockDir, port, owner, started := portLockDir, spec.LocalRegistryPort, registryOwner, !reusedRegistry
+		published.recordBuild = func(databasePath string) error {
+			return recordRegistryBuild(lockDir, port, owner, databasePath, started)
+		}
+	}
 	published.release = releaseRegistryLease
 	releaseRegistryLease = nil
 	return published, nil
@@ -1090,66 +1102,86 @@ func (a appleBackend) recoverOwnedContainer(ctx context.Context, token string) e
 	return recovered
 }
 
-func (a appleBackend) findRetainedRegistry(
+type retainedRegistry struct {
+	id    string
+	token string
+	state string
+}
+
+// inspectRetainedRegistry finds and re-inspects the single Freeside-labelled
+// loopback registry container on port without starting it or reserving memory.
+func (a appleBackend) inspectRetainedRegistry(
 	ctx context.Context,
 	port int,
-) (id string, token string, found bool, err error) {
+) (retainedRegistry, bool, error) {
 	output, runErr := a.runner.Run(ctx, commandSpec{
 		Path: a.containerPath, Args: []string{"list", "--all", "--format", "json"},
 	})
 	if runErr != nil {
-		return "", "", false, runError("list retained project-image registries", output, runErr)
+		return retainedRegistry{}, false, runError("list retained project-image registries", output, runErr)
 	}
 	var reports []containerInspect
 	if err := decodeStrictJSON(output.bytes, &reports); err != nil {
-		return "", "", false, fmt.Errorf("decode retained project-image registries: %w", err)
+		return retainedRegistry{}, false, fmt.Errorf("decode retained project-image registries: %w", err)
 	}
 	portLabel := strconv.Itoa(port)
 	var candidate containerInspect
+	found := false
 	for _, listed := range reports {
 		if !validContainerID(listed.ID) || listed.Configuration.ID != listed.ID {
-			return "", "", false, fmt.Errorf(
+			return retainedRegistry{}, false, fmt.Errorf(
 				"container list returned an unexpected object")
 		}
 		report, exists, err := a.inspectContainer(ctx, listed.ID)
 		if err != nil {
-			return "", "", false, err
+			return retainedRegistry{}, false, err
 		}
 		if !exists || report.Configuration.Labels[registryPortLabel] != portLabel {
 			continue
 		}
 		if found {
-			return "", "", false, fmt.Errorf(
+			return retainedRegistry{}, false, fmt.Errorf(
 				"multiple retained project-image registries claim loopback port %d", port)
 		}
 		candidate = report
 		found = true
 	}
 	if !found {
-		return "", "", false, nil
+		return retainedRegistry{}, false, nil
 	}
-	token = candidate.Configuration.Labels[ownershipLabel]
+	token := candidate.Configuration.Labels[ownershipLabel]
 	if token == "" || candidate.ID == "" ||
 		candidate.Configuration.ID != candidate.ID ||
 		candidate.Configuration.Image.Descriptor.Digest != registryImageDigest ||
 		(candidate.Status.State != "running" && candidate.Status.State != "stopped") {
-		return "", "", false, fmt.Errorf(
+		return retainedRegistry{}, false, fmt.Errorf(
 			"retained project-image registry on loopback port %d has invalid ownership",
 			port)
 	}
 	state := candidate.Status.State
 	inspected, exists, err := a.inspectContainer(ctx, candidate.ID)
 	if err != nil {
-		return "", "", false, err
+		return retainedRegistry{}, false, err
 	}
 	if !exists ||
 		inspected.Configuration.Labels[ownershipLabel] != token ||
 		inspected.Configuration.Labels[registryPortLabel] != portLabel ||
 		inspected.Configuration.Image.Descriptor.Digest != registryImageDigest ||
 		inspected.Status.State != state {
-		return "", "", false, fmt.Errorf(
+		return retainedRegistry{}, false, fmt.Errorf(
 			"retained project-image registry on loopback port %d changed during inspection",
 			port)
+	}
+	return retainedRegistry{id: inspected.ID, token: token, state: state}, true, nil
+}
+
+func (a appleBackend) findRetainedRegistry(
+	ctx context.Context,
+	port int,
+) (id string, token string, found bool, err error) {
+	reg, found, err := a.inspectRetainedRegistry(ctx, port)
+	if err != nil || !found {
+		return "", "", false, err
 	}
 	// A registry found running holds its memory already; reserving it again
 	// is a no-op when its reservation is open, and counts one an earlier
@@ -1157,21 +1189,22 @@ func (a appleBackend) findRetainedRegistry(
 	if err := a.reserveRegistry(ctx, port); err != nil {
 		return "", "", false, err
 	}
-	if state == "stopped" {
+	if reg.state == "stopped" {
 		output, startErr := a.runner.Run(registryContext(ctx, port), commandSpec{
-			Path: a.containerPath, Args: []string{"start", inspected.ID},
+			Path: a.containerPath, Args: []string{"start", reg.id},
 		})
 		if startErr != nil {
 			return "", "", false, fmt.Errorf(
 				"restart retained project-image registry: %w",
 				runError("start retained project-image registry", output, startErr))
 		}
-		restarted, exists, err := a.inspectContainer(ctx, inspected.ID)
+		portLabel := strconv.Itoa(port)
+		restarted, exists, err := a.inspectContainer(ctx, reg.id)
 		if err != nil {
 			return "", "", false, err
 		}
 		if !exists ||
-			restarted.Configuration.Labels[ownershipLabel] != token ||
+			restarted.Configuration.Labels[ownershipLabel] != reg.token ||
 			restarted.Configuration.Labels[registryPortLabel] != portLabel ||
 			restarted.Configuration.Image.Descriptor.Digest != registryImageDigest ||
 			restarted.Status.State != "running" {
@@ -1179,9 +1212,9 @@ func (a appleBackend) findRetainedRegistry(
 				"retained project-image registry on loopback port %d did not restart safely",
 				port)
 		}
-		return restarted.ID, token, true, nil
+		return restarted.ID, reg.token, true, nil
 	}
-	return inspected.ID, token, true, nil
+	return reg.id, reg.token, true, nil
 }
 
 // readOCIEvidence is the only Apple-specific step of evidence reading: it

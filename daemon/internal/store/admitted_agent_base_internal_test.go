@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -116,6 +117,69 @@ func TestAdmittedAgentBaseRecordsOnceAndPointsOnlyAtARecordedBase(t *testing.T) 
 		byImage, found, err := tx.FindAdmittedAgentBaseByImage(ctx, base.ImageRef)
 		if err != nil || !found || byImage != moved {
 			t.Errorf("find by a twice-admitted image = %+v %v err=%v, want %+v", byImage, found, err, moved)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAdmittedAgentBaseRefsOnRegistry(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := openProjectImageStore(t)
+	at := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+	recordBase := func(ref, commit, tree string, offset time.Duration) domain.ImageRef {
+		t.Helper()
+		base, err := domain.NewAdmittedAgentBase(domain.AdmittedAgentBaseInput{
+			Harness: domain.HarnessClientClaudeCode, ImageRef: domain.ImageRef(ref),
+			HarnessBuild: "claude-code 2.1.319", SourceRepoID: 1278475858,
+			SourceRepository: "freeside-ai/freeside",
+			SourceCommit:     strings.Repeat(commit, 40), SourceTreeSHA: strings.Repeat(tree, 40),
+			AdmittedAt: at.Add(offset),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.WriteInternal(ctx, func(tx *InternalTx) error {
+			_, err := tx.RecordAdmittedAgentBase(ctx, base)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return base.ImageRef
+	}
+	port5216First := recordBase("127.0.0.1:5216/freeside-agent-claude@sha256:"+strings.Repeat("1", 64), "1", "a", 0)
+	port521 := recordBase("127.0.0.1:521/freeside-agent-claude@sha256:"+strings.Repeat("2", 64), "2", "b", time.Minute)
+	shared := recordBase("ghcr.io/acme/freeside-agent-claude@sha256:"+strings.Repeat("3", 64), "3", "c", 2*time.Minute)
+	// Same image admitted again from a moved tree must appear once.
+	recordBase(string(port5216First), "4", "d", 3*time.Minute)
+	port5216Second := recordBase("127.0.0.1:5216/freeside-agent-claude@sha256:"+strings.Repeat("5", 64), "5", "e", 4*time.Minute)
+
+	if err := st.Read(ctx, func(tx *ReadTx) error {
+		got5216, err := tx.AdmittedAgentBaseRefsOnRegistry(ctx, "127.0.0.1:5216")
+		if err != nil {
+			return err
+		}
+		if want := []domain.ImageRef{port5216First, port5216Second}; !slices.Equal(got5216, want) {
+			t.Errorf("5216 refs = %v, want %v", got5216, want)
+		}
+		got521, err := tx.AdmittedAgentBaseRefsOnRegistry(ctx, "127.0.0.1:521")
+		if err != nil {
+			return err
+		}
+		if want := []domain.ImageRef{port521}; !slices.Equal(got521, want) {
+			t.Errorf("521 refs = %v, want %v", got521, want)
+		}
+		gotShared, err := tx.AdmittedAgentBaseRefsOnRegistry(ctx, "ghcr.io/acme")
+		if err != nil {
+			return err
+		}
+		if want := []domain.ImageRef{shared}; !slices.Equal(gotShared, want) {
+			t.Errorf("shared refs = %v, want %v", gotShared, want)
+		}
+		if _, err := tx.AdmittedAgentBaseRefsOnRegistry(ctx, ""); err == nil {
+			t.Error("empty registry was accepted")
 		}
 		return nil
 	}); err != nil {

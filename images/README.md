@@ -41,6 +41,12 @@ ward resolves a digest only through a registry (Apple `container` 1.1.0 does
 not resolve a local-only digest). The scripts therefore fail before building
 when neither registry mode is selected.
 
+Project-image and agent-base builds on `-local-registry-port` retain their
+loopback `registry:2` container so recorded references stay resolvable. When
+a retained registry is no longer needed, retire it with
+`freesided project-image-registry retire -port PORT`; see `daemon/README.md`
+(Retire A Project-Image Registry) for the proof, refusals, and limits.
+
 ## Changes Through Freeside
 
 A Freeside task may edit this directory, and no task builds the image it

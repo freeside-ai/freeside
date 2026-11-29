@@ -508,6 +508,67 @@ func TestUndoUpdateRefusesForeignSetAside(t *testing.T) {
 	})
 }
 
+func TestUpdateUndoPending(t *testing.T) {
+	t.Parallel()
+	t.Run("absent", func(t *testing.T) {
+		t.Parallel()
+		dbPath := filepath.Join(t.TempDir(), "freeside.db")
+		pending, err := store.UpdateUndoPending(dbPath)
+		if err != nil || pending {
+			t.Fatalf("UpdateUndoPending = (%v, %v), want (false, nil)", pending, err)
+		}
+	})
+	for _, tc := range []struct {
+		name   string
+		create func(t *testing.T, dbPath string)
+	}{
+		{
+			name: "set-aside file",
+			create: func(t *testing.T, dbPath string) {
+				if err := os.WriteFile(dbPath+".update-failed", nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "staged file",
+			create: func(t *testing.T, dbPath string) {
+				if err := os.WriteFile(dbPath+".update-restore", nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "dangling symlink uses lstat",
+			create: func(t *testing.T, dbPath string) {
+				if err := os.Symlink(filepath.Join(filepath.Dir(dbPath), "missing"), dbPath+".update-failed"); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dbPath := filepath.Join(t.TempDir(), "freeside.db")
+			tc.create(t, dbPath)
+			pending, err := store.UpdateUndoPending(dbPath)
+			if err != nil || !pending {
+				t.Fatalf("UpdateUndoPending = (%v, %v), want (true, nil)", pending, err)
+			}
+		})
+	}
+	t.Run("stat error other than absence", func(t *testing.T) {
+		t.Parallel()
+		notADir := filepath.Join(t.TempDir(), "file")
+		if err := os.WriteFile(notADir, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.UpdateUndoPending(filepath.Join(notADir, "freeside.db")); err == nil {
+			t.Fatal("UpdateUndoPending succeeded when parent path is a file")
+		}
+	})
+}
+
 func renameFile(t *testing.T, from, to string) {
 	t.Helper()
 	if err := os.Rename(from, to); err != nil {
