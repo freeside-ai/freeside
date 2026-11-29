@@ -13,6 +13,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
 )
@@ -322,4 +323,14 @@ func (c *ClaudeComposition) cordonWriters() *cordon.Backend {
 		return nil
 	}
 	return c.cordon.Backend
+}
+
+// cordonChecks is the port cordoned self-checks run through, nil when no
+// cordon is configured. Checks run on the daemon's host only, as writers
+// are offered only there until #3784.
+func (c *ClaudeComposition) cordonChecks() engine.CordonedCheckPort {
+	if c.daemonCordonGate == nil {
+		return nil
+	}
+	return c.daemonCordonGate
 }

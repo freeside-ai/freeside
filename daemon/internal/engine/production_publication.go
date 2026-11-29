@@ -330,7 +330,12 @@ type productionPublicationWorkflow struct {
 	// hostVerificationRoom admits a verification job onto the host executor
 	// and builds its room (Engine.admitHostVerificationRoom). engine.New sets
 	// it; nil admits nothing.
-	hostVerificationRoom            func(context.Context, productionPublicationTask) (verify.Room, HostVerificationAdmission, error)
+	hostVerificationRoom func(context.Context, productionPublicationTask) (verify.Room, HostVerificationAdmission, error)
+	// cordonedChecks runs a self-check's commands, and admitCordonedCheck
+	// admits a verification to them (Engine.admitCordonedCheck). engine.New
+	// sets both; a nil port admits nothing, and the self-check holds.
+	cordonedChecks                  CordonedCheckPort
+	admitCordonedCheck              func(context.Context, productionPublicationTask, int) (domain.CordonedCheckAdmission, error)
 	beginTaskWork                   func(context.Context, domain.RunID) (context.Context, func(), error)
 	claimDispatch                   func(context.Context, domain.RunID) error
 	reviewSource                    exec.ReviewSource
@@ -743,7 +748,12 @@ func (w *productionPublicationWorkflow) startPass(
 	if err != nil {
 		joined = errors.Join(joined, fmt.Errorf("re-prove ended verification reservations: %w", err))
 	}
-	return append(started, proofs...), result, joined
+	checks, err := w.releaseEndedCordonedChecks(ctx, pendingRuns, !pendingUnread)
+	if err != nil {
+		joined = errors.Join(joined, fmt.Errorf("release ended cordoned checks: %w", err))
+	}
+	started = append(started, proofs...)
+	return append(started, checks...), result, joined
 }
 
 // startRuns starts each part's tasks in its run's own goroutine and returns
@@ -1387,22 +1397,6 @@ func (b productionBinding) boundRecipe() domain.Digest {
 		return b.recipeBinding.RecipeDigest
 	}
 	return b.image.RecipeDigest
-}
-
-// errNoVerificationRoom refuses a fresh verification for a run whose project
-// has no project image: there is no room to verify it in until #3627 builds
-// one.
-var errNoVerificationRoom = errors.New(
-	"the project has no project image, so there is no verification room to verify the candidate in")
-
-// requireVerificationRoom refuses, before any image or room is touched, a
-// binding with no project image. Every path that builds a verification room
-// or reads binding.image as a real image calls it first.
-func (b productionBinding) requireVerificationRoom() error {
-	if b.recipeBinding != nil {
-		return fmt.Errorf("verify run %s at recipe %s: %w", b.run.ID, b.recipeBinding.RecipeDigest, errNoVerificationRoom)
-	}
-	return nil
 }
 
 // requireProjectImageServesBase refuses to build a verification room from an

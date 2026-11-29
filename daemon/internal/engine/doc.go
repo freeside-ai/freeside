@@ -38,6 +38,13 @@
 //     verification job onto the credential-free macOS executor (§5.7)
 //   - host_verification_slots.go the notice on a run whose macOS executor
 //     has every slot quarantined, and its retirement
+//   - cordoned_check_admission.go the port that runs a verification's
+//     commands as cordoned check launches on the daemon's host, and the
+//     admission that holds their place in its cordoned count (#3627)
+//   - candidate_writers.go which room verifies a candidate's commands,
+//     chosen from the runs that wrote it (#3627)
+//   - cordoned_check_room.go the room that runs each command as a check,
+//     and the release that frees a place only on a proven end (#3627)
 //   - router.go, routing_policy.go, task_line_change.go
 //     agent routing, routing policy revisions, and an operator's task line
 //     change (§5.4)

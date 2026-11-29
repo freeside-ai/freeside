@@ -107,9 +107,9 @@ func newMixedRecipeHarness(t *testing.T) *productionPublicationHarness {
 	return newProductionPublicationHarnessFromBase(t, h, "", nil, nil, nil)
 }
 
-// readyReportRooms returns the room each step of the ready item's
-// verification report names.
-func readyReportRooms(t *testing.T, p *productionPublicationHarness) []verify.ExecutionClass {
+// readyReport returns the verification report among the ready item's
+// evidence.
+func readyReport(t *testing.T, p *productionPublicationHarness) verify.Report {
 	t.Helper()
 	for _, evidence := range p.currentReadyItem(t).EvidenceSnapshot {
 		reader, err := p.blobs.Open(evidence.Digest)
@@ -121,18 +121,24 @@ func readyReportRooms(t *testing.T, p *productionPublicationHarness) []verify.Ex
 		if err != nil {
 			t.Fatal(err)
 		}
-		report, err := verify.ParseReport(raw)
-		if err != nil {
-			continue
+		if report, err := verify.ParseReport(raw); err == nil {
+			return report
 		}
-		rooms := make([]verify.ExecutionClass, len(report.Steps))
-		for i, step := range report.Steps {
-			rooms[i] = step.Room
-		}
-		return rooms
 	}
 	t.Fatal("ready item carries no verification report")
-	return nil
+	return verify.Report{}
+}
+
+// readyReportRooms returns the room each step of the ready item's
+// verification report names.
+func readyReportRooms(t *testing.T, p *productionPublicationHarness) []verify.ExecutionClass {
+	t.Helper()
+	report := readyReport(t, p)
+	rooms := make([]verify.ExecutionClass, len(report.Steps))
+	for i, step := range report.Steps {
+		rooms[i] = step.Room
+	}
+	return rooms
 }
 
 // TestMixedRecipeRunsEachCommandInItsRoom: a recipe naming both classes runs

@@ -178,6 +178,7 @@ public enum RunFixtures {
                 writerAdmission("inv-\(timeStripRunID)-1", at: date(60)),
                 writerAdmission("inv-\(timeStripRunID)-2", at: date(132 * 60)),
             ],
+            verifications: [],
             outcomes: noOutcomes)
         // The answer came at minute 100; the quota window held the retry
         // until its admission.
@@ -246,7 +247,8 @@ public enum RunFixtures {
         ) -> Components.Schemas.RunTimeline {
             .init(
                 as_of_revision: 12, as_of: taskStripNow, run_id: runID, milestones: milestones, invocations: [],
-                completion: nil, billable_cost_so_far: nil, admissions: [], outcomes: noOutcomes,
+                completion: nil, billable_cost_so_far: nil, admissions: [], verifications: [],
+                outcomes: noOutcomes,
                 hold_history: holdHistory)
         }
         return [
@@ -345,6 +347,7 @@ public enum RunFixtures {
                     round.invocation_id, at: date(3_600),
                     implementer: .differed, remediator: .differed),
             ],
+            verifications: [],
             outcomes: noOutcomes)
     }
 
@@ -395,6 +398,7 @@ public enum RunFixtures {
                 writerAdmission(
                     "inv-\(id)-\(attempt)", role: .specifier, at: date(TimeInterval(attempt * 600 - 540)))
             },
+            verifications: [],
             outcomes: noOutcomes)
     }
 
@@ -416,8 +420,23 @@ public enum RunFixtures {
             completion: .init(value1: completedFacts),
             billable_cost_so_far: .init(value1: completedCost),
             admissions: [writerAdmission("inv-\(completedRunID)-1", at: date(60))],
+            verifications: [],
             outcomes: noOutcomes)
     }
+
+    /// The ready run's verification (#3627): the recipe's image command ran
+    /// in the ward and its macOS command on the host executor, so the
+    /// placed commands differ and the verdict names no single class.
+    public static let readyVerification = Components.Schemas.RunVerificationFacts(
+        invocation_id: "verify-\(readyRunID)-1", isolation_class: nil,
+        commands: [
+            .init(
+                ordinal: 0, room: "project_image", isolation_class: "fresh_vm_read_only_volume_handoff",
+                execution_host_id: "daemon"),
+            .init(
+                ordinal: 1, room: "macos_host", isolation_class: "credential_free_host_verification",
+                execution_host_id: "daemon"),
+        ])
 
     /// The outcome list of a run that posted nothing and set nothing aside.
     public static let noOutcomes = Components.Schemas.RunOutcomes(posts: [], findings: [], complete: true)
@@ -772,6 +791,7 @@ public enum RunFixtures {
                         "review-\(activeRunID)-2", at: date(1_800),
                         implementer: .differed, remediator: .unknown),
                 ],
+                verifications: [],
                 outcomes: noOutcomes,
                 // Held for machine capacity before the second attempt, which
                 // its admission cleared; the mock appends the current hold.
@@ -796,6 +816,7 @@ public enum RunFixtures {
                 completion: nil,
                 billable_cost_so_far: nil,
                 admissions: [writerAdmission("inv-\(readyRunID)-1", at: date(60))],
+                verifications: [readyVerification],
                 outcomes: readyOutcomes),
             .init(
                 as_of_revision: 12, as_of: date(600), run_id: "run-oriole-121",
@@ -812,6 +833,7 @@ public enum RunFixtures {
                 completion: nil,
                 billable_cost_so_far: nil,
                 admissions: [legacyAdmission("inv-run-oriole-121-1", at: date(60))],
+                verifications: [],
                 outcomes: noOutcomes),
             // The legacy run's timeline is empty: no milestones synthesized,
             // matching the daemon's no-backfill projection of an unobserved run.
@@ -822,6 +844,7 @@ public enum RunFixtures {
                 completion: nil,
                 billable_cost_so_far: nil,
                 admissions: [],
+                verifications: [],
                 outcomes: noOutcomes),
             .init(
                 as_of_revision: 12, as_of: date(900), run_id: "run-freeside-656",
@@ -830,6 +853,7 @@ public enum RunFixtures {
                     milestone(.terminal_recorded, runID: "run-freeside-656", minute: 15),
                 ],
                 invocations: [], completion: nil, billable_cost_so_far: nil, admissions: [],
+                verifications: [],
                 outcomes: noOutcomes),
             .init(
                 as_of_revision: 12, as_of: date(300), run_id: "run-freeside-specification",
@@ -838,6 +862,7 @@ public enum RunFixtures {
                     milestone(.execution_export_recorded, runID: "run-freeside-specification", minute: 5),
                 ],
                 invocations: [], completion: nil, billable_cost_so_far: nil, admissions: [],
+                verifications: [],
                 outcomes: noOutcomes),
             completedTimeline(),
         ]

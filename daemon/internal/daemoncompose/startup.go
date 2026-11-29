@@ -264,6 +264,7 @@ func ComposeClaudeWorkflow(
 		HostVerification:        claudeWiring.hostVerification,
 		Cordon:                  claudeWiring.cordonWriters(),
 		UncordonedConfiguration: claudeWiring.uncordoned,
+		CordonChecks:            claudeWiring.cordonChecks(),
 		Logger:                  cfg.Logger,
 		UsageSink:               claudeUsageCaptures,
 		Running:                 running,

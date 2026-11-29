@@ -24,10 +24,11 @@ func rewindAdmittedAgentBases(t *testing.T, ctx context.Context, db *sql.DB) {
 }
 
 // rewindAgentBaseBumpSchedule returns a migrated store to the schema 0154
-// leaves: it rebuilds schedules back to the baseline's kind CHECK list,
-// keeping its rows, and forgets 0155.
+// leaves: it rewinds 0156, then rebuilds schedules back to the baseline's
+// kind CHECK list, keeping its rows, and forgets 0155.
 func rewindAgentBaseBumpSchedule(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
+	rewindCordonedChecks(t, ctx, db)
 	execAll(t, ctx, db,
 		`CREATE TABLE schedules_0154 (
 		    id             TEXT NOT NULL PRIMARY KEY CHECK (id <> ''),

@@ -5936,6 +5936,11 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/RunTimeline/admissions`.
             public var admissions: [Components.Schemas.InvocationAdmissionFacts]
+            /// Where each verification of the run ran its recipe, one entry per verification in the order its commands were recorded. Only the run timeline carries it. An empty list on a run older than the daemon that began recording commands is not proof nothing was verified.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunTimeline/verifications`.
+            public var verifications: [Components.Schemas.RunVerificationFacts]?
             /// - Remark: Generated from `#/components/schemas/RunTimeline/outcomes`.
             public var outcomes: Components.Schemas.RunOutcomes?
             /// Every hold the run has been under, oldest first. The current hold, when there is one, is the last entry, with a null cleared_at and the same reason, invocation, and instants as hold, which keeps the hold's detail. An empty list on a run older than the daemon that began keeping hold history is not proof the run was never held. A finished run's last span can extend past its clocks' ended_at; that time belongs to no clock.
@@ -5982,6 +5987,7 @@ public enum Components {
             ///   - completion: The work unit's completion facts once a work_unit_completed milestone ends the timeline; null before then.
             ///   - billable_cost_so_far: The run's billable spend so far, computed the same way attention cards compute theirs; null before any billable observation.
             ///   - admissions: What ran each admitted invocation of the run, as its execution or review admission recorded it, ordered by admitted_at then invocation_id. Only the run timeline carries it.
+            ///   - verifications: Where each verification of the run ran its recipe, one entry per verification in the order its commands were recorded. Only the run timeline carries it. An empty list on a run older than the daemon that began recording commands is not proof nothing was verified.
             ///   - outcomes:
             ///   - hold_history: Every hold the run has been under, oldest first. The current hold, when there is one, is the last entry, with a null cleared_at and the same reason, invocation, and instants as hold, which keeps the hold's detail. An empty list on a run older than the daemon that began keeping hold history is not proof the run was never held. A finished run's last span can extend past its clocks' ended_at; that time belongs to no clock.
             ///   - clocks: Where the run's time went, computed at as_of from the milestones; null for a run with no milestone, because there is nothing to measure from.
@@ -5996,6 +6002,7 @@ public enum Components {
                 completion: Components.Schemas.RunTimeline.completionPayload? = nil,
                 billable_cost_so_far: Components.Schemas.RunTimeline.billable_cost_so_farPayload? = nil,
                 admissions: [Components.Schemas.InvocationAdmissionFacts],
+                verifications: [Components.Schemas.RunVerificationFacts]? = nil,
                 outcomes: Components.Schemas.RunOutcomes? = nil,
                 hold_history: [Components.Schemas.RunHoldSpan]? = nil,
                 clocks: Components.Schemas.RunTimeline.clocksPayload? = nil
@@ -6010,6 +6017,7 @@ public enum Components {
                 self.completion = completion
                 self.billable_cost_so_far = billable_cost_so_far
                 self.admissions = admissions
+                self.verifications = verifications
                 self.outcomes = outcomes
                 self.hold_history = hold_history
                 self.clocks = clocks
@@ -6025,6 +6033,7 @@ public enum Components {
                 case completion
                 case billable_cost_so_far
                 case admissions
+                case verifications
                 case outcomes
                 case hold_history
                 case clocks
@@ -14635,6 +14644,89 @@ public enum Components {
                 case isolation_class
                 case execution_host_id
                 case independence
+            }
+        }
+        /// Where one verification ran its recipe, command by command, as the daemon recorded it when it stored the verifier's report.
+        ///
+        ///
+        /// - Remark: Generated from `#/components/schemas/RunVerificationFacts`.
+        public struct RunVerificationFacts: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RunVerificationFacts/invocation_id`.
+            public var invocation_id: Swift.String
+            /// The class the verdict is shown under: cordoned_host_process when any command ran as a cordoned check, since the verdict is then no stronger than that cordon; otherwise the class every placed command shares. Null when no command recorded a placement or the placed commands ran under different classes; commands names each.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunVerificationFacts/isolation_class`.
+            public var isolation_class: Swift.String?
+            /// The verification's commands in recipe order.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunVerificationFacts/commands`.
+            public var commands: [Components.Schemas.VerificationCommandFacts]
+            /// Creates a new `RunVerificationFacts`.
+            ///
+            /// - Parameters:
+            ///   - invocation_id:
+            ///   - isolation_class: The class the verdict is shown under: cordoned_host_process when any command ran as a cordoned check, since the verdict is then no stronger than that cordon; otherwise the class every placed command shares. Null when no command recorded a placement or the placed commands ran under different classes; commands names each.
+            ///   - commands: The verification's commands in recipe order.
+            public init(
+                invocation_id: Swift.String,
+                isolation_class: Swift.String? = nil,
+                commands: [Components.Schemas.VerificationCommandFacts]
+            ) {
+                self.invocation_id = invocation_id
+                self.isolation_class = isolation_class
+                self.commands = commands
+            }
+            public enum CodingKeys: String, CodingKey {
+                case invocation_id
+                case isolation_class
+                case commands
+            }
+        }
+        /// Where one recipe command of a verification ran.
+        ///
+        /// - Remark: Generated from `#/components/schemas/VerificationCommandFacts`.
+        public struct VerificationCommandFacts: Codable, Hashable, Sendable {
+            /// The command's index in the recipe.
+            ///
+            /// - Remark: Generated from `#/components/schemas/VerificationCommandFacts/ordinal`.
+            public var ordinal: Swift.Int
+            /// The room the recipe named for the command.
+            ///
+            /// - Remark: Generated from `#/components/schemas/VerificationCommandFacts/room`.
+            public var room: Swift.String
+            /// The class of the room the command ran in. Null, with execution_host_id, for a command that recorded no placement.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/VerificationCommandFacts/isolation_class`.
+            public var isolation_class: Swift.String?
+            /// The execution host the command ran on, an ExecutionHost id.
+            ///
+            /// - Remark: Generated from `#/components/schemas/VerificationCommandFacts/execution_host_id`.
+            public var execution_host_id: Swift.String?
+            /// Creates a new `VerificationCommandFacts`.
+            ///
+            /// - Parameters:
+            ///   - ordinal: The command's index in the recipe.
+            ///   - room: The room the recipe named for the command.
+            ///   - isolation_class: The class of the room the command ran in. Null, with execution_host_id, for a command that recorded no placement.
+            ///   - execution_host_id: The execution host the command ran on, an ExecutionHost id.
+            public init(
+                ordinal: Swift.Int,
+                room: Swift.String,
+                isolation_class: Swift.String? = nil,
+                execution_host_id: Swift.String? = nil
+            ) {
+                self.ordinal = ordinal
+                self.room = room
+                self.isolation_class = isolation_class
+                self.execution_host_id = execution_host_id
+            }
+            public enum CodingKeys: String, CodingKey {
+                case ordinal
+                case room
+                case isolation_class
+                case execution_host_id
             }
         }
         /// A judging role's lineage relation to one writing role (plan §7).

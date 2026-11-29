@@ -934,6 +934,49 @@ func TestServedCheckSeedsFromTheConnection(t *testing.T) {
 	}
 }
 
+// treeSeeder seeds a tree holding one file, standing in for the daemon's
+// copy of a verification workspace.
+type treeSeeder struct{ body string }
+
+func (s treeSeeder) FetchBaseWorktree(_ context.Context, _, _, _, dir string) error {
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "README"), []byte(s.body), 0o600)
+}
+
+// TestClientCheckSeedsFromTheRequestsSeeder shows a check that carries a
+// seeder streams that seeder's tree, not one the client's own seeder
+// fetched: a self-check's commit is not on the forge yet (#3627).
+func TestClientCheckSeedsFromTheRequestsSeeder(t *testing.T) {
+	t.Parallel()
+	runs := t.TempDir()
+	backend := &fakeServed{digest: digestOf("config")}
+	backend.check = func(ctx context.Context, req cordon.CheckRequest) (cordon.CheckResult, error) {
+		worktree := filepath.Join(runs, req.RunID)
+		if err := req.Seeder.FetchBaseWorktree(ctx, req.Repository, req.BaseRef, req.BaseSHA, worktree); err != nil {
+			return cordon.CheckResult{}, err
+		}
+		got, err := os.ReadFile(filepath.Join(worktree, "README")) //nolint:gosec // G304: the test's own worktree
+		if err != nil {
+			return cordon.CheckResult{}, err
+		}
+		return cordon.CheckResult{EndedBy: cordon.EndedByExited, Output: got}, nil
+	}
+	s := serve(t, "build", backend)
+	own := &countingSeeder{}
+	c := newTestClient(t, s.socket, "build", own, &collectingRecorder{})
+	req := checkRequest("check-seeded")
+	req.Seeder = treeSeeder{body: "the candidate\n"}
+	got, err := c.Check(t.Context(), req)
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if string(got.Output) != "the candidate\n" || own.calls != 0 {
+		t.Fatalf("Check seeded %q with %d calls to the client's seeder, want the request's tree and none", got.Output, own.calls)
+	}
+}
+
 // TestACheckOutputBoundAReplyCantCarryIsRefused shows a check whose output
 // bound is past MaxCheckOutputBytes is refused by the client before it
 // connects, and by the launcher before it reads the seed or checks.

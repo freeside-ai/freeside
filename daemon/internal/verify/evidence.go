@@ -73,8 +73,15 @@ type Step struct {
 	// History records that the command asked for and got the
 	// candidate's git history. Omitted otherwise, so a report from a
 	// recipe that asks for none keeps its bytes.
-	History  bool `json:"history,omitempty"`
-	ExitCode int  `json:"exit_code"`
+	History bool `json:"history,omitempty"`
+	// IsolationClass and ExecutionHostID are the placement of the room
+	// that ran the command (PlacedRoom): the class its backend declares and
+	// the host it ran on. Both are set or both omitted. They are omitted for
+	// a command a plain Room ran and for one that didn't run, so a report
+	// written before the fields existed keeps its bytes.
+	IsolationClass  domain.RunnerBackendClass `json:"isolation_class,omitempty"`
+	ExecutionHostID domain.ExecutionHostID    `json:"execution_host_id,omitempty"`
+	ExitCode        int                       `json:"exit_code"`
 	// OutputTruncated reports that this step's output was cut at a
 	// byte cap, so the transcript is honest about being partial.
 	OutputTruncated bool `json:"output_truncated"`
@@ -84,6 +91,11 @@ type Step struct {
 	// before reading the step as a pass. Omitted for a command that ran,
 	// so a report written before the field existed keeps its bytes.
 	NotApplicable *NotApplicableProof `json:"not_applicable,omitempty"`
+}
+
+// placement is the step's recorded placement, zero when it records none.
+func (s Step) placement() Placement {
+	return Placement{IsolationClass: s.IsolationClass, ExecutionHostID: s.ExecutionHostID}
 }
 
 // Report is the verification report's canonical JSON shape. It carries
@@ -143,6 +155,9 @@ func ParseReport(raw []byte) (Report, error) {
 		}
 		if step.Room != "" && !step.Room.valid() {
 			return Report{}, fmt.Errorf("verification report step %d names unknown room %q", i, step.Room)
+		}
+		if placed := step.placement(); placed != (Placement{}) && (!placed.valid() || step.NotApplicable != nil) {
+			return Report{}, fmt.Errorf("verification report step %d names a partial or unknown placement, or one for a command that didn't run", i)
 		}
 		// A skipped step ran nothing, so it has no exit, no output, and no
 		// history; one that claims any of them, or whose proof is

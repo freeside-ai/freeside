@@ -25,9 +25,10 @@ import (
 // none of them. Required fields always become their option, nil or not, so
 // the engine's own checks still fail startup on a missing part. Optional
 // fields (SelectImage, Inference, HealthRefresh, Logger, UsageSink,
-// HostVerification, Cordon, Running, ReadinessGate, StartAuthority) become their
-// option only when non-nil, because each of those engine options rejects
-// nil; a nil optional field means the part is not installed.
+// HostVerification, Cordon, CordonChecks, Running, ReadinessGate,
+// StartAuthority) become their option only when non-nil, because each of
+// those engine options rejects nil; a nil optional field means the part is
+// not installed.
 type ProductionEngine struct {
 	// Required.
 	Lock  *daemonlock.Lock
@@ -62,6 +63,9 @@ type ProductionEngine struct {
 	// UncordonedConfiguration, when set, yields the configuration each
 	// uncordoned class runs under on each host, which admission binds.
 	UncordonedConfiguration engine.UncordonedConfiguration
+	// CordonChecks, when set, is the port a cordoned self-check runs its
+	// commands through, on Cordon's host. It is set only with Cordon.
+	CordonChecks engine.CordonedCheckPort
 	// Running is the daemon's count of in-process work, which the restart
 	// readiness read reports.
 	Running *engine.RunningWork
@@ -93,6 +97,9 @@ func (p ProductionEngine) Options() []engine.Option {
 	}
 	if p.UncordonedConfiguration != nil {
 		options = append(options, engine.WithUncordonedConfigurations(p.UncordonedConfiguration))
+	}
+	if p.CordonChecks != nil {
+		options = append(options, engine.WithCordonedChecks(p.CordonChecks))
 	}
 	if p.SelectImage != nil {
 		options = append(options, engine.WithAdmissionImageSelection(p.SelectImage))

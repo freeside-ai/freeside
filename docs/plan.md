@@ -2972,8 +2972,8 @@ copied dependency manifests do not live in the Freeside control-plane source,
 so a changed dependency manifest rebuilds the runtime artifact without a
 Freeside source change.
 
-**A project may have no project image** (revision 137; not built yet, tracker
-#3619). A project that runs cordoned only needs none, and Python, bash, Rust,
+**A project may have no project image** (revision 137, tracker #3619; built
+in #3621 and #3627, served only as the daemon's one project until #3825). A project that runs cordoned only needs none, and Python, bash, Rust,
 and Elixir projects have no builder path. Its recipe is read from the
 repository at the reviewed commit, approved as any recipe is (Section
 [5.8](#58-control-plane-trust), image policy), and bound by its own digest
@@ -3603,7 +3603,9 @@ only a license term, and the reference host cannot hold even two Xcode guests
 
 **A cordoned candidate is checked on a host, after import, on a fresh checkout
 of the imported commit** (revision 137, replacing revision 135's cordoned
-verifier; not built yet, tracker #3619). Local verification is the agent's own
+verifier, tracker #3619; built for cordoned candidates on the daemon's host
+in #3627, and not yet for extra hosts, uncordoned candidates, or the
+operator's slot-executor setting). Local verification is the agent's own
 work checked again. Its verdict proves that the recipe's commands passed on
 that host for that commit, and no more: it doesn't prove a clean room. The
 independent check is the project's CI and the owner's review of the pull

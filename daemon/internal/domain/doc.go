@@ -124,6 +124,8 @@
 //   - machine_capacity.go launch memory reservations and capacity holds
 //   - cordoned_launch_hold.go the hosts a cordoned_launch_cap hold waits on
 //     and what closes each
+//   - cordoned_check.go a verification's admission to run its commands as
+//     cordoned checks, and where each recorded command ran (#3627)
 //   - wardless_admission.go wardless admission and its interim launch audit
 //   - failure.go      the failure cause and disposition axes, and the pure disposition rule (§4)
 //   - handoff_check_failure.go the ward check that refused a run, its

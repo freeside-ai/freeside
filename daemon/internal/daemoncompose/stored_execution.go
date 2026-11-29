@@ -202,10 +202,11 @@ func decideStoredExecution(
 // loadEnabledProjects loads every enabled project's run settings in one read
 // through the gate LoadRunSettings applies to one, in ProjectID order, and
 // leaves out each project the daemon can't serve: one whose settings the
-// gate refuses, one with no project image, and one on a repository an
-// earlier project is already on under another name or branch, since a
-// repository's loops and base reads follow one branch. An error is the
-// instance settings' or the store's, and stops every project.
+// gate refuses, one on a repository an earlier project is already on under
+// another name or branch, since a repository's loops and base reads follow
+// one branch, and one with no project image beside any other project
+// (ErrNoImageServedBeside). An error is the instance settings' or the
+// store's, and stops every project.
 func loadEnabledProjects(
 	ctx context.Context, st *store.Store, enabled []domain.ProjectID,
 ) (projects []RunSettings, leftOut []LeftOutProject, _ error) {
@@ -215,6 +216,7 @@ func loadEnabledProjects(
 			return err
 		}
 		repositories := map[int64]ServedProject{}
+		var noImage []RunSettings
 		for _, project := range slices.Sorted(slices.Values(enabled)) {
 			settings, err := readProjectRunSettings(ctx, tx, instance, project)
 			if err != nil {
@@ -222,7 +224,7 @@ func loadEnabledProjects(
 				continue
 			}
 			if settings.Project.AgentImage == nil {
-				leftOut = append(leftOut, leftOutForNoImage(project))
+				noImage = append(noImage, settings)
 				continue
 			}
 			served := settings.servedProject()
@@ -233,6 +235,13 @@ func loadEnabledProjects(
 				repositories[served.RepositoryID] = served
 			}
 			projects = append(projects, settings)
+		}
+		if len(projects) == 0 && len(noImage) == 1 {
+			projects = noImage
+			return nil
+		}
+		for _, settings := range noImage {
+			leftOut = append(leftOut, leftOutForNoImage(settings.ProjectID))
 		}
 		return nil
 	})
@@ -276,12 +285,6 @@ func ManualInitiatorLookup(
 		return project, ok
 	}
 }
-
-// ErrNoProjectImage leaves out a project with no project image (#3620): its
-// settings bind a recipe_binding, whose candidates no room can verify until
-// #3627 gives it one. The composition itself is ready
-// (ClaudeDriverConfig.RecipeBinding).
-var ErrNoProjectImage = errors.New("the project has no project image, and the daemon can't run a project without one yet")
 
 // storedDriverConfig composes the driver configuration that serves projects,
 // which is not empty and shares one instance's settings, under the launch. It

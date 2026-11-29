@@ -21,12 +21,11 @@ import (
 //   - every section passes the settings gate (CheckProjectSettings);
 //   - the repository ID matches the project's binding
 //     (CheckProjectRepositoryBinding);
-//   - the project has a project image. A start leaves out a project with a
-//     recipe binding and no image (decideStoredExecution), so the gates
-//     refuse its tasks too, rather than admit one under another project's
-//     driver and reach a verification with no room to run in.
-//     #3627 lifts both once it builds that room; the binding then reaches
-//     admission through RecipeBinding.
+//
+// A project with no project image passes with its recipe binding in
+// RecipeBinding. Whether a composition may grant its tasks anything is the
+// composition's rule (servingProjectAuthority), since this read can't see
+// what the start serves.
 //
 // A failed check is a configuration verdict and comes back joined with
 // engine.ErrProjectSettingsRefused, so the gate holds the task until the
@@ -46,10 +45,6 @@ func StoredProjectAuthority(ctx context.Context, tx *store.ReadTx, project domai
 			return engine.ProjectAuthority{}, errors.Join(engine.ErrProjectSettingsRefused, err)
 		}
 		return engine.ProjectAuthority{}, err
-	}
-	if settings.AgentImage == nil {
-		return engine.ProjectAuthority{}, errors.Join(engine.ErrProjectSettingsRefused,
-			fmt.Errorf("project %q binds its recipe with recipe_binding and has no agent_image: %w", project, ErrNoProjectImage))
 	}
 	authority := engine.ProjectAuthority{
 		ProjectID:        project,
@@ -78,9 +73,34 @@ func StoredProjectAuthority(ctx context.Context, tx *store.ReadTx, project domai
 // config is compared by value.
 func projectAuthoritySource(cfg ClaudeDriverConfig) engine.ProjectAuthoritySource {
 	if cfg.SettingsRevisions != nil {
-		return StoredProjectAuthority
+		return servingProjectAuthority(cfg)
 	}
 	return engine.FixedProjectAuthority(fixedProjectAuthority(cfg))
+}
+
+// ErrNoImageServedBeside refuses the tasks of a project with no project
+// image under a composition that does not serve that project alone. Only
+// that composition runs its wards on the agent base and holds its recipe
+// binding; one serving other projects runs theirs. Choosing an image per
+// served project would lift it.
+var ErrNoImageServedBeside = errors.New("a project with no project image is served only alone")
+
+// servingProjectAuthority is StoredProjectAuthority under cfg's composition:
+// a project with no project image is granted nothing unless cfg serves it
+// alone (ErrNoImageServedBeside). A start leaves such a project out beside
+// others (loadEnabledProjects), so its tasks are refused here too rather
+// than admitted under another project's driver.
+func servingProjectAuthority(cfg ClaudeDriverConfig) engine.ProjectAuthoritySource {
+	alone := cfg.noProjectImage()
+	return func(ctx context.Context, tx *store.ReadTx, project domain.ProjectID) (engine.ProjectAuthority, error) {
+		authority, err := StoredProjectAuthority(ctx, tx, project)
+		if err != nil || authority.RecipeBinding == nil || (alone && project == cfg.ProjectID) {
+			return authority, err
+		}
+		return engine.ProjectAuthority{}, errors.Join(engine.ErrProjectSettingsRefused,
+			fmt.Errorf("project %q has no project image, and this start serves other projects: %w",
+				project, ErrNoImageServedBeside))
+	}
 }
 
 func fixedProjectAuthority(cfg ClaudeDriverConfig) engine.ProjectAuthority {

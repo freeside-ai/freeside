@@ -345,6 +345,28 @@ func (tx *ReadTx) RequireHostVerificationConformant(
 	}, backendConformanceMint)
 }
 
+// requireCordonedCheckConformant is the conformance half of a cordoned
+// check's admission (AdmitCordonedCheck): under unattended operation, the
+// newest durable proof of the cordoned class on the admission's host for
+// its configuration digest must be a pass, bound to that digest, covering
+// capabilities. It is the mint gate a cordoned writer's admission passes;
+// the class and host come from the admission, never from a caller.
+func (tx *ReadTx) requireCordonedCheckConformant(
+	ctx context.Context, admission domain.CordonedCheckAdmission, capabilities domain.CapabilitySnapshot,
+) error {
+	if admission.OperatingMode != domain.ModeUnattended {
+		return nil
+	}
+	return tx.requireConformantDeclaration(ctx, conformanceSubject{
+		label:            fmt.Sprintf("cordoned check %q", admission.InvocationID),
+		host:             admission.ExecutionHostID,
+		class:            admission.IsolationClass,
+		digest:           admission.BackendConfigurationDigest,
+		capabilities:     capabilities,
+		perConfiguration: true,
+	}, backendConformanceMint)
+}
+
 // admissionHost names the execution host whose proof an admission is gated
 // against: the host the admission records (#2166), so the gate re-checks the
 // current proof of the host the launch runs on. The gates take it from the
