@@ -4670,3 +4670,35 @@ can't run the Simulator at all.
 
 (Owner decision of 2026-11-28 on #3630;
 [decision note](../../devlog/2026-11-28-1445-simulator-tag-and-hold.md).)
+
+## Revision 142 ("Landing Queue"):
+
+1. **Landing owner-approved PRs is a deferred capability** (Section [5.19](../plan.md#519-deferred-subsystems-provisional-contracts),
+   [Landing Queue](../plan.md#landing-queue-deferred)), placed in Phase 2 (Section [11](../plan.md#11-roadmap-build-order-and-coordination)).
+   A new component is the sole lander for a repository. It lands one PR at a
+   time in approval order, holds a PR behind its recorded prerequisites, and
+   cleans up after each merge. An approval binds to the exact head and the
+   current work-unit binding. It carries to the queue's own clean rebase of
+   that head and to no other push, and the required checks on the rebased head
+   replace re-verification and re-review.
+2. **A human decision on each PR stays the checkpoint** (Section [2](../plan.md#2-goals-and-non-goals), Non-Goal
+   1). Today that decision is the merge. For a head the owner approved, the
+   merge step may be delegated to the queue once a phase builds it. Whether
+   any class of change earns automatic merge stays open.
+3. **The queue hands back and reworks nothing** (Sections [5.19](../plan.md#519-deferred-subsystems-provisional-contracts) and [7](../plan.md#7-review-policy)).
+   Section [7](../plan.md#7-review-policy)'s hand-back cycle does the rework. Its named gap after the ready
+   card closes now links the contract and stays a gap.
+4. **A target-branch advance alone still starts nothing** (Sections [5.16](../plan.md#516-the-durable-scheduler) and
+   [7](../plan.md#7-review-policy)). Landing is neither a schedule kind nor a scan. The queue reads a PR
+   against the tip only when it selects that PR.
+
+Rejected: a periodic landing sweep, since reconciliation can already observe
+approvals; a scan initiator in `propose` mode, since it would ask the owner to
+approve what they already approved; the label alone, since it can't bind a
+head; a reconciler hook, since it can't order PRs or hold a lock; the queue
+reworking PRs, since the hand-back cycle already does; and the queue editing
+tracker issues, since they are this repository's convention and the recompute
+replaces the edit.
+
+(Owner decisions of 2026-10-20, 2026-11-11, and 2026-11-28 on #2079;
+[decision note](../../devlog/2026-11-28-2155-landing-queue.md).)

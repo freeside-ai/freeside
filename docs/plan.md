@@ -1,6 +1,6 @@
 ---
 title: Freeside Project Plan
-revision: 141
+revision: 142
 status: active
 updated: 2026-11-28
 ---
@@ -90,6 +90,7 @@ why.
     - [Scoped Consent Grants (Deferred past 1B)](#scoped-consent-grants-deferred-past-1b)
     - [External Findings Ingestion (Deferred)](#external-findings-ingestion-deferred)
     - [Pre-Publication Adversarial Pass (Deferred)](#pre-publication-adversarial-pass-deferred)
+    - [Landing Queue (Deferred)](#landing-queue-deferred)
     - [Managed Reachability Relay (Deferred, Unscheduled)](#managed-reachability-relay-deferred-unscheduled)
     - [Readiness Registry (Deferred)](#readiness-registry-deferred)
 - [6. Verification](#6-verification)
@@ -290,13 +291,16 @@ maintenance still decide whether Freeside creates a positive return.
 ### Non-Goals
 
 1. Freeside is not an IDE or code-review surface. Code review and merging stay
-   on GitHub; Freeside owns workflow decisions and approvals. A human merge
-   is the current accountability checkpoint. Whether narrow, risk-bounded
+   on GitHub; Freeside owns workflow decisions and approvals. A human decision
+   on each PR is the accountability checkpoint. Today that decision is the
+   merge itself. Once a phase builds the
+   [landing queue](#landing-queue-deferred), the merge step may be delegated
+   to it for a head the owner approved. Whether narrow, risk-bounded
    classes of change ever earn automatic merge is deliberately left open.
    The ready card's review guide (Section [9](#9-comprehension), Summary Provenance) orders a
    reading of the change and points into the PR. That is navigation, not
-   review: no stop carries a verdict, a reply, or a resolution, and the
-   operator still reviews and merges on GitHub.
+   review: no stop carries a verdict, a reply, or a resolution. The operator
+   still reviews the change on GitHub, and it lands only on their decision.
 2. It is not a product for hypothetical users: no multi-tenancy or billing.
 3. It is **not a harness**. It uses sanctioned vendor batch interfaces and never
    owns a model loop.
@@ -5889,6 +5893,9 @@ The proposed-watch, scan-sweep, and grant-expiry kinds are planned extensions
 that arrive with their consumers. Proposed watches wait past the three 1B timer
 kinds, and an approved watch proposal is representable only once its kind and
 consumer land. Scan activation stays Phase 2.
+Landing is neither a schedule kind nor a scan: the landing queue (Section [5.19](#519-deferred-subsystems-provisional-contracts),
+[Landing Queue](#landing-queue-deferred)) lands only what the owner approved,
+and it learns of an approval made on GitHub through reconciliation.
 
 Stateless process heartbeats stay plain tickers. Active-resource reconciliation
 (Section [5.11](#511-github-integration-reconciliation-plus-intake)) also stays outside the kind union. Per-resource
@@ -6157,6 +6164,79 @@ gauntlet, verification, and the adversarial pass itself. This is distinct from
 the Section [7](#7-review-policy) review requirement, which itself anchors pre-publication
 (revision 28): the Section [7](#7-review-policy) pass is required; this pass is optional and
 deferred.
+
+#### Landing Queue (Deferred)
+
+The landing queue is the landing step that Section [7](#7-review-policy) names as a gap, placed
+in Phase 2 (Section [11](#11-roadmap-build-order-and-coordination)). It is a new component and the sole lander for a
+repository: it lands owner-approved PRs one at a time, in approval order. It is
+not a reconciler hook, because reconciliation is per resource with no global
+cursor (Sections [5.1](#51-overview) and [5.18](#518-the-world-model-post-merge-recompute-and-frontier-projection)): it can observe an approval, but it can't
+order PRs, hold a lock, or decide what the next PR needs after a merge. The
+queue holds a PR behind any unmerged `merges-after` or `stacked-on`
+prerequisite the daemon recorded for its work unit, and lands only a PR that
+targets the default branch (Section [5.18](#518-the-world-model-post-merge-recompute-and-frontier-projection)). Dependencies recorded today carry
+no type; #884 (wave 11) adds it. The Phase 2 placement says where the queue
+would be built. It commits no phase to building it.
+
+**Approval** binds to the exact PR head SHA and the task's current work-unit
+binding, and a push after approval voids it. One push is excepted: the approval
+carries to a head the queue itself produced by a clean rebase of the approved
+head onto the tip, repeated if the tip moves again, and to no other. A clean
+rebase is not new work, so the required checks on the rebased head replace
+re-verification, and review isn't rerun. A head with no passed required check
+never lands, nor one with an unresolved review thread. The preferred intake is
+an approve action on `ready_for_final_review`, which arrives with the queue.
+The `approved` label is an observed fallback that re-gates on the head, since a
+bare label can't carry that binding. A label counts only when an account with
+the configured permission added it, and it approves the head the PR had then.
+Neither the daemon's own identity nor an agent ever produces the approval.
+
+**Merge** is a deterministic effect, a future kind added to the Section [5.13](#513-deterministic-components-judgment-calls-and-the-effect-registry)
+registry with this subsystem, under the GitHub trust profile (Section [5.5](#55-the-ci-trust-boundary)). A
+standing permission to land is a scoped consent grant ([Scoped Consent
+Grants](#scoped-consent-grants-deferred-past-1b)), which never replaces the approval of a PR. The kind requires
+`unattended` eligibility (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes)).
+
+**The queue reads a PR against the tip only when it selects that PR to land.**
+A target-branch advance alone still starts nothing, and no schedule kind
+watches the target branch (Sections [5.16](#516-the-durable-scheduler) and [7](#7-review-policy), revision 110). After each
+merge the queue runs the Section [5.18](#518-the-world-model-post-merge-recompute-and-frontier-projection) recompute. No GitHub merge queue is
+adopted (#2025), so the queue does the lock, the rebase, and the wait for CI on
+the tip itself. If one is adopted later, it absorbs those three. Approval
+intake, ordering, the read at selection, hand-back, and cleanup stay Freeside's
+either way.
+
+**The queue reworks nothing.** A PR that can't land is handed back with the
+project's configured hand-back label, including when a landed change dictates
+the fix. A rebase that conflicts is handed back too: the queue resolves no
+conflict. Section [7](#7-review-policy)'s hand-back cycle reworks the PR on the current tip,
+verifies and reviews the new head, and voids the earlier approval. Handing a PR
+back voids its approval even when the head stays the same, and the queue never
+selects a PR that carries the hand-back label. The queue raises an attention
+item only where landing stops on the owner, such as a lock it can't take or a
+merge GitHub refuses.
+
+**Post-merge cleanup is part of landing.** After each verified merge the queue
+verifies that the task's closing issue, if it has one, closed, removes the
+merged branch and its refs, and reports newly unblocked units without starting
+them. The Section [5.18](#518-the-world-model-post-merge-recompute-and-frontier-projection) recompute replaces the tracker-issue edit: the queue
+edits no tracker issue.
+
+**Four things wait for the revision that schedules the queue.**
+
+- It amends every rule that the exception for a clean rebase crosses, where a
+  check, an approval, or a merge binds to a head, including Sections [4](#4-the-attention-model), [5.5](#55-the-ci-trust-boundary)
+  (the person's merge that reviews a workflow change), 5.6, 5.13, 5.15, 5.18,
+  6, 7, and 9. It also amends Goal 7 and the workflow's last step, which have
+  the person merge. Until then those rules stand unchanged.
+- It says what proves a rebase clean, and how the rebased head is rechecked
+  against the path rules, since a rebase can follow an upstream rename onto
+  other paths.
+- It says whether reading a PR against what landed is a judgment call, and
+  whose (Section [5.13](#513-deterministic-components-judgment-calls-and-the-effect-registry)).
+- It settles how the queue's hand-back meets Section [7](#7-review-policy)'s condition that an
+  admitted account has commented on the head.
 
 #### Managed Reachability Relay (Deferred, Unscheduled)
 
@@ -6459,8 +6539,10 @@ produce stays pending, because the App reads no other check or status.
 after handoff, nothing in Freeside checks the PR.** Only the merge-time checks
 the target repository enforces, such as required checks on an up-to-date
 branch, cover that interval, and the lander's hand-back returns a failure
-there. This is a named gap until Freeside has a landing step, not a commitment
-to close it. A ready card claims only the tip its handoff checked, so a later
+there. This is a named gap until Freeside has
+[a landing step](#landing-queue-deferred), not a commitment to close it: Phase 2
+lists that contract, and no phase commits to building it yet. A ready card
+claims only the tip its handoff checked, so a later
 advance makes none of its facts stale or false (Section
 [12](#12-exit-criteria-definitions)).
 
@@ -8576,6 +8658,7 @@ Expand beyond the first constrained path:
 - a second workflow shape (Freeside itself is the second repository,
   onboarded on tracker #2873, revision 113);
 - scan initiators and chaining;
+- the landing queue, listed with no commitment to build it (Section [5.19](#519-deferred-subsystems-provisional-contracts), Landing Queue; #2079; revision 142);
 - the Codex execution driver (#406, #407, #408, #873, #868) and the Codex
   usage collector (#1718), moved out of wave 9 by revision 99: a hedge not
   worth its contract-chain slots while the Codex plan is downgraded;
@@ -8674,36 +8757,37 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 141 ("Tag and Hold for Simulator Devices"):
+Revision 142 ("Landing Queue"):
 
-1. **A Simulator run's host deletes the devices the run marked and holds for
-   the rest** (Section
-   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
-   Runs and The First Ward Gate). Each run gets a prefix for its devices'
-   names. At its end the host deletes each device that carries it and wasn't
-   there before the run, and the export waits, with no timeout, while any
-   other device that wasn't running at the start is running. This narrows
-   revision 134's "the devices the run created", which macOS gives no
-   reliable way to tell.
-2. **The owner accepts two limits** (Sections
-   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes) and
-   [14](#14-risks)): a stopped device without the prefix stays, with whatever
-   the run put in it, so a run can stop one before it ends and avoid the
-   hold; and a device already running when the run started isn't covered.
-3. **One Simulator run per host at a time** (Section
-   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
-   Runs), held runs included. The plan left this to the unit that builds
-   the device shutdown, if it couldn't tell one run's devices from another's.
+1. **Landing owner-approved PRs is a deferred capability** (Section [5.19](#519-deferred-subsystems-provisional-contracts),
+   [Landing Queue](#landing-queue-deferred)), placed in Phase 2 (Section [11](#11-roadmap-build-order-and-coordination)).
+   A new component is the sole lander for a repository. It lands one PR at a
+   time in approval order, holds a PR behind its recorded prerequisites, and
+   cleans up after each merge. An approval binds to the exact head and the
+   current work-unit binding. It carries to the queue's own clean rebase of
+   that head and to no other push, and the required checks on the rebased head
+   replace re-verification and re-review.
+2. **A human decision on each PR stays the checkpoint** (Section [2](#2-goals-and-non-goals), Non-Goal
+   1). Today that decision is the merge. For a head the owner approved, the
+   merge step may be delegated to the queue once a phase builds it. Whether
+   any class of change earns automatic merge stays open.
+3. **The queue hands back and reworks nothing** (Sections [5.19](#519-deferred-subsystems-provisional-contracts) and [7](#7-review-policy)).
+   Section [7](#7-review-policy)'s hand-back cycle does the rework. Its named gap after the ready
+   card closes now links the contract and stays a gap.
+4. **A target-branch advance alone still starts nothing** (Sections [5.16](#516-the-durable-scheduler) and
+   [7](#7-review-policy)). Landing is neither a schedule kind nor a scan. The queue reads a PR
+   against the tip only when it selects that PR.
 
-Rejected: deleting every device that appears during a run, since the owner's
-sessions share the run account and make devices too; one run at a time as
-the whole answer, since it separates runs from each other but not from those
-sessions; and a new or reused host condition for a busy host, since
-`cordoned_count_full` already means busy and `no_simulator` means the host
-can't run the Simulator at all.
+Rejected: a periodic landing sweep, since reconciliation can already observe
+approvals; a scan initiator in `propose` mode, since it would ask the owner to
+approve what they already approved; the label alone, since it can't bind a
+head; a reconciler hook, since it can't order PRs or hold a lock; the queue
+reworking PRs, since the hand-back cycle already does; and the queue editing
+tracker issues, since they are this repository's convention and the recompute
+replaces the edit.
 
-(Owner decision of 2026-11-28 on #3630;
-[decision note](../devlog/2026-11-28-1445-simulator-tag-and-hold.md).)
+(Owner decisions of 2026-10-20, 2026-11-11, and 2026-11-28 on #2079;
+[decision note](../devlog/2026-11-28-2155-landing-queue.md).)
 
 ## 14. Risks
 
