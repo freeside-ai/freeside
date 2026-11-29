@@ -1173,9 +1173,9 @@ struct DecisionDetailView: View {
             // Drawn inside Recorded Context, which is already the fold, so
             // the rows sit under their keyword rather than a fold of their
             // own (#2607).
-            TimeFormatEnvironment { locale, timeZone in
+            CardEnvironment { locale, timeZone, hosts in
                 let placement = DecisionFactPlacement(
-                    item, includesCommitPlan: false, now: now, pools: usagePools, locale: locale,
+                    item, includesCommitPlan: false, now: now, pools: usagePools, hosts: hosts, locale: locale,
                     timeZone: timeZone)
                 if !placement.folded.isEmpty {
                     factSection(DecisionFactPlacement.foldedTitle) {
@@ -1607,11 +1607,12 @@ struct DecisionDetailView: View {
         includesCommitPlan: Bool,
         drawsFold: Bool
     ) -> some View {
-        // The Other Agents row prints reading times, so the facts are built
-        // with the locale and zone installed where they draw.
-        TimeFormatEnvironment { locale, timeZone in
+        // The Other Agents row prints reading times and some rows name
+        // execution hosts, so the facts are built with the locale, the zone,
+        // and the hosts' names installed where they draw.
+        CardEnvironment { locale, timeZone, hosts in
             let placement = DecisionFactPlacement(
-                item, includesCommitPlan: includesCommitPlan, now: now, pools: usagePools,
+                item, includesCommitPlan: includesCommitPlan, now: now, pools: usagePools, hosts: hosts,
                 locale: locale, timeZone: timeZone)
             // The diff draws as the Change row (R28); the rows around it keep
             // the Facts section.
@@ -5453,5 +5454,18 @@ struct TimeFormatEnvironment<Content: View>: View {
 
     var body: some View {
         content(locale, timeZone)
+    }
+}
+
+/// `TimeFormatEnvironment` for a card's facts, which also name execution
+/// hosts by what the window knows them as.
+private struct CardEnvironment<Content: View>: View {
+    @Environment(\.executionHostNames) private var hosts
+    @ViewBuilder let content: (Locale, TimeZone, ExecutionHostNames) -> Content
+
+    var body: some View {
+        TimeFormatEnvironment { locale, timeZone in
+            content(locale, timeZone, hosts)
+        }
     }
 }

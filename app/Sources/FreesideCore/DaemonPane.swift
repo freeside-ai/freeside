@@ -34,6 +34,9 @@ struct DaemonPane: View {
         /// The highest server revision the heartbeat observed.
         let revision: Int64?
         let projects: [String]
+        /// The execution hosts; the pane lists them when the daemon serves
+        /// the list.
+        let hosts: ExecutionHostsModel
     }
 
     let host: String?
@@ -58,6 +61,9 @@ struct DaemonPane: View {
             hostRow
             if let sync {
                 syncSection(sync)
+                if sync.hosts.served {
+                    ExecutionHostsSection(model: sync.hosts)
+                }
             } else {
                 Text("Pair with this daemon to see sync.")
                     .font(FreesideFont.cardBody)

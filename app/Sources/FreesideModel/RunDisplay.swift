@@ -316,13 +316,17 @@ package enum RunDisplay {
     /// never filled from current configuration (#979).
     package static let unavailable = "Unavailable"
 
-    /// One line naming what ran an invocation: harness, model, and effort,
-    /// skipping any the admission did not record. Nil when it recorded none.
-    package static func admissionLine(_ facts: Components.Schemas.InvocationAdmissionFacts) -> String? {
+    /// One line naming what ran an invocation and where: harness, model,
+    /// effort, and the host an attempt names, skipping any the admission did
+    /// not record. Nil when it recorded none.
+    package static func admissionLine(
+        _ facts: Components.Schemas.InvocationAdmissionFacts, hosts: ExecutionHostNames = .init()
+    ) -> String? {
         let parts = [
             facts.harness.map { label($0.value1) },
             facts.model,
             facts.requested_effort.map { "effort \(label($0.value1).lowercased())" },
+            ExecutionHostDisplay.attemptHostPhrase(facts.execution_host_id, in: hosts),
         ].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -331,9 +335,9 @@ package enum RunDisplay {
     /// did not record shown as unavailable: the profile, the operating mode,
     /// and, for a review, one independence row per writing role.
     package static func admissionRows(
-        _ facts: Components.Schemas.InvocationAdmissionFacts
+        _ facts: Components.Schemas.InvocationAdmissionFacts, hosts: ExecutionHostNames = .init()
     ) -> [AttentionDisplay.BindingRow] {
-        profileRows(facts)
+        profileRows(facts, hosts: hosts)
             + [row("Operating Mode", facts.operating_mode.map { label($0.value1) })]
             + (facts.independence ?? []).map { row("Independence", independence($0)) }
     }
@@ -341,9 +345,11 @@ package enum RunDisplay {
     /// The admission's rows less the ones `admissionLine` already states, for
     /// the run page's `Admission Details` fold. A fact the admission did not
     /// record keeps its unavailable row, and a clamped effort keeps its row,
-    /// because the summary line shows only the requested effort.
+    /// because the summary line shows only the requested effort. The host
+    /// keeps its row too: the fold is where an attempt's placement is read
+    /// with its isolation.
     package static func admissionDetailRows(
-        _ facts: Components.Schemas.InvocationAdmissionFacts
+        _ facts: Components.Schemas.InvocationAdmissionFacts, hosts: ExecutionHostNames = .init()
     ) -> [AttentionDisplay.BindingRow] {
         let effortStated =
             facts.requested_effort.map { requested in
@@ -355,7 +361,7 @@ package enum RunDisplay {
                 facts.model == nil ? nil : "Model",
                 effortStated ? "Effort" : nil,
             ].compactMap { $0 })
-        return admissionRows(facts).filter { !stated.contains($0.label) }
+        return admissionRows(facts, hosts: hosts).filter { !stated.contains($0.label) }
     }
 
     /// The first four rows' labels in lowercase, then how many more, as the
@@ -367,9 +373,11 @@ package enum RunDisplay {
         return (named + (more > 0 ? ["\(more) more"] : [])).joined(separator: " · ")
     }
 
-    /// What ran an invocation, who pays for it, and how it was contained.
+    /// What ran an invocation, who pays for it, how it was contained, and
+    /// the host it ran on. Unlike the other rows, Host is left out rather
+    /// than shown as unavailable when there is none to name.
     package static func profileRows(
-        _ facts: Components.Schemas.InvocationAdmissionFacts
+        _ facts: Components.Schemas.InvocationAdmissionFacts, hosts: ExecutionHostNames = .init()
     ) -> [AttentionDisplay.BindingRow] {
         [
             row("Harness", facts.harness.map { label($0.value1) }),
@@ -380,8 +388,12 @@ package enum RunDisplay {
             row("Cost Owner", facts.cost_owner),
             row("Credential Mode", facts.credential_mode.map { label($0.value1) }),
             row("Egress Profile", facts.egress_profile.map { label($0.value1) }),
-            row("Isolation Class", facts.isolation_class.map(isolationLabel)),
+            row(
+                "Isolation Class",
+                facts.isolation_class.map { isolationLabel($0, hostID: facts.execution_host_id, hosts: hosts) }),
         ]
+            + [ExecutionHostDisplay.attemptHost(facts.execution_host_id, in: hosts).map { row("Host", $0) }]
+            .compactMap(\.self)
     }
 
     private static func row(_ label: String, _ value: String?) -> AttentionDisplay.BindingRow {
@@ -427,11 +439,21 @@ package enum RunDisplay {
     /// cordoned, because a cordoned run is never shown as warded
     /// (`docs/plan.md` §5.7, Cordoned Runs). The backend is an open string on
     /// the wire; a class this client does not know shows its daemon name,
-    /// which is what `freesided doctor` prints.
-    package static func isolationLabel(_ backend: String) -> String {
+    /// which is what `freesided doctor` prints. A cordoned run on another
+    /// host names that host's run account, which need not be the owner's,
+    /// and no account when this client doesn't know the host.
+    package static func isolationLabel(
+        _ backend: String, hostID: String?, hosts: ExecutionHostNames
+    ) -> String {
         switch backend {
         case "fresh_vm_read_only_volume_handoff": "Warded: fresh VM, read-only volume handoff"
-        case "cordoned_host_process": "Cordoned: host process on the owner's account"
+        case "cordoned_host_process":
+            if let hostID, hostID != ExecutionHostDisplay.daemonHostID {
+                hosts[hostID]?.run_account.name.map { "Cordoned: host process on the \($0) account" }
+                    ?? "Cordoned: host process"
+            } else {
+                "Cordoned: host process on the owner's account"
+            }
         default: backend
         }
     }
@@ -632,8 +654,12 @@ package enum RunDisplay {
     /// `identity_parallelism` hold names no pool, and most admission holds
     /// name no part) has none. The words carry no tense, because a finished
     /// run's hold is a past observation. The memory figures are the
-    /// reservations the hold recorded, not live use.
-    package static func holdFact(_ hold: Components.Schemas.RunHold, runID: String) -> String? {
+    /// reservations the hold recorded, not live use. A cordoned launch's
+    /// hosts are `holdHosts`; its fact is how many older launches are ahead,
+    /// after the host's own state when the daemon's is the only one known.
+    package static func holdFact(
+        _ hold: Components.Schemas.RunHold, runID: String, hosts: ExecutionHostNames = .init()
+    ) -> String? {
         guard hold.run_id == runID else { return nil }
         switch hold.reason {
         case .admission_policy_refused:
@@ -650,9 +676,106 @@ package enum RunDisplay {
             case 1: return reserved + " · 1 launch ahead"
             default: return reserved + " · \(memory.ahead) launches ahead"
             }
+        case .cordoned_launch_cap:
+            guard let launch = cordonedLaunch(hold, runID: runID) else { return nil }
+            let parts = [
+                onlyDaemonsHost(launch, in: hosts).map(hostState),
+                launch.ahead > 0
+                    ? "\(launch.ahead) older \(launch.ahead == 1 ? "launch" : "launches") ahead" : nil,
+            ].compactMap(\.self)
+            return parts.isEmpty ? nil : parts.joined(separator: " · ")
         default:
             return nil
         }
+    }
+
+    /// One host a held cordoned launch was considered for, and what closed
+    /// it to the launch.
+    package struct HoldHost: Equatable, Identifiable {
+        package let id: String
+        package let name: String
+        package let state: String
+    }
+
+    /// The hosts a `cordoned_launch_cap` hold considered, under the same run
+    /// and reason checks as `holdFact`. None on a deployment with only the
+    /// daemon's own host: `holdFact` says its state, with no host to tell it
+    /// from. With others known it's named even alone, since a launch started
+    /// again is considered for its recorded host only.
+    package static func holdHosts(
+        _ hold: Components.Schemas.RunHold, runID: String, hosts: ExecutionHostNames
+    ) -> [HoldHost] {
+        guard let launch = cordonedLaunch(hold, runID: runID), onlyDaemonsHost(launch, in: hosts) == nil else {
+            return []
+        }
+        return launch.hosts.map {
+            .init(
+                id: $0.host_id, name: ExecutionHostDisplay.name($0.host_id, in: hosts), state: hostState($0))
+        }
+    }
+
+    private static func cordonedLaunch(
+        _ hold: Components.Schemas.RunHold, runID: String
+    ) -> Components.Schemas.CordonedLaunchHold? {
+        guard hold.run_id == runID, hold.reason == .cordoned_launch_cap else { return nil }
+        return hold.cordoned_launch?.value1
+    }
+
+    private static func onlyDaemonsHost(
+        _ launch: Components.Schemas.CordonedLaunchHold, in hosts: ExecutionHostNames
+    ) -> Components.Schemas.CordonedLaunchHost? {
+        guard !hosts.includesOtherHosts, launch.hosts.count == 1, let host = launch.hosts.first,
+            host.host_id == ExecutionHostDisplay.daemonHostID
+        else { return nil }
+        return host
+    }
+
+    /// What closed the host to the launch, each condition under its own
+    /// words and a full count with its figures.
+    private static func hostState(_ host: Components.Schemas.CordonedLaunchHost) -> String {
+        guard !host.conditions.isEmpty else { return "Open to this launch" }
+        return host.conditions.map { condition in
+            guard condition == .cordoned_count_full, let count = host.cordoned_count?.value1 else {
+                return ExecutionHostDisplay.label(condition)
+            }
+            return count.limit == 0
+                ? "No cordoned launch limit set"
+                : "\(ExecutionHostDisplay.label(condition)) (\(count.running) of \(count.limit) running)"
+        }
+        .joined(separator: " · ")
+    }
+
+    /// What a task held with this fact waits for. It promises that the wait
+    /// clears itself only while some host is open, or closed by nothing but
+    /// launches that will end, and asks for a limit only where a host has
+    /// none set. A hold that considered one host speaks of that host: others
+    /// may be open, but the launch can't run on them.
+    package static func cordonedLaunchGuidance(_ launch: Components.Schemas.CordonedLaunchHold) -> String {
+        func lacksLimit(_ host: Components.Schemas.CordonedLaunchHost) -> Bool {
+            host.cordoned_count?.value1.limit == 0
+        }
+        let clearsItself = launch.hosts.contains { host in
+            !lacksLimit(host) && host.conditions.allSatisfy { $0 == .cordoned_count_full || $0 == .memory_pressure }
+        }
+        let wait =
+            if launch.hosts.contains(where: \.conditions.isEmpty) {
+                "Older cordoned launches are ahead of this one."
+            } else if clearsItself {
+                launch.hosts.count == 1
+                    ? "This launch's execution host has no room for it yet."
+                    : "No execution host has room for this launch yet."
+            } else {
+                launch.hosts.count == 1
+                    ? "This launch's execution host is closed to it."
+                    : "Every execution host is closed to this launch."
+            }
+        if launch.hosts.contains(where: lacksLimit) {
+            return "\(wait) This work is queued; a host has no cordoned launch limit set, "
+                + "so set one to let it take launches."
+        }
+        return clearsItself
+            ? "\(wait) This work is queued; no action is needed for this wait."
+            : "\(wait) This work waits for \(launch.hosts.count == 1 ? "it" : "a host") to open."
     }
 
     /// The part of a refused selection the daemon doesn't serve, naming the

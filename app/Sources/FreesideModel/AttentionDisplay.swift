@@ -443,6 +443,7 @@ package enum AttentionDisplay {
         _ item: Components.Schemas.AttentionItem,
         now: Date,
         pools: [Components.Schemas.UsagePoolSnapshot],
+        hosts: ExecutionHostNames = .init(),
         locale: Locale,
         timeZone: TimeZone
     ) -> ExecutionFailureFacts? {
@@ -477,7 +478,7 @@ package enum AttentionDisplay {
         return ExecutionFailureFacts(
             failure: failureRows,
             run: [.init("Invocation", failure.invocation_id, monospaced: true)]
-                + admittedFailureRows(failure.admitted?.value1),
+                + admittedFailureRows(failure.admitted?.value1, hosts: hosts),
             otherAgents: offers.isEmpty ? nil : .init("Other Agents", offers: offers))
     }
 
@@ -504,6 +505,7 @@ package enum AttentionDisplay {
         _ item: Components.Schemas.AttentionItem,
         now: Date,
         pools: [Components.Schemas.UsagePoolSnapshot] = [],
+        hosts: ExecutionHostNames = .init(),
         locale: Locale = .current,
         timeZone: TimeZone = .current
     ) -> [FactRow] {
@@ -511,7 +513,7 @@ package enum AttentionDisplay {
         case .execution_failure:
             guard
                 let facts = executionFailureFacts(
-                    item, now: now, pools: pools, locale: locale, timeZone: timeZone)
+                    item, now: now, pools: pools, hosts: hosts, locale: locale, timeZone: timeZone)
             else { return [] }
             return facts.failure + facts.run + [facts.otherAgents].compactMap(\.self)
         case .review_diminishing_returns:
@@ -581,7 +583,7 @@ package enum AttentionDisplay {
                 let name = nonempty(item.display_names?.value1.task.text) ?? taskID
                 rows.append(.init("Task", name, linkingTask: taskID))
             }
-            return rows
+            return rows + hostLossRows(item, hosts: hosts)
         case .blocked:
             guard let wait = item.blocked_on?.value1 else { return [] }
             var rows: [FactRow] = [
@@ -1004,15 +1006,15 @@ package enum AttentionDisplay {
     }
 
     /// The failure card names the profile that failed: what ran it, who
-    /// pays, and how it was contained.
+    /// pays, how it was contained, and where.
     private static func admittedFailureRows(
-        _ admitted: Components.Schemas.InvocationAdmissionFacts?
+        _ admitted: Components.Schemas.InvocationAdmissionFacts?, hosts: ExecutionHostNames
     ) -> [FactRow] {
         guard let admitted else { return [] }
         // The enrollment and selection digest are identifiers, so they render
         // monospaced like the card's Invocation row.
         let identifiers: Set = ["Enrollment", "Selection"]
-        return RunDisplay.profileRows(admitted).map {
+        return RunDisplay.profileRows(admitted, hosts: hosts).map {
             .init($0.label, $0.value, monospaced: identifiers.contains($0.label))
         }
     }
@@ -1190,7 +1192,10 @@ package enum AttentionDisplay {
         case .dismiss:
             return "The item closes without taking the requested action."
         case .declare_host_lost:
-            return "Every attempt this item names ends without asking the host. Unexported work on it is lost."
+            let ends =
+                "Every attempt this item names ends without asking the host. Unexported work on it is lost. "
+                + "A writer may still be running on the host"
+            return hostLossSignIns(item).isEmpty ? ends + "." : ends + ", so rotate each sign-in named here."
         case .approve, .request_changes, .discuss, .finish_now, .apply_then_finish,
             .continue_under_policy, .convert_to_policy, .retry,
             .retry_with_capabilities, .retry_with_alternate_agent, .answer_and_retry, .answer_without_retry,
@@ -2096,6 +2101,33 @@ package enum AttentionDisplay {
             BindingRow(label: "Repository", value: binding.repo),
             BindingRow(label: "Superseded Profile", value: binding.superseded_profile_digest),
         ]
+    }
+
+    /// What declaring the item's host lost covers: the host, every attempt
+    /// that ends with the sign-in it runs under, and each sign-in to rotate,
+    /// once. The card and the confirmation sheet draw the same rows, and a
+    /// concluded card keeps them as the record of what to rotate. A notice
+    /// that closed some other way, as when the host came back, ended no
+    /// attempt, so its sign-ins are named without asking to rotate them. An
+    /// attempt's row is labeled with its invocation, which no two share.
+    package static func hostLossRows(
+        _ item: Components.Schemas.AttentionItem, hosts: ExecutionHostNames
+    ) -> [FactRow] {
+        guard let loss = item.host_loss_binding?.value1 else { return [] }
+        let signIns = hostLossSignIns(item)
+        let rotates = item.status == .open || item.conclusion?.value1.decision?.value1.action == .declare_host_lost
+        return [.init("Host", ExecutionHostDisplay.name(loss.host_id, in: hosts))]
+            + loss.launches.map { .init($0.invocation_id, $0.auth_identity_id.map { "Sign-in \($0)" } ?? "No sign-in") }
+            + [
+                .init(
+                    rotates ? "Sign-ins to Rotate" : "Sign-ins",
+                    signIns.isEmpty ? "None" : signIns.joined(separator: ", "))
+            ]
+    }
+
+    /// Each sign-in the item's attempts run under, once.
+    private static func hostLossSignIns(_ item: Components.Schemas.AttentionItem) -> [String] {
+        Set(item.host_loss_binding?.value1.launches.compactMap(\.auth_identity_id) ?? []).sorted()
     }
 
     static func codexReenrollmentRecoveryRows(

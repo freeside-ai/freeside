@@ -141,6 +141,7 @@ enum MockContractValidation {
                 return "zero hold instant"
             }
             if hold.last_observed_at < hold.first_observed_at { return "hold span reads backwards" }
+            if let breach = cordonedLaunchBreach(hold) { return breach }
         }
         let completed = timeline.milestones.filter { $0.kind == .work_unit_completed }
         if let completion = timeline.completion?.value1 {
@@ -164,6 +165,44 @@ enum MockContractValidation {
         }
         return nil
     }
+
+    /// Validate the current hold's cordoned-launch fact, mirroring
+    /// domain.CordonedLaunchHold.Validate and the hold rule that the fact
+    /// rides only a cordoned_launch_cap hold. An `unknown` condition is one
+    /// this build's contract doesn't name, so this daemon couldn't write it.
+    static func cordonedLaunchBreach(_ hold: Components.Schemas.RunHold?) -> String? {
+        guard let hold, let fact = hold.cordoned_launch?.value1 else { return nil }
+        if hold.reason != .cordoned_launch_cap { return "cordoned launch fact beside another hold reason" }
+        if fact.hosts.isEmpty { return "cordoned launch fact names no host" }
+        if fact.ahead < 0 { return "negative cordoned launches ahead" }
+        let hosts = fact.hosts.map(\.host_id)
+        if hosts.contains(where: \.isEmpty) { return "empty cordoned launch host" }
+        if zip(hosts, hosts.dropFirst()).contains(where: { $0 >= $1 }) {
+            return "cordoned launch host repeated or out of order"
+        }
+        for host in fact.hosts {
+            let positions = host.conditions.map { knownHostConditions.firstIndex(of: $0) ?? -1 }
+            if positions.contains(-1) { return "unknown cordoned launch host condition" }
+            if zip(positions, positions.dropFirst()).contains(where: { $0 >= $1 }) {
+                return "cordoned launch host condition repeated or out of order"
+            }
+            let count = host.cordoned_count?.value1
+            if host.conditions.contains(.cordoned_count_full) != (count != nil) {
+                return "cordoned launch count does not match its condition"
+            }
+            if let count {
+                if count.running < 0 || count.limit < 0 { return "negative cordoned launch count" }
+                if count.running < count.limit { return "cordoned launch count is not full" }
+            }
+        }
+        if fact.ahead == 0 && fact.hosts.contains(where: \.conditions.isEmpty) {
+            return "cordoned launch fact has an open host and no launch ahead"
+        }
+        return nil
+    }
+
+    /// The conditions the contract names, in the order a host lists them.
+    static let knownHostConditions = Components.Schemas.ExecutionHostCondition.allCases.filter { $0 != .unknown }
 
     /// Validate a served timeline's run time fields, mirroring what the
     /// daemon serves (#3236): every span names the run and reads forward,

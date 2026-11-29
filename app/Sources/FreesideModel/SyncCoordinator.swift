@@ -77,6 +77,9 @@ public final class SyncCoordinator {
     package internal(set) var taskLineChangeSending = false
     package internal(set) var taskLineChangeFailure: TaskLineChangeFailure?
     @ObservationIgnored package lazy var taskLineChange = TaskLineChangeModel(coordinator: self)
+    /// The daemon's execution hosts, read once for every surface that lists
+    /// or names one.
+    @ObservationIgnored package lazy var executionHosts = ExecutionHostsModel(coordinator: self)
     private let submissionDaemonID: String
     public let promptHistory: TaskPromptHistory
     /// The New Task composer's unsent draft, held here so it outlives the
@@ -1247,6 +1250,7 @@ public final class SyncCoordinator {
         answeredTaskTimelineIDs = []
         taskHistoryRequests = [:]
         cursors = nil
+        executionHosts.discard()
         persist()
     }
 

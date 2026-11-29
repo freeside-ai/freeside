@@ -35,6 +35,7 @@ struct SettingsSync {
     let routing: RoutingPolicyModel
     let workflow: WorkflowPolicyModel
     let usage: AccountUsageModel
+    let executionHosts: ExecutionHostsModel
     let freshness: InboxStore.Freshness
     let lastUpdatedAt: Date?
     /// The highest server revision the heartbeat observed.
@@ -545,7 +546,7 @@ struct SettingsPaneView: View {
         let daemonSync = sync.map {
             DaemonPane.Sync(
                 freshness: $0.freshness, lastUpdatedAt: $0.lastUpdatedAt, revision: $0.revision,
-                projects: $0.projects)
+                projects: $0.projects, hosts: $0.executionHosts)
         }
         #if os(macOS)
             if daemonSync != nil || mac != nil {

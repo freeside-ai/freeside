@@ -1166,6 +1166,7 @@ struct DecisionFactPlacement: Equatable {
         includesCommitPlan: Bool,
         now: Date,
         pools: [Components.Schemas.UsagePoolSnapshot],
+        hosts: ExecutionHostNames = .init(),
         locale: Locale,
         timeZone: TimeZone
     ) {
@@ -1176,7 +1177,7 @@ struct DecisionFactPlacement: Equatable {
             } : []
         if item._type == .execution_failure,
             let failure = AttentionDisplay.executionFailureFacts(
-                item, now: now, pools: pools, locale: locale, timeZone: timeZone)
+                item, now: now, pools: pools, hosts: hosts, locale: locale, timeZone: timeZone)
         {
             visible = failure.failure + notices
             folded = []
@@ -1197,7 +1198,7 @@ struct DecisionFactPlacement: Equatable {
             return
         }
         let facts = AttentionDisplay.cardFacts(
-            item, now: now, pools: pools, locale: locale, timeZone: timeZone)
+            item, now: now, pools: pools, hosts: hosts, locale: locale, timeZone: timeZone)
         folds = []
         if DecisionCardComposition.foldsRoutineFacts(item._type) {
             visible = notices

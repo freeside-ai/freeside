@@ -460,6 +460,64 @@ import Testing
                 == "Cordoned: host process on the owner's account")
     }
 
+    /// An attempt's host in the line, the profile, and the fold: none for an
+    /// admission without one or on the daemon's own host when that's the only
+    /// one known, and one for every other (#2168).
+    @Test(
+        arguments: [
+            (nil, true, nil, nil),
+            ("daemon", false, nil, nil),
+            ("daemon", true, "Daemon's host", "Daemon's host"),
+            (ExecutionHostFixtures.studioID, true, "studio", "host studio"),
+            // Not loaded, or no longer listed: its id.
+            (ExecutionHostFixtures.studioID, false, ExecutionHostFixtures.studioID, "host h1a5c0de94b7e2f03"),
+            ("h-removed", true, "h-removed", "host h-removed"),
+        ] as [(String?, Bool, String?, String?)])
+    func anAttemptNamesItsHost(id: String?, several: Bool, row: String?, phrase: String?) {
+        let names = ExecutionHostNames(several ? ExecutionHostFixtures.hosts() : [MockServer.daemonHost])
+        var writer = RunFixtures.writerAdmission("inv-1", at: RunFixtures.screenshotInstant)
+        writer.execution_host_id = id
+        let base = "Claude Code · claude-opus-5-5 · effort high"
+        #expect(RunDisplay.admissionLine(writer, hosts: names) == phrase.map { "\(base) · \($0)" } ?? base)
+        for rows in [
+            RunDisplay.profileRows(writer, hosts: names), RunDisplay.admissionRows(writer, hosts: names),
+            RunDisplay.admissionDetailRows(writer, hosts: names),
+        ] {
+            #expect(rows.first { $0.label == "Host" }?.value == row)
+            #expect(rows.contains { $0.label == "Host" } == (row != nil))
+        }
+        // Under the isolation it belongs with.
+        if row != nil {
+            #expect(
+                RunDisplay.admissionDetailRows(writer, hosts: names).map(\.label).suffix(3) == [
+                    "Isolation Class", "Host", "Operating Mode",
+                ])
+        }
+    }
+
+    /// A cordoned attempt on another host never reads as the owner's
+    /// account: it names that host's, or none when the host isn't known.
+    @Test(
+        arguments: [
+            (nil, "Cordoned: host process on the owner's account"),
+            ("daemon", "Cordoned: host process on the owner's account"),
+            (ExecutionHostFixtures.atticID, "Cordoned: host process on the builder account"),
+            ("h-removed", "Cordoned: host process"),
+        ] as [(String?, String)])
+    func aCordonedAttemptNamesItsHostsAccount(id: String?, label: String) {
+        let names = ExecutionHostNames(ExecutionHostFixtures.hosts())
+        var writer = RunFixtures.writerAdmission(
+            "inv-1", at: RunFixtures.screenshotInstant, isolationClass: "cordoned_host_process")
+        writer.execution_host_id = id
+        #expect(
+            RunDisplay.profileRows(writer, hosts: names).first { $0.label == "Isolation Class" }?.value == label)
+        // A ward's label doesn't turn on the host.
+        writer.isolation_class = "fresh_vm_read_only_volume_handoff"
+        #expect(
+            RunDisplay.profileRows(writer, hosts: names).first { $0.label == "Isolation Class" }?.value
+                == "Warded: fresh VM, read-only volume handoff")
+    }
+
     /// A fact the admission did not record reads as unavailable, never as a
     /// value from current configuration (#979).
     @Test func unrecordedAdmissionFactsReadUnavailable() {

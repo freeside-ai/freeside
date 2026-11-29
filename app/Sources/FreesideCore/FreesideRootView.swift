@@ -207,6 +207,7 @@ public struct FreesideRootView: View {
                     standingNotices(coordinator, placement: .window)
                 }
                 platformNavigation(coordinator)
+                    .executionHosts(coordinator.executionHosts)
             }
         }
         // The heartbeat is the loss detector (plan §5.14); its first
@@ -648,6 +649,7 @@ public struct FreesideRootView: View {
             }
             return SettingsSync(
                 devices: models.devices, routing: models.routing, workflow: models.workflow, usage: models.usage,
+                executionHosts: coordinator.executionHosts,
                 freshness: coordinator.store.freshness, lastUpdatedAt: coordinator.lastUpdatedAt,
                 revision: coordinator.cursors?.highestObservedServerRevision,
                 projects: coordinator.unifiedList.knownProjects,

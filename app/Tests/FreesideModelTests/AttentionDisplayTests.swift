@@ -846,6 +846,29 @@ import Testing
         }
     }
 
+    /// The failed attempt's host sits with its isolation in Run Details, and
+    /// a deployment with one host shows none (#2168).
+    @Test func executionFailureNamesTheAttemptsHost() throws {
+        var item = AttentionFixtures.quotaFailure().item
+        item.execution_failure?.value1.admitted?.value1.isolation_class = "cordoned_host_process"
+        func rows(_ host: String?, _ hosts: [Components.Schemas.ExecutionHost]) throws -> [String] {
+            item.execution_failure?.value1.admitted?.value1.execution_host_id = host
+            let facts = try #require(
+                AttentionDisplay.executionFailureFacts(
+                    item, now: AttentionFixtures.createdInstant, pools: [], hosts: .init(hosts),
+                    locale: Locale(identifier: "en_US_POSIX"), timeZone: .gmt))
+            return facts.run.suffix(2).map { "\($0.label): \($0.value)" }
+        }
+        #expect(
+            try rows(ExecutionHostFixtures.studioID, ExecutionHostFixtures.hosts())
+                == ["Isolation Class: Cordoned: host process on the freeside-runner account", "Host: studio"])
+        #expect(
+            try rows("daemon", [MockServer.daemonHost]) == rows(nil, ExecutionHostFixtures.hosts()))
+        #expect(
+            try rows("daemon", [MockServer.daemonHost]).last
+                == "Isolation Class: Cordoned: host process on the owner's account")
+    }
+
     /// F42 and F60 (#3440): the failure group names the handoff check and
     /// its evidence, or the gauntlet's first findings and how many more,
     /// and says a retry would repeat the failure, since the card then
@@ -1163,6 +1186,78 @@ import Testing
         let item = AttentionFixtures.fixture(type: .review_contradiction).item
 
         #expect(AttentionDisplay.codexReenrollmentRecoveryRows(item).isEmpty)
+    }
+
+    /// The card lists what declaring the host lost covers (#2168): the
+    /// host by its name, each attempt with its sign-in, and each sign-in to
+    /// rotate once. The concluded card keeps the list.
+    @Test(arguments: [
+        ExecutionHostFixtures.unreachableNotice(), ExecutionHostFixtures.declaredLostNotice(),
+    ])
+    func aHostLossListsWhatItCovers(_ notice: Components.Schemas.AttentionItemSnapshot) {
+        let facts = AttentionDisplay.cardFacts(
+            notice.item, now: AttentionFixtures.createdInstant,
+            hosts: ExecutionHostNames(ExecutionHostFixtures.hosts()))
+
+        #expect(
+            facts.suffix(5).map { [$0.label, $0.value] } == [
+                ["Host", "attic"],
+                ["inv-run-freeside-702-1", "Sign-in anthropic-a"],
+                ["inv-run-freeside-711-2", "Sign-in anthropic-a"],
+                ["inv-run-freeside-718-1", "No sign-in"],
+                ["Sign-ins to Rotate", "anthropic-a"],
+            ])
+        #expect(Set(facts.map(\.id)).count == facts.count)
+        #expect(
+            facts.suffix(5)
+                == AttentionDisplay.hostLossRows(
+                    notice.item, hosts: ExecutionHostNames(ExecutionHostFixtures.hosts()))[...])
+    }
+
+    /// Two sign-ins and none, and a host the client doesn't hold: it keeps
+    /// its id, and only sign-ins that exist ask for rotation, in the sheet's
+    /// consequence too.
+    @Test func aHostLossNamesOnlyTheSignInsItHas() {
+        var item = ExecutionHostFixtures.unreachableNotice().item
+        item.host_loss_binding?.value1.launches[0].auth_identity_id = "codex-primary"
+        let two = AttentionDisplay.hostLossRows(item, hosts: .init())
+        #expect(two.first?.value == ExecutionHostFixtures.atticID)
+        #expect(two.last?.value == "anthropic-a, codex-primary")
+        let running =
+            "Every attempt this item names ends without asking the host. Unexported work on it is lost. "
+            + "A writer may still be running on the host"
+        #expect(
+            AttentionDisplay.confirmationConsequence(.declare_host_lost, for: item)
+                == running + ", so rotate each sign-in named here.")
+
+        item.host_loss_binding?.value1.launches = [.init(invocation_id: "inv-1", auth_identity_id: nil)]
+        #expect(
+            AttentionDisplay.hostLossRows(item, hosts: .init()).dropFirst().map { [$0.label, $0.value] } == [
+                ["inv-1", "No sign-in"], ["Sign-ins to Rotate", "None"],
+            ])
+        #expect(AttentionDisplay.confirmationConsequence(.declare_host_lost, for: item) == running + ".")
+    }
+
+    /// The host came back, or the notice was only acknowledged: no attempt
+    /// ended, so the sign-ins are named without asking to rotate them.
+    @Test func aNoticeClosedWithoutALossAsksForNoRotation() {
+        let notice = ExecutionHostFixtures.unreachableNotice()
+        let acknowledged = AttentionFixtures.closedByDecision(
+            notice, id: notice.item.id, status: .resolved, after: 600, commandID: "cmd-acknowledge",
+            action: .acknowledge, deviceID: DeviceFixtures.otherDeviceID, deviceName: "Ben's iPhone")
+        let returned = AttentionFixtures.closedByDaemon(
+            notice, id: notice.item.id, cause: .resolved_by_daemon, after: 600,
+            reason: "Resolved when the host left this state.")
+        for closed in [acknowledged, returned] {
+            let last = AttentionDisplay.hostLossRows(closed.item, hosts: .init()).last
+            #expect(last.map { [$0.label, $0.value] } == ["Sign-ins", "anthropic-a"])
+        }
+    }
+
+    @Test func anItemWithNoHostLossListsNone() {
+        let item = AttentionFixtures.fixture(type: .system_health).item
+
+        #expect(AttentionDisplay.hostLossRows(item, hosts: .init()).isEmpty)
     }
 
     @Test func findingAdjudicationRowsExposeAuthorityCoordinates() {

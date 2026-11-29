@@ -540,6 +540,17 @@ public actor MockServer {
         executionHosts = hosts.sorted { $0.id < $1.id }
     }
 
+    /// Puts a host in a condition from now on, in the order the daemon lists
+    /// them. The accepting command owns the revision.
+    private func setCondition(_ condition: Components.Schemas.ExecutionHostCondition, onExecutionHost id: String) {
+        guard let index = executionHosts.firstIndex(where: { $0.id == id }) else { return }
+        let order = MockContractValidation.knownHostConditions
+        executionHosts[index].conditions.append(.init(condition: condition, since: currentTime))
+        executionHosts[index].conditions.sort {
+            order.firstIndex(of: $0.condition) ?? 0 < order.firstIndex(of: $1.condition) ?? 0
+        }
+    }
+
     func listExecutionHosts() -> [Components.Schemas.ExecutionHost] {
         executionHosts
     }
@@ -2098,6 +2109,20 @@ public actor MockServer {
             }
             _ = try chosenSelection(choice, commandID: command.command_id)
         }
+        // signet applyDeclareHostLost: the bound host must be listed,
+        // unreachable, and not already lost. The daemon also compares the
+        // binding with the launches the host holds; the mock keeps no launch
+        // records, so a binding over a still-unreachable host is accepted.
+        if payload.action == .declare_host_lost {
+            guard let hostID = current.item.host_loss_binding?.value1.host_id,
+                let conditions = executionHosts.first(where: { $0.id == hostID })?.conditions.map(\.condition),
+                conditions.contains(.unreachable), !conditions.contains(.lost)
+            else {
+                throw MalformedCommandError(
+                    commandID: command.command_id,
+                    reason: "the host loss this item offers no longer matches the host")
+            }
+        }
         // The daemon's answer_route policy (signet validateAnswerRoute): an
         // implementation-stage question must name where the answer goes, and
         // both retry_implementation and revise_specification are accepted
@@ -2209,6 +2234,9 @@ public actor MockServer {
         switch ActionOutcome.of(payload.action) {
         case .concludes(let status):
             itemsByID[payload.item_id] = concluded(current, as: status, by: command, payload)
+            if payload.action == .declare_host_lost, let hostID = current.item.host_loss_binding?.value1.host_id {
+                setCondition(.lost, onExecutionHost: hostID)
+            }
             if payload.action == .request_changes {
                 pendingSpecificationReplacements[command.command_id] = current
                 pendingSpecificationComments[command.command_id] = payload.message

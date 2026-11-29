@@ -1229,6 +1229,57 @@ import Testing
                 == "declare_host_lost lacks host loss binding")
     }
 
+    /// The mock refuses a cordoned-launch fact the daemon couldn't write
+    /// (domain.CordonedLaunchHold.Validate), on both reads that carry it.
+    @Test func cordonedLaunchFactIsExactAndReasonScoped() async throws {
+        let valid = ExecutionHostFixtures.hold(runID: RunFixtures.activeRunID)
+        #expect(MockContractValidation.cordonedLaunchBreach(valid) == nil)
+        #expect(MockContractValidation.cordonedLaunchBreach(nil) == nil)
+
+        typealias Fact = Components.Schemas.CordonedLaunchHold
+        let malformed: [(String, (inout Fact) -> Void)] = [
+            ("cordoned launch fact names no host", { $0.hosts = [] }),
+            ("negative cordoned launches ahead", { $0.ahead = -1 }),
+            ("empty cordoned launch host", { $0.hosts[0].host_id = "" }),
+            ("cordoned launch host repeated or out of order", { $0.hosts.swapAt(1, 2) }),
+            ("cordoned launch host repeated or out of order", { $0.hosts[2].host_id = $0.hosts[1].host_id }),
+            ("unknown cordoned launch host condition", { $0.hosts[3].conditions = [.unknown] }),
+            ("cordoned launch host condition repeated or out of order", { $0.hosts[2].conditions.reverse() }),
+            (
+                "cordoned launch host condition repeated or out of order",
+                { $0.hosts[3].conditions = [.unreachable, .unreachable] }
+            ),
+            ("cordoned launch count does not match its condition", { $0.hosts[0].cordoned_count = nil }),
+            (
+                "cordoned launch count does not match its condition",
+                { $0.hosts[3].cordoned_count = .init(value1: .init(running: 1, limit: 1)) }
+            ),
+            ("negative cordoned launch count", { $0.hosts[0].cordoned_count?.value1.running = -1 }),
+            ("negative cordoned launch count", { $0.hosts[0].cordoned_count?.value1.limit = -1 }),
+            ("cordoned launch count is not full", { $0.hosts[0].cordoned_count?.value1.running = 1 }),
+            ("cordoned launch fact has an open host and no launch ahead", { $0.ahead = 0 }),
+        ]
+        for (breach, change) in malformed {
+            var hold = valid
+            change(&hold.cordoned_launch!.value1)
+            #expect(MockContractValidation.cordonedLaunchBreach(hold) == breach)
+        }
+
+        var misplaced = valid
+        misplaced.reason = .machine_capacity
+        #expect(
+            MockContractValidation.cordonedLaunchBreach(misplaced) == "cordoned launch fact beside another hold reason")
+
+        var timeline = ExecutionHostFixtures.heldTimeline()
+        let held = MockServer(timelines: [timeline])
+        #expect(try await held.runTimelineStatus(timeline.run_id) == 200)
+        #expect(MockContractValidation.taskTimelineObservationsBreach(timeline) == nil)
+        timeline.hold?.value1.cordoned_launch?.value1.ahead = -1
+        #expect(try await MockServer(timelines: [timeline]).runTimelineStatus(timeline.run_id) == 500)
+        #expect(
+            MockContractValidation.taskTimelineObservationsBreach(timeline) == "negative cordoned launches ahead")
+    }
+
     @Test func findingAdjudicationBindingIsExactAndTypeScoped() {
         let fixture = AttentionFixtures.fixture(type: .finding_adjudication).item
         #expect(MockContractValidation.itemValidityBreach(fixture) == nil)
@@ -2118,6 +2169,16 @@ import Testing
             var item = ready
             item.required_check = .init(value1: bad)
             #expect(MockContractValidation.itemValidityBreach(item) == "invalid required_check")
+        }
+    }
+}
+
+extension MockServer {
+    fileprivate func runTimelineStatus(_ runID: String) async throws -> Int {
+        switch try await APIClientFactory.mock(server: self).getRunTimeline(path: .init(run_id: runID)) {
+        case .ok: 200
+        case .undocumented(let status, _): status
+        default: 0
         }
     }
 }

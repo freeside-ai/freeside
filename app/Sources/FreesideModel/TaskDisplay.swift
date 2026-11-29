@@ -318,10 +318,12 @@ package enum TaskDisplay {
                 position.guidance =
                     switch position.holdReason {
                     case .machine_capacity: "This machine's memory budget can't take this launch yet. \(queued)"
-                    // The hold can't say whether the limit is full or was
-                    // never set, and an unset one waits for the operator.
+                    // A hold recorded before it named hosts can't say whether
+                    // the limit is full or was never set, and an unset one
+                    // waits for the operator.
                     case .cordoned_launch_cap:
-                        "This machine's cordoned launch limit can't take this launch yet. This work is queued; "
+                        position.holdFacts?.cordoned_launch.map { RunDisplay.cordonedLaunchGuidance($0.value1) }
+                            ?? "This machine's cordoned launch limit can't take this launch yet. This work is queued; "
                             + "if no cordoned launch limit is set, set one to start it."
                     default:
                         (pool.map { "Pool \($0) is at its limit of parallel runs." }

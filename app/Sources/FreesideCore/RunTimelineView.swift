@@ -53,6 +53,7 @@ struct RunTimelineView: View {
     @Environment(\.timeZone) private var timeZone
     @Environment(\.locale) private var locale
     @Environment(\.pinnedNow) private var pinnedNow
+    @Environment(\.executionHostNames) private var hosts
     /// The invocations whose `Admission Details` fold is open, by invocation
     /// id. Page-local by contract: a fold starts closed on every visit.
     @State private var openAdmissions: Set<String> = []
@@ -432,8 +433,12 @@ struct RunTimelineView: View {
             }
             Text(RunTimelineView.holdSentence(hold, run: snapshot.run))
                 .font(FreesideFont.statement)
-            if let fact = RunDisplay.holdFact(hold, runID: snapshot.run.id) {
+            if let fact = RunDisplay.holdFact(hold, runID: snapshot.run.id, hosts: hosts) {
                 Text(fact)
+                    .font(FreesideFont.cardBody)
+            }
+            ForEach(RunDisplay.holdHosts(hold, runID: snapshot.run.id, hosts: hosts)) { host in
+                Text("\(host.name): \(host.state)")
                     .font(FreesideFont.cardBody)
             }
             Text(
@@ -506,7 +511,7 @@ struct RunTimelineView: View {
         let lines = VStack(alignment: .leading, spacing: 3) {
             Text(title)
                 .font(FreesideFont.rowTitle)
-            if let line = admission.flatMap(RunDisplay.admissionLine) {
+            if let line = admission.flatMap({ RunDisplay.admissionLine($0, hosts: hosts) }) {
                 Text(line)
                     .font(FreesideFont.trailingSummary)
                     .foregroundStyle(Color.inkDim)
@@ -553,7 +558,7 @@ struct RunTimelineView: View {
             // What ran the attempt, as its admission recorded it (#979),
             // less what the summary line already states.
             if let admission {
-                let rows = RunDisplay.admissionDetailRows(admission)
+                let rows = RunDisplay.admissionDetailRows(admission, hosts: hosts)
                 let summary = RunDisplay.admissionDetailsSummary(rows)
                 // Every row's fold shares the title, so its spoken label
                 // names the row it belongs to.

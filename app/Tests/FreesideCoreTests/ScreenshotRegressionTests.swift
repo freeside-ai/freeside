@@ -1683,15 +1683,26 @@
             for snapshot in inbox + [heldFinding] {
                 await preloadReferences(snapshot.item, into: healthStore)
             }
+            // The Daemon pane's execution hosts (#2168): no section from a
+            // daemon that doesn't list them, every condition, the daemon's
+            // host alone, and the list loading and failed.
+            let unservedHosts = await ExecutionHostsScreenshots.model(.unserved)
+            let hostLists: [(suffix: String, model: ExecutionHostsModel)] = [
+                ("", await ExecutionHostsScreenshots.model(.listed(ExecutionHostsScreenshots.everyCondition))),
+                ("-one", await ExecutionHostsScreenshots.model(.listed([MockServer.daemonHost]))),
+                ("-loading", await ExecutionHostsScreenshots.model(.loading)),
+                ("-failed", await ExecutionHostsScreenshots.model(.failed)),
+            ]
             func settingsSync(
                 _ devices: DevicesModel, routing: RoutingPolicyModel = routing,
                 workflow: WorkflowPolicyModel = workflow, usage: AccountUsageModel = usage,
-                store: InboxStore = store,
+                store: InboxStore = store, hosts: ExecutionHostsModel = unservedHosts,
                 unattendedOperation: Components.Schemas.UnattendedOperationSnapshot? = healthStopped,
                 age: TimeInterval = 120
             ) -> SettingsSync {
                 SettingsSync(
-                    devices: devices, routing: routing, workflow: workflow, usage: usage, freshness: .fresh,
+                    devices: devices, routing: routing, workflow: workflow, usage: usage, executionHosts: hosts,
+                    freshness: .fresh,
                     lastUpdatedAt: screenshotNow.addingTimeInterval(-age), revision: 4812,
                     projects: ["freeside-ai/freeside", "freeside-ai/teloleo", "free-skills"],
                     deviceID: DeviceIdentity.mock.deviceID, unresolvedActionCount: 0, store: store,
@@ -1757,6 +1768,16 @@
                     Surface(
                         name: "notifications-phone" + suffix, width: 390, colorScheme: scheme,
                         view: phonePane(.notifications, sync: settingsSync(phoneNotificationsModel))))
+                for (state, hosts) in hostLists {
+                    surfaces += [
+                        Surface(
+                            name: "daemon-hosts" + state + suffix, width: 760, colorScheme: scheme,
+                            view: settingsWindow(.daemon, sync: settingsSync(devicesModel, hosts: hosts))),
+                        Surface(
+                            name: "daemon-hosts" + state + "-phone" + suffix, width: 390, colorScheme: scheme,
+                            view: phonePane(.daemon, sync: settingsSync(phoneDevicesModel, hosts: hosts))),
+                    ]
+                }
                 // Inside the staleness threshold, so the gate reads current.
                 let healthSync = settingsSync(devicesModel, store: healthStore, age: 30)
                 let phoneHealthSync = settingsSync(phoneDevicesModel, store: healthStore, age: 30)
@@ -2157,6 +2178,38 @@
                 }
             }
 
+            // What declaring a host lost covers (#2168): the notice that
+            // offers it, and the concluded notice, which keeps the list.
+            let unreachable = ExecutionHostFixtures.unreachableNotice()
+            let declaredLost = ExecutionHostFixtures.declaredLostNotice()
+            let offered = await validatedDecision(unreachable)
+            let lostStore = InboxStore(client: client)
+            lostStore.replaceAll(with: [declaredLost])
+            await preloadReferences(declaredLost.item, into: lostStore)
+            for (suffix, width) in [("", canvasWidth), ("-phone", CGFloat(390))] {
+                for scheme in [ColorScheme.light, .dark] {
+                    for (name, snapshot, store, model) in [
+                        ("host_loss", unreachable, offered.store, offered.model as DecisionModel?),
+                        ("host_lost", declaredLost, lostStore, nil),
+                    ] {
+                        surfaces.append(
+                            Surface(
+                                name: "decision-system_health-\(name)" + suffix + (scheme == .dark ? "-dark" : ""),
+                                width: width, colorScheme: scheme, nativeAppearance: true,
+                                view: AnyView(
+                                    DecisionDetailView(
+                                        store: store, itemID: snapshot.item.id,
+                                        loadsAttachments: false, showsValidationProgress: false,
+                                        now: screenshotNow, model: model
+                                    )
+                                    .screenshotCard(
+                                        snapshot.item, at: dynamicTypeSize, compactLayout: width < canvasWidth
+                                    )
+                                    .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
+                    }
+                }
+            }
+
             // Selection draws one way whatever Differentiate Without Color
             // says: the bar and the dropped border are geometry, so the pair
             // below pins the cue that setting relies on.
@@ -2487,6 +2540,35 @@
                                     usagePools: UsageFixtures.alternatesUsagePools(now: screenshotNow)
                                 )
                                 .screenshotCard(quota, at: dynamicTypeSize))))
+                    // A failed attempt that ran on another host (#2168):
+                    // Run Details names the host and its run account.
+                    var placed = AttentionFixtures.quotaFailure().item
+                    placed.execution_failure?.value1.admitted?.value1.isolation_class = "cordoned_host_process"
+                    placed.execution_failure?.value1.admitted?.value1.execution_host_id =
+                        ExecutionHostFixtures.studioID
+                    for (suffix, width) in [("", canvasWidth), ("-phone", CGFloat(390))] {
+                        for scheme in [ColorScheme.light, .dark] {
+                            surfaces.append(
+                                Surface(
+                                    name: "decision-execution_failure-host" + suffix
+                                        + (scheme == .dark ? "-dark" : ""),
+                                    width: width, colorScheme: scheme, nativeAppearance: true,
+                                    view: AnyView(
+                                        DecisionDetailView(
+                                            store: store,
+                                            itemID: snapshot.item.id,
+                                            expandedDisclosures: [.runDetails],
+                                            graphics: graphics,
+                                            loadsAttachments: false,
+                                            showsValidationProgress: false,
+                                            now: screenshotNow
+                                        )
+                                        .screenshotCard(
+                                            placed, at: dynamicTypeSize, compactLayout: width < canvasWidth
+                                        )
+                                        .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
+                        }
+                    }
                     // An import refusal of the run's evidence (#3180): the
                     // cause names invalid evidence rather than unknown.
                     surfaces.append(
@@ -3462,9 +3544,12 @@
             // draws its move menu under the callout (#869).
             // A task line whose model its enrollment doesn't serve names the
             // refused part as the task's guidance (#2992).
+            // A cordoned launch behind older ones, and one whose host has no
+            // limit set, say which wait needs the operator (#2168).
             for (name, slug) in [
                 ("Machine capacity", "machine-capacity"), ("Usage pool", "usage-pool"),
                 ("Quota window", "quota-window"), ("Model unserved", "model-unserved"),
+                ("Cordoned launch", "cordoned-launch"), ("Cordoned launch unset", "cordoned-launch-unset"),
             ] {
                 let wait = HoldPresentationFixtures.make(name)
                 var waitTask = approvalFixture.task
@@ -3687,6 +3772,28 @@
                             coordinator: revisedCoordinator,
                             snapshot: TaskHistoryFixtures.snapshot(revisedHistory), onOpenRun: { _ in }
                         ).screenshotContent(revisedHistory, disclosures: everythingOpen))))
+            // An earlier run's recorded hold in its Run Details (#2168): how
+            // many launches were ahead, then what closed each host.
+            var heldHistory = revisedHistory
+            let heldSection = heldHistory.sections.count - 1
+            let heldRunID = heldHistory.sections[heldSection].runs[0].run_id
+            heldHistory.sections[heldSection].runs[0].hold = .init(
+                value1: ExecutionHostFixtures.hold(runID: heldRunID))
+            for (width, scheme) in [
+                (CGFloat(820), ColorScheme.light), (820, .dark), (390, .light), (390, .dark),
+            ] {
+                surfaces.append(
+                    Surface(
+                        name: "task-hold-run-details-\(Int(width))-\(scheme)", width: width, colorScheme: scheme,
+                        nativeAppearance: true,
+                        view: AnyView(
+                            TaskPageView(
+                                coordinator: revisedCoordinator,
+                                snapshot: TaskHistoryFixtures.snapshot(heldHistory), onOpenRun: { _ in }
+                            )
+                            .screenshotContent(heldHistory, disclosures: everythingOpen)
+                            .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
+            }
             // A task in each stage the page names (#1923): the stage on the
             // chip, on the hold callout at Verification, and at the newest
             // start point of the rail.
@@ -3989,14 +4096,34 @@
                             .screenshotContent(timeline)
                         )))
             }
+            // Attempts placed among several hosts (#2168): the attempt line
+            // and its Admission Details name each one's host, and the
+            // cordoned attempt names that host's run account.
+            for scheme in [ColorScheme.light, .dark] {
+                for (tail, width) in [("", CGFloat?.none), ("-390", 390)] {
+                    surfaces.append(
+                        Surface(
+                            name: "run-timeline-hosts" + tail + (scheme == .dark ? "-dark" : ""), width: width,
+                            colorScheme: scheme, nativeAppearance: true,
+                            view: AnyView(
+                                RunTimelineView(
+                                    coordinator: coordinator, snapshot: activeRun, expandsAdmissionDetails: true
+                                )
+                                .screenshotContent(ExecutionHostFixtures.placedTimeline())
+                                .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
+                }
+            }
             // The run timeline's hold callout with each capacity hold's
             // recorded fact (#1599): the full pool, the machine's memory
             // reservations, and a stored identity_parallelism hold, which
             // names no pool and so states no fact.
             // An admission hold names the selection part it refused (#2992).
+            // A cordoned launch's hold says what closed each host considered,
+            // or the one host without naming it (#2168).
             for (name, slug) in [
                 ("Usage pool", "usage-pool"), ("Machine capacity", "machine-capacity"), ("Capacity", "identity"),
-                ("Model unserved", "model-unserved"),
+                ("Model unserved", "model-unserved"), ("Cordoned launch", "cordoned-launch"),
+                ("Cordoned launch unset", "cordoned-launch-one-host"),
             ] {
                 guard let hold = HoldPresentationFixtures.hold(name, runID: activeRun.run.id) else {
                     preconditionFailure("\(name) has no recorded hold fixture")
@@ -4005,6 +4132,7 @@
                 heldRun.run.hold_reason = .init(value1: hold.reason)
                 var heldTimeline = timeline
                 heldTimeline.hold = .init(value1: hold)
+                let hosts = slug.hasSuffix("one-host") ? ExecutionHostNames() : ExecutionHostsScreenshots.names
                 for width in [CGFloat(390), CGFloat(820)] {
                     for scheme in [ColorScheme.light, .dark] {
                         surfaces.append(
@@ -4013,7 +4141,8 @@
                                 colorScheme: scheme, nativeAppearance: true,
                                 view: AnyView(
                                     RunTimelineView(coordinator: coordinator, snapshot: heldRun)
-                                        .screenshotContent(heldTimeline))))
+                                        .screenshotContent(heldTimeline)
+                                        .environment(\.executionHostNames, hosts))))
                     }
                 }
             }
@@ -4939,6 +5068,22 @@
                     colorScheme: .dark,
                     view: AnyView(
                         ConsequenceSheet(action: .decline, item: declineItem, submit: {}, cancel: {}))))
+            // Declaring a host lost lists what it covers (#2168).
+            for (suffix, width) in [("", CGFloat(380)), ("-phone", 390)] {
+                for scheme in [ColorScheme.light, .dark] {
+                    surfaces.append(
+                        Surface(
+                            name: "consequence-sheet-host-loss" + suffix + (scheme == .dark ? "-dark" : ""),
+                            width: width,
+                            colorScheme: scheme,
+                            view: AnyView(
+                                ConsequenceSheet(
+                                    action: .declare_host_lost, item: ExecutionHostFixtures.unreachableNotice().item,
+                                    submit: {}, cancel: {}
+                                )
+                                .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
+                }
+            }
 
             // The menu-bar panel in the states the chrome handoff pins:
             // healthy by day with the inbox row under the pointer, a daemon
@@ -6009,6 +6154,15 @@
                         observed_at: RunFixtures.screenshotInstant)
                 ],
                 review: nil, admissions: [], outcomes: RunFixtures.noOutcomes)
+            // The working page once its attempt is admitted on another host
+            // (#2168): Current Run's line names it.
+            var placed = liveWriter
+            placed.invocations = []
+            placed.admissions = [
+                RunFixtures.writerAdmission(
+                    writer, at: RunFixtures.screenshotInstant, isolationClass: "cordoned_host_process")
+            ]
+            placed.admissions[0].execution_host_id = ExecutionHostFixtures.studioID
             // An external review's round 2 while it verifies: Current Run
             // shows the round, and the rail starts Verification (#3446).
             var externalRound = TaskStageFixtures.page(TaskHistoryFixtures.externalRoundVerifying())
@@ -6053,6 +6207,7 @@
                 ("task-page-several", several, Optional(question), false, [], []),
                 ("task-page-working", working, nil, false, [], []),
                 ("task-page-live-writer", working, nil, false, [], [liveWriter]),
+                ("task-page-host", working, nil, false, [], [placed]),
                 ("task-page-external-round", externalRound, nil, false, [], []),
                 ("task-page-finished", finished, nil, false, [], []),
             ] {
@@ -6084,7 +6239,9 @@
                                         decisionIdentifiers: leading.map {
                                             DecisionDetailView.identifierRows(
                                                 $0.item, proposalFacts: nil, effectProposalFacts: nil)
-                                        } ?? []))))
+                                        } ?? []
+                                    )
+                                    .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
                     }
                 }
             }
