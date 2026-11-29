@@ -552,6 +552,8 @@ func (a appleBackend) Publish(
 	scheme := "auto"
 	registryContainer := ""
 	registryToken := ""
+	registryOwner := ""
+	portLockDir := ""
 	reusedRegistry := false
 	var releaseRegistryLease func() error
 	cleanup := func() error {
@@ -585,6 +587,7 @@ func (a appleBackend) Publish(
 		if dirErr != nil {
 			return publication{}, dirErr
 		}
+		portLockDir = lockDir
 		releaseRegistryLease, err = acquireLocalRegistryLease(
 			ctx, lockDir, spec.LocalRegistryPort,
 		)
@@ -621,6 +624,8 @@ func (a appleBackend) Publish(
 			}
 			// This invocation verified but did not create the retained
 			// service, so it must not inherit cleanup ownership.
+			// Keep the owner label for the build record.
+			registryOwner = registryToken
 			registryContainer = ""
 			registryToken = ""
 			reusedRegistry = true
@@ -672,6 +677,7 @@ func (a appleBackend) Publish(
 			if identityErr == nil {
 				registryContainer = containerID
 				registryToken = token
+				registryOwner = token
 			} else {
 				recoverErr = a.recoverOwnedContainer(context.WithoutCancel(ctx), token)
 				if runErr == nil {
@@ -796,6 +802,12 @@ func (a appleBackend) Publish(
 	// until the recorder disarms it.
 	published.discard = discardResidue
 	discardTransferred = true
+	if spec.LocalRegistryPort != 0 {
+		lockDir, port, owner, started := portLockDir, spec.LocalRegistryPort, registryOwner, !reusedRegistry
+		published.recordBuild = func(databasePath string) error {
+			return recordRegistryBuild(lockDir, port, owner, databasePath, started)
+		}
+	}
 	published.release = releaseRegistryLease
 	releaseRegistryLease = nil
 	return published, nil

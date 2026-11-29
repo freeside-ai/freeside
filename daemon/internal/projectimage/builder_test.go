@@ -121,6 +121,9 @@ type fakeBackend struct {
 	cleanups              int
 	discards              int
 	leaseReleases         int
+	logRecordBuild        bool
+	recordBuildErr        error
+	recordedDBs           []string
 	publicationLog        []string
 }
 
@@ -247,7 +250,7 @@ func (f *fakeBackend) emit(spec runSpec, result runResult) runResult {
 
 func (f *fakeBackend) Publish(_ context.Context, spec publishSpec) (publication, error) {
 	f.publishes = append(f.publishes, spec)
-	return publication{
+	pub := publication{
 		Ref: f.published,
 		cleanup: func(context.Context) error {
 			f.cleanups++
@@ -264,7 +267,17 @@ func (f *fakeBackend) Publish(_ context.Context, spec publishSpec) (publication,
 			f.publicationLog = append(f.publicationLog, "release")
 			return nil
 		},
-	}, nil
+	}
+	if spec.LocalRegistryPort != 0 {
+		pub.recordBuild = func(db string) error {
+			f.recordedDBs = append(f.recordedDBs, db)
+			if f.logRecordBuild {
+				f.publicationLog = append(f.publicationLog, "record-build")
+			}
+			return f.recordBuildErr
+		}
+	}
+	return pub, nil
 }
 
 func validRequest() Request {
@@ -1109,4 +1122,70 @@ func TestBuildFromLocalSourceMakesNoForgeRequest(t *testing.T) {
 		got.Environment.PackageLockSHA256 != manifestSHA256([]byte(`{"lockfileVersion":3}`)) {
 		t.Fatalf("result = %+v", got)
 	}
+}
+
+func TestBuildRecordsRegistryBuildBeforeRecorderAndFailsClosed(t *testing.T) {
+	t.Parallel()
+	const dbPath = "/state/freeside.db"
+
+	t.Run("writes build record before image row while lease is held", func(t *testing.T) {
+		t.Parallel()
+		backend := newFakeBackend()
+		backend.logRecordBuild = true
+		builder := newBuilder(&fakeSource{}, backend, t.TempDir())
+		builder.databasePath = dbPath
+		builder.record = func(context.Context, domain.ProjectImage) error {
+			backend.publicationLog = append(backend.publicationLog, "record-image")
+			return nil
+		}
+		if _, err := builder.Build(t.Context(), validRequest()); err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+		if !slices.Equal(backend.recordedDBs, []string{dbPath}) {
+			t.Fatalf("recordedDBs = %v, want [%s]", backend.recordedDBs, dbPath)
+		}
+		if want := []string{"record-build", "record-image", "release"}; !slices.Equal(backend.publicationLog, want) {
+			t.Fatalf("publicationLog = %v, want %v", backend.publicationLog, want)
+		}
+	})
+
+	t.Run("build record failure aborts before image row and cleans up", func(t *testing.T) {
+		t.Parallel()
+		backend := newFakeBackend()
+		backend.logRecordBuild = true
+		backend.recordBuildErr = errors.New("disk full")
+		builder := newBuilder(&fakeSource{}, backend, t.TempDir())
+		builder.databasePath = dbPath
+		recorded := false
+		builder.record = func(context.Context, domain.ProjectImage) error {
+			recorded = true
+			return nil
+		}
+		if _, err := builder.Build(t.Context(), validRequest()); err == nil {
+			t.Fatal("Build succeeded despite build-record failure")
+		}
+		if recorded {
+			t.Fatal("Build recorded image row after build-record failure")
+		}
+		if want := []string{"record-build", "discard", "cleanup", "release"}; !slices.Equal(backend.publicationLog, want) {
+			t.Fatalf("publicationLog = %v, want %v", backend.publicationLog, want)
+		}
+	})
+
+	t.Run("shared registry has no build record hook", func(t *testing.T) {
+		t.Parallel()
+		backend := newFakeBackend()
+		backend.published = domain.ImageRef("ghcr.io/acme/freeside-project-freeasinbird-gh-imgup@" + testImageDigest)
+		builder := newBuilder(&fakeSource{}, backend, t.TempDir())
+		builder.databasePath = dbPath
+		req := validRequest()
+		req.LocalRegistryPort = 0
+		req.Registry = "ghcr.io/acme"
+		if _, err := builder.Build(t.Context(), req); err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+		if len(backend.recordedDBs) != 0 {
+			t.Fatalf("shared registry recorded dbs %v, want none", backend.recordedDBs)
+		}
+	})
 }

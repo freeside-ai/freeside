@@ -38,7 +38,7 @@ const (
 // lane's own checkout and never reaches the forge, so it carries no GitHub
 // authority at all.
 func newProjectImageRebuild(
-	cfg ClaudeDriverConfig, st *store.Store, memory *engine.DaemonMemory,
+	cfg ClaudeDriverConfig, dbPath string, st *store.Store, memory *engine.DaemonMemory,
 ) (*engine.ProjectImageRebuild, error) {
 	if cfg.Rebuild.BaseBuildRef == "" {
 		return nil, nil
@@ -49,6 +49,7 @@ func newProjectImageRebuild(
 	}
 	builder, err := projectimage.New(projectimage.Options{
 		ContainerPath: cfg.ContainerBin, TempDir: scratch, Log: os.Stderr,
+		DatabasePath: dbPath,
 		Record: func(ctx context.Context, image domain.ProjectImage) error {
 			return st.WriteInternal(ctx, func(tx *store.InternalTx) error {
 				return tx.RecordProjectImage(ctx, image)

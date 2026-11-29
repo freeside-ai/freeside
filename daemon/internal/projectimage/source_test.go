@@ -216,16 +216,22 @@ func TestNewRequiresAPrivateCredentialDirWithTokens(t *testing.T) {
 	if err := os.Chmod(shared, 0o750); err != nil { //nolint:gosec // G302: the shared directory the constructor must refuse
 		t.Fatal(err)
 	}
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	if err := os.WriteFile(dbPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, dir := range []string{"", shared} {
 		if _, err := New(Options{
-			GitPath: "/bin/sh", ContainerPath: "/bin/sh", Record: record, Tokens: tokens, CredentialDir: dir,
+			GitPath: "/bin/sh", ContainerPath: "/bin/sh", DatabasePath: dbPath,
+			Record: record, Tokens: tokens, CredentialDir: dir,
 		}); !errors.Is(err, ErrInvalidRequest) {
 			t.Errorf("New with credential directory %q = %v, want ErrInvalidRequest", dir, err)
 		}
 	}
 	dir := filepath.Join(t.TempDir(), "git-credentials")
 	builder, err := New(Options{
-		GitPath: "/bin/sh", ContainerPath: "/bin/sh", Record: record, Tokens: tokens, CredentialDir: dir,
+		GitPath: "/bin/sh", ContainerPath: "/bin/sh", DatabasePath: dbPath,
+		Record: record, Tokens: tokens, CredentialDir: dir,
 	})
 	if err != nil {
 		t.Fatal(err)

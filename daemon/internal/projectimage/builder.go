@@ -142,7 +142,12 @@ type Options struct {
 	// that denial makes it; New creates it 0700 and refuses one any other
 	// user can enter.
 	CredentialDir string
-	Record        func(context.Context, domain.ProjectImage) error
+	// DatabasePath is the existing Freeside SQLite database file that records
+	// this builder's images. New requires it to exist as a regular file and
+	// resolves symlinks so loopback registry builds record the canonical path
+	// retirement will later inspect.
+	DatabasePath string
+	Record       func(context.Context, domain.ProjectImage) error
 	// LookupRecordedRef reports whether a published image reference already
 	// backs a durably recorded ProjectImage row. Failure-path residue
 	// removal consults it before deleting, so a rebuild that reproduces an
@@ -184,6 +189,7 @@ type Builder struct {
 	// lookupRecordedBase guards a recorded agent base's publication as
 	// lookupRecordedRef guards a project image's.
 	lookupRecordedBase func(context.Context, string) (bool, error)
+	databasePath       string
 	tempDir            string
 	log                io.Writer
 	logDir             string
@@ -290,10 +296,11 @@ type publishSpec struct {
 }
 
 type publication struct {
-	Ref     domain.ImageRef
-	cleanup func(context.Context) error
-	discard func(context.Context) error
-	release func() error
+	Ref         domain.ImageRef
+	recordBuild func(databasePath string) error
+	cleanup     func(context.Context) error
+	discard     func(context.Context) error
+	release     func() error
 }
 
 // New constructs the production builder backed by git and Apple container.
@@ -310,6 +317,10 @@ func New(opts Options) (*Builder, error) {
 	if opts.Record == nil {
 		return nil, fmt.Errorf("project image recorder is required: %w", ErrInvalidRequest)
 	}
+	dbPath, err := resolveDatabasePath(opts.DatabasePath)
+	if err != nil {
+		return nil, err
+	}
 	if opts.Tokens != nil {
 		if err := privateCredentialDir(opts.CredentialDir); err != nil {
 			return nil, err
@@ -324,6 +335,7 @@ func New(opts Options) (*Builder, error) {
 		record:             opts.Record,
 		lookupRecordedRef:  opts.LookupRecordedRef,
 		lookupRecordedBase: opts.LookupRecordedBase,
+		databasePath:       dbPath,
 		tempDir:            opts.TempDir,
 		log:                opts.Log,
 		logDir:             opts.LogDir,
@@ -548,6 +560,11 @@ func (b *Builder) Build(
 	})
 	if err != nil {
 		return domain.ProjectImage{}, fmt.Errorf("construct project-image result: %w", err)
+	}
+	if published.recordBuild != nil {
+		if err := published.recordBuild(b.databasePath); err != nil {
+			return domain.ProjectImage{}, fmt.Errorf("record loopback registry build: %w", err)
+		}
 	}
 	if err := b.record(ctx, result); err != nil {
 		return domain.ProjectImage{}, fmt.Errorf("record project image: %w", err)
