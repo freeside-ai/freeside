@@ -49,6 +49,28 @@ var ErrNoPendingUpdateUndo = errors.New("no pending update undo")
 // path, so each moves aside with the database it belongs to.
 var sideFileSuffixes = []string{"-wal", "-shm", "-journal"}
 
+const (
+	updateUndoFailedSuffix = ".update-failed"
+	updateUndoStagedSuffix = ".update-restore"
+)
+
+// UpdateUndoPending reports whether an interrupted UndoUpdate has left its
+// set-aside (<dbPath>.update-failed) or staged (<dbPath>.update-restore) file
+// beside dbPath, using os.Lstat so symlinks are not followed. Any stat error
+// other than os.ErrNotExist is returned so callers fail closed.
+func UpdateUndoPending(dbPath string) (bool, error) {
+	for _, suffix := range []string{updateUndoFailedSuffix, updateUndoStagedSuffix} {
+		exists, err := pathExists(dbPath + suffix)
+		if err != nil {
+			return false, err
+		}
+		if exists {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // UpdateDrainLogEntry is one row of the update drain log with its row id,
 // which orders the log and lets two copies of it be compared row by row.
 type UpdateDrainLogEntry struct {
@@ -184,8 +206,8 @@ type UpdateUndoResult struct {
 //     the empty path while the undo was dead, and the set-aside file may be
 //     the only copy of the real data.
 func UndoUpdate(ctx context.Context, dbPath, checkpointPath, checkpointSHA256 string) (UpdateUndoResult, error) {
-	failedPath := dbPath + ".update-failed"
-	stagedPath := dbPath + ".update-restore"
+	failedPath := dbPath + updateUndoFailedSuffix
+	stagedPath := dbPath + updateUndoStagedSuffix
 	checkpointInfo, checkpointErr := os.Lstat(checkpointPath)
 	failedExists, err := pathExists(failedPath)
 	if err != nil {
