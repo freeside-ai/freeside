@@ -116,6 +116,8 @@ func sameRepositoryCheckout(a, b ServedProject) bool {
 // project fields meet, and to one name and branch per repository, which the
 // repository's loops, its tip watch, and its base fetches all read. The
 // list's first project must be the one the configuration's own fields name.
+// A project with no agent image is served only alone, under the
+// configuration's own recipe binding (ErrNoImageServedBeside).
 func (c ClaudeDriverConfig) validateServed() error {
 	if len(c.Served) == 0 {
 		return nil
@@ -131,8 +133,8 @@ func (c ClaudeDriverConfig) validateServed() error {
 		switch {
 		case project.ProjectID == "" || projects[project.ProjectID]:
 			return fmt.Errorf("served project %q is unnamed or listed twice", project.ProjectID)
-		case project.AgentImage == "":
-			return fmt.Errorf("served project %q has no agent image", project.ProjectID)
+		case project.AgentImage == "" && (c.RecipeBinding == nil || len(c.Served) != 1):
+			return fmt.Errorf("served project %q has no agent image: %w", project.ProjectID, ErrNoImageServedBeside)
 		case project.RepositoryID <= 0 || publish.ValidateRepository(project.Repo) != nil:
 			return fmt.Errorf("served project %q names no valid transport repository", project.ProjectID)
 		case publish.ValidateBranchName(project.BaseRef) != nil:
@@ -187,10 +189,10 @@ func leftOutForNoImage(project domain.ProjectID) LeftOutProject {
 	named := &HostCheckError{
 		Check: "project_image",
 		Evidence: fmt.Sprintf("project %q binds its recipe with recipe_binding and has no agent_image, "+
-			"so nothing can verify its candidates until #3627 lands", project),
-		Fix: "enable a project that has an image, or set this project's with freesided settings set " +
+			"and a project with no project image is served only alone, while other projects are enabled", project),
+		Fix: "disable the other projects, or set this project's image with freesided settings set " +
 			"-section agent_image after clearing recipe_binding",
-		Err: ErrNoProjectImage,
+		Err: ErrNoImageServedBeside,
 	}
 	return LeftOutProject{ProjectID: project, Err: named, Cause: named.Evidence, Fix: named.Fix}
 }

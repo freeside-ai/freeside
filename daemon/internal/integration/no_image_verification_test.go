@@ -2,11 +2,14 @@ package integration_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
@@ -215,5 +218,64 @@ func TestNoImageHistoryCommandFailsVerification(t *testing.T) {
 	assertNoImageRoom(t, p)
 	if port.count() != 0 {
 		t.Fatalf("a refused recipe ran %d checks", port.count())
+	}
+}
+
+// TestNoImageStoredSettingsReachAVerdict walks a no-image project from its
+// stored settings to a verified candidate: the installed daemon's project
+// authority grants its tasks the recipe binding the record holds, and the
+// candidate verifies as checks with no image room.
+func TestNoImageStoredSettingsReachAVerdict(t *testing.T) {
+	t.Parallel()
+	p, port := newNoImageHarness(t, mixedRecipe)
+	sections := map[domain.ProjectSettingsSection]string{
+		domain.ProjectSectionRepository: fmt.Sprintf(`{"repo":%q,"repository_id":%d,"base_ref":"main"}`,
+			fakePublicationRepo, p.profile.RepositoryID),
+		domain.ProjectSectionAllowedPaths:   `["README.md"]`,
+		domain.ProjectSectionApprovedRecipe: fmt.Sprintf("%q", p.recipeD),
+		domain.ProjectSectionRecipeBinding: fmt.Sprintf(
+			`{"repository":%q,"repository_id":%d,"commit_sha":%q,"recipe_digest":%q}`,
+			fakePublicationRepo, p.profile.RepositoryID, p.baseSHA, p.recipeD),
+	}
+	if err := p.store.Write(p.ctx, func(tx *store.WriteTx) error {
+		for _, section := range domain.AllProjectSettingsSections {
+			if value, ok := sections[section]; ok {
+				if _, err := tx.AppendProjectSettingsRevision(p.ctx, domain.ProjectSettingsInput{
+					ProjectID: p.projectID, Section: section, Value: json.RawMessage(value), SetBy: "cli:operator",
+				}, fakePublicationTime); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p.engineOptions = append(p.engineOptions, engine.WithProjectAuthority(func(
+		ctx context.Context, tx *store.ReadTx, project domain.ProjectID,
+	) (engine.ProjectAuthority, error) {
+		authority, err := daemoncompose.StoredProjectAuthority(ctx, tx, project)
+		// The harness composes no instance settings, so its admissions
+		// record no settings revisions.
+		authority.SettingsRevision = 0
+		return authority, err
+	}))
+	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
+	p.publishReady(t)
+	assertNoImageRoom(t, p)
+	if port.count() != 2 {
+		t.Fatalf("ran %d checks, want one per command", port.count())
+	}
+	var admission domain.ExecutionAdmission
+	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
+		var err error
+		admission, err = tx.GetExecutionAdmissionRecord(p.ctx, p.invocation)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if admission.RecipeBinding == nil || admission.RecipeBinding.CommitSHA != p.baseSHA ||
+		admission.Backend != string(domain.BackendCordonedHostProcess) {
+		t.Fatalf("writer admission = %+v, want the cordon under the stored recipe binding", admission)
 	}
 }

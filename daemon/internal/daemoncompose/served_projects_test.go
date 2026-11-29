@@ -541,10 +541,17 @@ func TestServedProjectsAreValidated(t *testing.T) {
 		change func(*ClaudeDriverConfig)
 		ok     bool
 	}{
-		"two projects":         {change: func(*ClaudeDriverConfig) {}, ok: true},
-		"another first":        {change: func(c *ClaudeDriverConfig) { c.ProjectID = "project-b" }},
-		"a project twice":      {change: func(c *ClaudeDriverConfig) { c.Served[1].ProjectID = "project-a" }},
-		"no image":             {change: func(c *ClaudeDriverConfig) { c.Served[1].AgentImage = "" }},
+		"two projects":    {change: func(*ClaudeDriverConfig) {}, ok: true},
+		"another first":   {change: func(c *ClaudeDriverConfig) { c.ProjectID = "project-b" }},
+		"a project twice": {change: func(c *ClaudeDriverConfig) { c.Served[1].ProjectID = "project-a" }},
+		"no image":        {change: func(c *ClaudeDriverConfig) { c.Served[1].AgentImage = "" }},
+		"no image, bound, beside another": {change: func(c *ClaudeDriverConfig) {
+			c.Served[0].AgentImage, c.AgentImage, c.RecipeBinding = "", "", &domain.RecipeBinding{}
+		}},
+		"no image, bound, alone": {change: func(c *ClaudeDriverConfig) {
+			*c = c.serving(c.Served[:1])
+			c.Served[0].AgentImage, c.AgentImage, c.RecipeBinding = "", "", &domain.RecipeBinding{}
+		}, ok: true},
 		"no repository":        {change: func(c *ClaudeDriverConfig) { c.Served[1].RepositoryID = 0 }},
 		"a malformed name":     {change: func(c *ClaudeDriverConfig) { c.Served[1].Repo = "owner" }},
 		"a malformed branch":   {change: func(c *ClaudeDriverConfig) { c.Served[1].BaseRef = "-x" }},
@@ -569,5 +576,47 @@ func TestAStoreCompositionServesNoFixedAuthority(t *testing.T) {
 	})
 	if !errors.Is(err, engine.ErrProjectSettingsRefused) {
 		t.Fatalf("a project with no settings = %v, want the stored authority to refuse it", err)
+	}
+}
+
+// TestAStoreCompositionServesANoImageProjectOnlyAlone: a composition grants
+// a no-image project's tasks its stored authority only when it serves that
+// project alone; one serving another project refuses them, and still grants
+// the projects that have an image.
+func TestAStoreCompositionServesANoImageProjectOnlyAlone(t *testing.T) {
+	t.Parallel()
+	const noImage, imaged = domain.ProjectID("project-gadgets"), domain.ProjectID("project-widgets")
+	st := storedDecisionStore(t, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
+		noImage: storedNoImageProject("acme/gadgets", 41), imaged: storedProject("acme/widgets", 42, "main"),
+	})
+	revisions := &domain.SettingsRevisions{Instance: 1, Project: 1}
+	alone := ClaudeDriverConfig{OperatingMode: domain.ModeUnattended, RecipeBinding: &domain.RecipeBinding{}}.serving(
+		[]ServedProject{{ProjectID: noImage, Repo: "acme/gadgets", RepositoryID: 41, BaseRef: "main", SettingsRevisions: revisions}})
+	beside := ClaudeDriverConfig{OperatingMode: domain.ModeUnattended}.serving([]ServedProject{{
+		ProjectID: imaged, Repo: "acme/widgets", RepositoryID: 42, BaseRef: "main",
+		AgentImage: "registry.local/agent-42@" + storedTestDigest, SettingsRevisions: revisions,
+	}})
+	for _, tc := range []struct {
+		name    string
+		cfg     ClaudeDriverConfig
+		project domain.ProjectID
+		refused bool
+	}{
+		{name: "the no-image project served alone", cfg: alone, project: noImage},
+		{name: "the no-image project beside another", cfg: beside, project: noImage, refused: true},
+		{name: "an image project beside it", cfg: beside, project: imaged},
+	} {
+		var authority engine.ProjectAuthority
+		err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+			var err error
+			authority, err = projectAuthoritySource(tc.cfg)(t.Context(), tx, tc.project)
+			return err
+		})
+		switch {
+		case tc.refused && (!errors.Is(err, engine.ErrProjectSettingsRefused) || !errors.Is(err, ErrNoImageServedBeside)):
+			t.Errorf("%s: %v, want ErrNoImageServedBeside", tc.name, err)
+		case !tc.refused && (err != nil || authority.ProjectID != tc.project):
+			t.Errorf("%s: %+v, %v; want its stored authority", tc.name, authority, err)
+		}
 	}
 }

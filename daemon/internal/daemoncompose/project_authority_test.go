@@ -138,15 +138,22 @@ func TestStoredProjectAuthorityRefuses(t *testing.T) {
 			t.Fatalf("error %v, want ErrProjectSettingsRefused for the binding mismatch", err)
 		}
 	})
-	// A start composes no driver for a no-image project, so no gate grants
-	// its tasks anything under another project's driver either (#3620).
-	t.Run("no project image", func(t *testing.T) {
-		t.Parallel()
-		st := seedRunSettings(t, storedInstanceSections(), storedProjectSections())
-		appendProjectSections(t, st, otherSettingsProject, noImageProjectSections())
-		if _, err := storedAuthority(t, st, otherSettingsProject); !errors.Is(err, engine.ErrProjectSettingsRefused) ||
-			!errors.Is(err, daemoncompose.ErrNoProjectImage) || !strings.Contains(err.Error(), "no agent_image") {
-			t.Fatalf("error %v, want ErrProjectSettingsRefused naming the missing image", err)
-		}
-	})
+}
+
+// TestStoredProjectAuthorityCarriesTheRecipeBinding: a project with no
+// project image passes the read with its stored recipe binding, which
+// admission then pins. Whether a composition grants it anything is the
+// composition's rule (TestAStoreCompositionServesANoImageProjectOnlyAlone).
+func TestStoredProjectAuthorityCarriesTheRecipeBinding(t *testing.T) {
+	t.Parallel()
+	st := seedRunSettings(t, storedInstanceSections(), storedProjectSections())
+	appendProjectSections(t, st, otherSettingsProject, noImageProjectSections())
+	authority, err := storedAuthority(t, st, otherSettingsProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binding := authority.RecipeBinding; binding == nil || binding.Repository != "acme/widgets" ||
+		binding.RepositoryID != 42 || binding.CommitSHA != strings.Repeat("c", 40) {
+		t.Fatalf("recipe binding = %+v, want the stored binding", binding)
+	}
 }
