@@ -340,9 +340,11 @@ type productionPublicationWorkflow struct {
 	hostVerificationRoom func(context.Context, productionPublicationTask) (verify.Room, HostVerificationAdmission, error)
 	// cordonedChecks runs a verification's check launches, and
 	// admitCordonedCheck admits a self-check to them
-	// (Engine.admitCordonedCheck). engine.New sets both; a host with no port
-	// admits nothing, and the verification holds.
+	// (Engine.admitCordonedCheck), or admitUncordonedCheck an uncordoned
+	// candidate's checks (Engine.admitUncordonedCheck). engine.New sets all
+	// three; a host with no port admits nothing, and the verification holds.
 	cordonedChecks                  CordonedCheckPorts
+	admitUncordonedCheck            func(context.Context, productionPublicationTask, domain.RunnerBackendClass, int) (domain.CordonedCheckAdmission, error)
 	admitCordonedCheck              func(context.Context, productionPublicationTask, int) (domain.CordonedCheckAdmission, error)
 	beginTaskWork                   func(context.Context, domain.RunID) (context.Context, func(), error)
 	claimDispatch                   func(context.Context, domain.RunID) error

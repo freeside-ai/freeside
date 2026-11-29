@@ -12,8 +12,9 @@ import (
 
 // TestRunTimelineVerifications pins the timeline's verifications (#3627):
 // one entry per verification in the order its commands were recorded, each
-// entry's commands in recipe order, and the verdict's class cordoned when
-// any command ran as a cordoned check, the shared class when the placed
+// entry's commands in recipe order, and the verdict's class uncordoned when
+// any command ran as an uncordoned check, cordoned when any ran as a cordoned
+// one, the shared class when the placed
 // commands agree, and null when they differ or none recorded a placement.
 func TestRunTimelineVerifications(t *testing.T) {
 	t.Parallel()
@@ -22,6 +23,7 @@ func TestRunTimelineVerifications(t *testing.T) {
 	cordoned, ward, host := domain.BackendCordonedHostProcess,
 		domain.RunnerBackendClass("fresh_vm_read_only_volume_handoff"),
 		domain.BackendCredentialFreeHostVerification
+	uncordoned := domain.BackendUncordonedDesktopHostProcess
 	daemonHost := domain.DaemonHostID
 	command := func(invocation domain.InvocationID, ordinal int, room string, class *domain.RunnerBackendClass) domain.VerificationCommand {
 		recorded := domain.VerificationCommand{InvocationID: invocation, RunID: f.run.ID, Ordinal: ordinal, Room: room}
@@ -34,6 +36,8 @@ func TestRunTimelineVerifications(t *testing.T) {
 		return tx.RecordVerificationCommands(ctx, []domain.VerificationCommand{
 			command("verify-checks", 1, "macos_host", &cordoned),
 			command("verify-checks", 0, "project_image", &ward),
+			command("verify-uncordoned", 0, "macos_host", &cordoned),
+			command("verify-uncordoned", 1, "macos_host", &uncordoned),
 			command("verify-mixed", 0, "project_image", &ward),
 			command("verify-mixed", 1, "macos_host", &host),
 			command("verify-ward", 0, "project_image", &ward),
@@ -54,6 +58,10 @@ func TestRunTimelineVerifications(t *testing.T) {
 		{InvocationID: "verify-checks", IsolationClass: &cordoned, Commands: []signet.VerificationCommandFacts{
 			facts(command("verify-checks", 0, "project_image", &ward)),
 			facts(command("verify-checks", 1, "macos_host", &cordoned)),
+		}},
+		{InvocationID: "verify-uncordoned", IsolationClass: &uncordoned, Commands: []signet.VerificationCommandFacts{
+			facts(command("verify-uncordoned", 0, "macos_host", &cordoned)),
+			facts(command("verify-uncordoned", 1, "macos_host", &uncordoned)),
 		}},
 		{InvocationID: "verify-mixed", Commands: []signet.VerificationCommandFacts{
 			facts(command("verify-mixed", 0, "project_image", &ward)),

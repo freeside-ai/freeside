@@ -13,9 +13,10 @@ import (
 // shown under.
 type RunVerificationFacts struct {
 	InvocationID domain.InvocationID `json:"invocation_id"`
-	// IsolationClass is cordoned_host_process when any command ran as a
-	// cordoned check, since the verdict is then no stronger than that
-	// cordon. Otherwise it is the class every placed command shares, and
+	// IsolationClass is the uncordoned class when any command ran as an
+	// uncordoned check, and otherwise cordoned_host_process when any ran as a
+	// cordoned one, since the verdict is then no stronger than that check.
+	// Otherwise it is the class every placed command shares, and
 	// nil when no command recorded a placement or the placed commands ran
 	// under different classes; Commands shows each.
 	IsolationClass *domain.RunnerBackendClass `json:"isolation_class"`
@@ -68,17 +69,22 @@ func runVerificationFacts(
 // RunVerificationFacts.IsolationClass.
 func verdictClass(commands []VerificationCommandFacts) *domain.RunnerBackendClass {
 	var shared *domain.RunnerBackendClass
-	mixed := false
+	mixed, cordoned := false, false
 	for _, command := range commands {
 		switch {
 		case command.IsolationClass == nil:
 		case *command.IsolationClass == domain.BackendCordonedHostProcess:
-			return new(domain.BackendCordonedHostProcess)
+			cordoned = true
+		case command.IsolationClass.Uncordoned():
+			return command.IsolationClass
 		case shared == nil:
 			shared = command.IsolationClass
 		case *shared != *command.IsolationClass:
 			mixed = true
 		}
+	}
+	if cordoned {
+		return new(domain.BackendCordonedHostProcess)
 	}
 	if mixed {
 		return nil

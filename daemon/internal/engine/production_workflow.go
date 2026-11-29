@@ -2356,6 +2356,10 @@ func productionQuarantineNoticeFor(prefix, reason string) bool {
 		// text names it either.
 		return reason != ""
 	}
+	if prefix == uncordonedCheckRefusedPrefix {
+		// Its reason names the class and the settings.
+		return reason != ""
+	}
 	if prefix == productionScopeQuarantinePrefix {
 		return reason == productionQuarantineScopeConflict
 	}

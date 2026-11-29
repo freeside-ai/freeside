@@ -14653,7 +14653,7 @@ public enum Components {
         public struct RunVerificationFacts: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/RunVerificationFacts/invocation_id`.
             public var invocation_id: Swift.String
-            /// The class the verdict is shown under: cordoned_host_process when any command ran as a cordoned check, since the verdict is then no stronger than that cordon; otherwise the class every placed command shares. Null when no command recorded a placement or the placed commands ran under different classes; commands names each.
+            /// The class the verdict is shown under: the uncordoned class when any command ran as an uncordoned check, otherwise cordoned_host_process when any ran as a cordoned check, since the verdict is then no stronger than that check; otherwise the class every placed command shares. Null when no command recorded a placement or the placed commands ran under different classes; commands names each.
             ///
             ///
             /// - Remark: Generated from `#/components/schemas/RunVerificationFacts/isolation_class`.
@@ -14666,7 +14666,7 @@ public enum Components {
             ///
             /// - Parameters:
             ///   - invocation_id:
-            ///   - isolation_class: The class the verdict is shown under: cordoned_host_process when any command ran as a cordoned check, since the verdict is then no stronger than that cordon; otherwise the class every placed command shares. Null when no command recorded a placement or the placed commands ran under different classes; commands names each.
+            ///   - isolation_class: The class the verdict is shown under: the uncordoned class when any command ran as an uncordoned check, otherwise cordoned_host_process when any ran as a cordoned check, since the verdict is then no stronger than that check; otherwise the class every placed command shares. Null when no command recorded a placement or the placed commands ran under different classes; commands names each.
             ///   - commands: The verification's commands in recipe order.
             public init(
                 invocation_id: Swift.String,

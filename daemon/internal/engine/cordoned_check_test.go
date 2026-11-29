@@ -78,8 +78,10 @@ func (p *fakeCheckPort) snapshot() (checks []CordonedCheck, recovered, released 
 // TestSelectVerificationRoute is the selection rule over a run's record:
 // cordoned writers alone self-check an image project's candidate, a warded
 // writer, a hand-back, or no writer keeps the slot executor, a project with
-// no image self-checks every candidate, and a writer of any other class
-// holds. A specifier or a reviewer is never a writer.
+// no image self-checks every candidate, any uncordoned writer sends the
+// candidate to uncordoned checks of the class that covers every one of them,
+// whoever else wrote it, and a writer of any other class holds. A specifier
+// or a reviewer is never a writer.
 func TestSelectVerificationRoute(t *testing.T) {
 	t.Parallel()
 	runID := domain.RunID("run-1")
@@ -95,7 +97,9 @@ func TestSelectVerificationRoute(t *testing.T) {
 	handBack := []domain.PublicationSuccessor{{RunID: runID, Origin: domain.PublicationSuccessorHandBack}}
 	cordoned := implementer(domain.BackendCordonedHostProcess)
 	warded := implementer(domain.BackendFreshVMReadOnlyVolumeHandoff)
-	uncordoned := implementer(domain.BackendUncordonedSimulatorHostProcess)
+	simulator := implementer(domain.BackendUncordonedSimulatorHostProcess)
+	desktop := writer(remediationInvocationID(runID, 1), domain.BackendUncordonedDesktopHostProcess)
+	unnamed := writer(remediationInvocationID(runID, 2), domain.BackendCredentialFreeHostVerification)
 
 	for _, tc := range []struct {
 		name       string
@@ -103,6 +107,9 @@ func TestSelectVerificationRoute(t *testing.T) {
 		admissions []domain.ExecutionAdmission
 		chain      []domain.PublicationSuccessor
 		want       verificationRoute
+		// class is the uncordoned class the route names; cordoned for a
+		// self-check, and none for any other.
+		class domain.RunnerBackendClass
 	}{
 		{name: "cordoned writer only", admissions: []domain.ExecutionAdmission{cordoned}, want: routeSelfCheck},
 		{
@@ -123,14 +130,44 @@ func TestSelectVerificationRoute(t *testing.T) {
 			name: "no image, warded writer and hand-back", noImage: true,
 			admissions: []domain.ExecutionAdmission{warded}, chain: handBack, want: routeSelfCheck,
 		},
-		{name: "uncordoned writer", admissions: []domain.ExecutionAdmission{cordoned, uncordoned}, want: routeHold},
 		{
-			name: "no image, uncordoned writer", noImage: true,
-			admissions: []domain.ExecutionAdmission{uncordoned}, want: routeHold,
+			name: "uncordoned writer", admissions: []domain.ExecutionAdmission{specifier, simulator},
+			want: routeUncordonedCheck, class: domain.BackendUncordonedSimulatorHostProcess,
+		},
+		{
+			name: "cordoned and uncordoned writers", admissions: []domain.ExecutionAdmission{cordoned, desktop},
+			want: routeUncordonedCheck, class: domain.BackendUncordonedDesktopHostProcess,
+		},
+		{
+			name: "warded and uncordoned writers", admissions: []domain.ExecutionAdmission{warded, desktop},
+			want: routeUncordonedCheck, class: domain.BackendUncordonedDesktopHostProcess,
+		},
+		{
+			name: "uncordoned writer, hand-back", admissions: []domain.ExecutionAdmission{simulator}, chain: handBack,
+			want: routeUncordonedCheck, class: domain.BackendUncordonedSimulatorHostProcess,
+		},
+		{
+			name: "no image, uncordoned writer", noImage: true, admissions: []domain.ExecutionAdmission{simulator},
+			want: routeUncordonedCheck, class: domain.BackendUncordonedSimulatorHostProcess,
+		},
+		{
+			name: "two uncordoned classes", admissions: []domain.ExecutionAdmission{simulator, desktop},
+			want: routeUncordonedCheck, class: domain.BackendUncordonedSimulatorDesktopHostProcess,
+		},
+		{
+			name: "uncordoned writer and a class with no room", admissions: []domain.ExecutionAdmission{simulator, unnamed},
+			want: routeHold,
+		},
+		{
+			name: "no image, a class with no room", noImage: true, admissions: []domain.ExecutionAdmission{unnamed},
+			want: routeHold,
 		},
 	} {
-		if got := selectVerificationRoute(runID, tc.noImage, tc.admissions, tc.chain); got != tc.want {
-			t.Errorf("%s: route = %q, want %q", tc.name, got, tc.want)
+		if tc.want == routeSelfCheck {
+			tc.class = domain.BackendCordonedHostProcess
+		}
+		if got, class := selectVerificationRoute(runID, tc.noImage, tc.admissions, tc.chain); got != tc.want || class != tc.class {
+			t.Errorf("%s: route = %q as %q, want %q as %q", tc.name, got, class, tc.want, tc.class)
 		}
 	}
 }
@@ -165,6 +202,7 @@ func TestCordonedSelfCheckAdmitsRunsAndReleases(t *testing.T) {
 	w := &productionPublicationWorkflow{
 		store: f.store, attention: f.signet, now: func() time.Time { return *f.now }, running: running,
 		cordonedChecks: ports, admitCordonedCheck: engine.admitCordonedCheck,
+		admitUncordonedCheck: engine.admitUncordonedCheck,
 	}
 	task := verificationTask(c.runID, c.id)
 	invocation := task.verificationInvocationID()

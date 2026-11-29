@@ -191,8 +191,9 @@ func (w *productionPublicationWorkflow) recordPublicationEnvironmentHold(
 // is not ready; machine_capacity, or the can-never-fit notice, for a verification job the
 // memory budget refused, under the invocation that reserved;
 // cordoned_launch_cap or backend_not_conformant for a verification whose
-// cordoned checks wait for a place or can't be admitted (admitChecks), under
-// the verification invocation;
+// checks wait for a place or can't be admitted (admitChecks), under
+// the verification invocation, with a notice naming the setting when the
+// project's settings are what refuses them;
 // image_upkeep_pending for a task waiting on an image (a re-entry whose base
 // waits on upkeep, or a rebuild the busy builder could not start), and
 // publication_environment for any other environmental back-off. A
@@ -251,9 +252,18 @@ func (w *productionPublicationWorkflow) recordRetryableHold(
 		reason = domain.HoldBackendNotConformant
 	}
 	if reason != "" {
-		return w.store.Write(ctx, func(tx *store.WriteTx) error {
+		var (
+			refused   *uncordonedCheckRefused
+			noticeErr error
+		)
+		if errors.As(err, &refused) {
+			// The hold's reason can't say which setting is off.
+			noticeErr = recordProductionQuarantine(ctx, w.store, w.attention, uncordonedCheckRefusedPrefix,
+				task.RunID, task.ProjectID, uncordonedCheckRefusedReason(refused))
+		}
+		return errors.Join(noticeErr, w.store.Write(ctx, func(tx *store.WriteTx) error {
 			return recordRunHold(ctx, tx, task.RunID, invocationID, reason, holdDetailFor(err), w.now().UTC())
-		})
+		}))
 	}
 	var pending *ImageUpkeepPendingError
 	upkeep := errors.As(err, &pending)
