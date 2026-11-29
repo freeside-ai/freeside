@@ -2,9 +2,14 @@
 
 Templates for the exit run's blocked notice, its gate table, and its
 operator checkpoints: the
-handover from `prod` that opens every run, five more on every run, a sixth
-when a seeded pass has a row that needs a device, and the hand back to
-`prod` that closes a run that paused it.
+handover from `prod` that opens every run, up to six more in between, and
+the hand back to `prod` that closes a run that paused it. The contract
+decides which of the six go out, and which rows (SKILL.md, Derive the Exit
+Contract): a device's rows only for a device the contract names, the
+specification list only with the gate on, and the seeded-pass list only for
+a row that needs a device. "Names" below includes a Mac row whose own
+condition holds, where the list says so. One of the six left with only its
+screenshot row isn't sent.
 When the owner delegates `prod`'s lifecycle commands for the run (SKILL.md,
 Lifecycle Delegation), you run the rows each list marks **Delegated**
 yourself and send the operator only the rest. Without a grant, send every
@@ -19,11 +24,12 @@ answers; between lists, ask the operator nothing. A row marked
 notification; the row says what to watch for, and you say when you sent
 it.
 
-Each row names the device, the action, and what to report back. The
-operator never reports what the record shows (status, timeline, delivery,
-spend): read those with `freesided inspect task` and `freesided follow
--snapshot`. Every list ends with the same last row: a screenshot of
-anything that looks wrong, on either device.
+Keep a list's own row numbers while you pick its rows, and renumber them
+when you send it. Each row names the device, the action, and what to report
+back. The operator never reports what the record shows (status, timeline,
+delivery, spend): read those with `freesided inspect task` and `freesided
+follow -snapshot`. Every list ends with the same last row: a screenshot of
+anything that looks wrong, on whichever device it shows.
 
 ## Blocked Notice
 
@@ -61,6 +67,8 @@ exit-proof unit that no Exit bullet covers. The trigger names come from
 | <gate> | Seeded: <the mechanism the gate names and its command> (seeded-condition proof) | <the card and where it shows, the state, or "record only"> | <same> | On its seeded pass, or the rehearsal when the seed rides it |
 | <gate> | None: <why no condition or alert reaches it; what would give it a trigger> | Not measurable | Not measurable | Recorded before launch |
 ```
+
+A device no clause names reads "Not in this run" in every row.
 
 Where a card shows: a decision card is in the inbox, marked unviewed until
 someone opens it on either device; a system-health finding (`stall`,
@@ -109,7 +117,13 @@ starts.
 install with the `prod` installer (SKILL.md, The Environment Checkpoint).
 Under a delegation you run them first, send rows 3 onward renumbered from
 1, and open the message with one line that reports rows 1 and 2's
-results. Row 3, the iPhone install, stays the operator's.
+results. Row 3, the iPhone install, stays the operator's. When the run
+drops row 2, there is no install to run or report; when only the
+screenshot row is left, report row 1's result in your next message instead.
+
+**Rows by device:** row 2 only when the contract names the Mac or a Mac
+row's own condition holds (list 2, rows 5 and 6); rows 3 to 5 only when it
+names the iPhone.
 
 ```markdown
 **Environment check before launch.** Please do each and reply with the
@@ -125,8 +139,8 @@ result per line.
 | 6 | Either | Anything that looks wrong | A screenshot. |
 ```
 
-Drop row 5 when no gate depends on the liveness probe. On a failed row,
-the walkthrough says how to fix it (docs/production-walkthrough.md,
+Drop row 5 as well when no gate depends on the liveness probe. On a failed
+row, the walkthrough says how to fix it (docs/production-walkthrough.md,
 Prepare The Operator's Devices), and SKILL.md (The Environment Checkpoint)
 says which failures change the run.
 
@@ -135,38 +149,44 @@ says which failures change the run.
 Sent once the deputy's readiness line is out. Never put the pairing code in
 a shared log; send it only in this message.
 
+**Rows by device:** row 1 only when the contract names the Mac, or row 5 or
+6 is in the list; rows 2 and 7 only when it names the iPhone. Rows 5 and 6
+each go by their own condition, whatever the contract names.
+
 ```markdown
 **Pair and check health.** The run's daemon is at `<api_url>`.
 
 | # | Device | Action | Report back |
 | --- | --- | --- | --- |
 | 1 | Mac | Pair with the code `<code>` (expires `<time>`) | Paired, or the error. |
-| 2 | iPhone | Pair with the same code, or ask me for a fresh one | Paired, or the error. |
+| 2 | iPhone | Pair with the code `<code>`, or ask me for a fresh one | Paired, or the error. |
 | 3 | iPhone | Turn this device's notifications on (Settings > Notifications), then follow the steps shown there: in the ntfy app, subscribe to the topic **Copy Topic** copies | On and subscribed. |
 | 4 | iPhone | (after my step) Watch for the test notification I send once row 3 is done | Arrived or not. |
-| 5 | Mac | Retained root only: open Settings > System Health and resolve each open finding with the action its card offers | Each finding's title and the action taken. |
+| 5 | Mac | Retained root only, when an item needs a client action: open Settings > System Health and resolve each open finding with the action its card offers | Each finding's title and the action taken. |
 | 6 | Mac | Client-target mode only: in the composer, enter exactly `<source text>` and submit, once; if the result is lost, tell me rather than submitting again | Submitted, or what the client showed. |
-| 7 | iPhone | Sync, and open the run's task `<task title>` | It shows, and its current card. |
+| 7 | iPhone | (after my step) Sync, and open the run's task `<task title>` | It shows, and its current card. |
 | 8 | Either | Anything that looks wrong | A screenshot. |
 ```
 
-Drop rows 3 and 4 unless the gate table has a row that expects a
-notification. A phone paired to a fresh root has a topic it has never
-subscribed to, and the client shows **Copy Topic** only once the switch is
-on, so without row 3 a test notification has nowhere to arrive. A card's
-notification reaches the phone only for items opened after the switch went
-on, so row 3 comes before the first card the run needs notified.
+Drop rows 3 and 4 unless the contract names the iPhone and the gate table has
+a row that expects a notification. A phone paired to a fresh root has a topic
+it has never subscribed to, and the client shows **Copy Topic** only once the
+switch is on, so without row 3 a test notification has nowhere to arrive. A
+card's notification reaches the phone only for items opened after the switch
+went on, so row 3 comes before the first card the run needs notified.
 
 ## 3. Specification Approval
 
-Sent once the record shows the open `spec_approval` item.
+Sent only when the specification gate is on, once the record shows the open
+`spec_approval` item. With the gate off the specification is accepted by
+policy and this list never goes out.
 
 ```markdown
 **Approve the specification.** Task `<task title>`.
 
 | # | Device | Action | Report back |
 | --- | --- | --- | --- |
-| 1 | iPhone | Open the specification card | The actions it offers; a screenshot. |
+| 1 | <device the contract names> | Open the specification card | The actions it offers; a screenshot. |
 | 2 | <device the contract names> | Approve it | Done. |
 | 3 | Either | Anything that looks wrong | A screenshot. |
 ```
@@ -178,8 +198,17 @@ the contract needs before the merge goes here; the merge is last. Under the
 human closure gate the pull request is a draft until the closure card is
 decided, so the closure card's rows (1 and 2) come first and row 6 holds the
 merge until the pull request leaves draft. Drop rows 1, 2, and 6 when the
-gate is off or the source issue is not in the managed repository, since no
-card opens then.
+closure gate is off or the source issue is not in the managed repository,
+since no card opens then.
+
+**Rows by device:** rows 3, 5, and 7 on the Mac, and rows 4 and 5 on the
+iPhone, only when the contract names that device. Without row 7, you make the
+stopped-daemon check from the record (SKILL.md, Walk Through on Both Clients).
+Rows 1 and 2 follow the closure gate: when no clause names a device, they go
+to the client the operator picked for the card (SKILL.md, Run the Deputy, step
+4). A row 5 action taken on the forge, such as an external review, needs no
+client, so it goes out whenever the contract lists it. Rows 6, 8, and 9 need
+no client.
 
 ```markdown
 **Walk through the ready pull request, then merge.** Task `<task title>`,
@@ -187,8 +216,8 @@ PR <link>.
 
 | # | Device | Action | Report back |
 | --- | --- | --- | --- |
-| 1 | <device the contract names> | Open the source-issue closure card in the inbox (its statement starts "Merging head <head> into <base>") | Its statement and the actions it offers; a screenshot. |
-| 2 | <device the contract names> | <Approve it, or the decision the contract names: Approve With Changes with the resolves flag off, or Decline> | Done. |
+| 1 | <device> | Open the source-issue closure card in the inbox (its statement starts "Merging head <head> into <base>") | Its statement and the actions it offers; a screenshot. |
+| 2 | <device> | <Approve it, or the decision the contract names: Approve With Changes with the resolves flag off, or Decline> | Done. |
 | 3 | Mac | Open the ready card | The actions it offers; a screenshot. |
 | 4 | iPhone | Open the ready card | The actions it offers; a screenshot. |
 | 5 | <device> | <each action the contract lists: a card action, an external review, a Stop check> | <what the card or forge shows after it> |
@@ -202,7 +231,9 @@ PR <link>.
 
 Sent once the record shows the completion fact and the alerts are raised.
 You have already read each item in the record; the operator reports only
-what each device shows.
+what each device shows. Row 1 goes out only when the contract names the Mac
+and row 2 only when it names the iPhone. With neither, don't send the list:
+the record reads are the proof.
 
 ```markdown
 **Check the raised alerts.** These were raised by command to test that
@@ -222,12 +253,15 @@ or not" to the iPhone row's report only when the gate table expects one.
 
 ## 6. A Seeded Pass (When A Row Needs A Device)
 
-Sent only when a seeded-condition row's Expected cells name something a
-device shows, and only after the rehearsal has completed and list 1 has
-passed. The clients pair to the seeded pass's daemon, so send its pairing
-rows first (list 2, rows 1 and 2) when it isn't the daemon they are
-already paired to. A row whose Expected cells say "record only" needs no
-list.
+Sent only when a seeded-condition row's Expected cells name something a device
+shows, and only after the rehearsal has completed and list 1 has passed. The
+clients pair to the seeded pass's daemon, so send its pairing rows first (list
+2, rows 1 and 2) when it isn't the daemon they are already paired to. Rows 2
+and 3 go out only for a device the contract names. Row 1's approval is the
+pass's own step, so when the contract names no device, the operator picks the
+client that gives it and this list also carries that client's install row
+(list 1, row 2 or 3) and pairing row. A row whose Expected cells say "record
+only" needs no list.
 
 ```markdown
 **Check the seeded <condition>.** This condition is seeded to test what
@@ -235,7 +269,7 @@ the daemon does once it holds. Task `<task title>`.
 
 | # | Device | Action | Report back |
 | --- | --- | --- | --- |
-| 1 | <device the contract names> | Scenario pass only: approve the specification card, then keep the task open on both devices | Approved. |
+| 1 | <device the contract names> | Scenario pass only: approve the specification card, then keep the task open on each device named below | Approved. |
 | 2 | Mac | Open the task | The state it shows; a screenshot. |
 | 3 | iPhone | Open the task | The state it shows; a screenshot. |
 | 4 | <device the contract names> | <the action the gate names, such as Retry With Another Agent on a held run> | <what the card or task shows after it> |

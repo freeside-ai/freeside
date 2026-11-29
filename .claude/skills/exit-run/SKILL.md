@@ -1,6 +1,6 @@
 ---
 name: exit-run
-description: Run a live exit run, the real-backlog production exercise that closes a wave tracker or an ad hoc tracker. Drive freesided deputy against a real issue in a real project from the default-branch tip, walk the operator through the Mac and iPhone checks, file an issue per finding, propose exit dispositions and which findings to block exit on, and record the run, the dispositions, and the start order as a tracking comment on the tracker. Use when the user asks to "run the exit run", "run the exit exercise", "do the exit run for #N", "close out wave N with a real run", "prove the close condition", "run gh-imgup#<n> through production for #1211", or names a tracker plus a target issue to run, even without the words "exit run". Also use to run a tracker's mid-wave rehearsal (the fixture pass alone), to re-run a prior exit run, or to file and disposition a finished run's findings. Not for the fresh-context adversarial review (review-wave), wave planning (plan-wave), implementing an exit-required unit (ordinary work-unit flow), or a hermetic test run.
+description: Run a live exit run, the real-backlog production exercise that closes a wave tracker or an ad hoc tracker. Drive freesided deputy against a real issue in a real project from the default-branch tip, walk the operator through the device checks its proof names, file an issue per finding, propose exit dispositions and which findings to block exit on, and record the run, the dispositions, and the start order as a tracking comment on the tracker. Use when the user asks to "run the exit run", "run the exit exercise", "do the exit run for #N", "close out wave N with a real run", "prove the close condition", "run gh-imgup#<n> through production for #1211", or names a tracker plus a target issue to run, even without the words "exit run". Also use to run a tracker's mid-wave rehearsal (the fixture pass alone), to re-run a prior exit run, or to file and disposition a finished run's findings. Not for the fresh-context adversarial review (review-wave), wave planning (plan-wave), implementing an exit-required unit (ordinary work-unit flow), or a hermetic test run.
 ---
 
 # Exit Run
@@ -16,8 +16,9 @@ Three parties share it:
 
 - **You** drive the deputy and the forge, and write every record.
 - **The operator** does what needs a human or a physical device: hands
-  the App authority over from `prod` and back, pairs the Mac and iPhone,
-  approves the specification in a client, and exercises cards. Hand each
+  the App authority over from `prod` and back, pairs the devices the
+  contract names, approves the specification in a client when a clause
+  tests that gate, and exercises cards. Hand each
   of these over as an explicit checkpoint and wait; never assume it
   happened. Pipe every filled checkpoint list through
   `python3 -I scripts/check-checkpoint.py` before you send it, and send
@@ -72,7 +73,23 @@ remediator), judgment's, and review's, and whether it came from the
 tracker or the walkthrough's default (docs/production-walkthrough.md,
 Choose The Real Run's Writers). When the contract names a routing gate,
 also state the routing orders the run will set, each role's enrollment ids
-in order, and any drain-first account. Before that message, fetch
+in order, and any drain-first account.
+
+State the contract's two settings in the same message (Derive the Exit
+Contract), so the owner can correct either before any spend:
+
+- **The specification gate,** on or off, with the clause that turns it on.
+  When it is off, say it in these words: "No person approves the
+  specification: policy accepts it, and implementation starts with nobody
+  in between."
+- **The devices** the run will ask for, each with the clause that names it
+  or the condition that brings the Mac in, or that it asks for none. Add
+  each decision the run is already known to need a client for (the closure
+  card under the human closure gate), and that a card nobody planned for
+  would still ask for one. On a retained root, say that Preflight can still
+  bring the Mac in, for a health item only a client action closes.
+
+Before that message, fetch
 `origin/main` and run `python3 -I scripts/read-prod.py`, the read-only
 report on the installed `prod` (Hand Over From `prod`), and put its
 findings in the message: how far the installed build is behind `main`
@@ -170,13 +187,23 @@ order:
    Notes block. A tracker written before `docs/tracker-format.md` carries
    the close condition in its intro and the dispositions on its unit
    lines.
-2. The exit-proof unit, when the tracker has one. Wave planning lists
-   it under `### Owner-run`, and its Objective names this skill. Each of
-   its Acceptance lines is a row of the run record with its evidence
-   units. Its comments, and the status revisions on the tracker's
-   rehearsal comments, carry the owner calls made since planning (an
-   accepted rehearsal, a narrowed criterion). Where it and the tracker's
-   Exit section differ, say so in the go-ahead message; don't pick one.
+2. The proof unit this run evidences, when the tracker has one: a wave's
+   exit-proof unit, or an owner-run proof on an ad hoc tracker
+   (docs/coordination.md, Proof Units), whether or not its Objective names
+   this skill. Wave planning lists it under `### Owner-run`. "The exit-proof
+   unit" below means either. Run the clause check on its body now (Preflight,
+   first bullet): it needs no person and no handover, and a refusal stops the
+   run here. Each of its Acceptance clauses is a row of the run record, read
+   with its `Why live:`, `Host:`, and `Actor:` lines (docs/coordination.md,
+   Proof Units). For each `Replaced by:` line, read every unit it names. When
+   each has merged into the tip the run will use and its evidence exists there
+   (the test, or the record its Acceptance names), the clause is out of this
+   run and the record cites the unit. Otherwise the clause stays live,
+   whatever the tracker's Exit text already says. The unit's comments, and the
+   status revisions on the tracker's rehearsal comments, carry the owner calls
+   made since planning (an accepted rehearsal, a narrowed criterion). Where it
+   and the tracker's Exit section differ, say so in the go-ahead message;
+   don't pick one.
 3. Every prior exit-run comment on the same tracker, newest first. They
    carry the gates still open, the evidence gaps a previous run left (an
    action nobody exercised on a real item, a check that ran as a no-op), and
@@ -193,8 +220,10 @@ order:
    same defects recur across runs; the digest names them so you look for
    them on purpose.
 
-The written contract has six parts: the gates this run must satisfy; the
-gate table (below); the mode; the actions that must be exercised on real items, on which device
+The written contract has eight parts: the gates this run must satisfy; the
+gate table (below); the mode; the specification gate's setting, with the
+clause that sets it; the devices, each with the clause that names it; the
+actions that must be exercised on real items, on which device
 (the ready card's own actions belong on the list only under the rule in
 Walk Through below); the boundaries the record may rely on without proving
 (an accepted policy, an inactive configuration, a clean-break decision);
@@ -205,15 +234,42 @@ controlled defect in a dedicated challenge repository, never the real
 target (#1275 is the precedent), or record the gate as not measurable,
 before the run rather than after.
 
+**The live clauses decide two settings.** A clause out of this run decides
+neither. For a tracker with no proof unit, its Exit bullets stand in
+for the clauses, read by what each one says must be shown.
+
+- **The specification gate is on only when a clause tests it:** its claim is
+  about the specification card, or about a person approving the
+  specification. Otherwise it is off, and the specification is accepted by
+  policy. A clause that turns it on needs a device to approve on; when none
+  is named, ask in the go-ahead message which one. In client-target mode the
+  operator's manual-submission file holds the setting (Run the Deputy, step
+  4): read its `gates.spec_approval` now, and when it differs from the
+  contract, say so in the go-ahead message.
+- **The devices are the ones a clause's `Actor:` line names:** `owner's device
+  (iPhone)`, `owner's device (Mac)`, both, or none. The run asks for no other
+  device, with two exceptions. The Mac joins for a row whose own condition
+  holds, which is a retained root's health item that only a client action
+  closes, or client-target mode's composer row: that brings in the Mac's
+  install and pairing rows and that row, and no other Mac row. A card only a
+  person can decide goes to a client the operator picks (Run the Deputy, step
+  4), as does a scenario pass's approval. An Exit bullet, a prior run's gap,
+  or any other contract action that expects a device no clause names is a
+  difference for the go-ahead message (step 2 above).
+
+Wherever this skill or its references ask for something on a device, they
+ask for it only under this rule.
+
 The **gate table** plans every check before launch, one row per gate the
 tracker's Exit section names and per Acceptance line of the exit-proof
 unit that no Exit bullet covers (template in `references/checkpoints.md`):
 the trigger, the expected result on the Mac and on the iPhone, and the
-point in the run where it must happen. A trigger is one of four things:
+point in the run where it must happen. A device the contract doesn't name
+reads "Not in this run". A trigger is one of four things:
 
-- **A real condition the run produces:** the specification card, the
-  published pull request and its ready card, the source-issue closure card
-  under the human gate, the completion fact.
+- **A real condition the run produces:** the specification card when the gate
+  is on, the published pull request and its ready card, the source-issue
+  closure card under the human gate, the completion fact.
 - **A synthetic `raise-item` alert:** for an alert that needs no real
   condition, only proof that it reaches the operator (a stalled writer,
   held work, a review that keeps growing). Build `freesided` now from a
@@ -431,14 +487,28 @@ tracker as an "Exit Preparation" comment (template in
 created, and what unblocks the run. Never work around a failed precondition
 with a partial run.
 
-- **The pre-spend checks pass, first:** with the real run's settings
-  written on its root and no daemon on that root, `prelaunch` exits 0
-  (docs/production-walkthrough.md, Start And Verify). Record
+- **The proof's clauses carry their fields.** Pipe the exit-proof unit's
+  body through the clause check:
+
+  ```sh
+  gh issue view <unit> --repo freeside-ai/freeside --json body --jq .body |
+    python3 -I scripts/check-proof-clauses.py
+  ```
+
+  Exit 1 is a precondition failure, reported like the others with its
+  `refused:` lines. Derive the Exit Contract already ran it before the
+  go-ahead; run it again here, on the body as it stands, and record its
+  `summary:` line. A tracker with no proof unit skips it, and so does
+  a mid-wave rehearsal. Never fill a field in yourself to pass it: the
+  fields are the proof's contract, and changing them is planning work.
+- **The pre-spend checks pass, before any other host check:** with the real
+  run's settings written on its root and no daemon on that root, `prelaunch`
+  exits 0 (docs/production-walkthrough.md, Start And Verify). Record
   `<root>/daemon/prelaunch.json`'s path and its `manifest_digest`. A failed
-  check, or a `first_missing` that isn't null, is a precondition failure,
-  and its `fix` is what unblocks the run (daemon/README.md, Run The
-  Pre-Spend Checks Before A Launch). The bullets below that name the record
-  read it rather than rerun its checks.
+  check, or a `first_missing` that isn't null, is a precondition failure, and
+  its `fix` is what unblocks the run (daemon/README.md, Run The Pre-Spend
+  Checks Before A Launch). The bullets below that name the record read it
+  rather than rerun its checks.
 - **Every unit in the exit set is resolved**, Required ones merged and
   Investigate-before-exit ones diagnosed with any resulting fix merged, and
   `main` is at the tip you will run from. Record that SHA; the run's
@@ -466,10 +536,12 @@ with a partial run.
   packages come from the approved default-branch commit. The written
   `settings.json`'s `writers.*` and `judgment.*` values match the lineup
   the user approved at the go-ahead; read them from this root's file,
-  never from an earlier root's (#3024). The fixture pass
-  exercises the CLI-mode inputs; in client-target mode the real run's
-  deputy start is the first check of the manual-submission file, still
-  before the pairing checkpoint.
+  never from an earlier root's (#3024). In CLI mode the policy file's
+  `gates.spec_approval` matches the contract's setting. In client-target
+  mode the manual-submission file's matches it too, as the go-ahead settled
+  it. The fixture pass exercises the CLI-mode inputs; in client-target mode
+  the real run's deputy start is the first check of the manual-submission
+  file, still before the pairing checkpoint.
 - **Credentials are live:** the record's `claude_credentials` and
   `codex_credentials` composition checks passed, and the fixture pass runs
   them again before the real run spends anything. An expired token fails
@@ -514,12 +586,14 @@ with a partial run.
 Hand the operator the environment list from `references/checkpoints.md`
 after the fixture pass completes and before the real run starts, as one
 message with a blocked notice. docs/production-walkthrough.md (Prepare The Operator's Devices)
-says what each row needs and how to fix it. Three rows need more than the
+says what each row needs and how to fix it. The list carries a client's
+rows only for the devices the contract names. Three rows need more than the
 fix:
 
 - **`prod`'s status** comes from the operator's own command (plan §10):
   ask for its output rather than running it. Under a delegation (Lifecycle
-  Delegation), run rows 1 and 2 yourself before sending the rest: the
+  Delegation), run rows 1 and 2 yourself before sending the rest, row 2
+  only when the list keeps it: the
   `daemon status` read, and the Mac client's install with the `prod`
   installer from the run's checkout at `<sha>`, which must exit 0 and print
   `install-mac-app: building commit <sha>` without `-dirty` and
@@ -528,9 +602,9 @@ fix:
   run has none yet. Report both in the list's opening line; if the install
   fails, keep row 2 in the list for the operator. The install restarts
   `prod`, and a pause in force survives the restart.
-- **An iPhone that can't reach the daemon** loses every phone proof in the
-  run, so fix it before launch or record each iPhone row of the gate table
-  as not measurable.
+- **An iPhone that can't reach the daemon,** when the contract names it, loses
+  every phone proof in the run, so fix it before launch or record each iPhone
+  row of the gate table as not measurable.
 - **A revoked Codex chain** is operator work before any pass can complete:
   stop with an Exit Preparation comment and hand it over on its own,
   outside the run.
@@ -694,8 +768,8 @@ pass**) holds the procedure; this says what makes one count.
    own output proves only that the seed was written.
 4. **A row that needs a device gets a checkpoint of its own**
    (`references/checkpoints.md`, A Seeded Pass), sent with a blocked
-   notice (When The Run Waits On A Person), with the clients paired
-   to that pass's daemon and the daemon left serving until the operator
+   notice (When The Run Waits On A Person), with the devices the row names
+   paired to that pass's daemon and the daemon left serving until the operator
    has answered. Nothing is asked of the operator until the rehearsal has
    completed and the environment checkpoint has passed.
 5. **A scenario's specification approval is a step of the pass.** The
@@ -752,12 +826,14 @@ step is next.
 
 Each operator step is one list from `references/checkpoints.md`, filled in
 and sent as one message with a blocked notice (When The Run Waits On A
-Person): pairing and health, specification approval, the
-pre-merge walkthrough and merge, and the post-merge alerts. The handover
-lists that open and close the run (Hand Over From `prod`, Close Out) are
-checkpoints too. Between checkpoints, ask the operator nothing. Status,
-cards, timeline, delivery, and spend come from the record (Walk Through on
-Both Clients), never from the operator.
+Person): pairing and health, specification approval when the gate is on, the
+pre-merge walkthrough and merge, and the post-merge alerts. A list or a row
+goes out only for the devices the contract names (Derive the Exit
+Contract). Of these, a list left with only its screenshot row isn't sent.
+The handover lists that open and close the run (Hand Over From `prod`,
+Close Out) are checkpoints too. Between checkpoints, ask the operator nothing.
+Status, cards, timeline, delivery, and spend come from the record (Walk
+Through on Both Clients), never from the operator.
 
 1. Start only after a fixture pass completed on the same build, or on
    an older SHA that `runtime-diff` carries to this one (Rehearse Before
@@ -777,7 +853,11 @@ Both Clients), never from the operator.
    first runs on the lineup (#2386). In client-target mode this comes
    before the visibility seed, and so before the pairing checkpoint that
    asks for the composer's task; the seed's runs then follow the same
-   orders and drain-first account. Then submit from a second shell:
+   orders and drain-first account. In CLI mode with the specification gate
+   off, do step 2's pairing and notification rows before the submit: nothing
+   holds the task for a client afterward, so a card or a state a clause
+   needs seen could pass first. Row 7 waits for the submit; say when it has
+   happened. Then submit from a second shell:
    the target in CLI mode, or the visibility seed on a fresh root in
    client-target mode (docs/production-walkthrough.md, The Visibility
    Seed). Record the submission id and task id. In CLI mode, check the
@@ -785,20 +865,26 @@ Both Clients), never from the operator.
    (docs/production-walkthrough.md, The Publication File And Work-Unit
    Declaration) before going on.
 2. **Checkpoint: pairing and health.** Once the daemon is up, send the
-   pairing list: pair both clients against the deputy's `api_url` (a fresh
-   state root) or confirm both still reach the retained root's paired
-   endpoint. Start And Verify holds the code renewal, the notification
-   setup and its test, and the health-item resolution. Record a redacted
-   receipt and which device paired, never the code; whether the iPhone's
-   switch went on, for which gate, and its test notification's result; and
-   each health item's id and the action taken, or why an advisory item
-   stays open. Ask for the notification rows only when the gate table has
-   a row that expects a notification: a freshly paired phone can't receive
-   even the test until its switch is on and its ntfy app has subscribed to
-   the new topic.
+   pairing list: pair each device the contract names against the deputy's
+   `api_url` (a fresh state root) or confirm each still reaches the retained
+   root's paired endpoint. Pair the Mac as well when a retained root's health
+   item needs a client action to close, or in client-target mode for the
+   composer row. With no device and neither condition, send no pairing list and
+   record that no clause names a device. Start And Verify holds the code
+   renewal, the notification setup and its test, and the health-item
+   resolution. Record a redacted receipt and which device paired, never the
+   code; whether the iPhone's switch went on, for which gate, and its test
+   notification's result; and each health item's id and the action taken, or
+   why an advisory item stays open. Ask for the notification rows only when the
+   gate table has a row that expects a notification: a freshly paired phone
+   can't receive even the test until its switch is on and its ntfy app has
+   subscribed to the new topic.
    Before the first approval, the health read clears admission (Start And
-   Verify's health paragraph) and the operator has synced the run's task
-   on the iPhone, so the approval card is there to compare. A blocking
+   Verify's health paragraph) and, when the contract names the iPhone, the
+   operator has synced the run's task on it, so the approval card is there
+   to compare. With the gate off there is no approval to wait for, so read
+   health as soon as the pairing answers are in, or right after the
+   readiness line when no list went out. A blocking
    item that no offered action closes holds every run at admission: it is
    a defect that stops the run (below), so file it and stop rather than
    going on.
@@ -808,12 +894,41 @@ Both Clients), never from the operator.
    record, confirm it is the client's task and not the seed's
    (docs/production-walkthrough.md, The Exercise), and record it as the one
    target.
-4. **Checkpoint: specification approval.** Send the list once the record
-   shows the open `spec_approval` item; wait for it with `freesided follow
-   -run <specification run> -until card=spec_approval -timeout <duration>
-   -approved-recipe <digest>` (daemon/README.md, `freesided follow`). The operator approves it in a
-   client; record which device and which actions the card offered.
-   Leave the human gate on unless the contract says otherwise.
+4. **Checkpoint: specification approval, only when a clause tests the
+   gate.** The contract says on or off (Derive the Exit Contract), and the
+   run's policy carries it:
+
+   - **CLI mode:** the policy file the submit names sets
+     `gates.spec_approval` to `false`, as
+     `scripts/exit-root/passes/fixture/policy.json` does, and to `true` only
+     when a clause tests the gate.
+   - **Client-target mode:** the key is in the operator's manual-submission
+     file (daemon/README.md, Configure Client Task Submission), which the
+     deputy reads at its start. It's the operator's file: never edit it. When
+     its value differs from the contract's, the go-ahead message said so, and
+     the operator changes it before Preflight or the owner keeps it; a setting
+     the owner keeps is the contract's from then on, and the record says so.
+     The visibility seed's own policy file keeps the gate on in every run:
+     with it off, the throwaway seed would run to implementation.
+
+   **With the gate off,** send no specification checkpoint. Read the
+   acceptance from the task record: the specification run concluded, no
+   `spec_approval` item is in `items[]`, and the implementation run has
+   started. Record that the specification was accepted by policy. An open
+   `spec_approval` item then means the policy isn't the contract's: that's a
+   finding, and the card is the operator's to decide, not yours.
+
+   **A card that opens anyway,** such as a clarification, or the closure
+   card under the human closure gate, is still the operator's. When no
+   client is paired, ask which device they pick, send its install row and
+   its pairing row as one list with a blocked notice, and record it as a
+   client no clause names.
+
+   **With the gate on,** send the list once the record shows the open
+   `spec_approval` item; wait for it with `freesided follow -run <specification
+   run> -until card=spec_approval -timeout <duration> -approved-recipe
+   <digest>` (daemon/README.md, `freesided follow`). The operator approves it
+   in a client; record which device and which actions the card offered.
 
    **For closure-specific client-target runs,** no `freesided` read shows
    the selected task's saved source binding before approval: `inspect task`
@@ -890,7 +1005,10 @@ merge, and an external review can only be posted before it. Under the human
 closure gate the pull request stays a draft until the closure card is
 decided, so that decision comes first. docs/production-walkthrough.md
 (Walk Through, Merge, And Raise The Alerts) holds the order and each step;
-this section says what to ask, what counts, and what to record.
+this section says what to ask, what counts, and what to record. Walk
+through on the devices the contract names, which can be one, or none. On a
+device it doesn't name, ask for nothing and record "not in this run"; with
+no device, the record reads below and the merge are the whole walkthrough.
 
 **Read the record, not the operator.** Status, cards, timeline, delivery,
 and spend come from the task record (daemon/README.md, Read A Task's
@@ -921,7 +1039,9 @@ never one question at a time. So:
   final reference before the merge row; a pull request still in draft a
   few minutes after the decision is a finding (on gh-imgup#144 the rewrite
   took under a minute). Right before the merge, the list asks for the
-  walkthrough's stopped-daemon check. Collect the operator's reports,
+  walkthrough's stopped-daemon check when the contract names the Mac;
+  otherwise make that check yourself with `freesided inspect health`, which
+  lists the stop finding. Collect the operator's reports,
   check them against the record, then wait for the merge.
 - The ready card's own actions (`open_pr`, `mark_seen`, `dismiss`,
   `return_to_agent`) are not a per-run obligation. Put one on the
@@ -946,8 +1066,9 @@ never one question at a time. So:
   daemon/README.md, Operational Commands), and record each item ID, each
   run-bound item's `status` and `deliveries` from the task record, and the
   `stall` item's listing among `inspect health`'s open items. Then send
-  the **post-merge alerts** checkpoint list: the operator reports, per
-  alert and per device, where the card shows and what it says, and you
+  the **post-merge alerts** checkpoint list, when the contract names a
+  device: the operator reports, per
+  alert and per named device, where the card shows and what it says, and you
   record the item ID beside each report. A notification is part of the
   report only on a row that expects one (Derive the Exit Contract). Every
   one of these is a synthetic-trigger proof and the record says so:
@@ -1071,12 +1192,16 @@ note.
   hand-back. A run that never paused `prod` and didn't find it paused says
   so, with no hand-back. An Exit Preparation comment carries the same
   entry.
-- **Run record** as a table: the fixture pass, each seeded pass, state
-  root, clients and their commit, each campaign and attempt with its
-  result, review, task record, spend, PR, base and head.
+- **Run record** as a table: the fixture pass, each seeded pass, state root,
+  clients and their commit or that no clause names a device, how the
+  specification was accepted (by whom, or by policy), each campaign and attempt
+  with its result, review, task record, spend, PR, base and head.
 - **Gate table** from the contract, each row with its result.
 - **Exit-proof unit**, when the tracker has one: one line per Acceptance
-  line, saying what evidences it or why it isn't evidenced.
+  clause, with its actor and any `Replaced by:` unit, saying what evidences
+  it or why it isn't evidenced. Then the measure
+  (docs/coordination.md, The Measure): live clauses of the total, and
+  live clauses with an owner actor of the live ones.
 - **Actions exercised** on real items, per device, and the ones not
   evidenced with why.
 - **Synthetic-trigger proofs**, apart from the real items: per raised alert,
@@ -1219,6 +1344,9 @@ win when this skill or its references disagree with them:
 - Seeding a condition: daemon/README.md, under Seed An Exhausted Window
   For An Exit Run and Run A Scenario.
 - The Stop check: docs/task-cancellation-check.md.
+- What a proof unit's clauses carry, how a substitute replaces one, and the
+  measure: docs/coordination.md (Proof Units). What the clause check
+  refuses: `scripts/check-proof-clauses.py`'s header.
 - The tracking-issue format and a finding's labels: docs/coordination.md
   (Tracking Issues, Deferral Escalation) and docs/tracker-format.md.
 - The Forge Edits and label rules: AGENTS.md.

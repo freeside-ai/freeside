@@ -68,8 +68,8 @@ output.>
 | Rehearsal | <fixture pass: the pass's build SHA, and when the real run started from a newer tip, that SHA and the `scripts/runtime-diff.sh` verdict line; root; settings digest; canonical issue; task and run ids; `billable_cost`; record checks, alerts raised, lease released: passed or the finding> |
 | Seeded pass, <gate> | <the mechanism and its command; build SHA; root and each difference from the rehearsal, or the scenario's name; task and run ids; the record fields that show the response; `billable_cost`> |
 | State root | <fresh or retained; onboarding profile; anything the current daemon refused; if retained, the system-health items resolved at the pairing checkpoint (id and action) and any advisory ones left open, with why> |
-| Clients | <Mac and iPhone build commit only; no addresses, device names, or pairing codes; the iPhone's notifications switch: off, or on from `<time>` for <gate>> |
-| Campaign <n>, specification | <run id; outcome; who approved, on which device, which actions the card offered> |
+| Clients | <each client in the run, its build commit only, and the clause that names it or the condition that brought it in, or "none: no clause names a device"; no addresses, device names, or pairing codes; the iPhone's notifications switch: off, or on from `<time>` for <gate>> |
+| Campaign <n>, specification | <run id; outcome; with the gate on, the clause that tests it, who approved, on which device, and which actions the card offered; otherwise "accepted by policy, gate off"> |
 | Campaign <n>, implementation attempt <k> | <run id; outcome; if failed, the finding and whether an item was raised> |
 | Review | <review id; model and reasoning; instruction digest; round outcomes> |
 | Task record | <`freesided inspect task` read: task id, `as_of_revision`, publication outcome and its head; each record check passed or failed; ready item and its offered actions> |
@@ -85,9 +85,13 @@ recorded before launch.
 | --- | --- | --- | --- | --- | --- |
 | <gate> | <real, synthetic, seeded, or none> | <expected> | <expected> | <point in the run> | <result> |
 
-**Exit-proof unit (#<n>):** <each Acceptance line in its own words:
-evidenced by <row or record>, or not evidenced and why> ... The unit's
-checkboxes and state are untouched until the owner accepts the run.
+**Exit-proof unit (#<n>):** <each Acceptance clause's claim in its own words
+(actor: <its `Actor:` line>): evidenced by <row or record>; out of this run,
+replaced by #<m>, merged with <its evidence>; or not evidenced and why> ...
+The unit's checkboxes and state are untouched until the owner accepts the
+run.
+**Measure:** <live> of <total> clauses live; <owner> of <live> live clauses
+with an owner actor (`scripts/check-proof-clauses.py` summary: <its line>).
 
 **Actions exercised on real items:** <action (card, device)> ...
 **Not evidenced this run:** <action: why; what covers it instead> ...
