@@ -17,6 +17,9 @@ SELECT invocation_id, run_id, kind, memory_mib, overhead_mib
 FROM launch_reservations WHERE released_at IS NULL`
 	getLaunchReservationSQL = `
 SELECT run_id, kind, memory_mib, overhead_mib FROM launch_reservations WHERE invocation_id = ?`
+	getOpenDaemonReservationSQL = `
+SELECT kind, memory_mib, overhead_mib, reserved_at
+FROM launch_reservations WHERE invocation_id = ? AND run_id IS NULL AND released_at IS NULL`
 	// Re-reserving an invocation reopens its row: a dispatch that went back to
 	// pending, or a verification job run again, holds memory again, under the
 	// overhead of the runtime it launches on now.
@@ -305,6 +308,32 @@ func (tx *ReadTx) ListOpenVerificationReservations(ctx context.Context) ([]domai
 func (tx *ReadTx) ListOpenDaemonReservations(ctx context.Context) ([]domain.LaunchReservation, error) {
 	return tx.queryLaunchReservations(ctx,
 		listOpenLaunchReservationsSQL+` AND run_id IS NULL ORDER BY invocation_id`)
+}
+
+// GetOpenDaemonReservation returns the open reservation for the daemon's own
+// work naming id and when it was reserved, or found false when no such
+// reservation is open.
+func (tx *ReadTx) GetOpenDaemonReservation(
+	ctx context.Context, id domain.InvocationID,
+) (domain.LaunchReservation, time.Time, bool, error) {
+	r := domain.LaunchReservation{InvocationID: id}
+	var reservedAt string
+	err := tx.tx.QueryRowContext(ctx, getOpenDaemonReservationSQL, id).
+		Scan(&r.Kind, &r.MemoryMiB, &r.OverheadMiB, &reservedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.LaunchReservation{}, time.Time{}, false, nil
+	}
+	if err != nil {
+		return domain.LaunchReservation{}, time.Time{}, false, fmt.Errorf("get open daemon reservation %q: %w", id, err)
+	}
+	if err := r.Validate(); err != nil {
+		return domain.LaunchReservation{}, time.Time{}, false, fmt.Errorf("get open daemon reservation %q: %w", id, err)
+	}
+	at, err := parseTime(reservedAt)
+	if err != nil {
+		return domain.LaunchReservation{}, time.Time{}, false, fmt.Errorf("get open daemon reservation %q reserved_at: %w", id, err)
+	}
+	return r, at, true, nil
 }
 
 func (tx *ReadTx) queryLaunchReservations(ctx context.Context, query string) ([]domain.LaunchReservation, error) {

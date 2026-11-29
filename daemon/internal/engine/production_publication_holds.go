@@ -257,7 +257,7 @@ func (w *productionPublicationWorkflow) recordRetryableHold(
 	}
 	var pending *ImageUpkeepPendingError
 	upkeep := errors.As(err, &pending)
-	if !upkeep && !errors.Is(err, errProjectImageBuilderBusy) {
+	if !upkeep && !errors.Is(err, ErrProjectImageBuilderBusy) {
 		var noticeErr error
 		if refused, quarantined := hostSlotsQuarantined(err); quarantined && ctx.Err() == nil {
 			noticeErr = recordProductionQuarantine(ctx, w.store, w.attention, hostSlotsQuarantinedPrefix,
@@ -313,7 +313,7 @@ func (w *productionPublicationWorkflow) clearImageUpkeepHold(
 // image (recordRetryableHold), which keeps the image_upkeep_pending hold.
 func waitsOnImage(err error) bool {
 	return productionPublicationRetryableFailure(err) &&
-		(errors.Is(err, ErrImageUpkeepPending) || errors.Is(err, errProjectImageBuilderBusy))
+		(errors.Is(err, ErrImageUpkeepPending) || errors.Is(err, ErrProjectImageBuilderBusy))
 }
 
 // publicationAttemptPaceState paces the clear below on the hold key without

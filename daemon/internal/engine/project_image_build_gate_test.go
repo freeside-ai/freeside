@@ -92,3 +92,93 @@ func TestProjectImageBuildGateHoldsUpToItsLimit(t *testing.T) {
 		}
 	})
 }
+
+// TestProjectImageBuildGateExclusiveHold: tryAcquireAll succeeds only when no
+// slot is held and nobody waits, excludes both tryAcquire and acquire while
+// held, releaseAll wakes waiting acquirers in FIFO order up to the limit, and
+// WithExclusiveBuildGate fails closed on a nil receiver without running fn.
+func TestProjectImageBuildGateExclusiveHold(t *testing.T) {
+	t.Parallel()
+	var nilRebuild *ProjectImageRebuild
+	if err := nilRebuild.WithExclusiveBuildGate(func() error {
+		t.Fatal("WithExclusiveBuildGate ran fn on a nil receiver")
+		return nil
+	}); err == nil {
+		t.Fatal("WithExclusiveBuildGate on a nil receiver succeeded, want error")
+	}
+	synctest.Test(t, func(t *testing.T) {
+		var gate projectImageBuildGate
+		if !gate.tryAcquire(2) {
+			t.Fatal("an open gate refused a single slot")
+		}
+		// One slot held at limit 2 still blocks an exclusive hold.
+		if gate.tryAcquireAll(2) {
+			t.Fatal("tryAcquireAll succeeded while one slot of two was held")
+		}
+		gate.release()
+
+		if !gate.tryAcquireAll(2) {
+			t.Fatal("tryAcquireAll failed on an open gate")
+		}
+		if gate.tryAcquire(2) || gate.tryAcquireAll(2) {
+			t.Fatal("an exclusive hold admitted another try")
+		}
+		wait := func() chan error {
+			done := make(chan error, 1)
+			go func() {
+				done <- gate.acquire(t.Context(), 2)
+			}()
+			synctest.Wait()
+			return done
+		}
+		first := wait()
+		second := wait()
+		third := wait()
+		fourth := wait()
+		for i, ch := range []chan error{first, second, third, fourth} {
+			select {
+			case err := <-ch:
+				t.Fatalf("waiter %d entered during exclusive hold: %v", i+1, err)
+			default:
+			}
+		}
+
+		// Releasing the exclusive hold wakes the first two waiters; the third
+		// and fourth stay queued until slots free, in FIFO order.
+		gate.releaseAll(2)
+		if err := <-first; err != nil {
+			t.Fatal(err)
+		}
+		if err := <-second; err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		for i, ch := range []chan error{third, fourth} {
+			select {
+			case err := <-ch:
+				t.Fatalf("waiter %d entered past limit 2: %v", i+3, err)
+			default:
+			}
+		}
+		gate.release()
+		if err := <-third; err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		select {
+		case err := <-fourth:
+			t.Fatalf("fourth waiter entered before a second slot freed: %v", err)
+		default:
+		}
+		gate.release()
+		if err := <-fourth; err != nil {
+			t.Fatal(err)
+		}
+		gate.release()
+		gate.release()
+		if !gate.tryAcquireAll(2) {
+			t.Fatal("gate did not return to open after all holders released")
+		}
+		gate.releaseAll(2)
+	})
+}

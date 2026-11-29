@@ -727,7 +727,7 @@ func TestImageUpkeepAndPublicationNeverBuildTogether(t *testing.T) {
 	if err := h.upkeep.RunAll(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if !errors.Is(busy, errProjectImageBuilderBusy) || !errors.Is(busy, errProductionRetryable) {
+	if !errors.Is(busy, ErrProjectImageBuilderBusy) || !errors.Is(busy, errProductionRetryable) {
 		t.Fatalf("publication during an upkeep build = %v, want a retryable busy builder", busy)
 	}
 	h.builder.during = nil

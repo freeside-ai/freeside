@@ -122,7 +122,7 @@ func (r *ProjectImageRebuild) laneBuildUnproven(id domain.InvocationID) bool {
 // (RecoverBuild). The caller holds a build slot. The stop runs under the
 // builder VM's turn, so it never ends another build's builder, and the lane
 // never waits for that turn: one another build holds fails the proof with
-// errProjectImageBuilderBusy, for a later try. An error wraps
+// ErrProjectImageBuilderBusy, for a later try. An error wraps
 // projectimage.ErrContainerAbsenceUnproven.
 func (r *ProjectImageRebuild) proveLaneBuildGone(ctx context.Context, id domain.InvocationID) error {
 	if r.RecoverBuild == nil {
@@ -139,11 +139,11 @@ func (r *ProjectImageRebuild) proveLaneBuildGone(ctx context.Context, id domain.
 
 // proveLaneBuildGoneOutsideGate is proveLaneBuildGone for a caller that does
 // not hold a build slot. It takes one, so the proof counts as build work;
-// with none free it returns errProjectImageBuilderBusy, and the reservation
+// with none free it returns ErrProjectImageBuilderBusy, and the reservation
 // stays held for a later try.
 func (r *ProjectImageRebuild) proveLaneBuildGoneOutsideGate(ctx context.Context, id domain.InvocationID) error {
 	if !r.gate.tryAcquire(r.BuildLimit) {
-		return errProjectImageBuilderBusy
+		return ErrProjectImageBuilderBusy
 	}
 	defer r.gate.release()
 	return r.proveLaneBuildGone(ctx, id)
@@ -156,7 +156,7 @@ const defaultProjectImageRebuildTimeout = time.Hour
 // laneTurnBusy is the lane's answer to a builder VM turn another build
 // holds: give up, so the task stays queued, because the lane never waits on
 // another build.
-func laneTurnBusy() (func(), error) { return nil, errProjectImageBuilderBusy }
+func laneTurnBusy() (func(), error) { return nil, ErrProjectImageBuilderBusy }
 
 // errBuildBoundExceeded is the cause a build's bound cancels it with.
 var errBuildBoundExceeded = errors.New("the project-image build bound is exceeded")
@@ -341,12 +341,12 @@ func BuildReservationSize(keys []domain.PolicyKey) (ward.ContainerSize, error) {
 // RecoverLeftBuilds releases each build reservation left open
 // (DaemonMemory.ListLeft), by an earlier process or by a build that could not
 // prove its containers gone, once RecoverBuild proves them gone, and keeps
-// one it cannot prove, logged. A start runs it before upkeep can build, and
-// upkeep runs it holding a build slot before it reserves. Its builder stop
-// waits for the builder VM's turn, so it never ends a build running beside
-// it, and a build that holds its reservation is never listed left. A
-// reservation the lane's builds run under is a verification reservation and
-// never one of these.
+// one it cannot prove, logged, raising a daemon_memory_held item. A start
+// runs it before upkeep can build, and upkeep runs it holding a build slot
+// before it reserves. Its builder stop waits for the builder VM's turn, so it
+// never ends a build running beside it, and a build that holds its
+// reservation is never listed left. A reservation the lane's builds run under
+// is a verification reservation and never one of these.
 func (r *ProjectImageRebuild) RecoverLeftBuilds(ctx context.Context) error {
 	open, err := r.Memory.ListLeft(ctx)
 	if err != nil {
@@ -408,7 +408,10 @@ func (r *ProjectImageRebuild) RunBuild(
 	}
 	var absence error
 	defer func() {
-		err = errors.Join(err, reservation.Release(ctx, absence))
+		// The builder proves its containers gone uncanceled, so a failed
+		// proof is conclusive. Release reads a canceled context as a proof
+		// cut short, and the caller may cancel while the daemon runs on.
+		err = errors.Join(err, reservation.Release(context.WithoutCancel(ctx), absence))
 	}()
 	if err := r.gate.acquire(ctx, r.BuildLimit); err != nil {
 		return domain.ProjectImage{}, err
@@ -422,6 +425,89 @@ func (r *ProjectImageRebuild) RunBuild(
 	image, _, buildErr := r.runBounded(reservation.Context(ctx), nil, build)
 	absence = containersUnproven(buildErr)
 	return image, buildErr
+}
+
+// ErrLeftBuildNotFound refuses RecoverLeftBuild for an id that is not an open
+// image_build daemon reservation that no work of this process holds.
+var ErrLeftBuildNotFound = errors.New("reservation is not an open left image_build daemon reservation")
+
+// LeftBuildRecovery is the outcome of RecoverLeftBuild for one build
+// reservation. Exactly one of Released, Busy, or ProofErr != nil holds when
+// RecoverLeftBuild returns a nil error.
+type LeftBuildRecovery struct {
+	Released bool
+	Busy     bool
+	ProofErr error
+}
+
+// WithExclusiveBuildGate runs fn holding every slot of the build gate
+// exclusively, so no build runs beside it, returns an error without running
+// fn when no build gate is composed, and returns ErrProjectImageBuilderBusy
+// without waiting when any slot is held or a build waits for one.
+func (r *ProjectImageRebuild) WithExclusiveBuildGate(fn func() error) error {
+	if r == nil {
+		return errors.New("no project-image build gate is composed")
+	}
+	limit := r.BuildLimit
+	if !r.gate.tryAcquireAll(limit) {
+		return ErrProjectImageBuilderBusy
+	}
+	defer r.gate.releaseAll(limit)
+	return fn()
+}
+
+// RecoverLeftBuild re-proves one left image_build daemon reservation under an
+// exclusive hold of the build gate and releases it when RecoverBuild passes.
+//
+// Tier A check: before calling RecoverBuild (which stops the host's image
+// builder VM and force-deletes every container carrying id's reservation
+// label), this method holds every slot of the build gate exclusively without
+// waiting and re-reads Memory.ListLeft under that hold, refusing with
+// ErrLeftBuildNotFound any id not listed there as an open daemon reservation
+// of kind image_build that no work of this process holds.
+//
+// RecoverBuild runs with laneTurnBusy, so a host builder turn held by another
+// build reports Busy at once without calling Release or filing an alert. A
+// failed proof keeps the reservation through Release and returns the proof
+// error in ProofErr. A non-nil returned error is either ErrLeftBuildNotFound
+// or a store error.
+func (r *ProjectImageRebuild) RecoverLeftBuild(ctx context.Context, id domain.InvocationID) (LeftBuildRecovery, error) {
+	if r == nil || r.Memory == nil {
+		return LeftBuildRecovery{}, fmt.Errorf("recover build reservation %q: %w", id, ErrLeftBuildNotFound)
+	}
+	var outcome LeftBuildRecovery
+	err := r.WithExclusiveBuildGate(func() error {
+		open, err := r.Memory.ListLeft(ctx)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(open, func(left domain.LaunchReservation) bool {
+			return left.InvocationID == id && left.Kind == domain.ReservationImageBuild
+		}) {
+			return fmt.Errorf("recover build reservation %q: %w", id, ErrLeftBuildNotFound)
+		}
+		proof := errors.New("no build recovery is composed")
+		if r.RecoverBuild != nil {
+			proof = r.RecoverBuild(projectimage.WithTurnBusy(ctx, laneTurnBusy), id)
+		}
+		if errors.Is(proof, ErrProjectImageBuilderBusy) {
+			outcome = LeftBuildRecovery{Busy: true}
+			return nil
+		}
+		if err := r.Memory.Recovered(id).Release(ctx, proof); err != nil {
+			return err
+		}
+		if proof != nil {
+			outcome = LeftBuildRecovery{ProofErr: proof}
+			return nil
+		}
+		outcome = LeftBuildRecovery{Released: true}
+		return nil
+	})
+	if errors.Is(err, ErrProjectImageBuilderBusy) {
+		return LeftBuildRecovery{Busy: true}, nil
+	}
+	return outcome, err
 }
 
 type productionRebuildIntent struct {
@@ -824,7 +910,7 @@ func (w *productionPublicationWorkflow) rebuildUnderGate(
 ) (domain.ProjectImage, *rebuildRefusal, error) {
 	if !w.rebuild.gate.tryAcquire(w.rebuild.BuildLimit) {
 		return domain.ProjectImage{}, nil, fmt.Errorf("rebuild project image at %s: %w",
-			verifiedSHA, productionPublicationRetryableError(errProjectImageBuilderBusy))
+			verifiedSHA, productionPublicationRetryableError(ErrProjectImageBuilderBusy))
 	}
 	defer w.rebuild.gate.release()
 	// An update drain or an execution pause holds the build like a busy

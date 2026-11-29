@@ -183,7 +183,7 @@ func (w *productionPublicationWorkflow) reproveEndedVerification(
 	case proof == nil:
 		return w.releaseHeldVerification(ctx, reservation.InvocationID,
 			"Resolved when the end-of-task proof showed every container gone and every command joined.")
-	case errors.Is(proof, errProjectImageBuilderBusy):
+	case errors.Is(proof, ErrProjectImageBuilderBusy):
 		// Another build holds the builder: no proof either way, so the
 		// next pass tries again.
 		w.verificationMu.Lock()
@@ -304,7 +304,7 @@ func (w *productionPublicationWorkflow) proveHeldVerification(
 	// a reservation a lane build kept, or one an earlier process left
 	// (MarkLeftLaneBuilds), proves them gone too.
 	err := w.rebuild.proveLaneBuildGoneOutsideGate(proofCtx, invocation)
-	if err == nil || errors.Is(err, errProjectImageBuilderBusy) {
+	if err == nil || errors.Is(err, ErrProjectImageBuilderBusy) {
 		return err
 	}
 	return errors.Join(ward.ErrVerificationAbsenceUnproven, err)

@@ -53,8 +53,10 @@
 //   - specifier_triage.go the triager's one call per task, before the
 //     specifier's first admission, and the line an escalation writes (§5.13)
 //   - machine_capacity.go launch bounds under the instance's memory budget
-//   - daemon_memory.go the daemon's own work's reservations, which wait ahead
-//     of task launches and release only on proof (#3206)
+//   - daemon_memory.go, daemon_memory_held.go
+//     the daemon's own work's reservations, which wait ahead of task launches
+//     and release only on proof (#3206), and the daemon_memory_held alert for
+//     kept reservations (#3227)
 //   - quota_park.go   the refused window's hold on a parked attempt
 //   - readmission.go  the fresh admission of a never-started attempt after
 //     the backend configuration changed, and the notice for a started one
@@ -190,7 +192,7 @@
 //   - agent_base_upkeep.go keeping the Claude agent base current at the
 //     tip, inside the image upkeep pass (§5.7)
 //   - production_rebuild.go, project_image_build_gate.go
-//     candidate image rebuilds and the one-build-at-a-time gate
+//     candidate image rebuilds and the project-image build gate
 //   - build_cache_choice.go which stored build cache a verification starts from
 //   - build_cache_upkeep.go building a cache from a served default-branch tip
 //   - backup_payloads.go the outbox blob extractors the backup checkpoint reads

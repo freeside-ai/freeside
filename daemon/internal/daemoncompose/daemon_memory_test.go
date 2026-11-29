@@ -73,7 +73,7 @@ func TestRecoverDaemonReservationsReleasesOnlyWhatItProves(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := recoverDaemonReservations(t.Context(), memory, nil, runtime); err != nil {
+	if _, err := recoverDaemonReservations(t.Context(), memory, nil, runtime); err != nil {
 		t.Fatal(err)
 	}
 	open, err := memory.ListLeft(t.Context())
@@ -221,6 +221,67 @@ func TestDaemonWorkRunnerKeepsAReservationWhoseContainerRuns(t *testing.T) {
 	}
 }
 
+// TestDaemonWorkRunnerReservedFilesAlertWhenWorkCancelsContext: work whose
+// caller context is canceled before it returns still runs its absence proof
+// uncanceled to completion, so a container left running keeps the reservation
+// and files one open daemon_memory_held item rather than treating the
+// conclusive proof failure as cut short.
+func TestDaemonWorkRunnerReservedFilesAlertWhenWorkCancelsContext(t *testing.T) {
+	t.Parallel()
+	runtime := filepath.Join(t.TempDir(), "container")
+	execfixture.Write(t, runtime, []byte(leftContainerRuntime), 0o755)
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	memory := &engine.DaemonMemory{
+		Store: st,
+		Bound: ward.LaunchBound{BudgetMiB: 16384, RuntimeVersion: ward.RuntimeNone},
+		Now:   time.Now,
+	}
+	runner := daemonWorkRunner{store: st, memory: memory, containerPath: runtime}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	work := engine.DaemonWork{
+		Kind: domain.ReservationProbe,
+		ID:   "probe-kept",
+		Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024},
+		VMs:  1,
+	}
+	if err := runner.reserved(ctx, work, false, func(context.Context) error {
+		cancel()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	left, err := memory.ListLeft(t.Context())
+	if err != nil || len(left) != 1 || left[0].InvocationID != "probe-kept" {
+		t.Fatalf("left = %+v, %v; want probe-kept reservation kept", left, err)
+	}
+
+	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+		items, err := tx.ListAttentionItems(t.Context())
+		if err != nil {
+			return err
+		}
+		var openIDs []string
+		for _, item := range items {
+			if !strings.HasPrefix(string(item.Value.ID), "daemon-memory-held-") {
+				continue
+			}
+			if item.Value.Status != domain.StatusOpen {
+				t.Fatalf("daemon_memory_held item %q status = %q, want open", item.Value.ID, item.Value.Status)
+			}
+			openIDs = append(openIDs, string(item.Value.ID))
+		}
+		if len(openIDs) != 1 || !strings.HasPrefix(openIDs[0], "daemon-memory-held-probe-kept-") {
+			t.Fatalf("open daemon_memory_held items = %v, want one item for probe-kept", openIDs)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestScheduledConformanceSkipsAPassTheBudgetRefusesForGood: a scheduled
 // proof pass whose memory the budget can never grant, after a lowered budget
 // or on a runtime with no recorded overhead, runs nothing and fails no
@@ -256,5 +317,199 @@ func TestScheduledConformanceSkipsAPassTheBudgetRefusesForGood(t *testing.T) {
 				t.Fatalf("scheduled pass = %v, want %v", err, tc.want)
 			}
 		})
+	}
+}
+
+// TestReleaseDaemonMemoryProvesAndReportsEachKind: the operator release frees
+// a left probe with no running container (concluding its alert), holds a probe
+// with a running container naming it, reaches registries this process reserved
+// through registryMemory.Reserve (holding a running one without raising an
+// alert, releasing a stopped one, and reporting busy while a build holds the
+// gate without releasing it), and refuses live probe, proof pass, and build
+// reservations of this process plus unknown ids before any proof runs.
+func TestReleaseDaemonMemoryProvesAndReportsEachKind(t *testing.T) {
+	t.Parallel()
+	runtime := filepath.Join(t.TempDir(), "container")
+	execfixture.Write(t, runtime, []byte(leftContainerRuntime), 0o755)
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	bound := ward.LaunchBound{BudgetMiB: 16384, RuntimeVersion: ward.RuntimeNone}
+	earlier := &engine.DaemonMemory{Store: st, Bound: bound, Now: time.Now}
+	memory := &engine.DaemonMemory{Store: st, Bound: bound, Now: time.Now}
+
+	for id, kind := range map[domain.InvocationID]domain.LaunchReservationKind{
+		"probe-gone": domain.ReservationProbe,
+		"probe-kept": domain.ReservationProofPass,
+	} {
+		if _, err := earlier.TryReserve(t.Context(), engine.DaemonWork{
+			Kind: kind, ID: id, Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Seed an open daemon_memory_held item for probe-gone to verify release concludes it.
+	if err := memory.Recovered("probe-gone").Release(t.Context(), errors.New("earlier proof failed")); err != nil {
+		t.Fatal(err)
+	}
+	// Reserve both a running and a stopped registry on this process's own
+	// DaemonMemory as builds do, leaving both ids in memory's held set.
+	regMem := registryMemory{memory: memory}
+	runningRegID := projectimage.RegistryReservationID(5105)
+	stoppedRegID := projectimage.RegistryReservationID(5104)
+	if err := regMem.Reserve(t.Context(), 5105); err != nil {
+		t.Fatal(err)
+	}
+	if err := regMem.Reserve(t.Context(), 5104); err != nil {
+		t.Fatal(err)
+	}
+	// ListLeft itself must still exclude held registries, since sweeps and
+	// RecoverLeftBuild rely on it.
+	leftBefore, err := memory.ListLeft(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range leftBefore {
+		if r.InvocationID == runningRegID || r.InvocationID == stoppedRegID {
+			t.Fatalf("ListLeft included held registry %q", r.InvocationID)
+		}
+	}
+
+	var live []engine.DaemonReservation
+	for _, work := range []engine.DaemonWork{
+		{Kind: domain.ReservationProbe, ID: "probe-live", Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1},
+		{Kind: domain.ReservationProofPass, ID: "proof-pass-live", Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1},
+		{Kind: domain.ReservationImageBuild, ID: "image-build-live", Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1},
+	} {
+		r, err := memory.TryReserve(t.Context(), work)
+		if err != nil {
+			t.Fatal(err)
+		}
+		live = append(live, r)
+	}
+	defer func() {
+		for _, r := range live {
+			_ = r.Release(t.Context(), nil)
+		}
+	}()
+
+	rebuild := &engine.ProjectImageRebuild{
+		Memory: memory,
+		RecoverBuild: func(_ context.Context, id domain.InvocationID) error {
+			t.Fatalf("RecoverBuild called unexpectedly for %q", id)
+			return nil
+		},
+	}
+
+	// Refuses live probe, proof pass, and build reservations of this process,
+	// plus an unknown id, before any proof runs.
+	for _, bad := range []domain.InvocationID{"probe-live", "proof-pass-live", "image-build-live", "unknown-id"} {
+		if _, err := releaseDaemonMemory(t.Context(), memory, rebuild, runtime, bad); err == nil {
+			t.Fatalf("releaseDaemonMemory(%q) succeeded, want refusal", bad)
+		}
+	}
+
+	// While a build holds the gate, a registry row reports the builder busy
+	// and stays open (even for a stopped registry whose proof would pass).
+	var busyReport DaemonMemoryRelease
+	if err := rebuild.WithExclusiveBuildGate(func() error {
+		var err error
+		busyReport, err = releaseDaemonMemory(t.Context(), memory, rebuild, runtime, stoppedRegID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(busyReport.Reservations) != 1 || busyReport.Reservations[0].Released ||
+		busyReport.Reservations[0].Reason != engine.ErrProjectImageBuilderBusy.Error() {
+		t.Fatalf("stopped registry while gate held = %+v, want busy row", busyReport.Reservations)
+	}
+	releasableAfterBusy, err := memory.ListReleasable(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(releasableAfterBusy, func(r domain.LaunchReservation) bool {
+		return r.InvocationID == stoppedRegID
+	}) {
+		t.Fatalf("stopped registry %q was released while build gate was held", stoppedRegID)
+	}
+
+	report, err := releaseDaemonMemory(t.Context(), memory, rebuild, runtime, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[domain.InvocationID]DaemonMemoryReservation{}
+	for _, row := range report.Reservations {
+		byID[row.ReservationID] = row
+	}
+	if len(byID) != 4 {
+		t.Fatalf("rows = %+v, want 4 (probe-gone, probe-kept, stopped and running registries)", report.Reservations)
+	}
+	if gone := byID["probe-gone"]; !gone.Released || gone.Reason != "" || gone.Kind != domain.ReservationProbe || gone.MemoryMiB != 1024 {
+		t.Fatalf("probe-gone row = %+v, want released", gone)
+	}
+	if kept := byID["probe-kept"]; kept.Released || !strings.Contains(kept.Reason, "probe-left") {
+		t.Fatalf("probe-kept row = %+v, want held naming probe-left", kept)
+	}
+	if stopped := byID[stoppedRegID]; !stopped.Released || stopped.Reason != "" ||
+		stopped.Kind != domain.ReservationImageRegistry || stopped.MemoryMiB != projectimage.RegistrySize.MemoryMiB {
+		t.Fatalf("stopped registry row = %+v, want released", stopped)
+	}
+	if reg := byID[runningRegID]; reg.Released || !strings.Contains(reg.Reason, "running") {
+		t.Fatalf("running registry row = %+v, want held because running", reg)
+	}
+
+	// Explicit -reservation on the running registry reserved by this process
+	// also reports it held because running, rather than refusing it.
+	explicitRunning, err := releaseDaemonMemory(t.Context(), memory, rebuild, runtime, runningRegID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(explicitRunning.Reservations) != 1 || explicitRunning.Reservations[0].Released ||
+		!strings.Contains(explicitRunning.Reservations[0].Reason, "running") {
+		t.Fatalf("explicit running registry = %+v, want held because running", explicitRunning.Reservations)
+	}
+
+	// Stopped registry is no longer open; running registry remains open.
+	releasableAfter, err := memory.ListReleasable(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(releasableAfter, func(r domain.LaunchReservation) bool {
+		return r.InvocationID == stoppedRegID
+	}) {
+		t.Fatalf("stopped registry %q stayed open after passing proof", stoppedRegID)
+	}
+	if !slices.ContainsFunc(releasableAfter, func(r domain.LaunchReservation) bool {
+		return r.InvocationID == runningRegID
+	}) {
+		t.Fatalf("running registry %q was released while running", runningRegID)
+	}
+
+	// Verify alerts: probe-gone's alert is resolved, probe-kept has an open
+	// alert, and neither registry raised an alert.
+	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+		items, err := tx.ListAttentionItems(t.Context())
+		if err != nil {
+			return err
+		}
+		byStatus := map[domain.ItemStatus][]string{}
+		total := 0
+		for _, item := range items {
+			if !strings.HasPrefix(string(item.Value.ID), "daemon-memory-held-") {
+				continue
+			}
+			total++
+			byStatus[item.Value.Status] = append(byStatus[item.Value.Status], string(item.Value.ID))
+		}
+		if total != 2 {
+			t.Fatalf("daemon_memory_held items = %v (total %d), want 2", byStatus, total)
+		}
+		if openIDs := byStatus[domain.StatusOpen]; len(openIDs) != 1 || !strings.Contains(openIDs[0], "probe-kept") {
+			t.Fatalf("open daemon_memory_held items = %v, want only probe-kept", openIDs)
+		}
+		if resolvedIDs := byStatus[domain.StatusResolved]; len(resolvedIDs) != 1 || !strings.Contains(resolvedIDs[0], "probe-gone") {
+			t.Fatalf("resolved daemon_memory_held items = %v, want only probe-gone", resolvedIDs)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

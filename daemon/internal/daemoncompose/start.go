@@ -151,6 +151,9 @@ type ControlRouteInputs struct {
 	// ReleaseVerificationMemory re-proves and releases a task's held
 	// verification reservations through the engine; nil when no engine runs.
 	ReleaseVerificationMemory func(context.Context, domain.TaskID, bool) (engine.VerificationMemoryRelease, error)
+	// ReleaseDaemonMemory re-proves and releases held daemon reservations;
+	// nil when no container driver is composed.
+	ReleaseDaemonMemory func(context.Context, domain.InvocationID) (DaemonMemoryRelease, error)
 	// UpdateDrain requests and cancels this build's update drain.
 	UpdateDrain engine.UpdateDrain
 	// CancelRootImplementations is a forced drain's cancellation of every
@@ -455,6 +458,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		claudeMemory          *engine.DaemonMemory
 		scenarioWiring        *ScenarioComposition
 		settleDiscovery       func()
+		releaseDaemon         func(context.Context, domain.InvocationID) (DaemonMemoryRelease, error)
 		doctorConvergenceLock sync.Mutex
 		doctorAvailable       atomic.Bool
 		late                  = &StartupBindings{}
@@ -501,6 +505,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		served := claudeWiring.served
 		cfg.Claude, claudeStartup.Claude = &served, &served
 		settleDiscovery = claude.SettleDiscovery
+		releaseDaemon = claude.ReleaseDaemonMemory
 	} else if cfg.Scenario != nil {
 		var parts ScenarioParts
 		parts, err = newScenarioParts(st, attention, blobs, lock, bound, running, cfg)
@@ -638,6 +643,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 	if workflow != nil {
 		routes.ReleaseVerificationMemory = workflow.ReleaseVerificationMemory
 	}
+	routes.ReleaseDaemonMemory = releaseDaemon
 	if pausable {
 		routes.ExecutionPause = &ExecutionPauseControl{
 			store: st, readiness: attention.RestartReadiness, restart: d.RequestRestart,

@@ -530,6 +530,18 @@ lists only the names resolved against it. All under `daemon/`:
   port, which that decision reads), and
   `internal/projectimage/builder_vm.go` (stops the image builder and
   force-deletes the containers a build's reservation label marks),
+  `internal/engine/project_image_build_gate.go` (its exclusive hold guards
+  destructive build recovery and registry re-proofs against concurrent
+  builds), `internal/engine/daemon_memory.go` (its `ListLeft`,
+  `ListReleasable`, and `held` set decide which reservation ids reach
+  `RecoverBuild` and the operator release),
+  `internal/daemoncompose/daemon_memory.go` (wires `RecoverBuild`
+  into start recovery and sweeps left daemon reservations),
+  `internal/daemoncompose/daemon_memory_release.go` (admits only open
+  releasable daemon reservations to the operator release and dispatches
+  each kind's proof), `cmd/freesided/release_daemon_memory.go` (parses
+  the operator release flags without a force flag and forwards only to
+  the running daemon's release hook),
   `internal/cordon/` (the cordoned writer's rule file, its launch, the
   setup token it hands the CLI on its own descriptor, the run-end proof
   that kills every process in the launch's sandbox, the export that reads

@@ -162,7 +162,7 @@ func (s pairingControlSocket) RegisterRoutes(in daemoncompose.ControlRouteInputs
 	s.pairing.registerControlRoutes(
 		s.pairing.mux, in.Store, in.Blobs, in.LocalBackupFiles, in.ApprovedRecipes, repositoryIDs,
 		in.IntegrityProbe, in.Usage, s.environment, effectiveExecution(s.execution, in.Execution), in.Attention, s.launch, in.CommitWorkflowClosure, in.CommitTaskStop,
-		in.ReleaseVerificationMemory, in.UpdateDrain, in.CancelRootImplementations, in.Running,
+		in.ReleaseVerificationMemory, in.ReleaseDaemonMemory, in.UpdateDrain, in.CancelRootImplementations, in.Running,
 		in.ProjectReadinessGate)
 	// Only prod's gated order takes the App authority writer lock, so only
 	// prod serves the pause that releases it and in-daemon onboarding under it.
@@ -192,6 +192,7 @@ func (p *pairingControl) registerControlRoutes(
 	execution executionMode, attention *signet.Service, launch *deputyLaunch,
 	commitWorkflowClosure, commitTaskStop func(context.Context, domain.TaskID, func() error) error,
 	releaseVerificationMemory func(context.Context, domain.TaskID, bool) (engine.VerificationMemoryRelease, error),
+	releaseDaemonMemory func(context.Context, domain.InvocationID) (daemoncompose.DaemonMemoryRelease, error),
 	updateDrain engine.UpdateDrain, cancelRootImplementations func(context.Context) error,
 	running *engine.RunningWork, readinessGate engine.ProjectReadinessGate,
 ) {
@@ -203,7 +204,8 @@ func (p *pairingControl) registerControlRoutes(
 		store: st, blobs: blobs, backupFiles: backupFiles, dbPath: p.dbPath, approvedRecipes: approved,
 		repositoryIDs: repositoryIDs, credentialIntegrityProbe: integrityProbe,
 		commitWorkflowClosure: commitWorkflowClosure, commitTaskStop: commitTaskStop, usageCollection: usage,
-		releaseVerificationMemory: releaseVerificationMemory, running: running,
+		releaseVerificationMemory: releaseVerificationMemory, releaseDaemonMemory: releaseDaemonMemory,
+		running: running,
 	}
 	observation := observedb.Borrow(st)
 	p.handleGet(mux, "/observe/runs/{run_id}", func(ctx context.Context, r *http.Request) (any, error) {
@@ -265,6 +267,7 @@ func (p *pairingControl) registerControlRoutes(
 	command("/usage-pools/limit", runSetPoolLimitCommand)
 	command("/memory-budget", runSetMemoryBudgetCommand)
 	command(releaseVerificationMemoryRoute, runReleaseVerificationMemoryCommand)
+	command(releaseDaemonMemoryRoute, runReleaseDaemonMemoryCommand)
 	command("/tasks/lines", runTaskLineCommand)
 	command(taskWriterClassRoute, runTaskWriterClassCommand)
 	command(executionHostRoute, runExecutionHostCommand)

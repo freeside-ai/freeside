@@ -29,21 +29,25 @@ const proofPassVMs = 2
 // what its label marks. The rest are swept as a later pass sweeps them
 // (sweepLeftReservations). With a rebuild composed, every verification
 // reservation left open is marked as one a lane build may have run under, so
-// its release proves that build's containers gone too.
+// its release proves that build's containers gone too. It returns the rebuild
+// used for build recovery (the composed rebuild when one exists, or the
+// recovery-only rebuild built here) so the operator release shares the same
+// build gate and recovery hook without making a nil composed rebuild non-nil
+// elsewhere.
 func recoverDaemonReservations(
 	ctx context.Context, memory *engine.DaemonMemory, rebuild *engine.ProjectImageRebuild,
 	containerPath string,
-) error {
+) (*engine.ProjectImageRebuild, error) {
 	if err := memory.ClearWaits(ctx); err != nil {
-		return fmt.Errorf("clear the daemon's memory waits: %w", err)
+		return nil, fmt.Errorf("clear the daemon's memory waits: %w", err)
 	}
 	if err := sweepLeftReservations(ctx, memory, containerPath, domain.ReservationImageRegistry,
 		domain.ReservationProofPass, domain.ReservationProbe); err != nil {
-		return err
+		return nil, err
 	}
 	if rebuild != nil {
 		if err := rebuild.MarkLeftLaneBuilds(ctx, memory.Store); err != nil {
-			return err
+			return nil, err
 		}
 	} else {
 		// No rebuild is composed, but an earlier process's may have built.
@@ -66,7 +70,42 @@ func recoverDaemonReservations(
 			"to recover a build an earlier daemon left")
 		return func() { logger.Info("start's wait for the image builder ended") }, nil
 	})
-	return rebuild.RecoverLeftBuilds(ctx)
+	if err := rebuild.RecoverLeftBuilds(ctx); err != nil {
+		return nil, err
+	}
+	return rebuild, nil
+}
+
+// leftReservationProof is the outcome of proving one non-build daemon
+// reservation's containers absent.
+type leftReservationProof struct {
+	// running reports that a loopback registry still runs, which is not a
+	// failure and neither releases the reservation nor raises an alert.
+	running bool
+	// err is the proof failure when containers could not be proved gone.
+	err error
+}
+
+// proveLeftNonBuildReservation runs the per-kind absence proof shared by
+// sweepLeftReservations and releaseDaemonMemory for non-build daemon
+// reservations (image_registry, proof_pass, probe).
+func proveLeftNonBuildReservation(
+	ctx context.Context, containerPath string, reservation domain.LaunchReservation,
+) (leftReservationProof, bool) {
+	switch reservation.Kind {
+	case domain.ReservationImageRegistry:
+		free, err := registryHoldsNoMemory(ctx, containerPath, reservation.InvocationID)
+		if err == nil && !free {
+			return leftReservationProof{running: true}, true
+		}
+		return leftReservationProof{err: err}, true
+	case domain.ReservationProofPass, domain.ReservationProbe:
+		return leftReservationProof{err: proveHoldsNoMemory(ctx, containerPath, reservation.InvocationID)}, true
+	case domain.ReservationImageBuild,
+		domain.ReservationExecution, domain.ReservationReview, domain.ReservationVerification:
+		return leftReservationProof{}, false
+	}
+	return leftReservationProof{}, false
 }
 
 // sweepLeftReservations releases each reservation of kinds left open
@@ -74,7 +113,8 @@ func recoverDaemonReservations(
 // A registry's reservation holds while the registry runs, because a later
 // build reuses it. A proof pass or probe holds while a container with its
 // label still runs; ward's own recovery and teardown own those containers,
-// so one still running keeps its reservation, logged, until a later sweep.
+// so one still running keeps its reservation, logged, and raises a
+// daemon_memory_held item until a later sweep or operator release proves it.
 // Only work no process holds is swept, so a sweep is safe beside live
 // passes.
 func sweepLeftReservations(
@@ -88,24 +128,11 @@ func sweepLeftReservations(
 		if !slices.Contains(kinds, reservation.Kind) {
 			continue
 		}
-		var proof error
-		switch reservation.Kind {
-		case domain.ReservationImageRegistry:
-			var free bool
-			if free, proof = registryHoldsNoMemory(ctx, containerPath, reservation.InvocationID); proof == nil && !free {
-				continue
-			}
-		case domain.ReservationProofPass, domain.ReservationProbe:
-			proof = proveHoldsNoMemory(ctx, containerPath, reservation.InvocationID)
-		case domain.ReservationImageBuild:
-			// engine.ProjectImageRebuild.RecoverLeftBuilds proves and
-			// releases these.
-			continue
-		case domain.ReservationExecution, domain.ReservationReview, domain.ReservationVerification:
-			// A run's reservation is never listed as the daemon's own.
+		checked, ok := proveLeftNonBuildReservation(ctx, containerPath, reservation)
+		if !ok || checked.running {
 			continue
 		}
-		if err := memory.Recovered(reservation.InvocationID).Release(ctx, proof); err != nil {
+		if err := memory.Recovered(reservation.InvocationID).Release(ctx, checked.err); err != nil {
 			return err
 		}
 	}
@@ -168,11 +195,15 @@ func (d daemonWorkRunner) reserved(
 		return err
 	}
 	defer func() {
+		// The proof runs uncanceled to completion, so its failure is
+		// conclusive; pass the same uncanceled context to Release, which
+		// reads a canceled context as a proof cut short.
+		releaseCtx := context.WithoutCancel(ctx)
 		var proof error
 		if reservation.Held() {
-			proof = proveHoldsNoMemory(context.WithoutCancel(ctx), d.containerPath, reservation.ID())
+			proof = proveHoldsNoMemory(releaseCtx, d.containerPath, reservation.ID())
 		}
-		if releaseErr := reservation.Release(ctx, proof); releaseErr != nil {
+		if releaseErr := reservation.Release(releaseCtx, proof); releaseErr != nil {
 			err = errors.Join(err, releaseErr)
 		}
 	}()

@@ -198,6 +198,9 @@ func main() {
 		case "release-verification-memory":
 			runReleaseVerificationMemoryMain(os.Args[2:])
 			return
+		case "release-daemon-memory":
+			runReleaseDaemonMemoryMain(os.Args[2:])
+			return
 		case "task-line":
 			runTaskLineMain(os.Args[2:])
 			return

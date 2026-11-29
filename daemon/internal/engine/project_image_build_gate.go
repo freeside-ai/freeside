@@ -7,10 +7,11 @@ import (
 	"sync"
 )
 
-// errProjectImageBuilderBusy is a publication rebuild that found every build
-// slot held. The lane does not wait: the task stays queued, and its next
-// pass finds the image a holder built if that one serves its commit.
-var errProjectImageBuilderBusy = errors.New("the project-image builder is busy with other builds")
+// ErrProjectImageBuilderBusy reports that the project-image build gate or the
+// host's image builder VM turn is held by another build. The lane and operator
+// release do not wait: the lane retries on its next pass, and the operator
+// release reports the row busy.
+var ErrProjectImageBuilderBusy = errors.New("the project-image builder is busy with other builds")
 
 // projectImageBuildGate lets at most a limit of project-image builds run at
 // once per daemon (plan §5.7, Project-image upkeep); a limit below one means
@@ -19,8 +20,10 @@ var errProjectImageBuilderBusy = errors.New("the project-image builder is busy w
 // builder VM is a separate turn the builder takes (projectimage), and one
 // repository's builds still take turns on its pointer. A waiter takes a
 // slot in the order it asked, oldest first; a publication rebuild never
-// waits, so a build in progress never holds the lane. The zero value is an
-// open gate.
+// waits, so a build in progress never holds the lane. Operator re-proofs of
+// left builds and registries take every slot exclusively without waiting
+// (tryAcquireAll / releaseAll) so no build runs beside them. The zero value
+// is an open gate.
 type projectImageBuildGate struct {
 	mu   sync.Mutex
 	held int
@@ -44,6 +47,19 @@ func (g *projectImageBuildGate) tryAcquire(limit int) bool {
 		return false
 	}
 	g.held++
+	return true
+}
+
+// tryAcquireAll takes every slot under limit (at least one) only when no slot
+// is held and nobody waits for one, excluding every build until the matching
+// releaseAll.
+func (g *projectImageBuildGate) tryAcquireAll(limit int) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.held != 0 || len(g.waiters) != 0 {
+		return false
+	}
+	g.held = max(limit, 1)
 	return true
 }
 
@@ -77,13 +93,21 @@ func (g *projectImageBuildGate) acquire(ctx context.Context, limit int) error {
 
 // release hands the caller's slot to the oldest waiter, or frees it.
 func (g *projectImageBuildGate) release() {
+	g.releaseAll(1)
+}
+
+// releaseAll hands each slot tryAcquireAll took (at least one) to the oldest
+// waiter in order, or frees it.
+func (g *projectImageBuildGate) releaseAll(limit int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if len(g.waiters) == 0 {
-		g.held--
-		return
+	for range max(limit, 1) {
+		if len(g.waiters) == 0 {
+			g.held--
+			continue
+		}
+		next := g.waiters[0]
+		g.waiters = g.waiters[1:]
+		close(next)
 	}
-	next := g.waiters[0]
-	g.waiters = g.waiters[1:]
-	close(next)
 }

@@ -191,6 +191,9 @@ type ClaudeWorkflow struct {
 	// discovery calls it once its pass settles; until then the engine
 	// dispatches no invocation (#3447). It is safe to call more than once.
 	SettleDiscovery func()
+	// ReleaseDaemonMemory re-proves and releases held daemon reservations
+	// through the daemon's own memory tracker and build gate.
+	ReleaseDaemonMemory func(context.Context, domain.InvocationID) (DaemonMemoryRelease, error)
 }
 
 // ComposeClaudeWorkflow builds the Claude driver and the engine around it,
@@ -219,7 +222,8 @@ func ComposeClaudeWorkflow(
 	if err != nil {
 		return nil, err
 	}
-	if err := recoverDaemonReservations(ctx, memory, rebuild, cfg.Claude.ContainerBin); err != nil {
+	buildRecovery, err := recoverDaemonReservations(ctx, memory, rebuild, cfg.Claude.ContainerBin)
+	if err != nil {
 		return nil, err
 	}
 	// Sweep leftover image scratch after recovery stops any builder an
@@ -562,6 +566,9 @@ func ComposeClaudeWorkflow(
 	return &ClaudeWorkflow{
 		ClaudeWiring: claudeWiring, Workflow: workflow, ImageUpkeeps: upkeeps,
 		Rebuild: rebuild, Memory: memory, SettleDiscovery: settleDiscovery,
+		ReleaseDaemonMemory: func(ctx context.Context, id domain.InvocationID) (DaemonMemoryRelease, error) {
+			return releaseDaemonMemory(ctx, memory, buildRecovery, claudeWiring.ContainerBin, id)
+		},
 	}, nil
 }
 
