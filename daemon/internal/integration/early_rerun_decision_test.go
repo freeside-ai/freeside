@@ -3,6 +3,7 @@ package integration_test
 import (
 	"database/sql"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -196,12 +197,49 @@ func TestRerunDecidedBeforeACrashedTaskFinishes(t *testing.T) {
 	}
 }
 
-// TestRerunOfAnUnfinishedRerunWaits: a rerun that blocks again opens a card of
-// its own before it finishes. A rerun decided on that card waits for it, even
-// though the publication task that started the chain finished long ago, and
-// even when the earlier rerun fails once more first.
-func TestRerunOfAnUnfinishedRerunWaits(t *testing.T) {
-	t.Parallel()
+// assertRunReadable checks that the run reads with the wanted outcome and
+// lifecycle from the detail and the listing, and that neither the listing nor
+// an earlier one opened a projection health card.
+func assertRunReadable(
+	t *testing.T, p *productionPublicationHarness, outcome domain.RunOutcome, lifecycle domain.RunLifecycle,
+) {
+	t.Helper()
+	detail, err := p.attention.GetRun(p.ctx, p.runID)
+	if err != nil || detail.Run.Outcome != outcome || detail.Run.Lifecycle != lifecycle {
+		t.Fatalf("run reads %s in %s, %v, want %s in %s",
+			detail.Run.Outcome, detail.Run.Lifecycle, err, outcome, lifecycle)
+	}
+	runs, err := p.attention.ListRuns(p.ctx)
+	if err != nil || len(runs) != 1 || runs[0].Run.ID != p.runID || runs[0].Run.Outcome != outcome {
+		t.Fatalf("run listing = %#v, %v, want run %s with outcome %s", runs, err, p.runID, outcome)
+	}
+	items, err := p.attention.ListAttentionItems(p.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if strings.HasPrefix(string(item.Item.ID), "system-health-run-projection-") {
+			t.Fatalf("the run's projection opened health card %s", item.Item.ID)
+		}
+	}
+}
+
+// unfinishedRerun is a run whose first rerun blocked again and opened a card,
+// but fails before its terminal record, so its row stays pending.
+type unfinishedRerun struct {
+	p *productionPublicationHarness
+	// card is the card the first rerun opened.
+	card signet.AttentionItemSnapshot
+	// failAgain runs a pass in which the first rerun fails once more, and
+	// checks that it has failed want times in all. Only two failures are
+	// planned; the pass after them finishes the rerun.
+	failAgain func(want int)
+}
+
+const unfinishedRerunCommand = "rerun-first"
+
+func newUnfinishedRerun(t *testing.T) unfinishedRerun {
+	t.Helper()
 	p := newProductionPublicationHarness(t, "")
 	p.room.fail = true
 	p.startAndRecordExport(t)
@@ -213,8 +251,7 @@ func TestRerunOfAnUnfinishedRerunWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	repairPublicationTrustProfile(t, p)
-	const first, second = "rerun-first", "rerun-second"
-	submitPublicationRerun(t, p, original, first)
+	submitPublicationRerun(t, p, original, unfinishedRerunCommand)
 
 	lost := errors.New("stop before the rerun's terminal record")
 	failures := 0
@@ -228,8 +265,7 @@ func TestRerunOfAnUnfinishedRerunWaits(t *testing.T) {
 			return lost
 		},
 	}, true)
-	firstKey := signet.PublicationReevaluationKey(p.runID, first)
-	secondKey := signet.PublicationReevaluationKey(p.runID, second)
+	firstKey := signet.PublicationReevaluationKey(p.runID, unfinishedRerunCommand)
 	failFirst := func(want int) {
 		t.Helper()
 		if _, err := p.reconcileLanes(); err != nil && !errors.Is(err, lost) {
@@ -244,14 +280,43 @@ func TestRerunOfAnUnfinishedRerunWaits(t *testing.T) {
 	}
 	failFirst(1)
 
-	rerun, err := p.attention.GetAttentionItem(p.ctx, signet.ReevaluatedBlockedItemID(p.runID, first))
+	card, err := p.attention.GetAttentionItem(
+		p.ctx, signet.ReevaluatedBlockedItemID(p.runID, unfinishedRerunCommand))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return unfinishedRerun{p: p, card: card, failAgain: failFirst}
+}
+
+// rerunOverNewProfile decides a rerun on card after a trust profile revision,
+// because a profile the run has already been evaluated on refuses the decision.
+func rerunOverNewProfile(
+	t *testing.T, p *productionPublicationHarness, card signet.AttentionItemSnapshot, commandID string,
+) {
+	t.Helper()
 	reviseTrustProfile(t, p, p.now.Add(2*time.Hour), func(input *domain.AutomationTrustProfileInput) {
 		input.AllowEnvironmentSecrets = !input.AllowEnvironmentSecrets
 	})
-	submitPublicationRerun(t, p, rerun, second)
+	submitPublicationRerun(t, p, card, commandID)
+}
+
+// TestRerunOfAnUnfinishedRerunWaits: a rerun that blocks again opens a card of
+// its own before it finishes. A rerun decided on that card waits for it, even
+// though the publication task that started the chain finished long ago, and
+// even when the earlier rerun fails once more first. The run reads as it did
+// before the decision the whole time (#3866).
+func TestRerunOfAnUnfinishedRerunWaits(t *testing.T) {
+	t.Parallel()
+	unfinished := newUnfinishedRerun(t)
+	p, rerun, failFirst := unfinished.p, unfinished.card, unfinished.failAgain
+	before, err := p.attention.GetRun(p.ctx, p.runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const second = "rerun-second"
+	secondKey := signet.PublicationReevaluationKey(p.runID, second)
+	rerunOverNewProfile(t, p, rerun, second)
+	assertRunReadable(t, p, domain.RunOutcomePending, before.Run.Lifecycle)
 	p.room.fail = false
 	verified := p.room.runs
 	failFirst(2)
@@ -260,6 +325,7 @@ func TestRerunOfAnUnfinishedRerunWaits(t *testing.T) {
 		t.Fatalf("second rerun started over the unfinished first: %d verifications, %d refs, %d PRs",
 			p.room.runs-verified, refs, prs)
 	}
+	assertRunReadable(t, p, domain.RunOutcomePending, before.Run.Lifecycle)
 
 	result, err := p.reconcileLanes()
 	if err != nil || result.PublicationTasksCompleted != 1 || result.BlockedItemsCreated != 1 {
@@ -267,4 +333,57 @@ func TestRerunOfAnUnfinishedRerunWaits(t *testing.T) {
 	}
 	assertRowPending(t, p, secondKey)
 	publishThroughRerun(t, p)
+}
+
+// TestAnsweredCardOfAnUnfinishedRerunNeedsItsRerun: an answered card over an
+// unfinished rerun reads as live only when an accepted rerun decision answered
+// it and that decision's intent authenticates (#3866).
+func TestAnsweredCardOfAnUnfinishedRerunNeedsItsRerun(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		answer func(*testing.T, unfinishedRerun)
+	}{
+		{name: "stop", answer: func(t *testing.T, u unfinishedRerun) {
+			const deviceID = domain.DeviceID("device-stop-unfinished-rerun")
+			if err := u.p.store.Write(u.p.ctx, func(tx *store.WriteTx) error {
+				return tx.PutDevice(u.p.ctx, domain.Device{
+					ID: deviceID, DisplayName: "Stop unfinished rerun device",
+					Status: domain.DeviceActive, PairedAt: u.p.now,
+				})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := u.p.attention.Submit(u.p.ctx, signet.ClientCommand{
+				CommandID: "stop-unfinished-rerun", DeviceID: deviceID,
+				ExpectedEntityVersion: u.card.EntityVersion,
+				Payload: signet.DecisionPayload{
+					ItemID: u.card.Item.ID, ItemVersion: u.card.Item.ItemVersion,
+					PRHeadSHA: u.card.Item.PRHeadSHA, ArtifactDigests: u.card.Item.ArtifactDigests,
+					Action: domain.ActionStop,
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "rerun with a quarantined intent", answer: func(t *testing.T, u unfinishedRerun) {
+			const second = "rerun-quarantined"
+			rerunOverNewProfile(t, u.p, u.card, second)
+			setOutboxStatus(t, u.p, signet.PublicationReevaluationKey(u.p.runID, second), "quarantined")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			u := newUnfinishedRerun(t)
+			tc.answer(t, u)
+			card, err := u.p.attention.GetAttentionItem(u.p.ctx, u.card.Item.ID)
+			if err != nil || card.Item.Status != domain.StatusResolved {
+				t.Fatalf("answered card is %s, %v, want resolved", card.Item.Status, err)
+			}
+			if run, err := u.p.attention.GetRun(u.p.ctx, u.p.runID); !errors.Is(err, signet.ErrRunObservationIntegrity) {
+				t.Fatalf("run reads %s in %s, %v, want an observation integrity failure",
+					run.Run.Outcome, run.Run.Lifecycle, err)
+			}
+		})
+	}
 }

@@ -464,7 +464,11 @@ var errPublicationReevaluationLive = errors.New("publication reevaluation remain
 // It reads record-tier item history because mutable recipe revocation cannot
 // erase the authority of an already accepted command. A resolved tail with no
 // successor is the live reevaluation interval; an authenticated completion
-// marker closes it.
+// marker closes it. A rerun that blocks again is live the same way from the
+// moment it opens its own card until its completion marker is written. An
+// answered card keeps that interval live only when an accepted rerun command
+// resolved it and that command's stored intent authenticates, the two checks
+// the walk makes on the same card once the marker is written.
 func publicationBlockResolutionAuthenticated(
 	ctx context.Context,
 	tx *store.ReadTx,
@@ -603,12 +607,27 @@ func publicationBlockResolutionAuthenticated(
 			if !found {
 				matchedReasons[reason] = true
 				if item.ID != ReevaluatedBlockedItemID(run.ID, predecessorRequest.CommandID) ||
-					item.Status != domain.StatusOpen ||
 					(!slices.Equal(item.RequestedDecision, legacyActions) &&
 						!slices.Equal(item.RequestedDecision, rerunnableActions)) ||
 					!publicationBlockReasonsMatch(observation, matchedReasons) {
 					return false, domain.ErrParentKeyMismatch
 				}
+				if item.Status != domain.StatusOpen {
+					command, rerun, err := definitiveBlockRerunCommand(ctx, tx, item)
+					if err != nil {
+						return false, err
+					}
+					if !rerun {
+						return false, domain.ErrParentKeyMismatch
+					}
+					if _, _, err := authenticatePublicationReevaluationIntent(
+						ctx, tx, run, item, command,
+					); err != nil {
+						return false, err
+					}
+				}
+				// Whether open or answered, the card ends the chain: the lane
+				// doesn't start the next rerun until this one has finished.
 				return false, errPublicationReevaluationLive
 			}
 			if completion.Outcome != PublicationReevaluationBlocked ||
