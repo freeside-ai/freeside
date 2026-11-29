@@ -426,6 +426,26 @@ func (h *namedHostAttempt) addHost(
 	h.engine.admission.namedHosts = append(h.engine.admission.namedHosts, host)
 }
 
+func (h *namedHostAttempt) set(t *testing.T, host domain.ExecutionHostID, condition domain.ExecutionHostCondition) {
+	t.Helper()
+	if err := h.store.Write(t.Context(), func(tx *store.WriteTx) error {
+		_, err := tx.SetExecutionHostCondition(t.Context(), host, condition, *h.now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (h *namedHostAttempt) clear(t *testing.T, host domain.ExecutionHostID, condition domain.ExecutionHostCondition) {
+	t.Helper()
+	if err := h.store.Write(t.Context(), func(tx *store.WriteTx) error {
+		_, err := tx.ClearExecutionHostCondition(t.Context(), host, condition)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (h *namedHostAttempt) admission(t *testing.T) domain.ExecutionAdmission {
 	t.Helper()
 	var admission domain.ExecutionAdmission
@@ -470,6 +490,172 @@ func (h *namedHostAttempt) requireNoNotice(t *testing.T) {
 	}
 }
 
+func failFirst(driver exec.StageDriver) exec.StageDriver { return &failFirstStart{StageDriver: driver} }
+
+// An attempt the driver never started whose host turns unreachable, or whose
+// host's launcher is another build, is placed again on an open host and starts
+// there, though its own host sorts first and its configuration stands (#3784).
+func TestReadmissionMovesAnAttemptOffAHostThatIsAway(t *testing.T) {
+	t.Parallel()
+	for _, class := range []domain.RunnerBackendClass{
+		domain.BackendCordonedHostProcess, domain.BackendUncordonedSimulatorHostProcess,
+	} {
+		for _, condition := range []domain.ExecutionHostCondition{
+			domain.ExecutionHostUnreachable, domain.ExecutionHostOtherBuild,
+		} {
+			t.Run(string(class)+" "+string(condition), func(t *testing.T) {
+				t.Parallel()
+				h := newNamedHostAttempt(t, class, failFirst)
+				h.addHost(t, "yew")
+				h.set(t, "studio", condition)
+				if started, err := h.engine.dispatchPendingInvocations(t.Context()); err != nil || started != 1 {
+					t.Fatalf("dispatch = %d, %v; want the attempt started on yew", started, err)
+				}
+				fresh := h.admission(t)
+				spec, _ := h.driver.StartSpec(h.id)
+				if fresh.ID == h.stale.ID || fresh.Host() != "yew" || fresh.BackendConfigurationDigest != h.digests["yew"] ||
+					spec.AdmissionID != fresh.ID || spec.ExecutionHostID != "yew" {
+					t.Fatalf("admission %s on %s, started under %s on %s; want a fresh one on yew",
+						fresh.ID, fresh.Host(), spec.AdmissionID, spec.ExecutionHostID)
+				}
+				h.requireNoNotice(t)
+			})
+		}
+	}
+}
+
+// With no other host open to it, an attempt whose host is away gives back its
+// dispatch reservation, waits under cordoned_launch_cap, and starts on its own
+// host under its stored admission when that one is the first back.
+func TestReadmissionWaitsWhenNoOtherHostIsOpen(t *testing.T) {
+	t.Parallel()
+	for _, class := range []domain.RunnerBackendClass{
+		domain.BackendCordonedHostProcess, domain.BackendUncordonedDesktopHostProcess,
+	} {
+		for name, others := range map[string]map[domain.ExecutionHostID]domain.ExecutionHostCondition{
+			"the only host":         {},
+			"the lowest id":         {"yew": domain.ExecutionHostUnreachable},
+			"one of several closed": {"attic": domain.ExecutionHostMemoryPressure, "yew": domain.ExecutionHostLost},
+		} {
+			t.Run(string(class)+" "+name, func(t *testing.T) {
+				t.Parallel()
+				h := newNamedHostAttempt(t, class, failFirst)
+				for host, condition := range others {
+					h.addHost(t, host, condition)
+				}
+				h.set(t, "studio", domain.ExecutionHostUnreachable)
+				for pass := 1; pass <= 2; pass++ {
+					if started, err := h.engine.dispatchPendingInvocations(t.Context()); err != nil || started != 0 {
+						t.Fatalf("pass %d dispatch = %d, %v; want the attempt held", pass, started, err)
+					}
+					h.requireStays(t, "pending")
+					hold := storedRunHold(t, h.store, h.runID)
+					if hold == nil || hold.Reason != domain.HoldCordonedLaunchCap || hold.CordonedLaunch == nil ||
+						!slices.ContainsFunc(hold.CordonedLaunch.Hosts, func(host domain.CordonedLaunchHost) bool {
+							return host.HostID == "studio" && slices.Contains(host.Conditions, domain.ExecutionHostUnreachable)
+						}) {
+						t.Fatalf("pass %d hold = %+v, want cordoned_launch_cap with studio unreachable", pass, hold)
+					}
+				}
+				h.clear(t, "studio", domain.ExecutionHostUnreachable)
+				if started, err := h.engine.dispatchPendingInvocations(t.Context()); err != nil || started != 1 {
+					t.Fatalf("dispatch = %d, %v; want the attempt started on its own host", started, err)
+				}
+				if spec, _ := h.driver.StartSpec(h.id); spec.AdmissionID != h.stale.ID || spec.ExecutionHostID != "studio" {
+					t.Fatalf("started under %s on %s, want the stored admission on studio", spec.AdmissionID, spec.ExecutionHostID)
+				}
+				if hold := storedRunHold(t, h.store, h.runID); hold != nil {
+					t.Fatalf("hold after the start = %+v", hold)
+				}
+			})
+		}
+	}
+}
+
+// A host that is lost, full, pressured, or unproven keeps its launches, though
+// another host is open: the attempt starts under its stored admission.
+func TestReadmissionKeepsAnAttemptOnAHostThatServes(t *testing.T) {
+	t.Parallel()
+	const full, lostAndAway = "full", "lost and unreachable"
+	for _, condition := range []domain.ExecutionHostCondition{
+		full, domain.ExecutionHostLost, lostAndAway, domain.ExecutionHostMemoryPressure, domain.ExecutionHostProofNotCurrent,
+	} {
+		t.Run(string(condition), func(t *testing.T) {
+			t.Parallel()
+			h := newNamedHostAttempt(t, domain.BackendCordonedHostProcess, failFirst)
+			h.addHost(t, "yew")
+			switch condition {
+			case full:
+				// The attempt itself takes the host's one place.
+				if err := h.store.Write(t.Context(), func(tx *store.WriteTx) error {
+					one := 1
+					_, err := tx.SetExecutionHostCordonedCountOverride(t.Context(), "studio", &one)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			case lostAndAway:
+				h.set(t, "studio", domain.ExecutionHostLost)
+				h.set(t, "studio", domain.ExecutionHostUnreachable)
+			default:
+				h.set(t, "studio", condition)
+			}
+			if started, err := h.engine.dispatchPendingInvocations(t.Context()); err != nil || started != 1 {
+				t.Fatalf("dispatch = %d, %v; want the attempt started", started, err)
+			}
+			if spec, _ := h.driver.StartSpec(h.id); spec.AdmissionID != h.stale.ID {
+				t.Fatalf("started under %s, want the stored admission", spec.AdmissionID)
+			}
+			h.requireStays(t, "dispatched")
+		})
+	}
+}
+
+// An attempt the driver knows, or that it can't answer for, is never placed
+// again, because its writer may be running on the host that is away. Neither
+// raises the configuration notice, and one the driver can't answer for keeps
+// its dispatch reservation.
+func TestReadmissionNeverMovesAnAttemptThatMayBeRunning(t *testing.T) {
+	t.Parallel()
+	for _, class := range []domain.RunnerBackendClass{
+		domain.BackendCordonedHostProcess, domain.BackendUncordonedSimulatorHostProcess,
+	} {
+		t.Run(string(class)+" started", func(t *testing.T) {
+			t.Parallel()
+			h := newNamedHostAttempt(t, class, func(driver exec.StageDriver) exec.StageDriver {
+				return &startedThenFailed{StageDriver: driver}
+			})
+			h.addHost(t, "yew")
+			h.set(t, "studio", domain.ExecutionHostUnreachable)
+			if _, err := h.engine.dispatchPendingInvocations(t.Context()); err != nil {
+				t.Fatalf("dispatch = %v, want the replay to reach the driver that runs it", err)
+			}
+			h.requireStays(t, "dispatched")
+		})
+		t.Run(string(class)+" unreadable", func(t *testing.T) {
+			t.Parallel()
+			h := newNamedHostAttempt(t, class, failFirst)
+			h.addHost(t, "yew")
+			h.set(t, "studio", domain.ExecutionHostUnreachable)
+			unreadable := errors.New("the driver can't answer")
+			h.engine.driver = inspectDriver{h.engine.driver, unreadable}
+			if started, err := h.engine.dispatchPendingInvocations(t.Context()); started != 0 || !errors.Is(err, unreadable) {
+				t.Fatalf("dispatch = %d, %v; want the Inspect error", started, err)
+			}
+			h.requireStays(t, "dispatching")
+
+			// Nor is its reservation released where its configuration moved.
+			for _, digest := range []domain.Digest{"", agentTestDigest("7")} {
+				h.digests["studio"] = digest
+				if _, err := h.engine.dispatchPendingInvocations(t.Context()); !errors.Is(err, unreadable) {
+					t.Fatalf("dispatch with studio on %q = %v; want the Inspect error", digest, err)
+				}
+				h.requireStays(t, "dispatching")
+			}
+		})
+	}
+}
+
 // A started cordoned attempt whose named host has named no configuration
 // since this daemon started holds only itself, under its host and with no
 // notice. Once the host names another configuration the notice is raised, as
@@ -511,6 +697,67 @@ func TestStartedCordonedAttemptWaitsForItsHostToNameAConfiguration(t *testing.T)
 	}
 }
 
+// An attempt on a lost host that has named no configuration, as after a
+// daemon restart, isn't placed again through the changed digest either: it
+// goes to the driver under its stored admission, which ends it (#2167).
+// Re-admission, which a host declared lost since dispatch read it still
+// reaches, holds it for that host and gives back its place.
+func TestReadmissionKeepsASilentLostHostsAttempt(t *testing.T) {
+	t.Parallel()
+	silentAndLost := func(t *testing.T) *namedHostAttempt {
+		t.Helper()
+		h := newNamedHostAttempt(t, domain.BackendCordonedHostProcess, failFirst)
+		h.addHost(t, "yew")
+		h.set(t, "studio", domain.ExecutionHostLost)
+		h.digests["studio"] = ""
+		return h
+	}
+	t.Run("dispatch", func(t *testing.T) {
+		t.Parallel()
+		h := silentAndLost(t)
+		if started, err := h.engine.dispatchPendingInvocations(t.Context()); err != nil || started != 1 {
+			t.Fatalf("dispatch = %d, %v; want the attempt handed to the driver", started, err)
+		}
+		if spec, _ := h.driver.StartSpec(h.id); spec.AdmissionID != h.stale.ID {
+			t.Fatalf("started under %s, want the stored admission", spec.AdmissionID)
+		}
+		h.requireStays(t, "dispatched")
+	})
+	t.Run("readmission", func(t *testing.T) {
+		t.Parallel()
+		h := silentAndLost(t)
+		// A host is declared lost while it can't be reached, and lost decides.
+		h.set(t, "studio", domain.ExecutionHostUnreachable)
+		var entry store.QueueEntry
+		if err := h.store.Read(t.Context(), func(tx *store.ReadTx) error {
+			var err error
+			entry, err = tx.GetOutbox(t.Context(), string(h.id))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		binding, err := h.engine.pendingIntentBinding(t.Context(), entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reserved, err := h.engine.readmitStaleAdmission(t.Context(), binding, domain.Stage{}, h.id)
+		var capped *domain.CordonedLaunchCapError
+		if !reserved || !errors.Is(err, errHostsClosed) || !errors.As(err, &capped) ||
+			!slices.EqualFunc(capped.Hold.Hosts, []domain.CordonedLaunchHost{
+				closedHost("studio", domain.ExecutionHostLost),
+			}, func(a, b domain.CordonedLaunchHost) bool {
+				return a.HostID == b.HostID && slices.Equal(a.Conditions, b.Conditions)
+			}) {
+			t.Fatalf("readmission = %t, %v; want a held reservation refused with studio lost", reserved, err)
+		}
+		refused := h.engine.refuseStart(t.Context(), entry, h.id, reserved, err)
+		if reason, ok := dispatchHoldReason(refused); !ok || reason != domain.HoldCordonedLaunchCap {
+			t.Fatalf("refused start = %v (hold %s), want cordoned_launch_cap", refused, reason)
+		}
+		h.requireStays(t, "pending")
+	})
+}
+
 // A host removed between the read that offered it and the write that places
 // the attempt holds that attempt alone. Any other missing record, and an offer
 // the store refuses for a host that is still recorded, ends the pass.
@@ -535,5 +782,34 @@ func TestRemovedHostHoldsOnlyTheAttemptItWasOfferedTo(t *testing.T) {
 		if !errors.Is(err, refusal) || invocationDispatchHold(err) {
 			t.Errorf("%s with every host recorded = %v, want it to end the pass", class, err)
 		}
+	}
+}
+
+// A start check refused for the host an attempt has left doesn't answer for
+// the admission that replaced it: the attempt starts on the daemon's host, and
+// the refusal never ends that pass.
+func TestMovedAttemptIsCheckedUnderItsNewAdmission(t *testing.T) {
+	t.Parallel()
+	h := newNamedHostAttempt(t, domain.BackendCordonedHostProcess, failFirst)
+	h.engine.startAuthority = func(_ context.Context, _ domain.InvocationID, spec exec.StartSpec) error {
+		if spec.ExecutionHostID == "studio" {
+			return domain.ErrAdmissionConfigurationMismatch
+		}
+		return nil
+	}
+	pass := func(want int) {
+		t.Helper()
+		if started, err := h.engine.dispatchPendingInvocations(t.Context()); err != nil || started != want {
+			t.Fatalf("dispatch = %d, %v; want %d started", started, err, want)
+		}
+		h.engine.startChecks.runs.Wait()
+	}
+	pass(0)
+	h.engine.admission.cordons = daemonCordon(h.cordon)
+	h.set(t, "studio", domain.ExecutionHostUnreachable)
+	pass(0)
+	pass(1)
+	if spec, _ := h.driver.StartSpec(h.id); spec.ExecutionHostID != domain.DaemonHostID {
+		t.Fatalf("started on %s, want the daemon's host", spec.ExecutionHostID)
 	}
 }

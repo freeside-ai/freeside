@@ -62,7 +62,7 @@ func (r *researchFetches) take(
 }
 
 // startChecks runs an invocation's first start-authority check outside the
-// reconcile pass, one run per invocation, and keeps its answer for the pass
+// reconcile pass, one run per admission, and keeps its answer for the pass
 // that next reaches the invocation, so one repository's hung GitHub call
 // never holds up another project's dispatch (#3224). The answer only decides
 // when Start is called: Start runs the same check again, so a passed check
@@ -71,9 +71,17 @@ func (r *researchFetches) take(
 // An answer lives only in memory. A restart forgets it and the next pass
 // checks again.
 type startChecks struct {
-	runs keyedrun.Group[domain.InvocationID]
+	runs keyedrun.Group[startCheckKey]
 	mu   sync.Mutex
-	done map[domain.InvocationID]error
+	done map[startCheckKey]error
+}
+
+// startCheckKey names one check by the admission it checks, so a check of an
+// admission superseded meanwhile never answers for the one that replaced it,
+// which may be on another host. The admission is empty for an unbound start.
+type startCheckKey struct {
+	invocation domain.InvocationID
+	admission  domain.Digest
 }
 
 // take returns id's finished check and forgets it, with done true and the
@@ -82,7 +90,7 @@ type startChecks struct {
 // answer, so the next pass checks again rather than reading a cancellation as
 // a refusal.
 func (c *startChecks) take(
-	ctx context.Context, id domain.InvocationID, check func(context.Context) error,
+	ctx context.Context, id startCheckKey, check func(context.Context) error,
 ) (done bool, err error) {
 	// Holding mu across the lookup and the start means a run for id either
 	// stored its answer before the lookup or is still running, so a finished
@@ -101,7 +109,7 @@ func (c *startChecks) take(
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if c.done == nil {
-			c.done = map[domain.InvocationID]error{}
+			c.done = map[startCheckKey]error{}
 		}
 		c.done[id] = err
 	})

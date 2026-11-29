@@ -957,7 +957,7 @@ func (e *Engine) dispatchAdmittedIntent(
 		// finds the answer (#3224). A pending check keeps the dispatch
 		// reservation; a refused one is refused as a failed Start is. A
 		// passed check grants nothing: Start below checks again.
-		checked, err := e.startChecks.take(ctx, invocationID, func(ctx context.Context) error {
+		checked, err := e.startChecks.take(ctx, startCheckKey{invocationID, startSpec.AdmissionID}, func(ctx context.Context) error {
 			return e.startAuthority(ctx, invocationID, startSpec)
 		})
 		if !checked {
