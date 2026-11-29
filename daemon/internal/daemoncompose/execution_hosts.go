@@ -251,6 +251,9 @@ func composeNamedHost(
 				logger.Error("execution host's conformance pass", "host", string(host.ID), "class", string(class), "error", err)
 			}
 		})
+	if gates.hostsChanged != nil {
+		observer.changed = gates.hostsChanged
+	}
 	forward, err := cordonhost.NewForward(cordonhost.ForwardConfig{
 		SSH: cordonhost.SSH, Address: host.Reach.Address, Account: *host.RunAccount.Name,
 		HostKeyAlias: string(host.ID), KnownHosts: knownHosts,
@@ -272,6 +275,7 @@ type cordonGates struct {
 	gates    []*cordonGate
 	named    *namedHosts
 	pressure *hostPressureWatcher
+	trouble  *hostTrouble
 }
 
 func (c cordonGates) detach() {
@@ -280,12 +284,13 @@ func (c cordonGates) detach() {
 	}
 }
 
-// Close detaches every gate and stops the named hosts and the pressure
-// watcher.
+// Close detaches every gate and stops the named hosts, the pressure watcher,
+// and the notices of the hosts' trouble.
 func (c cordonGates) Close(ctx context.Context) error {
 	c.detach()
 	err := c.named.Close(ctx)
 	c.pressure.Close()
+	c.trouble.stop()
 	return err
 }
 
@@ -329,7 +334,9 @@ type hostObserver struct {
 	// under. It may wait out a pass, so only the joins' goroutine calls it.
 	desktopRegained func()
 	join            hostJoin
-	newest          atomic.Pointer[cordonhost.Hello]
+	// changed is told of each change to the host's conditions.
+	changed func()
+	newest  atomic.Pointer[cordonhost.Hello]
 	// regained is set when no_desktop_control clears, for the next joins.
 	regained atomic.Bool
 	wake     chan struct{}
@@ -345,7 +352,7 @@ func newHostObserver(
 ) *hostObserver {
 	return &hostObserver{
 		host: host, hello: hello, store: st, now: func() time.Time { return time.Now().UTC() },
-		logger: logger, desktopRegained: desktopRegained, join: join, wake: make(chan struct{}, 1),
+		logger: logger, desktopRegained: desktopRegained, join: join, changed: func() {}, wake: make(chan struct{}, 1),
 	}
 }
 
@@ -462,6 +469,7 @@ func (o *hostObserver) observe(ctx context.Context) (bool, error) {
 		o.regained.Store(true)
 	}
 	if len(changed) > 0 {
+		o.changed()
 		switch {
 		case reached:
 			o.logger.Info("execution host reached", "host", string(o.host), "desktop_session", hello.Facts.DesktopSession,

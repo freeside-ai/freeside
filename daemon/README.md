@@ -8771,6 +8771,18 @@ so a named host is proved for them but runs only uncordoned launches. A start
 naming a host with no composed gate is refused. A launch whose forward drops mid-run records no outcome: its run
 keeps going on the host, and recovery reaches it once the forward is back.
 
+Each of `unreachable`, `no_desktop_session`, and `proof_not_current` raises
+one open advisory `system_health` notice per host, the daemon's own among
+them (`internal/daemoncompose/host_trouble.go`). Its diagnostic code is
+`execution_host_` and the condition. It names the host, and an unreachable
+host's also names each launch the host holds, which keeps its identity
+lease and its place there. The daemon checks the notices every 30 seconds
+and after each change it makes to a host's conditions: it rewrites one in
+place when its launches change and resolves it when the host leaves the
+condition, so no operator action is needed. One host's trouble closes only
+that host. The recorded `proof_not_current` is the cordoned class's, so its
+notice says only that the host takes no new cordoned launches.
+
 The fleet repository installs, besides the launcher layout above:
 
 - **The daemon's public key** in the root-owned

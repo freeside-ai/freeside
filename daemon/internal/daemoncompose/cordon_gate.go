@@ -104,6 +104,9 @@ type cordonGateConfig struct {
 	unattended bool
 	scanRoot   string
 	logger     *slog.Logger
+	// hostsChanged, when set, is told of each change a named host's
+	// observer makes to its conditions.
+	hostsChanged func()
 }
 
 // newCordonGate is the port over launcher, which runs every launch on

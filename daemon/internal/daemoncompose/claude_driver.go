@@ -1249,6 +1249,8 @@ func composeClaudeDriver(
 	// One runner proves the cordon on every host: the daemon's, when a
 	// cordon is configured here, and each named host's launcher.
 	proofs := newCordonProofs(st, logger)
+	trouble := newHostTrouble(st, logger)
+	proofs.changed = trouble.changed
 	cordonBackend, err := composeConfiguredCordon(ctx, proofs, cfg, transportSeeder{transport: transport})
 	if err != nil {
 		return nil, err
@@ -1267,6 +1269,7 @@ func composeClaudeDriver(
 		}.Read,
 		unattended: cfg.OperatingMode == domain.ModeUnattended,
 		scanRoot:   filepath.Join(cfg.StateDir, cordonScanDir), logger: logger,
+		hostsChanged: trouble.changed,
 	}
 	named, err := composeNamedHosts(ctx, cfg, proofs, transportSeeder{transport: transport}, gateConfig, cordonRuns, logger)
 	if err != nil {
@@ -1299,7 +1302,7 @@ func composeClaudeDriver(
 			gates = append(gates, gate)
 		}
 	}
-	cordonCloser := cordonGates{gates: gates, named: named, pressure: pressure}
+	cordonCloser := cordonGates{gates: gates, named: named, pressure: pressure, trouble: trouble}
 	if len(gates) > 0 {
 		driverLifetime = cordonDriverLifetime(ctx, cordonCloser.detach)
 	}
@@ -1529,6 +1532,8 @@ func composeClaudeDriver(
 			baseInputs: readinessBaseInputs(cfg, baseInputs, fetchTip),
 		}, utcNow)
 	}
+	// Last, so nothing after it can fail and leave the passes running.
+	trouble.start(ctx)
 	return composition, nil
 }
 

@@ -64,6 +64,8 @@ type cordonProofs struct {
 	store  *store.Store
 	now    func() time.Time
 	logger *slog.Logger
+	// changed is told of each change to a host's proof condition.
+	changed func()
 
 	mu       sync.Mutex
 	proofs   map[hostClass]*hostProof
@@ -106,7 +108,7 @@ type hostProof struct {
 
 func newCordonProofs(st *store.Store, logger *slog.Logger) *cordonProofs {
 	return &cordonProofs{
-		store: st, now: func() time.Time { return time.Now().UTC() }, logger: logger,
+		store: st, now: func() time.Time { return time.Now().UTC() }, logger: logger, changed: func() {},
 		proofs: map[hostClass]*hostProof{}, desktops: map[domain.ExecutionHostID]*hostDesktop{},
 	}
 }
@@ -474,6 +476,7 @@ func (p *cordonProofs) settle(ctx context.Context, at hostClass, h *hostProof, e
 	}); err != nil {
 		return fmt.Errorf("settle host %q's proof condition: %w", host, err)
 	}
+	p.changed()
 	return nil
 }
 
