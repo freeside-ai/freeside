@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -257,14 +259,31 @@ func TestActiveResourceHandBackRaisesCommentNotice(t *testing.T) {
 	assertHandBackNoticeResolved(t, st, handBackWaitItemID(item.ID, reentryTestNewHead))
 	assertNoReentry(t, st, *item.Subject.RunID)
 
-	// One notice per ready item and head, in any status: the label put back
-	// on the same head raises no second one.
+	// After the daemon resolves an unacknowledged notice, the label put back
+	// on the same head raises a repeat notice under "-2" on the second pass
+	// and keeps it open without further writes (issue #3387).
 	relabeled, _ := handBackReconciler(st, []string{handBackTestLabel}, false)
 	relabeled.projects = reconciler.projects
 	reconcileClean(t, relabeled, "first pass with the label back")
-	reconcileClean(t, relabeled, "second pass with the label back")
 	if notices := handBackNotices(t, st); len(notices) != 1 || notices[0].Status != domain.StatusResolved {
-		t.Fatalf("hand-back notices = %#v, want the one resolved notice", notices)
+		t.Fatalf("first relabeled pass = %#v, want only the resolved notice", notices)
+	}
+	reconcileClean(t, relabeled, "second pass with the label back")
+	firstID := handBackWaitItemID(item.ID, reentryTestNewHead)
+	secondID := domain.ItemID(string(firstID) + "-2")
+	if notices := handBackNotices(t, st); len(notices) != 2 {
+		t.Fatalf("hand-back notices = %#v, want two", notices)
+	}
+	assertHandBackNoticeResolved(t, st, firstID)
+	second := readActiveItem(t, st, secondID)
+	if second.Status != domain.StatusOpen || second.Type != domain.AttentionSystemHealth {
+		t.Fatalf("repeat notice = %#v, want an open system health notice", second)
+	}
+	raisedAgain := readRevision(t, st)
+	reconcileClean(t, relabeled, "third pass with the label back")
+	if got := readRevision(t, st); got != raisedAgain || len(handBackNotices(t, st)) != 2 {
+		t.Fatalf("third relabeled pass moved revision %d to %d or changed notices %#v",
+			raisedAgain, got, handBackNotices(t, st))
 	}
 }
 
@@ -397,4 +416,148 @@ func TestActiveResourceHandBackAdmittedCommentRaisesNoNotice(t *testing.T) {
 		t.Fatalf("hand-back notices = %#v, want none with an admitted comment", notices)
 	}
 	assertNoReentry(t, st, *item.Subject.RunID)
+}
+
+// TestActiveResourceHandBackAcknowledgedNoticeSuppressesRepeat proves an
+// acknowledge command stored on an open notice before the daemon resolves it
+// keeps a later relabel of the same head from raising a repeat notice
+// (issue #3387).
+func TestActiveResourceHandBackAcknowledgedNoticeSuppressesRepeat(t *testing.T) {
+	t.Parallel()
+	st := schedTestStore(t)
+	item := reentryReadyItem(t, st, "run-hand-back-acked")
+	armActiveTestSchedules(t, st, item)
+	activateExternalTestProfile(t, st, activeResourceTestTime.Add(-time.Hour), externalTestMaintainer())
+	reconciler, _ := handBackReconciler(st, []string{handBackTestLabel}, false)
+
+	for _, step := range []string{"pass that supersedes", "first waiting pass", "second waiting pass"} {
+		reconcileClean(t, reconciler, step)
+	}
+	noticeID := handBackWaitItemID(item.ID, reentryTestNewHead)
+	notice := readActiveItem(t, st, noticeID)
+	if notice.Status != domain.StatusOpen {
+		t.Fatalf("notice = %#v, want open", notice)
+	}
+	var entityVersion int64
+	if err := st.Read(context.Background(), func(tx *store.ReadTx) error {
+		_, snap, err := tx.GetAttentionItemSnapshot(context.Background(), noticeID)
+		entityVersion = snap.EntityVersion
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Write(context.Background(), func(tx *store.WriteTx) error {
+		return tx.PutDevice(context.Background(), domain.Device{
+			ID: "device-1", DisplayName: "test device",
+			Status: domain.DeviceActive, PairedAt: activeResourceTestTime,
+		})
+	}); err != nil {
+		t.Fatalf("seed device: %v", err)
+	}
+	service := signet.NewService(st, signet.WithClock(func() time.Time { return activeResourceTestTime }))
+	if _, err := service.Submit(context.Background(), signet.ClientCommand{
+		CommandID: "cmd-ack-hand-back", DeviceID: "device-1", ExpectedEntityVersion: entityVersion,
+		Payload: signet.DecisionPayload{
+			ItemID: notice.ID, Action: domain.ActionAcknowledge, ItemVersion: notice.ItemVersion,
+		},
+	}); err != nil {
+		t.Fatalf("Submit(acknowledge): %v", err)
+	}
+	if got := readActiveItem(t, st, noticeID); got.Status != domain.StatusOpen {
+		t.Fatalf("acknowledged notice = status %s, want still open", got.Status)
+	}
+
+	reconciler.Pull = func(context.Context, string, int) (publish.PullObservation, error) {
+		observed := exactPull("open", false)
+		observed.HeadSHA = reentryTestNewHead
+		return observed, nil
+	}
+	reconcileClean(t, reconciler, "pass with the label off")
+	assertHandBackNoticeResolved(t, st, noticeID)
+
+	relabeled, _ := handBackReconciler(st, []string{handBackTestLabel}, false)
+	relabeled.projects = reconciler.projects
+	reconcileClean(t, relabeled, "first pass with the label back")
+	reconcileClean(t, relabeled, "second pass with the label back")
+	if notices := handBackNotices(t, st); len(notices) != 1 || notices[0].ID != noticeID ||
+		notices[0].Status != domain.StatusResolved {
+		t.Fatalf("hand-back notices = %#v, want only the acknowledged resolved notice", notices)
+	}
+}
+
+// TestConvergeHandBackWaitAnsweredReason proves a gap whose comments an
+// earlier cycle already answered explains that a new comment from an
+// admitted account is needed instead of saying no one commented, both alone
+// and alongside unlisted commenters (issue #3387).
+func TestConvergeHandBackWaitAnsweredReason(t *testing.T) {
+	t.Parallel()
+	const answeredSentence = "An earlier cycle already answered comments on this head; a new comment from an admitted account is needed to start another."
+	for _, tc := range []struct {
+		name       string
+		runID      domain.RunID
+		commenters []string
+		want       []string
+	}{
+		{
+			name:  "answered_only",
+			runID: "run-hand-back-answered-only",
+			want:  []string{"owner/repo#450", reentryTestNewHead, answeredSentence},
+		},
+		{
+			name:       "answered_and_unlisted",
+			runID:      "run-hand-back-answered-unlisted",
+			commenters: []string{"lander-bot"},
+			want: []string{
+				"owner/repo#450",
+				reentryTestNewHead,
+				answeredSentence,
+				"Comments from lander-bot are from accounts the trust profile's external-reviewer allowlist does not admit to drive a round.",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			st := schedTestStore(t)
+			item := reentryReadyItem(t, st, tc.runID)
+			reconciler, _ := handBackReconciler(st, []string{handBackTestLabel}, false)
+			gap := &engine.HandBackWait{
+				Repo: "owner/repo", PRNumber: 450, HeadSHA: reentryTestNewHead,
+				Commenters: tc.commenters, Answered: true,
+			}
+			listSnapshots := func() []store.Snapshotted[domain.AttentionItem] {
+				t.Helper()
+				var snapshots []store.Snapshotted[domain.AttentionItem]
+				if err := st.Read(context.Background(), func(tx *store.ReadTx) (err error) {
+					snapshots, err = tx.ListAttentionItems(context.Background())
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				return snapshots
+			}
+
+			if err := reconciler.convergeHandBackWait(context.Background(), listSnapshots(), item, gap); err != nil {
+				t.Fatalf("first converge: %v", err)
+			}
+			if notices := handBackNotices(t, st); len(notices) != 0 {
+				t.Fatalf("first pass raised %#v, want grace pass", notices)
+			}
+			if err := reconciler.convergeHandBackWait(context.Background(), listSnapshots(), item, gap); err != nil {
+				t.Fatalf("second converge: %v", err)
+			}
+			notices := handBackNotices(t, st)
+			if len(notices) != 1 || notices[0].Status != domain.StatusOpen {
+				t.Fatalf("hand-back notices = %#v, want one open notice", notices)
+			}
+			reason := notices[0].Reason
+			for _, want := range tc.want {
+				if !strings.Contains(reason, want) {
+					t.Fatalf("reason = %q, want it to contain %q", reason, want)
+				}
+			}
+			if strings.Contains(reason, "No one has commented on this head.") {
+				t.Fatalf("reason = %q, must not say no one commented", reason)
+			}
+		})
+	}
 }

@@ -6063,11 +6063,17 @@ so a labeled pull request whose head moved waits on that comment. A labeled
 head that waits for an admitted comment raises an advisory `system_health`
 notice (`hand_back_comment_missing`, #3192) on the second reconciler pass
 that sees it wait. It names the pull request, the head, and what is missing:
-no comment on that head, or the commenters the allowlist does not admit. It
+no comment on that head, commenters the allowlist does not admit, or that an
+earlier cycle already answered comments on that head (#3387). It
 resolves itself when a hand-back cycle starts on the head, the label comes
 off, the head moves, or the pull request closes. The label Freeside has yet
-to remove after its own successful cycle raises none. Without the setting, a
-moved head re-enters as before. The label is at most 50
+to remove after its own successful cycle raises none while that cycle's ready
+card is open; once Freeside records removing that label, putting the label
+back on a head whose comments an earlier cycle answered raises the notice
+(#3387). A notice the daemon
+resolved is raised again when the head waits again, unless someone
+acknowledged an earlier notice for that ready item and head. Without the
+setting, a moved head re-enters as before. The label is at most 50
 characters, with no surrounding spaces or control characters.
 
 The ready card shows the pull request's required check (#3598). On each

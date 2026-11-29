@@ -14,6 +14,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -442,5 +443,232 @@ func TestHandBackCommentGapWaitsOutFreesidesOwnLabel(t *testing.T) {
 	if gap == nil || gap.HeadSHA != remediated.HeadSHA || gap.Repo != ready.PRReference.Repo ||
 		gap.PRNumber != ready.PRReference.Number || len(gap.Commenters) != 0 {
 		t.Fatalf("gap = %#v, want the remediated head waiting with no comment", gap)
+	}
+}
+
+// leaveHandBackComment stores one conversation-thread comment by reviewer on
+// head as handBack builds it, without updating pull facts or running a trigger.
+func (p *productionPublicationHarness) leaveHandBackComment(
+	t *testing.T, comment int, reviewer domain.ExternalReviewer, head, text string,
+) domain.Finding {
+	t.Helper()
+	finding, err := domain.NewExternalFinding(domain.ExternalFindingInput{
+		RunID: p.runID, Forge: reviewer.Forge,
+		ReviewerAccountID: reviewer.AccountID, ReviewerLogin: reviewer.Login,
+		ThreadID: fmt.Sprintf("issue_comment/%d", comment), HeadSHA: head,
+		Severity: "P2", Message: text, RawText: text,
+		CreatedAt: p.now.UTC().Add(time.Duration(comment) * time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.store.Write(p.ctx, func(tx *store.WriteTx) error {
+		return tx.PutExternalFinding(p.ctx, finding)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return finding
+}
+
+// noPushHandBackToReady drives a no-push hand-back cycle on an adopted head
+// to an open ready item and returns that item and the adopted head. Any
+// extraComments stand on the head before the hand-back starts and are
+// declined alongside the triggering comment, so only their dispositions
+// answer them.
+func (p *productionPublicationHarness) noPushHandBackToReady(
+	t *testing.T, extraComments ...string,
+) (domain.AttentionItem, string) {
+	t.Helper()
+	driver := p.configureAdjudicator(t)
+	first := p.publishReady(t)
+	maintainer := externalMaintainer()
+	p.listExternalReviewers(t, maintainer)
+	head := p.pushToPullRequest(t, "REWORK.md", "the lander's rework\n")
+	tip := p.advanceBase(t, "TIP.md", "a change that landed meanwhile\n")
+	p.audit.AuditedCommitSHA = tip
+
+	extras := make([]domain.Finding, 0, len(extraComments))
+	for index, text := range extraComments {
+		extras = append(extras, p.leaveHandBackComment(t, index+2, maintainer, head, text))
+	}
+	comment, started := p.handBack(t, first, 1, maintainer, head, p.baseSHA, "the rebase broke the build")
+	if !started {
+		t.Fatal("a hand-back comment on the adopted head started no cycle")
+	}
+	p.scriptCleanReview(2, p.baseSHA, head)
+	verdicts := make([]adjudicatorVerdict, 0, 1+len(extras))
+	verdicts = append(verdicts, declineVerdict(comment.ID))
+	for _, extra := range extras {
+		verdicts = append(verdicts, declineVerdict(extra.ID))
+	}
+	scriptAdjudication(t, driver, verdicts...)
+	if result, err := p.reconcileLanes(); err != nil || result.ReadyItemsCreated != 1 || result.BlockedItemsCreated != 0 {
+		t.Fatalf("cycle result = %#v, %v", result, err)
+	}
+	ready := p.currentReadyItem(t)
+	if ready.Status != domain.StatusOpen || ready.PRHeadSHA != head {
+		t.Fatalf("ready item = %#v, want open on the adopted head %s", ready, head)
+	}
+	if len(extras) > 0 {
+		if end := p.externalReviewEnd(t); end.successor.ExternalFindingID != comment.ID {
+			t.Fatalf("authority ExternalFindingID = %q, want only trigger %q", end.successor.ExternalFindingID, comment.ID)
+		}
+		dispositions := p.externalDispositions(t)
+		if len(dispositions) != 1+len(extras) {
+			t.Fatalf("dispositions = %#v, want %d declined comments", dispositions, 1+len(extras))
+		}
+		for _, extra := range extras {
+			if !slices.ContainsFunc(dispositions, func(d domain.ExternalFindingDisposition) bool {
+				return d.FindingID == extra.ID && d.Disposition == domain.ReviewDispositionDeclined
+			}) {
+				t.Fatalf("dispositions = %#v, want extra comment %q declined", dispositions, extra.ID)
+			}
+		}
+	}
+	return ready, head
+}
+
+// removeHandBackLabel runs one remover pass and requires it to record taking
+// off the project's hand-back label.
+func (p *productionPublicationHarness) removeHandBackLabel(t *testing.T) {
+	t.Helper()
+	transport := &removalTransport{}
+	remover, err := publish.NewHandBackLabelRemover(p.store, transport, &http.Client{Transport: transport},
+		"https://api.example.test", func(context.Context, *store.ReadTx, domain.ProjectID) (string, error) {
+			return "needs rework", nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := remover.Pass(p.ctx); err != nil || len(transport.requests) != 1 {
+		t.Fatalf("remover pass = %v, requests %q; want one removal", err, transport.requests)
+	}
+}
+
+// TestHandBackCommentGapOnRelabeledAdoptedHead: a hand-back cycle that makes
+// the run ready again on the head it adopted without pushing keeps the
+// classifier quiet while its own label awaits removal, then reports a wait
+// with Answered set once the remover records taking that label off and every
+// admitted comment on the head is answered, including a second comment
+// answered only by its disposition, even after the ready card is dismissed
+// (issue #3387).
+func TestHandBackCommentGapOnRelabeledAdoptedHead(t *testing.T) {
+	t.Parallel()
+	p := newProductionPublicationHarness(t, "")
+	ready, head := p.noPushHandBackToReady(t, "and drop the stale check")
+	if gap := p.commentGap(t, head); gap != nil {
+		t.Fatalf("gap = %#v, want none while Freeside has not recorded removing its label", gap)
+	}
+	p.removeHandBackLabel(t)
+
+	gap := p.commentGap(t, head)
+	if gap == nil || gap.HeadSHA != head || gap.Repo != ready.PRReference.Repo ||
+		gap.PRNumber != ready.PRReference.Number || !gap.Answered || len(gap.Commenters) != 0 {
+		t.Fatalf("gap = %#v, want the relabeled adopted head waiting with Answered set and no unlisted commenters", gap)
+	}
+
+	if err := p.store.Write(p.ctx, func(tx *store.WriteTx) error {
+		return tx.PutDevice(p.ctx, domain.Device{
+			ID: "dismiss-device", DisplayName: "Dismiss device", Status: domain.DeviceActive, PairedAt: p.now,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := p.attention.GetAttentionItem(p.ctx, ready.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.attention.Submit(p.ctx, signet.ClientCommand{
+		CommandID: "dismiss-hand-back-ready", DeviceID: "dismiss-device", ExpectedEntityVersion: snapshot.EntityVersion,
+		Payload: signet.DecisionPayload{
+			ItemID: ready.ID, ItemVersion: ready.ItemVersion,
+			PRHeadSHA: ready.PRHeadSHA, ArtifactDigests: ready.ArtifactDigests,
+			Action: domain.ActionDismiss,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.currentReadyItem(t); got.Status != domain.StatusDismissed {
+		t.Fatalf("ready item after dismiss = %s, want dismissed", got.Status)
+	}
+	if dismissed := p.commentGap(t, head); dismissed == nil || dismissed.HeadSHA != head || !dismissed.Answered {
+		t.Fatalf("gap after dismissing ready card = %#v, want a wait on %s with Answered set", dismissed, head)
+	}
+}
+
+// TestHandBackCommentGapAfterLaterCycleEndsOnPerson: once a no-push
+// hand-back cycle makes the run ready again on the head it adopted and
+// removes its label, a later external-review cycle on that head triggered by
+// a conversation comment that supersedes the ready card and ends on a
+// person's item with its task finished does not undo the earlier readiness
+// and answers that comment through its authority alone without recording a
+// disposition, so relabeling the head still reports a wait with Answered set
+// (issue #3387).
+func TestHandBackCommentGapAfterLaterCycleEndsOnPerson(t *testing.T) {
+	t.Parallel()
+	p := newProductionPublicationHarnessWithPolicyKeys(t, "", []domain.PolicyKey{{
+		Key: "review.hard_round_limit", Value: "2",
+		Provenance: domain.KeyProvenance{
+			Source: domain.ProvenanceOverride,
+			Digest: submissionDigest("run-production-publication", "review-hard-round-limit"),
+		},
+	}})
+	ready, head := p.noPushHandBackToReady(t)
+	p.removeHandBackLabel(t)
+
+	trigger := p.leaveHandBackComment(t, 2, externalMaintainer(), head, "this leaks the handle")
+	if !p.startExternalReview(t) {
+		t.Fatal("an admitted finding on the hand-back ready head started no external-review cycle")
+	}
+	if result, err := p.reconcileLanes(); err != nil || result.ReadyItemsCreated != 0 {
+		t.Fatalf("external review result = %#v, %v", result, err)
+	}
+	end := p.externalReviewEnd(t)
+	if len(end.reviewItems) != 1 || end.readyItem || end.pending != 0 ||
+		end.successor.Origin != domain.PublicationSuccessorExternalReview ||
+		end.successor.ExternalFindingID != trigger.ID {
+		t.Fatalf("external cycle end = %#v, want a finished external-review cycle on a person's item for %q", end, trigger.ID)
+	}
+	if dispositions := p.externalDispositions(t); slices.ContainsFunc(dispositions, func(d domain.ExternalFindingDisposition) bool {
+		return d.FindingID == trigger.ID
+	}) {
+		t.Fatalf("dispositions = %#v, want none for authority-only trigger %q", dispositions, trigger.ID)
+	}
+
+	gap := p.commentGap(t, head)
+	if gap == nil || gap.HeadSHA != head || gap.Repo != ready.PRReference.Repo ||
+		gap.PRNumber != ready.PRReference.Number || !gap.Answered || len(gap.Commenters) != 0 {
+		t.Fatalf("gap = %#v, want a wait on %s with Answered set", gap, head)
+	}
+}
+
+// TestHandBackCommentGapQuietAfterCycleEndsOnPerson: a hand-back cycle that
+// adopted a head and ended on a person's item without making the run ready
+// again reports no comment wait even after its task finishes (issue #3387).
+func TestHandBackCommentGapQuietAfterCycleEndsOnPerson(t *testing.T) {
+	t.Parallel()
+	p := newProductionPublicationHarness(t, "")
+	first := p.publishReady(t)
+	maintainer := externalMaintainer()
+	p.listExternalReviewers(t, maintainer)
+	head := p.pushToPullRequest(t, "REWORK.md", "the lander's rework\n")
+
+	if _, started := p.handBack(t, first, 1, maintainer, head, p.baseSHA, "the rework drops the handle check"); !started {
+		t.Fatal("a hand-back comment started no cycle")
+	}
+	p.room.fail = true
+	result, err := p.reconcileLanes()
+	if err != nil || result.BlockedItemsCreated != 1 || result.ReadyItemsCreated != 0 {
+		t.Fatalf("failed verification result = %#v, %v; want one blocked item and no ready item", result, err)
+	}
+	stop := p.reentryStopItem(t)
+	if stop.Status != domain.StatusOpen || stop.Type != domain.AttentionPublishBlocked {
+		t.Fatalf("stop item = %#v, want an open publish_blocked item", stop)
+	}
+	if end := p.externalReviewEnd(t); end.pending != 0 || end.readyItem {
+		t.Fatalf("cycle end = %#v, want an ended task and no ready item", end)
+	}
+	if gap := p.commentGap(t, head); gap != nil {
+		t.Fatalf("gap = %#v, want none after the cycle ended on a person's item", gap)
 	}
 }
