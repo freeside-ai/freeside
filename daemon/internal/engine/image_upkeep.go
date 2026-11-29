@@ -86,6 +86,10 @@ type ImageUpkeep struct {
 	// Running counts a build under the gate as running image_build work for
 	// the restart readiness read. Nil counts nothing.
 	Running *RunningWork
+	// TipServed is told each tip a pass left the pointed-to image serving.
+	// Passes of one repository can run side by side, so it must not block
+	// and must be safe for concurrent calls. Nil tells nothing.
+	TipServed func(tipSHA string)
 	// AgentBase keeps the agent base current before the project image is
 	// measured (keepAgentBase). Nil builds no base; a project image still
 	// moves to the base the daemon last admitted.
@@ -209,6 +213,9 @@ func (u *ImageUpkeep) run(ctx context.Context, tipSHA string, reuseVerdict bool)
 		if err := u.withdrawAdoptions(ctx, outcome.refusal); err != nil {
 			return outcome, err
 		}
+	}
+	if u.TipServed != nil && (outcome.current || outcome.advanced != nil) {
+		u.TipServed(outcome.tipSHA)
 	}
 	u.settledMu.Lock()
 	baseFault := u.baseFault
