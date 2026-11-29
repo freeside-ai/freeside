@@ -40,7 +40,10 @@ const (
 	maxSpecificationContractBytes                 = strictjson.Limit(1 << 20)
 	specificationMarkerQuarantinePrefix           = "specification-marker-quarantined-"
 	specificationDiscussionMarkerQuarantinePrefix = "specification-discussion-marker-quarantined-"
-	specificationQuarantineUnreadable             = "A stored specification marker could not be authenticated. " +
+	specificationUnconfiguredPrefix               = "specification-workflow-unconfigured-"
+	specificationUnconfiguredReason               = "This daemon runs without a specification workflow, as a -driver fake daemon does, " +
+		"so this run's specification work waits. It starts by itself once a daemon with agent execution runs on this database."
+	specificationQuarantineUnreadable = "A stored specification marker could not be authenticated. " +
 		"The run is held out of the specification lane, and resumes by itself once the marker reconstructs again."
 	specificationDiscussionQuarantineUnreadable = "A stored specification discussion marker could not be authenticated. " +
 		"The run is held out of the specification lane, and resumes by itself once the marker reconstructs again."
@@ -2382,6 +2385,31 @@ func (e *Engine) quarantinePendingSpecificationMarker(
 	return true, recordProductionQuarantine(
 		ctx, e.store, e.signet, specificationMarkerQuarantinePrefix,
 		run.ID, run.ProjectID, specificationQuarantineUnreadable)
+}
+
+// specificationUnconfigured reports whether this engine has no specification
+// workflow, and keeps the run's notice in step: an engine without the workflow
+// records why the intent waits, unless the task has a Stop, and an engine with
+// it retires that notice. A stopped task gets no notice, and any open notice is
+// retired, because the cancellation fence keeps its intent from ever
+// dispatching, so the notice's text would be false.
+func (e *Engine) specificationUnconfigured(ctx context.Context, run domain.Run) (bool, error) {
+	waits := e.specification == nil
+	if waits {
+		var stopped bool
+		if err := e.store.Read(ctx, func(tx *store.ReadTx) (err error) {
+			stopped, err = runTaskHasStop(ctx, tx, run.ID)
+			return err
+		}); err != nil {
+			return true, err
+		}
+		if !stopped {
+			return true, recordProductionQuarantine(ctx, e.store, e.signet,
+				specificationUnconfiguredPrefix, run.ID, run.ProjectID, specificationUnconfiguredReason)
+		}
+	}
+	return waits, releaseProductionQuarantine(ctx, e.store, e.signet,
+		specificationUnconfiguredPrefix, run.ID)
 }
 
 func (e *Engine) ownsSpecificationRun(ctx context.Context, run domain.Run) (bool, error) {

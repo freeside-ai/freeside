@@ -261,9 +261,6 @@ func (e *Engine) dispatchPendingInvocations(ctx context.Context) (int, error) {
 		}
 	}
 	for _, entry := range pendingSpecification {
-		if e.specification == nil {
-			continue
-		}
 		request, binding, err := e.loadSpecificationBinding(ctx, entry)
 		if err != nil {
 			quarantined, quarantineErr := e.quarantinePendingSpecificationMarker(ctx, entry, err)
@@ -279,6 +276,11 @@ func (e *Engine) dispatchPendingInvocations(ctx context.Context) (int, error) {
 			ctx, e.store, e.signet, specificationMarkerQuarantinePrefix, binding.run.ID,
 		); err != nil {
 			return started, err
+		}
+		if waits, err := e.specificationUnconfigured(ctx, binding.run); err != nil {
+			return started, err
+		} else if waits {
+			continue
 		}
 		// Submission records durable intent before a daemon composition is
 		// available to materialize it. Classify a permanent source-input
@@ -377,9 +379,6 @@ func (e *Engine) dispatchPendingInvocations(ctx context.Context) (int, error) {
 		}
 	}
 	for _, entry := range pendingDiscussion {
-		if e.specification == nil {
-			continue
-		}
 		request, binding, err := e.loadSpecificationDiscussionBinding(ctx, entry)
 		if err != nil {
 			quarantined, quarantineErr := e.quarantinePendingSpecificationDiscussionMarker(ctx, entry, err)
@@ -395,6 +394,11 @@ func (e *Engine) dispatchPendingInvocations(ctx context.Context) (int, error) {
 			ctx, e.store, e.signet, specificationDiscussionMarkerQuarantinePrefix, binding.run.ID,
 		); err != nil {
 			return started, err
+		}
+		if waits, err := e.specificationUnconfigured(ctx, binding.run); err != nil {
+			return started, err
+		} else if waits {
+			continue
 		}
 		if attemptRecorded(binding.run, request.InvocationID) {
 			var admission domain.ExecutionAdmission

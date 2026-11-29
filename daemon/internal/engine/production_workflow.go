@@ -2368,6 +2368,9 @@ func productionQuarantineNoticeFor(prefix, reason string) bool {
 	if prefix == specificationMarkerQuarantinePrefix {
 		return reason == specificationQuarantineUnreadable
 	}
+	if prefix == specificationUnconfiguredPrefix {
+		return reason == specificationUnconfiguredReason
+	}
 	if prefix == remediationMarkerQuarantinePrefix {
 		return reason == remediationQuarantineUnreadable
 	}

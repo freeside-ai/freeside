@@ -1710,6 +1710,12 @@ without an explicit fake driver is rejected. `-driver scenario`, `ephemeral`
 only, plays a scripted task on the production composition
 ([Run A Scenario](#run-a-scenario)).
 
+A fake-driver daemon has no specification workflow, so a submitted task's
+specification, or a specification discussion that a daemon with agent execution
+already queued, waits. Unless the task was stopped, its run gets one
+`execution_failure` item that says why. A daemon with agent execution on the
+same database supersedes the item when it takes up the waiting work.
+
 `-seed-fixture representative` fills an empty `ephemeral` store with
 development data, so the app has something to show: two projects, runs in
 each lifecycle the task list shows, and one open item for each attention type

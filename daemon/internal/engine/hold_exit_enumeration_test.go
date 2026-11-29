@@ -104,9 +104,7 @@ const (
 // listed so the exceptions stay in one place. Each must still exist and
 // must still use no classifier; one that starts using a classifier belongs
 // in the enumeration instead. A quiet branch inside a function that does use
-// a classifier cannot be listed here; the known one is
-// dispatchPendingInvocations skipping specification intents when no
-// specification workflow is configured (#1646).
+// a classifier cannot be listed here.
 var unclassifiedPauseExits = map[string]string{
 	"production_publication_holds.go:productionPublicationWorkflow.recordPublicationEnvironmentHold": "a cancelled " +
 		"context is the daemon shutting down, not a cause an operator can act on",
@@ -116,6 +114,8 @@ var unclassifiedPauseExits = map[string]string{
 		"adjudication waits on its open attention item; no reason code fits",
 	"production_workflow.go:Engine.quarantinePendingProductionMarker": "a quarantined marker " +
 		"raises its own quarantine attention item; no reason code fits",
+	"specification.go:Engine.specificationUnconfigured": "an engine without the " +
+		"specification workflow raises its own notice; no reason code fits",
 }
 
 // TestEveryPauseExitRecordsAHold is the #435 enumeration as a ratchet.
