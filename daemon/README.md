@@ -3222,7 +3222,9 @@ freesided execution-host-count clear -db "$DB" -host daemon
 It refuses a host the store doesn't hold and a count below 1, and records
 nothing then. Placement reads the count when it admits, so a change applies
 at the next admission. Lowering it stops no launch already running: those
-keep their places until each one's export or outcome is recorded.
+keep their places until each one's export or outcome is recorded. A
+verification's cordoned checks count against the same number (Verify A
+Cordoned Candidate).
 
 ### Store Instance And Project Settings
 
@@ -3279,10 +3281,13 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   the `repository` section's or whose `recipe_digest` is not
   `approved_recipe`. An admission pins the binding by value, and every
   proof binds its digest, re-checked against the approved recipes at each
-  use. A no-image project doesn't run yet: the installed daemon composes
-  no driver for it and serves driverless under a `project_image` host
-  check, every gate holds its tasks under another project's driver, and a
-  verification refuses before it builds a room (#3627).
+  use. A no-image project runs only when it is the one servable project:
+  then every candidate of it verifies as cordoned checks, its recipe read
+  at the binding's commit (Verify A Cordoned Candidate). With another
+  project enabled it is left out under a `project_image` host check, and
+  the project authority refuses its tasks with `ErrNoImageServedBeside`
+  under that composition, until a composition can serve projects with and
+  without an image together (#3825).
 - **`images.agent_base` names a no-image project's specifier image.** The
   `images` section takes an optional `agent_base` beside `exporter` and
   `review`: the digest-pinned Freeside Claude agent base
@@ -4815,10 +4820,11 @@ admitted-image pointer.
   (to the bound recipe's digest) with `freesided settings set`, and the
   instance's `images.agent_base`.
 
-The project doesn't run yet: until its verification room exists (#3627), the
-installed daemon leaves it out with a `project_left_out` card, and serves
-driverless under the `project_image` host check when no other project can
-run.
+The installed daemon serves the project when it is the only servable one,
+and verifies its candidates as cordoned checks (Verify A Cordoned
+Candidate). With another project enabled it leaves this one out with a
+`project_left_out` card under the `project_image` host check; disable the
+others or give it an image (#3825).
 
 **Watch an onboarding build on stderr; read its whole output on disk.** The
 build can take most of an hour. As each step starts (source
@@ -7891,7 +7897,8 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   `RecoverCheck` finds how one ended after a restart without exporting it.
   A check takes a writer's approval refusal and seeds from its request's
   seeder when it brings one, so it also runs behind the host launcher
-  (below). Nothing admits a check yet (#3627). Decision record:
+  (below). Verification admits checks on the daemon's host (Verify A
+  Cordoned Candidate). Decision record:
   `devlog/2026-11-26-0355-cordoned-check-launch.md`.
 - **Export.** `Export` runs only for a launch whose end record says it
   exited with code 0, and only once. It writes the daemon's own evidence
@@ -8232,6 +8239,71 @@ cd daemon && FREESIDE_CORDON_CREDENTIAL_LIVE_TEST=1 \
   FREESIDE_WARD_EXPORTER_IMAGE=<digest-pinned exporter image> \
   go test ./internal/cordon -run LiveCredential -v
 ```
+
+#### Verify A Cordoned Candidate
+
+A candidate that only cordoned runs wrote is verified by running its
+recipe's commands as check launches on the daemon's host, after import, on
+a copy of the imported commit (#3627). The verdict proves that the commands
+passed there for that commit, and no more; the independent check is the
+project's CI and the owner's review (plan §5.7, Cordoned Verification).
+Decision record: `devlog/2026-11-28-2153-cordoned-self-check.md`.
+
+- **Which room runs which command.** The engine picks from its own record
+  of the runs that wrote the candidate, the run's execution admissions and
+  its sealed successor chain (`engine/candidate_writers.go`); the recipe
+  and the candidate never pick.
+
+  | Candidate (the first row that matches) | `project_image` commands | `macos_host` commands |
+  | --- | --- | --- |
+  | A writer of a class other than cordoned or warded, such as uncordoned | held | held |
+  | A project with no project image, an adopted head included | check | check |
+  | Only cordoned writers, no hand-back | ward | check |
+  | A warded writer helped, a hand-back adopted the head, or no writer | ward | slot executor |
+
+  The held row waits under `backend_not_conformant` until a later unit names
+  a room for that class (#3628). A command never moves to another room on
+  its own.
+- **One admission per verification.** Before any command runs, the
+  verification is admitted to its checks once, on the daemon's host, the
+  only host a check is offered today. The admission records the class
+  (`cordoned_host_process`), the host, the cordon's configuration digest,
+  the operating mode, and how many commands it covers, and it holds one
+  place in the host's cordoned count beside the cordoned writers there. A
+  full host holds the verification under `cordoned_launch_cap`, and a host
+  whose cordon or proof doesn't clear the class's floor holds it under
+  `backend_not_conformant`; a grant clears either hold. `unattended`
+  admits only on the host's current proof, and every check of such an
+  admission runs the pre-job probe first.
+- **What a check is.** One recipe command in a run of its own, named by the
+  verification and the command's ordinal, in a fresh copy of the
+  verifier's workspace that copies each symlink as a link and never
+  follows one, under the writer's rule file, with no agent, no token, and
+  no export. Its exit code is the step's, and a stall (the cordon's
+  `-cordon-stall-limit`) or the verifier's step timeout fails the step.
+  The step keeps the check's last `MaxCheckOutputBytes` of output. A lost
+  check or a port error is retried on the next pass, never read as a
+  result. A recipe with a long, silent command needs a higher stall limit.
+- **A place is released only on a proven end.** Once every check the
+  admission covers has an end the cordon proves, the admission ends and
+  its place frees. A check whose end can't be proven keeps the place, the
+  safe direction, since it may still run. The verification's next pass
+  settles every check an earlier pass left before it runs one. Once the
+  verification has stored its report or its task has ended, each later
+  pass of the daemon retries the proof. No command releases such a place
+  yet; while a host can't prove an end, raise its count (Set A Host's
+  Cordoned Count) so other launches still run.
+- **A project with no project image.** Its recipe is read from the
+  repository at the recipe binding's commit and must match the binding's
+  digest; a recipe missing there fails verification, and a commit the
+  checkout lacks is retried. Every command runs as a check and no image
+  room is built, reserved, or read. A command that asks for git history
+  can't run as a check: a first cycle records `History refused` as a
+  failed verification, and a re-entry or handoff check stops on it.
+- **The record.** Each command's room, class, and host are stored when the
+  report is (`verification_commands`), and the run timeline shows them as
+  `verifications`: one entry per verification, shown as
+  `cordoned_host_process` when any command ran as a check.
 
 #### Serve Cordoned Launches From A Host
 

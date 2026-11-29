@@ -584,6 +584,17 @@ lists only the names resolved against it. All under `daemon/`:
   verification executor's backend and its declaration),
   `internal/engine/host_verification_admission.go` (admits a verification
   job onto the host executor and never a ward role),
+  `internal/engine/candidate_writers.go` (the rule that picks, from the
+  runs that wrote a candidate, which room verifies each of its commands),
+  `internal/engine/cordoned_check_admission.go` (admits a verification to
+  run its commands as cordoned checks, on the class's floor and its
+  host's proof), `internal/engine/cordoned_check_room.go` (maps a check's
+  end to its step's result and releases a check's place only on a proven
+  end), `internal/store/cordoned_check.go` (re-checks the host's durable
+  proof before an unattended check is admitted),
+  `internal/daemoncompose/cordon_check.go` (copies the tree a check runs
+  on without following a symlink, and runs an unattended check under the
+  class's proof),
   `cmd/freesided/macverify_executor.go` (parses the host executor's
   flags), `internal/daemoncompose/macverify_executor.go` (builds the host
   executor and chooses the durable proof it declares from),
