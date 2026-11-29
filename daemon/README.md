@@ -8240,8 +8240,8 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   `RecoverCheck` finds how one ended after a restart without exporting it.
   A check takes a writer's approval refusal and seeds from its request's
   seeder when it brings one, so it also runs behind the host launcher
-  (below). Verification admits checks on the daemon's host (Verify A
-  Cordoned Candidate). Decision record:
+  (below). Verification admits checks on the daemon's host and on named
+  ones (Verify A Cordoned Candidate). Decision record:
   `devlog/2026-11-26-0355-cordoned-check-launch.md`.
 - **Export.** `Export` runs only for a launch whose end record says it
   exited with code 0, and only once. It writes the daemon's own evidence
@@ -8639,14 +8639,15 @@ cd daemon && FREESIDE_CORDON_CREDENTIAL_LIVE_TEST=1 \
 #### Verify A Cordoned Candidate
 
 A candidate that only cordoned runs wrote is verified by running its
-recipe's commands as check launches on the daemon's host, after import, on
-a copy of the imported commit (#3627). A candidate an uncordoned run helped
-write is verified by check launches of its uncordoned class on a named host
-(#3628). The verdict proves that the commands
-passed there for that commit, and no more; the independent check is the
-project's CI and the owner's review (plan §5.7, Cordoned Verification).
-Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md` and
-`devlog/2026-11-29-1107-uncordoned-candidate-check.md`.
+recipe's commands as check launches on the daemon's host or a named one
+(#3627, #3863), after import, on a copy of the imported commit. A candidate
+an uncordoned run helped write is verified by check launches of its
+uncordoned class on a named host (#3628). The verdict proves that the
+commands passed there for that commit, and no more; the independent check is
+the project's CI and the owner's review (plan §5.7, Cordoned Verification).
+Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md`,
+`devlog/2026-11-29-1107-uncordoned-candidate-check.md`, and
+`devlog/2026-11-29-1716-cordoned-check-named-hosts.md`.
 
 - **Which room runs which command.** The engine picks from its own record
   of the runs that wrote the candidate, the run's execution admissions and
@@ -8687,16 +8688,39 @@ Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md` and
   uncordoned check runs under its class's own proof on that host.
 - **One admission per verification.** Before any command runs, the
   verification is admitted to its checks once. A cordoned check is offered
-  the daemon's host alone today, and an uncordoned one every named host open
-  to it. The admission records the class, the host, the cordon's configuration digest,
-  the operating mode, and how many commands it covers, and it holds one
-  place in the host's cordoned count beside the cordoned writers there. A
-  full host, or one under memory pressure, holds the verification under
-  `cordoned_launch_cap`, and a host
-  whose cordon or proof doesn't clear the class's floor holds it under
-  `backend_not_conformant`; a grant clears either hold. `unattended`
+  every host that can take it, the daemon's and named ones, and an
+  uncordoned one every named host open to it. The admission records the
+  class, the host, the configuration digest (none for an attended check on a
+  named host), the operating mode, and how many commands it covers, and it
+  holds one place in the host's cordoned count beside the cordoned writers
+  there. A grant clears the hold an earlier refusal recorded. `unattended`
   admits only on the host's current proof, and every check of such an
-  admission runs the pre-job probe first.
+  admission runs the pre-job probe first. A place keeps its host until it is
+  released: while that host isn't offered, the verification waits for it
+  under `cordoned_launch_cap`, and an open host never takes it over. A place
+  admitted under `attended_dev` needs the host's passed proof once the daemon
+  runs `unattended`; until then the place stays held and the verification
+  holds, under `cordoned_launch_cap` on a daemon that composes named hosts and
+  under `backend_not_conformant` on one that composes none.
+- **What closes a host to a cordoned check.** Each host is judged alone, so
+  one that is closed never holds a check another can take, and the task's
+  worktree host, then the least loaded, takes it.
+
+  | Host | Closed while |
+  | --- | --- |
+  | Any | Its record carries a condition that closes every launch, or the daemon composed no check port to it (`unreachable`) |
+  | The daemon's | It has no cordon (`unreachable`), its cordon declares less than the class's floor, or, under `unattended`, its newest proof of that cordon's configuration didn't pass (both `proof_not_current`) |
+  | A named one, under `unattended` | The configuration its launcher last named has no passed proof on that host that declares the floor (`proof_not_current`) |
+
+  A daemon that composes named hosts and has none to offer holds the
+  verification under `cordoned_launch_cap`, naming every recorded host and
+  what closes it, and the verification joins no launch order. A full host,
+  or one under memory pressure, also holds it there, in the order. A daemon
+  that composes no named host holds under `backend_not_conformant` when its
+  own host has no check port, no cordon, too low a declaration, or no
+  passed proof. So does any daemon when a proof stops passing, or an offered
+  host is removed, before the write that places the check. A probe a host
+  refuses when a check starts is retried, and holds that verification alone.
 - **What a check is.** One recipe command in a run of its own, named by the
   verification and the command's ordinal, in a fresh copy of the
   verifier's workspace that copies each symlink as a link and never
