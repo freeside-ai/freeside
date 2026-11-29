@@ -17,9 +17,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// uncordonedProbeTimeout bounds an extra host's pre-job probe. A probe it
+// namedHostProbeTimeout bounds a named host's pre-job probe. A probe it
 // cuts short refuses the job and has the class proved again.
-const uncordonedProbeTimeout = time.Minute
+const namedHostProbeTimeout = time.Minute
 
 // cordonSuite is what cordonProofs runs on a host: the full suite and the
 // pre-job probe. A suite in this process and a host launcher's client both
@@ -38,8 +38,8 @@ var (
 // and keeps each host's proof condition (plan §5.7, Conformance per host).
 // It runs a class's full suite on a host when the host joins, on the doctor
 // schedule, after a named host's hello names another configuration digest
-// for the class or another launcher process, and before a job of the
-// cordoned class when that digest has changed since its last pass; the
+// for the class or another launcher process, and before a job on the daemon's
+// host when that digest has changed since its last pass; the
 // pre-job probe runs on the job's own host, for its class. Each record a host's suite writes is
 // bound to that host by the recorder Recorder hands out and names its
 // suite's class, so a pass on one host admits nothing on another, and a
@@ -92,7 +92,7 @@ type hostProof struct {
 	// provedUnder is the configuration digest the class's last completed
 	// full pass ran under, whatever its outcome; empty until one completes,
 	// after one that didn't, after a probe that shows the launcher may have
-	// lost what the pass declared (preJobUncordoned), and after a check that
+	// lost what the pass declared (preJobNamedHost), and after a check that
 	// failed for want of desktop control (desktopWithheld).
 	provedUnder domain.Digest
 	// passed is whether the last pass passed and no probe since has failed
@@ -240,16 +240,17 @@ func cordonedFirst(a, b domain.RunnerBackendClass) int {
 	return cmp.Compare(rank(a), rank(b))
 }
 
-// PreJob proves class on host before a job of it runs there: it reruns the
-// class's full pass when its configuration digest there differs from the
-// one its last pass ran under, then runs its pre-job probe. A failed probe
-// refuses the job and settles the host's proof condition.
+// PreJob proves class on host before a job of it runs there. On the daemon's
+// host it reruns the class's full pass when its configuration digest there
+// differs from the one its last pass ran under, then runs its pre-job probe.
+// A failed probe refuses the job and settles the host's proof condition.
 //
 // The stage driver calls it holding the lock every other start, inspection,
-// and cancellation takes. An uncordoned class runs only on an extra host,
-// which may be busy or not answer, so its job waits for neither a pass nor
-// an unanswered probe: it is refused while a pass runs, and until Join or
-// the doctor schedule has proved a changed configuration. A desktop class's
+// and cancellation takes. A named host may be busy or not answer, so a job
+// there, cordoned or uncordoned, waits for no pass and at most
+// namedHostProbeTimeout for its probe: it is refused while a pass runs, and
+// until Join or the doctor schedule has proved a changed configuration. A
+// desktop class's
 // job is refused while a pass of either desktop class runs on its host.
 func (p *cordonProofs) PreJob(ctx context.Context, host domain.ExecutionHostID, class domain.RunnerBackendClass) error {
 	at := hostClass{host, class}
@@ -257,11 +258,11 @@ func (p *cordonProofs) PreJob(ctx context.Context, host domain.ExecutionHostID, 
 	if err != nil {
 		return err
 	}
-	if class.Uncordoned() {
+	if host != domain.DaemonHostID {
 		if class.NeedsDesktopControl() && !p.Desktop(host).free() {
 			return errDesktopPass(at)
 		}
-		return preJobUncordoned(ctx, at, h)
+		return p.preJobNamedHost(ctx, at, h)
 	}
 	// The digest is compared and the pass run under one hold of the pass
 	// lock, so jobs that see the same change rerun it once.
@@ -293,15 +294,15 @@ func errDesktopPass(at hostClass) error {
 	return fmt.Errorf("cordon proofs: a full pass is using host %q's desktop, which a job of %s needs", at.host, at.class)
 }
 
-// preJobUncordoned is PreJob for a class that runs only on an extra host. It
-// sets no proof condition, since only the cordoned class has one.
+// preJobNamedHost is PreJob on a named host. A failed probe settles the
+// host's proof condition when the class is the one that has one (settle).
 //
 // A probe or a launch whose connection drops withdraws the launcher's
 // declaration, and the record of that can't reach the store, which still
 // reads the class as proved. So an unanswered probe, or one refused for want
 // of a declaration the last pass made, marks the class for the next Join.
 // Until that has run, a host that doesn't answer is asked nothing more here.
-func preJobUncordoned(ctx context.Context, at hostClass, h *hostProof) error {
+func (p *cordonProofs) preJobNamedHost(ctx context.Context, at hostClass, h *hostProof) error {
 	if !h.pass.TryLock() {
 		return fmt.Errorf("cordon proofs: a full pass of %s is running on host %q", at.class, at.host)
 	}
@@ -310,7 +311,7 @@ func preJobUncordoned(ctx context.Context, at hostClass, h *hostProof) error {
 	if !current {
 		return fmt.Errorf("cordon proofs: host %q's %s configuration changed since its last full pass", at.host, at.class)
 	}
-	ctx, cancel := context.WithTimeout(ctx, uncordonedProbeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, namedHostProbeTimeout)
 	defer cancel()
 	err := h.suite.ProbeBeforeJob(ctx)
 	if err == nil {
@@ -328,7 +329,7 @@ func preJobUncordoned(ctx context.Context, at hostClass, h *hostProof) error {
 			h.passed = false
 		}
 	}
-	return err
+	return errors.Join(err, p.settle(ctx, at, h, false))
 }
 
 // Settle brings host's proof condition in line with its newest cordoned
