@@ -273,10 +273,19 @@ func runRecipe(ctx context.Context, g *gitRunner, opts Options, recipe Recipe, s
 		if err != nil {
 			return nil, nil, "", fmt.Errorf("recipe command %q: %w", cmd.Argv[0], err)
 		}
-		steps = append(steps, Step{
+		step := Step{
 			Argv: cmd.Argv, Room: cmd.Class, History: cmd.History,
 			ExitCode: res.ExitCode, OutputTruncated: res.Truncated,
-		})
+		}
+		if placed, ok := room.(PlacedRoom); ok {
+			placement := placed.Placement()
+			if !placement.valid() {
+				return nil, nil, "", fmt.Errorf("recipe command %q ran in a room with placement %+v: %w",
+					cmd.Argv[0], placement, ErrInvalidOptions)
+			}
+			step.IsolationClass, step.ExecutionHostID = placement.IsolationClass, placement.ExecutionHostID
+		}
+		steps = append(steps, step)
 		writeTranscriptStep(transcript, cmd.Argv, res)
 		// Remove the used workspace before the next materialization so
 		// the scratch does not hold N full checkouts at once.

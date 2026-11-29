@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
 // StepResult is one recipe command's outcome as observed by the room.
@@ -28,6 +30,29 @@ type StepResult struct {
 // without moving any trust logic.
 type Room interface {
 	Run(ctx context.Context, workdir string, argv []string) (StepResult, error)
+}
+
+// Placement is where a room runs its commands: the isolation class its
+// backend declares and the execution host it runs on (docs/plan.md §5.7,
+// Cordoned Verification). The daemon fixes it when it admits the
+// verification, before any command runs, so it is the same for every
+// command the room runs.
+type Placement struct {
+	IsolationClass  domain.RunnerBackendClass
+	ExecutionHostID domain.ExecutionHostID
+}
+
+// PlacedRoom is a Room that knows its Placement. The verifier stamps it on
+// the step of every command the room ran. A plain Room stamps nothing, so a
+// report from one keeps the bytes it had before placements existed.
+type PlacedRoom interface {
+	Room
+	Placement() Placement
+}
+
+// valid reports whether p names a registered class and a host.
+func (p Placement) valid() bool {
+	return slices.Contains(domain.AllRunnerBackendClasses, p.IsolationClass) && p.ExecutionHostID != ""
 }
 
 // EnvRoom is a Room that can also run a command with extra environment
