@@ -45,6 +45,10 @@ type ProjectAuthority struct {
 	// authority leaves both false: a settings file has neither section.
 	Simulator      bool
 	DesktopControl bool
+	// SlotVerification is the project's slot_verification setting (#3628),
+	// false when unset: the host executor's slots verify its cordoned
+	// candidates (candidateRoute). A fixed authority leaves it false.
+	SlotVerification bool
 }
 
 // ProjectAuthoritySource reads a project's current authority inside the

@@ -74,6 +74,8 @@
 //     which an admission pins and every proof binds by digest
 //   - writer_class.go the classes a writer may run on, a task's requirement
 //     that its writers run warded, and the resolver that picks a writer's class
+//   - task_slot_verification.go a task's setting that sends its cordoned
+//     candidates to the slot executor (#3628)
 //   - uncordoned.go   the uncordoned classes the Simulator and desktop-control
 //     settings map a cordoned writer to, and each class's ceiling (#3629)
 //   - project_readiness.go the per-project checks the daemon evaluates

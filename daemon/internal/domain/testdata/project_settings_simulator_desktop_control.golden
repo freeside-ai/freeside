@@ -20,5 +20,6 @@
   },
   "desktop_control": {
     "enabled": true
-  }
+  },
+  "slot_verification": null
 }

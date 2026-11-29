@@ -207,6 +207,9 @@ func main() {
 		case "task-writer-class":
 			runTaskWriterClassMain(os.Args[2:])
 			return
+		case "task-slot-verification":
+			runTaskSlotVerificationMain(os.Args[2:])
+			return
 		case "execution-host":
 			runExecutionHostMain(os.Args[2:])
 			return

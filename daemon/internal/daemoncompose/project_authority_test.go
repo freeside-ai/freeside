@@ -63,6 +63,7 @@ func TestStoredProjectAuthorityReadsEachProjectsRecord(t *testing.T) {
 	other[domain.ProjectSectionWriterClass] = `"fresh_vm_read_only_volume_handoff"`
 	other[domain.ProjectSectionSimulator] = `{"enabled":true}`
 	other[domain.ProjectSectionDesktopControl] = `{"enabled":false}`
+	other[domain.ProjectSectionSlotVerification] = `{"enabled":true}`
 	appendProjectSections(t, st, otherSettingsProject, other)
 
 	widgets, err := storedAuthority(t, st, runSettingsProject)
@@ -72,6 +73,7 @@ func TestStoredProjectAuthorityReadsEachProjectsRecord(t *testing.T) {
 	if widgets.ProjectID != runSettingsProject || widgets.Repo != "acme/widgets" || widgets.RepositoryID != 42 ||
 		widgets.BaseRef != "main" || !slices.Equal(widgets.AllowedPaths, []string{"src/**"}) ||
 		widgets.HandBackLabel != "" || widgets.WriterClass != nil || widgets.Simulator || widgets.DesktopControl ||
+		widgets.SlotVerification ||
 		widgets.SettingsRevision != len(storedProjectSections()) {
 		t.Fatalf("widgets authority %+v", widgets)
 	}
@@ -82,7 +84,7 @@ func TestStoredProjectAuthorityReadsEachProjectsRecord(t *testing.T) {
 	if gadgets.Repo != "acme/gadgets" || gadgets.RepositoryID != 43 || gadgets.BaseRef != "trunk" ||
 		!slices.Equal(gadgets.AllowedPaths, []string{"lib/**"}) || gadgets.HandBackLabel != "needs rework" ||
 		gadgets.WriterClass == nil || *gadgets.WriterClass != domain.BackendFreshVMReadOnlyVolumeHandoff ||
-		!gadgets.Simulator || gadgets.DesktopControl ||
+		!gadgets.Simulator || gadgets.DesktopControl || !gadgets.SlotVerification ||
 		gadgets.SettingsRevision != len(other) {
 		t.Fatalf("gadgets authority %+v", gadgets)
 	}

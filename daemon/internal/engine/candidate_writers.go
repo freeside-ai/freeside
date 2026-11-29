@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -34,25 +35,70 @@ const (
 // immutable history, so no later policy change hides a writer, and the
 // run's sealed successor chain, re-checked against each stored successor. It
 // returns the class the route's checks run as, "" for a route with none.
+//
+// The operator's setting, the project's current slot_verification or the
+// task's own, applies last: it sends a candidate the record self-checks to
+// the slot executor, and it can't move any other. It is read only then, and
+// a project with no image, in the run's binding or its current settings, has
+// no slot, so a setting stored before it lost its image moves nothing.
+// Settings that can't be read or that current policy refuses fail the read
+// (ErrProjectSettingsRefused) instead of reading as unset.
 func (w *productionPublicationWorkflow) candidateRoute(
 	ctx context.Context, task productionPublicationTask, binding productionBinding,
 ) (verificationRoute, domain.RunnerBackendClass, error) {
 	var (
-		admissions []domain.ExecutionAdmission
-		chain      []domain.PublicationSuccessor
+		route verificationRoute
+		class domain.RunnerBackendClass
 	)
 	if err := w.store.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		if admissions, err = tx.ListRunExecutionAdmissionRecords(ctx, task.RunID); err != nil {
+		admissions, err := tx.ListRunExecutionAdmissionRecords(ctx, task.RunID)
+		if err != nil {
 			return err
 		}
-		chain, err = tx.PublicationSuccessorChain(ctx, task.RunID)
-		return err
+		chain, err := tx.PublicationSuccessorChain(ctx, task.RunID)
+		if err != nil {
+			return err
+		}
+		noImage := binding.recipeBinding != nil
+		route, class = selectVerificationRoute(task.RunID, noImage, admissions, chain)
+		if route != routeSelfCheck || noImage {
+			return nil
+		}
+		slots, err := w.slotVerificationSet(ctx, tx, task.RunID)
+		if err != nil {
+			return err
+		}
+		if slots {
+			route, class = routeSlotExecutor, ""
+		}
+		return nil
 	}); err != nil {
 		return "", "", err
 	}
-	route, class := selectVerificationRoute(task.RunID, binding.recipeBinding != nil, admissions, chain)
 	return route, class, nil
+}
+
+// slotVerificationSet reports whether the operator's setting sends run's
+// cordoned candidate to the slot executor: its project's current
+// slot_verification or its task's, in a project that still has an image.
+func (w *productionPublicationWorkflow) slotVerificationSet(
+	ctx context.Context, tx *store.ReadTx, runID domain.RunID,
+) (bool, error) {
+	run, err := tx.GetRun(ctx, runID)
+	if err != nil {
+		return false, err
+	}
+	if w.projectAuthority != nil {
+		project, err := w.projectAuthority(ctx, tx, run.ProjectID)
+		if err != nil {
+			return false, fmt.Errorf("project %q authority: %w", run.ProjectID, err)
+		}
+		if project.RecipeBinding != nil || project.SlotVerification {
+			return project.RecipeBinding == nil, nil
+		}
+	}
+	setting, err := tx.TaskSlotVerification(ctx, run.TaskID)
+	return setting != nil, err
 }
 
 // selectVerificationRoute applies the rule to one run's record. The writers

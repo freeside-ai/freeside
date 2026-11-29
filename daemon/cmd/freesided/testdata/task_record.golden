@@ -1237,6 +1237,8 @@
   "task_lines_error": null,
   "writer_class": null,
   "writer_class_error": null,
+  "slot_verification": null,
+  "slot_verification_error": null,
   "counts": {
     "items_by_type": [
       {

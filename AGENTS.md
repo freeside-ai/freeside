@@ -637,7 +637,11 @@ lists only the names resolved against it. All under `daemon/`:
   `internal/store/task_writer_class.go` (stores a
   task's requirement and refuses a stored row naming any class but the
   warded one), `cmd/freesided/task_writer_class.go` (the operator command
-  that sets or clears it), `internal/admissionauth/`
+  that sets or clears it), `internal/domain/task_slot_verification.go` and
+  `internal/store/task_slot_verification.go` (a task's setting that sends
+  its cordoned candidates to the slot executor, validated on every read),
+  `cmd/freesided/task_slot_verification.go` (the operator command that sets
+  or clears it), `internal/admissionauth/`
   (the admission and import authority, which re-checks a recorded
   admission, its path policy, its specification or production marker, and
   its commit author before the driver starts or imports, and its trust

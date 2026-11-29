@@ -61,6 +61,7 @@ func StoredProjectAuthority(ctx context.Context, tx *store.ReadTx, project domai
 		authority.HandBackLabel = *settings.HandBackLabel
 	}
 	authority.Simulator, authority.DesktopControl = settings.Uncordoned()
+	authority.SlotVerification = settings.VerifiesInSlots()
 	return authority, nil
 }
 
