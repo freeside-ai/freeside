@@ -507,12 +507,11 @@ func ComposeClaudeWorkflow(
 			return claudeWiring.readiness.refresh(refreshCtx, doctor)
 		}
 	}
-	production.ReadinessGate = claudeWiring.ReadinessGate()
 	// Dispatch waits for the startup model discovery, so its probes never
 	// run beside a task's first launch (#3447).
 	discoveryHold := make(chan struct{})
 	settleDiscovery := sync.OnceFunc(func() { close(discoveryHold) })
-	workflow, err = engine.New(st, attention, stageDriver,
+	workflow, err = newClaudeEngine(st, attention, stageDriver, claudeWiring,
 		append(production.Options(), engine.WithDispatchHold(discoveryHold))...)
 	if err != nil {
 		return nil, err
@@ -571,6 +570,20 @@ func ComposeClaudeWorkflow(
 			return releaseDaemonMemory(ctx, memory, buildRecovery, claudeWiring.ContainerBin, id)
 		},
 	}, nil
+}
+
+// newClaudeEngine builds the Claude composition's engine: options plus the
+// composition's project readiness gate, when it evaluates any project's
+// readiness (#3205). It is the only place that engine is built, so a test
+// reaches the gate's wiring without a container runtime or GitHub.
+func newClaudeEngine(
+	st *store.Store, attention *signet.Service, driver exec.StageDriver,
+	claudeWiring *ClaudeComposition, options ...engine.Option,
+) (*engine.Engine, error) {
+	if gate := claudeWiring.ReadinessGate(); gate != nil {
+		options = append(options, engine.WithProjectReadinessGate(gate))
+	}
+	return engine.New(st, attention, driver, options...)
 }
 
 // ClaudeLoops holds the Claude composition's background loops between
