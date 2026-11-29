@@ -340,8 +340,9 @@ func (s *Server) serveConn(conn net.Conn) {
 	}
 	if hello.Hello.Build != s.build {
 		s.logger.Warn("cordon host: refused a client of another build", "client", boundText(hello.Hello.Build), "launcher", s.build)
-		_ = c.write(frame{Kind: kindReply, Reply: &replyBody{Error: encodeError(
-			fmt.Errorf("%w: the launcher is %s", ErrBuildMismatch, s.build))}})
+		// The build alone: it's what lets the daemon name this launcher's
+		// build, and nothing else of this host's state is another build's.
+		_ = c.write(frame{Kind: kindHello, Hello: &helloBody{Build: s.build}})
 		return
 	}
 	if err := c.write(frame{Kind: kindHello, Hello: s.hello()}); err != nil {

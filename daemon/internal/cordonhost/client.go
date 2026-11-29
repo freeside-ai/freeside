@@ -180,7 +180,7 @@ func (cc *clientConn) exchangeHellos() error {
 		return fmt.Errorf("%w: a hello with no body", ErrProtocol)
 	}
 	if h.Build != cc.c.cfg.Build {
-		return fmt.Errorf("%w: the launcher is %q, the client %q", ErrBuildMismatch, boundText(h.Build), cc.c.cfg.Build)
+		return &BuildMismatchError{Launcher: boundText(h.Build), Client: cc.c.cfg.Build}
 	}
 	if !validConfigurations(h.Configurations) || h.Account == nil || h.Account.Name == "" || !shortText(h.Account.Name) {
 		return fmt.Errorf("%w: a malformed launcher hello", ErrProtocol)

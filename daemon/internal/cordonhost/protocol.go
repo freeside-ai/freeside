@@ -41,6 +41,22 @@ var (
 	ErrProtocol = errors.New("cordonhost: protocol violation")
 )
 
+// BuildMismatchError is an ErrBuildMismatch from a launcher whose hello named
+// its build. A launcher that refused with a code instead named none, and its
+// refusal is a plain ErrBuildMismatch.
+type BuildMismatchError struct {
+	// Launcher is the launcher's own text, bounded; nothing decides by it.
+	// It's empty when the hello named no build.
+	Launcher string
+	Client   string
+}
+
+func (e *BuildMismatchError) Error() string {
+	return fmt.Sprintf("%v: the launcher is %q, the client %q", ErrBuildMismatch, e.Launcher, e.Client)
+}
+
+func (e *BuildMismatchError) Unwrap() error { return ErrBuildMismatch }
+
 // maxFrame bounds one frame. The largest is a failed run's end, which
 // carries the transcript and stderr, each bounded at
 // ward.MaxFailureTranscriptBytes and base64 in the JSON.
@@ -124,7 +140,8 @@ type frame struct {
 // class's records are bound to, the run account, and the facts its backends'
 // approval check reads (nil when they can't be read, which refuses every
 // launch), and the host's memory pressure level (nil when it can't be read,
-// which withholds new launches and refuses nothing).
+// which withholds new launches and refuses nothing). To a client of another
+// build the launcher's carries its build alone.
 type helloBody struct {
 	Build string `json:"build"`
 	// Launcher names the launcher's process (Hello.Launcher).
