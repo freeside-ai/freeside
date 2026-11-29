@@ -42,6 +42,13 @@ import (
 //     durable record still authorizes it. A cordoned admission is checked
 //     against its host's cordon, a warded one against the ward, so neither
 //     starts on the other's configuration or on another host's.
+//   - To read a started run's end (AuthenticateCollect), the same, except
+//     that an unattended cordoned_host_process run may be read under the
+//     configuration its host runs now, when that one's current durable proof
+//     covers the admission's capabilities
+//     (store.ReadTx.RequireCollectingConfigurationConformant). The admitted
+//     configuration's own record must still authorize it, and nothing starts
+//     on this check (#3855).
 //   - Under current policy, the run's project authority (Projects), read in
 //     the same transaction: the admitted base must name the project's
 //     current repository, repository ID, and base ref
@@ -53,8 +60,8 @@ import (
 //     allowed, and the run keeps its recorded paths.
 //   - The start spec against the admission.
 //
-// AuthenticateStart and AuthenticateImport then re-check the invocation's
-// marker in the outbox: a specification invocation must carry an
+// AuthenticateStart, AuthenticateCollect, and AuthenticateImport then re-check
+// the invocation's marker in the outbox: a specification invocation must carry an
 // authenticated specification transition, and an invocation shaped like one
 // without its marker fails closed. Any other invocation's commit-author
 // claim must match the live GitHub App identity from CommitAuthors, resolved
@@ -98,8 +105,9 @@ type Authority struct {
 	// uncordoned class has no configuration on the daemon's host and one per
 	// host elsewhere, so the host is part of the question. An unattended
 	// start or recovery is refused unless it returns the admission's
-	// recorded digest for the admission's host, class, and image; nil
-	// refuses every unattended start.
+	// recorded digest for the admission's host, class, and image, except as
+	// AuthenticateCollect allows for a started cordoned run; nil refuses
+	// every unattended start and recovery.
 	BackendConfigurationDigestFor func(host domain.ExecutionHostID, class domain.RunnerBackendClass, image string) domain.Digest
 }
 
@@ -180,14 +188,18 @@ type admissionReadKind string
 const (
 	admissionRecorded     admissionReadKind = "recorded"
 	admissionForExecution admissionReadKind = "execution"
-	admissionForImport    admissionReadKind = "import"
+	// admissionForCollect reads a started run's end. It launches nothing.
+	admissionForCollect admissionReadKind = "collect"
+	admissionForImport  admissionReadKind = "import"
 )
 
-var AllAdmissionReadKinds = []admissionReadKind{admissionRecorded, admissionForExecution, admissionForImport}
+var AllAdmissionReadKinds = []admissionReadKind{
+	admissionRecorded, admissionForExecution, admissionForCollect, admissionForImport,
+}
 
 func (k admissionReadKind) valid() bool {
 	switch k {
-	case admissionRecorded, admissionForExecution, admissionForImport:
+	case admissionRecorded, admissionForExecution, admissionForCollect, admissionForImport:
 		return true
 	default:
 		return false
@@ -213,15 +225,23 @@ func (a Authority) admission(
 		if err != nil {
 			return err
 		}
-		if kind == admissionForExecution {
+		if kind == admissionForExecution || kind == admissionForCollect {
 			// Existing attempts bypass fresh admission on replay. Re-run the
 			// recording-time conformance check here so an intent admitted under
-			// backend configuration A cannot start or recover once this
-			// process can no longer run A, or once A's own current record no
-			// longer authorizes it. Authenticated released output can only be
-			// imported, so its current-policy read omits this launch gate
-			// while retaining the admission and path checks.
-			if err := a.requireRunnableConfiguration(admission); err != nil {
+			// backend configuration A cannot start once this process can no
+			// longer run A, or start or recover once A's own current record no
+			// longer authorizes it. A started cordoned run's end may be read
+			// under the configuration its host runs now, on that one's own
+			// proof; every other run recovers only under A. Authenticated
+			// released output can only be imported, so its current-policy read
+			// omits this launch gate while retaining the admission and path
+			// checks.
+			if kind == admissionForCollect {
+				err = a.requireCollectingConfiguration(ctx, tx, admission)
+			} else {
+				err = a.requireRunnableConfiguration(admission)
+			}
+			if err != nil {
 				return err
 			}
 			// The authenticate gate judges A by A's own rows (#3211) and
@@ -297,9 +317,10 @@ func (a Authority) currentProject(
 // requireRunnableConfiguration re-checks, for an unattended admission, that
 // the running backend of the admission's class yields the admission's
 // recorded configuration digest for the admission's image. It is the gate that stops an attempt admitted
-// under one configuration from starting or recovering in a process that
-// runs another, for example after a restart with a changed runtime, daemon
-// binary, or ward setting. The store's gate cannot: it judges each
+// under one configuration from starting in a process that runs another, for
+// example after a restart with a changed runtime, daemon binary, or ward
+// setting, and from recovering in one, except a started cordoned run
+// (requireCollectingConfiguration). The store's gate cannot: it judges each
 // configuration by its own rows, so A's passed row still stands after the
 // daemon moves to B. The digest is a pure function of this process's
 // configuration and the image, so the check reads no proof state; whether
@@ -311,19 +332,55 @@ func (a Authority) requireRunnableConfiguration(admission domain.ExecutionAdmiss
 	if admission.OperatingMode != domain.ModeUnattended {
 		return nil
 	}
-	if a.BackendConfigurationDigestFor == nil {
-		return fmt.Errorf("admission %s: no backend configuration to check against: %w",
-			admission.ID, domain.ErrAdmissionConfigurationMismatch)
+	current, err := a.runningConfiguration(admission)
+	if err != nil {
+		return err
 	}
-	class := domain.RunnerBackendClass(admission.Backend)
-	current := a.BackendConfigurationDigestFor(admission.Host(), class, string(admission.ImageRef))
 	if current != admission.BackendConfigurationDigest {
 		return fmt.Errorf(
 			"admission %s configuration %s, running %s backend on host %s yields %q for image %s: %w",
-			admission.ID, admission.BackendConfigurationDigest, class, admission.Host(), current, admission.ImageRef,
+			admission.ID, admission.BackendConfigurationDigest, admission.Backend, admission.Host(), current, admission.ImageRef,
 			domain.ErrAdmissionConfigurationMismatch)
 	}
 	return nil
+}
+
+// requireCollectingConfiguration is requireRunnableConfiguration for reading
+// the end of a run that started (#3855). A host's update changes its
+// configuration under the runs it holds, and what it says about a run's end
+// is then the new configuration's word, so an unattended
+// cordoned_host_process run passes when the configuration its host runs now
+// has a current passed proof of its own covering the admission's
+// capabilities. The class is the admission's, never the start spec's, so a
+// ward run and an uncordoned one, whose end includes a device step the proof
+// doesn't cover (#3807), keep the exact check.
+func (a Authority) requireCollectingConfiguration(
+	ctx context.Context, tx *store.ReadTx, admission domain.ExecutionAdmission,
+) error {
+	if admission.OperatingMode != domain.ModeUnattended ||
+		domain.RunnerBackendClass(admission.Backend) != domain.BackendCordonedHostProcess {
+		return a.requireRunnableConfiguration(admission)
+	}
+	current, err := a.runningConfiguration(admission)
+	if err != nil {
+		return err
+	}
+	if current == admission.BackendConfigurationDigest {
+		return nil
+	}
+	return tx.RequireCollectingConfigurationConformant(ctx, admission, current)
+}
+
+// runningConfiguration is the configuration digest the running backend of the
+// admission's class yields on its host for its image, or "" when none is
+// composed there.
+func (a Authority) runningConfiguration(admission domain.ExecutionAdmission) (domain.Digest, error) {
+	if a.BackendConfigurationDigestFor == nil {
+		return "", fmt.Errorf("admission %s: no backend configuration to check against: %w",
+			admission.ID, domain.ErrAdmissionConfigurationMismatch)
+	}
+	return a.BackendConfigurationDigestFor(
+		admission.Host(), domain.RunnerBackendClass(admission.Backend), string(admission.ImageRef)), nil
 }
 
 // ResolvedPathAllowlist is the intake half of the path gate: it binds the
@@ -439,6 +496,20 @@ func (a Authority) AuthenticateStart(
 	ctx context.Context, id domain.InvocationID, spec exec.StartSpec,
 ) error {
 	admission, _, err := a.admission(ctx, id, spec, admissionForExecution)
+	if err != nil {
+		return err
+	}
+	return a.authenticateInvocationStart(ctx, id, admission, spec.Base.Repo)
+}
+
+// AuthenticateCollect authenticates reading the end of a run that started. It
+// is AuthenticateStart with requireCollectingConfiguration in place of
+// requireRunnableConfiguration, and it authorizes no launch: a caller that
+// would launch calls AuthenticateStart first.
+func (a Authority) AuthenticateCollect(
+	ctx context.Context, id domain.InvocationID, spec exec.StartSpec,
+) error {
+	admission, _, err := a.admission(ctx, id, spec, admissionForCollect)
 	if err != nil {
 		return err
 	}

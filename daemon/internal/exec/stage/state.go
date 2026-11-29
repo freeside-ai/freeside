@@ -812,7 +812,15 @@ func (d *Driver) regateWithCurrentPolicy(
 		requireCurrent = applyCurrentPolicy
 	}
 	if requireCurrent {
-		if err := d.authority.AuthenticateStart(ctx, i.InvocationID, i.Spec); err != nil {
+		// A cordoned run the driver handed over is authenticated for reading
+		// its end, not for a start: its host's build may have changed under
+		// it (#3855). If the host turns out to show no start, recoverIntent
+		// authenticates the start before anything launches.
+		authenticate := d.authority.AuthenticateStart
+		if cordoned && i.Phase == phaseRunning {
+			authenticate = d.authority.AuthenticateCollect
+		}
+		if err := authenticate(ctx, i.InvocationID, i.Spec); err != nil {
 			return currentAuthorityFailure(
 				fmt.Errorf("authenticate current intent %s: %w", i.InvocationID, err))
 		}

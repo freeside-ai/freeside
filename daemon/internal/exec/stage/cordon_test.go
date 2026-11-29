@@ -51,6 +51,7 @@ type fakeCordon struct {
 	runsRoot  string
 	launchFn  func(context.Context, CordonLaunch) (CordonEnd, error)
 	exportFn  func(CordonExportRequest) (CordonExport, error)
+	cancelErr error
 	startedFn func(string) (bool, error)
 	recoverFn func(CordonExportRequest) (CordonRecovery, error)
 	authFn    func(runID, dir string) error
@@ -105,7 +106,7 @@ func (c *fakeCordon) RequestCancellation(_ context.Context, runID string) error 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.cancels = append(c.cancels, runID)
-	return nil
+	return c.cancelErr
 }
 
 func (c *fakeCordon) Recover(_ context.Context, req CordonExportRequest) (CordonRecovery, error) {

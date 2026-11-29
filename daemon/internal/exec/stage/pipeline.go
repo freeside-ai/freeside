@@ -71,6 +71,13 @@ func (r *definitiveRejection) Unwrap() error { return errDefinitiveExportRejecti
 // fails loud for operator repair.
 var errExportAuthorityConflict = errors.New("released export conflicts with durable authority")
 
+// errRelaunchRefused marks the start authority's refusal of a running
+// cordoned intent whose host shows no start, so recovery would launch it
+// again. The intent keeps its running phase, where a failed result commits
+// nothing (commitResultLocked), so the refusal is returned instead and the
+// next Inspect reports it to the engine, which holds the attempt.
+var errRelaunchRefused = errors.New("relaunch of a handed-over run that never started is refused")
+
 // runPipeline drives one invocation from seeded workspace to committed
 // result. Operational failures after a handoff has returned deliberately
 // remain in an exported preterminal phase so Inspect can retry them without
@@ -2235,7 +2242,7 @@ func (d *Driver) reconcileIntent(ctx context.Context, in intent) error {
 			// durable intent without manufacturing failure or cancellation.
 			return nil
 		}
-		if errors.Is(err, errExportAuthorityConflict) {
+		if errors.Is(err, errExportAuthorityConflict) || errors.Is(err, errRelaunchRefused) {
 			return err
 		}
 		if errors.Is(err, ErrRecoveryRetryable) {
@@ -2524,6 +2531,12 @@ func (d *Driver) recoverIntent(ctx context.Context, in intent) error {
 		if !started {
 			// An intent written before HandedOver existed was handed over too.
 			if cordoned, err := runnerClassOf(in.Spec); err == nil && cordoned {
+				// The regate that let this recovery run authenticated only
+				// reading the run's end, which launches nothing (#3855).
+				if err := d.authority.AuthenticateStart(ctx, in.InvocationID, in.Spec); err != nil {
+					return fmt.Errorf("%w: %w", errRelaunchRefused, currentAuthorityFailure(
+						fmt.Errorf("authenticate relaunch of intent %s: %w", in.InvocationID, err)))
+				}
 				in.HandedOver = true
 			}
 			if err := d.advance(&in, phaseSeeding, nil); err != nil {
