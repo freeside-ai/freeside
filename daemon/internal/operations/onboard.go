@@ -787,12 +787,14 @@ func proposedProfile(
 		AllowReusableWorkflows:     audit.ReusableWorkflows,
 		AllowPackagePublishing:     audit.PackagePublishing,
 		AllowArtifactConsumers:     audit.ArtifactConsumers,
-		// The issue_comment set mirrors the audit like every other observed
-		// privilege. Approving this profile's digest is the owner's acceptance
-		// of the comment operation over exactly these workflows, none
-		// included; declining it accepts no comment.
+		// The issue_comment and issues sets mirror the audit like every other
+		// observed privilege. Approving this profile's digest is the owner's
+		// acceptance of comments and autonomous follow-up filings over exactly
+		// these workflows, none included; declining it accepts neither.
 		AllowIssueCommentWorkflows: true,
 		IssueCommentWorkflows:      audit.IssueCommentWorkflows,
+		AllowIssueWorkflows:        true,
+		IssueWorkflows:             audit.IssueWorkflows,
 		CommitPlan:                 req.Policy.CommitPlan,
 		MessageRuleset:             req.Policy.MessageRuleset,
 		WorkflowAuditDigest:        audit.WorkflowAuditDigest,

@@ -4984,20 +4984,23 @@ The selected npm recipe is detected at `.freeside/verify.json` under `-source`,
 or may be supplied explicitly with `-recipe`. Run the command once without
 `-approve`, inspect the complete JSON review, then repeat it with the returned
 approval digest. The review lists every active workflow the repository triggers
-on `issue_comment` under `profile.issue_comment_workflows`, each with a digest
-of its file and the local workflows and actions it uses, and sets
-`profile.allow_issue_comment_workflows`; approving the digest accepts the
-comments Freeside will post over exactly those workflows. A profile approved
-before these keys existed keeps its digest and publishes as before, but
-approves no comment until onboarding runs again and the owner approves the
-new review. A changed workflow head, owner policy, recipe, agent base,
-image destination, or dependency manifest needs a new approval, as does a
-pending installation or the replacement of the bounded pending intent; a
-commit that changes none of these carries the approval forward. Only `-replace-intent` replaces the intent,
-live or expired, and it takes no `-resume` or `-approve`: it records a new
-intent revision and returns `installation_pending`, so the next review carries
-a new approval digest. That is the one Freeside manual review; a GitHub
-organization approval remains a separate native prerequisite.
+on `issue_comment` under `profile.issue_comment_workflows` and every active
+workflow it triggers on `issues` under `profile.issue_workflows`, each with a
+digest of its file and the local workflows and actions it uses, and sets
+`profile.allow_issue_comment_workflows` and `profile.allow_issue_workflows`;
+approving the digest accepts the comments and autonomous follow-up filings
+Freeside will post over exactly those workflows. A profile approved before
+these keys existed keeps its digest and publishes as before, but approves no
+comment or autonomous follow-up filing until onboarding runs again and the
+owner approves the new review. A changed workflow head, owner policy, recipe,
+agent base, image destination, or dependency manifest needs a new approval, as
+does a pending installation or the replacement of the bounded pending intent; a
+commit that changes none of these carries the approval forward. Only
+`-replace-intent` replaces the intent, live or expired, and it takes no
+`-resume` or `-approve`: it records a new intent revision and returns
+`installation_pending`, so the next review carries a new approval digest. That
+is the one Freeside manual review; a GitHub organization approval remains a
+separate native prerequisite.
 
 **Each recipe command names the room that runs it.** A command is one of two
 JSON forms:

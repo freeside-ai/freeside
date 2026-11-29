@@ -2405,23 +2405,23 @@ owner reviews it again under its new digest.
 
 The audit likewise enumerates every workflow triggered by `issues`, which a
 filed issue starts when it opens and when it is labeled or milestoned. While
-`allow_issue_workflows` is false, a repository that has one files a
-follow-up issue only on a person's approval (Section
-[5.17](#517-follow-up-issue-filing)). The set follows the `issue_comment`
+`allow_issue_workflows` is false, follow-up issues file only on a person's
+approval (Section [5.17](#517-follow-up-issue-filing)), whether or not the
+repository has any `issues` workflow. The set follows the `issue_comment`
 set's rules: setting the key true records that the reviewing human accepted
 the listed workflows, each listed workflow carries a content digest in the
-digest-bound profile, the daemon rechecks the set and its digests against the
-default-branch tip immediately before each autonomous filing, and drift
+digest-bound profile, the daemon rechecks the set and its digests against
+the default-branch tip immediately before each autonomous filing, and drift
 refuses autonomy until the owner reviews the profile. "The issue-automation
 audit" means both sets. An autonomous filing needs the `issues` set
 accepted; a filing a person approves on the card does not, as today. A
-comment needs the `issue_comment` set accepted on either path. A set the
-audit finds empty needs no acceptance. A profile reviewed before revision 121
-approves neither an autonomous filing nor an `issue_comment` proposal until
-the owner reviews it again under its new digest, because its
-`issue_comment` acceptance covered only the specification comment
-(not yet built: #1435 builds the `issue_comment` set, and no
-unit yet builds the `issues` set).
+comment needs the `issue_comment` set accepted on either path. Accepting an
+empty observed set still requires the key: a profile without the key
+approves neither an autonomous filing nor a comment even when no workflow is
+observed. A profile reviewed before revision 121 approves neither an
+autonomous filing nor an `issue_comment` proposal until the owner reviews it
+again under its new digest, because its `issue_comment` acceptance covered
+only the specification comment.
 
 **Automation-control changes may publish as advisory.** Under
 `candidate_automation_changes: advisory`, a candidate change to an
