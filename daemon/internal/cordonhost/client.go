@@ -350,7 +350,7 @@ func (c *Client) Launch(ctx context.Context, req cordon.LaunchRequest) (cordon.L
 	if wireClass == domain.BackendCordonedHostProcess {
 		wireClass = ""
 	}
-	reply, err := c.start(ctx, req.Class, req.RunID, req.Repository, req.BaseRef, req.BaseSHA, func(cc *clientConn, seed string) error {
+	reply, err := c.start(ctx, req.Class, nil, req.RunID, req.Repository, req.BaseRef, req.BaseSHA, func(cc *clientConn, seed string) error {
 		// The token's one crossing, cleared once written.
 		token := req.Token.Reveal()
 		defer clear(token)
@@ -372,7 +372,10 @@ func (c *Client) Launch(ctx context.Context, req cordon.LaunchRequest) (cordon.L
 }
 
 // Check runs req on the launcher as Launch runs a launch: the client seeds
-// req's base with its own seeder and streams it, canceling ctx cancels the
+// req's base with req.Seeder when one is set, and its own seeder otherwise,
+// and streams it. A check's tree need not be on the forge: a cordoned
+// self-check seeds the commit an import produced, which reaches the forge
+// only at publication (#3627). Canceling ctx cancels the
 // run for good, and a connection that closes mid-check returns an error
 // wrapping cordon.ErrDetached and leaves the run running, for RecoverCheck
 // to adopt. req.MaxOutputBytes is at most MaxCheckOutputBytes, the most
@@ -382,15 +385,12 @@ func (c *Client) Check(ctx context.Context, req cordon.CheckRequest) (cordon.Che
 	if !cordon.ValidRunID(req.RunID) {
 		return cordon.CheckResult{}, fmt.Errorf("cordonhost: run id %q is not one plain path component", req.RunID)
 	}
-	if req.Seeder != nil {
-		return cordon.CheckResult{}, errors.New("cordonhost: a check on a host seeds from the client's seeder")
-	}
 	if err := checkOutputBound(req.MaxOutputBytes); err != nil {
 		return cordon.CheckResult{}, err
 	}
 	// A check runs as the cordoned class on every host.
 	class := domain.BackendCordonedHostProcess
-	reply, err := c.start(ctx, class, req.RunID, req.Repository, req.BaseRef, req.BaseSHA, func(cc *clientConn, seed string) error {
+	reply, err := c.start(ctx, class, req.Seeder, req.RunID, req.Repository, req.BaseRef, req.BaseSHA, func(cc *clientConn, seed string) error {
 		return cc.send(frame{Kind: kindCheck, Check: &checkBody{
 			RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
 			Argv: req.Argv, MaxOutputBytes: req.MaxOutputBytes, RequireProof: req.RequireProof,
@@ -403,13 +403,14 @@ func (c *Client) Check(ctx context.Context, req cordon.CheckRequest) (cordon.Che
 }
 
 // start runs an operation that starts a run, a launch or a check: it seeds
-// the base with the client's seeder, writes the request and the seed
+// the base with seeder, or the client's own when seeder is nil, writes the
+// request and the seed
 // through send, and reads the launcher's reply, returning its refusal as
 // the backend's error. The launcher cancels the run only on the cancel
 // frame ctx's end sends; a connection that closes before the reply leaves
 // the run running.
 func (c *Client) start(
-	ctx context.Context, class domain.RunnerBackendClass, runID, repository, baseRef, baseSHA string,
+	ctx context.Context, class domain.RunnerBackendClass, seeder cordon.Seeder, runID, repository, baseRef, baseSHA string,
 	send func(*clientConn, string) error,
 ) (*replyBody, error) {
 	cc, err := c.dial(ctx)
@@ -418,7 +419,7 @@ func (c *Client) start(
 	}
 	defer cc.close()
 	cc.class = class
-	seed, err := c.seed(ctx, runID, repository, baseRef, baseSHA)
+	seed, err := c.seed(ctx, seeder, runID, repository, baseRef, baseSHA)
 	if err != nil {
 		return nil, err
 	}
@@ -484,9 +485,10 @@ func (c *Client) launchLost(err error) error {
 	return fmt.Errorf("%w: the launcher's connection closed mid-launch; the run keeps running: %w", cordon.ErrDetached, err)
 }
 
-// seed fills the client's seed directory for runID with the daemon's own
-// seeder, removing what an earlier attempt at the same run left.
-func (c *Client) seed(ctx context.Context, runID, repository, baseRef, baseSHA string) (string, error) {
+// seed fills the client's seed directory for runID with seeder, or the
+// daemon's own when seeder is nil, removing what an earlier attempt at the
+// same run left.
+func (c *Client) seed(ctx context.Context, seeder cordon.Seeder, runID, repository, baseRef, baseSHA string) (string, error) {
 	seeds := filepath.Join(c.cfg.ScratchRoot, "seeds")
 	if err := os.MkdirAll(seeds, 0o700); err != nil {
 		return "", fmt.Errorf("cordonhost: seed directory: %w", err)
@@ -495,7 +497,10 @@ func (c *Client) seed(ctx context.Context, runID, repository, baseRef, baseSHA s
 	if err := os.RemoveAll(dir); err != nil {
 		return "", fmt.Errorf("cordonhost: remove an earlier seed: %w", err)
 	}
-	if err := c.cfg.Seeder.FetchBaseWorktree(ctx, repository, baseRef, baseSHA, dir); err != nil {
+	if seeder == nil {
+		seeder = c.cfg.Seeder
+	}
+	if err := seeder.FetchBaseWorktree(ctx, repository, baseRef, baseSHA, dir); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", fmt.Errorf("cordonhost: seed %s: %w", runID, err)
 	}
