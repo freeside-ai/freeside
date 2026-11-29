@@ -118,7 +118,8 @@ type frame struct {
 // sends anything: each class it launches, with the configuration digest that
 // class's records are bound to, the run account, and the facts its backends'
 // approval check reads (nil when they can't be read, which refuses every
-// launch).
+// launch), and the host's memory pressure level (nil when it can't be read,
+// which withholds new launches and refuses nothing).
 type helloBody struct {
 	Build string `json:"build"`
 	// Launcher names the launcher's process (Hello.Launcher).
@@ -126,6 +127,7 @@ type helloBody struct {
 	Configurations []configurationBody `json:"configurations,omitempty"`
 	Account        *Account            `json:"account,omitempty"`
 	Facts          *factsBody          `json:"facts,omitempty"`
+	MemoryPressure *int                `json:"memory_pressure,omitempty"`
 }
 
 type configurationBody struct {

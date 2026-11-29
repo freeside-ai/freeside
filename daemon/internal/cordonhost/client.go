@@ -51,6 +51,10 @@ type Hello struct {
 	// Facts is nil when the launcher could not read them, which refuses
 	// every launch on it.
 	Facts *cordon.HostFacts
+	// MemoryPressure is the host's level when the launcher answered, nil
+	// when it sent none. Either a level that isn't normal or none withholds
+	// new launches from the host; it refuses nothing here.
+	MemoryPressure *cordon.MemoryPressure
 }
 
 // ClassConfiguration is one class a launcher launches and the digest of the
@@ -185,6 +189,10 @@ func (cc *clientConn) exchangeHellos() error {
 		cc.hello.Facts = &cordon.HostFacts{
 			ScreenRecording: h.Facts.ScreenRecording, Accessibility: h.Facts.Accessibility, DesktopSession: h.Facts.DesktopSession,
 		}
+	}
+	if h.MemoryPressure != nil {
+		level := cordon.MemoryPressure(*h.MemoryPressure)
+		cc.hello.MemoryPressure = &level
 	}
 	return nil
 }

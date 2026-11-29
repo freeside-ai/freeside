@@ -150,6 +150,21 @@ type testLauncher struct {
 	log    *syncBuffer
 	mu     sync.Mutex
 	seen   []kind
+	// pressure is the level the launcher reads, or pressureErr its failure.
+	pressure    cordon.MemoryPressure
+	pressureErr error
+}
+
+func (s *testLauncher) setPressure(level cordon.MemoryPressure, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pressure, s.pressureErr = level, err
+}
+
+func (s *testLauncher) readPressure() (cordon.MemoryPressure, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pressure, s.pressureErr
 }
 
 func (s *testLauncher) kinds() []kind {
@@ -182,12 +197,16 @@ func serve(t *testing.T, build string, fakes ...*fakeServed) *testLauncher {
 		backends = append(backends, f)
 	}
 	dir := shortDir(t)
-	s := &testLauncher{socket: filepath.Join(dir, "l.sock"), seeds: filepath.Join(dir, "seeds"), log: &syncBuffer{}}
+	s := &testLauncher{
+		socket: filepath.Join(dir, "l.sock"), seeds: filepath.Join(dir, "seeds"), log: &syncBuffer{},
+		pressure: cordon.MemoryPressureNormal,
+	}
 	server, err := newServer(build, backends, Account{Name: "run", UID: 501}, s.seeds, slog.New(slog.NewTextHandler(s.log, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	server.awake.prevent = func() (func() error, error) { return func() error { return nil }, nil }
+	server.readPressure = s.readPressure
 	server.onFrame = func(k kind) {
 		s.mu.Lock()
 		s.seen = append(s.seen, k)
@@ -275,6 +294,39 @@ func TestHelloEndsWithItsContext(t *testing.T) {
 	cancel()
 	if err := <-hello; !errors.Is(err, context.Canceled) {
 		t.Fatalf("Hello against a silent launcher = %v; want context.Canceled", err)
+	}
+}
+
+// TestHelloCarriesTheMemoryPressureLevel: each hello carries the level the
+// launcher reads then, whatever it is, and none when the read fails, which
+// leaves the host's facts as they are.
+func TestHelloCarriesTheMemoryPressureLevel(t *testing.T) {
+	t.Parallel()
+	s := serve(t, "build", &fakeServed{digest: digestOf("config")})
+	c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	hello := func() Hello {
+		t.Helper()
+		h, err := c.Hello(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.Facts == nil {
+			t.Fatal("the hello carries no host facts")
+		}
+		return h
+	}
+	for _, level := range []cordon.MemoryPressure{0, 1, 2, 4} {
+		s.setPressure(level, nil)
+		if got := hello().MemoryPressure; got == nil || *got != level {
+			t.Fatalf("level = %v, want %d", got, level)
+		}
+	}
+	s.setPressure(cordon.MemoryPressureNormal, errors.New("no such sysctl"))
+	if got := hello().MemoryPressure; got != nil {
+		t.Fatalf("level after a failed read = %d, want none", *got)
+	}
+	if !strings.Contains(s.log.String(), "no such sysctl") {
+		t.Fatal("the launcher didn't log the failed read")
 	}
 }
 

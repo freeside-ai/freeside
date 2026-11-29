@@ -21,9 +21,9 @@
 //     refuses it with ErrBuildMismatch before anything else crosses. No
 //     token crosses before the launcher's hello names the client's build.
 //   - The launcher's hello carries the configuration digest of each class
-//     it serves, its run account, and its host facts: the desktop session and whether the
-//     serving program holds the screen-recording or accessibility
-//     approval.
+//     it serves, its run account, its host facts (the desktop session and
+//     whether the serving program holds the screen-recording or
+//     accessibility approval), and the host's memory pressure level.
 //   - A launch's token crosses once, in the launch frame, and both sides
 //     clear their copy of its bytes once it is wrapped or written. The
 //     launcher hands it to the backend, which gives it to the agent alone
