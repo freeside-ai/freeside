@@ -326,6 +326,8 @@ func New(st *store.Store, attention *signet.Service, driver exec.StageDriver, op
 		e.productionPublication.validateDelivery = e.productionDeliveryValidator
 		e.productionPublication.feedbackAdmission = e.admission
 		e.productionPublication.hostVerificationRoom = e.admitHostVerificationRoom
+		e.productionPublication.cordonedChecks = e.cordonedChecks
+		e.productionPublication.admitCordonedCheck = e.admitCordonedCheck
 		e.productionPublication.readinessGate = e.readinessGate
 		e.productionPublication.projectAuthority = e.projectAuthoritySource
 		if e.inference.SupportsSite(inference.AdjudicatorSiteID) {

@@ -330,7 +330,12 @@ type productionPublicationWorkflow struct {
 	// hostVerificationRoom admits a verification job onto the host executor
 	// and builds its room (Engine.admitHostVerificationRoom). engine.New sets
 	// it; nil admits nothing.
-	hostVerificationRoom            func(context.Context, productionPublicationTask) (verify.Room, HostVerificationAdmission, error)
+	hostVerificationRoom func(context.Context, productionPublicationTask) (verify.Room, HostVerificationAdmission, error)
+	// cordonedChecks runs a self-check's commands, and admitCordonedCheck
+	// admits a verification to them (Engine.admitCordonedCheck). engine.New
+	// sets both; a nil port admits nothing, and the self-check holds.
+	cordonedChecks                  CordonedCheckPort
+	admitCordonedCheck              func(context.Context, productionPublicationTask, int) (domain.CordonedCheckAdmission, error)
 	beginTaskWork                   func(context.Context, domain.RunID) (context.Context, func(), error)
 	claimDispatch                   func(context.Context, domain.RunID) error
 	reviewSource                    exec.ReviewSource
@@ -743,7 +748,12 @@ func (w *productionPublicationWorkflow) startPass(
 	if err != nil {
 		joined = errors.Join(joined, fmt.Errorf("re-prove ended verification reservations: %w", err))
 	}
-	return append(started, proofs...), result, joined
+	checks, err := w.releaseEndedCordonedChecks(ctx, pendingRuns, !pendingUnread)
+	if err != nil {
+		joined = errors.Join(joined, fmt.Errorf("release ended cordoned checks: %w", err))
+	}
+	started = append(started, proofs...)
+	return append(started, checks...), result, joined
 }
 
 // startRuns starts each part's tasks in its run's own goroutine and returns

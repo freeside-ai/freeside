@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
@@ -49,6 +50,15 @@ func hostSlotsQuarantinedReason(refused *macverify.NoFreeSlotError) string {
 type hostSlotsRoom struct {
 	verify.Room
 	served bool
+}
+
+// Placement is the host executor's: the class WithHostVerificationAdmission
+// accepts, on the daemon's host, the only host it runs on.
+func (r *hostSlotsRoom) Placement() verify.Placement {
+	return verify.Placement{
+		IsolationClass:  domain.BackendCredentialFreeHostVerification,
+		ExecutionHostID: domain.DaemonHostID,
+	}
 }
 
 func (r *hostSlotsRoom) Run(ctx context.Context, workdir string, argv []string) (verify.StepResult, error) {

@@ -190,6 +190,9 @@ func (w *productionPublicationWorkflow) recordPublicationEnvironmentHold(
 // blocking_system_health for a re-entry cycle refused because its project
 // is not ready; machine_capacity, or the can-never-fit notice, for a verification job the
 // memory budget refused, under the invocation that reserved;
+// cordoned_launch_cap or backend_not_conformant for a verification whose
+// cordoned checks wait for a place or can't be admitted (admitChecks), under
+// the verification invocation;
 // image_upkeep_pending for a task waiting on an image (a re-entry whose base
 // waits on upkeep, or a rebuild the busy builder could not start), and
 // publication_environment for any other environmental back-off. A
@@ -234,6 +237,22 @@ func (w *productionPublicationWorkflow) recordRetryableHold(
 		return w.store.Write(ctx, func(tx *store.WriteTx) error {
 			return recordRunHold(ctx, tx, task.RunID, invocationID,
 				domain.HoldMachineCapacity, holdDetailFor(err), w.now().UTC())
+		})
+	}
+	// A verification whose checks wait for a cordoned place holds under the
+	// cap's reason and fact, as a cordoned writer does; one whose checks
+	// can't be admitted at all holds under backend_not_conformant. Each is
+	// recorded every retry window, so the fact stays current while it waits.
+	var reason domain.RunHoldReason
+	switch {
+	case errors.Is(err, domain.ErrCordonedLaunchCap):
+		reason = domain.HoldCordonedLaunchCap
+	case errors.Is(err, errCordonedCheckUnavailable):
+		reason = domain.HoldBackendNotConformant
+	}
+	if reason != "" {
+		return w.store.Write(ctx, func(tx *store.WriteTx) error {
+			return recordRunHold(ctx, tx, task.RunID, invocationID, reason, holdDetailFor(err), w.now().UTC())
 		})
 	}
 	var pending *ImageUpkeepPendingError

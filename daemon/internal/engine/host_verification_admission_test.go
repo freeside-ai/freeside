@@ -439,7 +439,8 @@ func TestVerificationRoomsKeepsACanceledGateRetryable(t *testing.T) {
 	t.Parallel()
 	recipe := []byte(`{"commands":[{"argv":["/usr/bin/true"],"room":"macos_host"}],"capture":"none"}`)
 	gateErr := errors.New("read host conformance: interrupted")
-	w := &productionPublicationWorkflow{hostVerificationRoom: func(
+	// No writer is recorded, so the selection rule keeps the slot executor.
+	w := &productionPublicationWorkflow{store: watchTestStore(t), hostVerificationRoom: func(
 		context.Context, productionPublicationTask,
 	) (verify.Room, HostVerificationAdmission, error) {
 		return nil, HostVerificationAdmission{}, gateErr
@@ -448,11 +449,11 @@ func TestVerificationRoomsKeepsACanceledGateRetryable(t *testing.T) {
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
 	var unavailable *hostVerificationUnavailable
-	_, err := w.verificationRooms(canceled, task, hostRoomForTest{}, recipe, nil)
+	_, err := w.verificationRooms(canceled, task, productionBinding{}, hostRoomForTest{}, recipe, nil, "")
 	if errors.As(err, &unavailable) || !productionPublicationRetryableFailure(err) {
 		t.Fatalf("canceled gate = %v, want retryable and not a refusal", err)
 	}
-	_, err = w.verificationRooms(context.Background(), task, hostRoomForTest{}, recipe, nil)
+	_, err = w.verificationRooms(context.Background(), task, productionBinding{}, hostRoomForTest{}, recipe, nil, "")
 	if !errors.As(err, &unavailable) || !errors.Is(err, gateErr) {
 		t.Fatalf("live gate error = %v, want a refusal carrying it", err)
 	}
@@ -460,7 +461,7 @@ func TestVerificationRoomsKeepsACanceledGateRetryable(t *testing.T) {
 	// A refusal whose cause is an environmental failure, such as a store
 	// read past its deadline, is not a verdict either.
 	gateErr = &HostVerificationRefusal{Reason: "read conformance", cause: context.DeadlineExceeded}
-	_, err = w.verificationRooms(context.Background(), task, hostRoomForTest{}, recipe, nil)
+	_, err = w.verificationRooms(context.Background(), task, productionBinding{}, hostRoomForTest{}, recipe, nil, "")
 	if errors.As(err, &unavailable) || !productionPublicationRetryableFailure(err) {
 		t.Fatalf("transient gate failure = %v, want retryable and not a refusal", err)
 	}
@@ -475,7 +476,7 @@ func TestVerificationRoomsAsksHostOnlyWhenAHostCommandRuns(t *testing.T) {
 	recipe := []byte(`{"commands":[["/usr/bin/true"],` +
 		`{"argv":["/usr/bin/true"],"room":"macos_host","paths":["app/"]}],"capture":"none"}`)
 	asked := 0
-	w := &productionPublicationWorkflow{hostVerificationRoom: func(
+	w := &productionPublicationWorkflow{store: watchTestStore(t), hostVerificationRoom: func(
 		context.Context, productionPublicationTask,
 	) (verify.Room, HostVerificationAdmission, error) {
 		asked++
@@ -492,11 +493,11 @@ func TestVerificationRoomsAsksHostOnlyWhenAHostCommandRuns(t *testing.T) {
 		{"empty change set", nil, true},
 	} {
 		asked = 0
-		rooms, err := w.verificationRooms(context.Background(), task, hostRoomForTest{}, recipe, tc.changes)
+		rooms, err := w.verificationRooms(context.Background(), task, productionBinding{}, hostRoomForTest{}, recipe, tc.changes, "")
 		if err != nil {
 			t.Fatalf("%s: verificationRooms = %v", tc.name, err)
 		}
-		_, hasHost := rooms[verify.ClassMacOSHost]
+		_, hasHost := rooms.rooms[verify.ClassMacOSHost]
 		if (asked == 1) != tc.asked || hasHost != tc.asked {
 			t.Errorf("%s: asked %d times, host room %v; want asked = %v", tc.name, asked, hasHost, tc.asked)
 		}

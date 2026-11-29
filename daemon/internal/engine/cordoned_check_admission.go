@@ -3,9 +3,12 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
+	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
 // CordonedCheckPort runs a cordoned self-check's recipe commands as check
@@ -78,4 +81,119 @@ func WithCordonedChecks(port CordonedCheckPort) Option {
 		e.cordonedChecks = port
 		return nil
 	}
+}
+
+// errCordonedCheckUnavailable holds a verification the selection rule sends
+// to the self-check while this daemon can't admit its checks: no check port
+// or no cordon on the daemon's host is composed, the cordon declares less
+// than the class's floor, or the host's proof isn't current. It also holds
+// one whose candidate a writer of a class the rule names no room for wrote
+// (candidateRoute). It is retryable and records backend_not_conformant
+// under the verification invocation (recordRetryableHold). The commands
+// never move to another room on it.
+var errCordonedCheckUnavailable = errors.New("the verification's cordoned self-check can't be admitted")
+
+// admitCordonedCheck is the Tier A gate that admits task's verification,
+// whose recipe has commands commands, to run them as check launches on the
+// daemon's host, holding one place
+// in that host's cordoned count until releaseCordonedChecks proves every
+// check ended. What it re-checks, on every call:
+//
+//   - a check port and the daemon host's cordon are composed;
+//   - the job is the task's own verification invocation
+//     (ownVerificationInvocation), never one a ward role runs under;
+//   - the operating mode is attended_dev or unattended;
+//   - the cordon's live declaration clears the class's minimum for the mode
+//     (domain.RequiredCapabilities for cordoned_host_process);
+//   - in one write transaction: the task's execution is open, and
+//     store.AdmitCordonedCheck re-checks the host's durable proof under
+//     unattended operation and the host's count and launch order for a new
+//     place, or keeps the place an open admission already holds.
+//
+// A full host or an older launch waiting ahead returns the store's
+// *domain.CordonedLaunchCapError. Every other refusal unwraps to
+// errCordonedCheckUnavailable. A grant clears the cordoned_launch_cap or
+// backend_not_conformant hold it recorded under the invocation.
+func (e *Engine) admitCordonedCheck(
+	ctx context.Context, task productionPublicationTask, commands int,
+) (domain.CordonedCheckAdmission, error) {
+	invocationID := task.verificationInvocationID()
+	unavailable := func(reason string, cause error) (domain.CordonedCheckAdmission, error) {
+		if cause != nil {
+			return domain.CordonedCheckAdmission{}, fmt.Errorf("cordoned check %s: %s: %w: %w",
+				invocationID, reason, errCordonedCheckUnavailable, cause)
+		}
+		return domain.CordonedCheckAdmission{}, fmt.Errorf("cordoned check %s: %s: %w",
+			invocationID, reason, errCordonedCheckUnavailable)
+	}
+	if e.cordonedChecks == nil {
+		return unavailable("no check port is composed", nil)
+	}
+	if e.admission == nil {
+		return unavailable("admission is not configured", nil)
+	}
+	cordon, ok := e.admission.cordons[domain.DaemonHostID]
+	if !ok {
+		return unavailable("no cordon is composed on the daemon's host", nil)
+	}
+	if role, ok := wardInvocationRole(task.RunID, invocationID); ok {
+		return domain.CordonedCheckAdmission{}, fmt.Errorf("cordoned check %s runs the ward role %s: %w",
+			invocationID, role, domain.ErrParentKeyMismatch)
+	}
+	if !ownVerificationInvocation(task) {
+		return domain.CordonedCheckAdmission{}, fmt.Errorf("cordoned check %s is not one of run %s's verifications: %w",
+			invocationID, task.RunID, domain.ErrParentKeyMismatch)
+	}
+	mode := e.admission.environment.OperatingMode
+	switch mode {
+	case domain.ModeAttendedDev, domain.ModeUnattended:
+	default:
+		return domain.CordonedCheckAdmission{}, fmt.Errorf("cordoned check %s under mode %q: %w",
+			invocationID, mode, domain.ErrInvalidOperatingMode)
+	}
+	floor, err := domain.RequiredCapabilities(mode, domain.BackendCordonedHostProcess, nil)
+	if err != nil {
+		return unavailable("the mode has no cordoned minimum", err)
+	}
+	declared, err := exec.CheckCapabilities(cordon.backend, floor)
+	if err != nil {
+		return unavailable("the cordon's declaration is below the minimum", err)
+	}
+	admission := domain.CordonedCheckAdmission{
+		InvocationID: invocationID, RunID: task.RunID,
+		IsolationClass:             domain.BackendCordonedHostProcess,
+		ExecutionHostID:            domain.DaemonHostID,
+		BackendConfigurationDigest: cordon.configurationDigest,
+		OperatingMode:              mode,
+		Commands:                   commands,
+		AdmittedAt:                 e.admission.now().UTC(),
+	}
+	var admitted domain.CordonedCheckAdmission
+	err = e.store.Write(ctx, func(tx *store.WriteTx) error {
+		if err := requireTaskExecutionOpen(ctx, &tx.ReadTx, task.RunID); err != nil {
+			return err
+		}
+		var err error
+		admitted, err = tx.AdmitCordonedCheck(ctx, admission, declared.Declared.Snapshot())
+		if err != nil {
+			return err
+		}
+		hold, present, err := tx.GetRunHold(ctx, task.RunID)
+		if err != nil || !present || hold.InvocationID == nil || *hold.InvocationID != invocationID {
+			return err
+		}
+		if hold.Reason != domain.HoldCordonedLaunchCap && hold.Reason != domain.HoldBackendNotConformant {
+			return nil
+		}
+		return tx.ClearRunHoldCause(ctx, task.RunID, hold.Reason)
+	})
+	switch {
+	case err == nil:
+		return admitted, nil
+	case errors.Is(err, domain.ErrCordonedLaunchCap):
+		return domain.CordonedCheckAdmission{}, err
+	case store.ConformanceRefusal(err):
+		return unavailable("the host's proof doesn't admit it", err)
+	}
+	return domain.CordonedCheckAdmission{}, err
 }

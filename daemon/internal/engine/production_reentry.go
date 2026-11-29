@@ -897,18 +897,19 @@ func (w *productionPublicationWorkflow) verifyReentry(
 	// A refused host executor returns *hostVerificationUnavailable, which
 	// the caller stops the cycle on: nothing ran, and a re-entry records no
 	// failed checkpoint without a verifier report.
-	rooms, err := w.verificationRooms(ctx, task, room, recipe, changes)
+	rooms, err := w.verificationRooms(ctx, task, binding, room, recipe, changes, workspaceSHA)
 	if err != nil {
 		return productionReentryCheckpoint{}, errors.Join(err, w.releaseVerification(ctx, task, binding.run, nil))
 	}
 	if err := w.recordVerificationStarted(ctx, task); err != nil {
-		return productionReentryCheckpoint{}, errors.Join(err, w.releaseVerification(ctx, task, binding.run, nil))
+		return productionReentryCheckpoint{}, errors.Join(err, w.releaseVerification(ctx, task, binding.run, nil),
+			w.releaseRoomChecks(ctx, rooms))
 	}
 	verified, err := verify.Verify(ctx, checkoutDir, verify.Options{
 		HeadSHA: task.HeadSHA, BaseSHA: baseSHA, EvaluatedSHA: binding.evaluatedSHA,
 		InvocationID: task.verificationInvocationID(), RecipeSource: verify.ConfigRecipe(recipe),
 		RecipePath:      verify.DefaultRecipePath,
-		Rooms:           rooms,
+		Rooms:           rooms.rooms,
 		ScratchParent:   w.verifyScratchDir,
 		ApprovedRecipes: recipes, Changes: changes,
 		// A stable per-cycle time, as on a first cycle: the evidence is
@@ -918,10 +919,11 @@ func (w *productionPublicationWorkflow) verifyReentry(
 			binding.profile.ProtectedPaths.ExtraVerificationControlPatterns,
 		)},
 	})
-	if releaseErr := w.releaseVerification(ctx, task, binding.run, err); releaseErr != nil {
+	if releaseErr := errors.Join(w.releaseVerification(ctx, task, binding.run, err),
+		w.releaseRoomChecks(ctx, rooms)); releaseErr != nil {
 		return productionReentryCheckpoint{}, errors.Join(err, releaseErr)
 	}
-	if retireErr := w.retireHostSlotsNotice(ctx, task, rooms, err); retireErr != nil {
+	if retireErr := w.retireHostSlotsNotice(ctx, task, rooms.rooms, err); retireErr != nil {
 		return productionReentryCheckpoint{}, errors.Join(err, retireErr)
 	}
 	if err != nil {
@@ -943,6 +945,10 @@ func (w *productionPublicationWorkflow) verifyReentry(
 	if err != nil {
 		return productionReentryCheckpoint{}, err
 	}
+	commands, err := verificationCommands(task.verificationInvocationID(), task.RunID, verified.Evidence)
+	if err != nil {
+		return productionReentryCheckpoint{}, err
+	}
 	checkpoint := productionReentryCheckpoint{
 		Version: productionReentryCheckpointVersion,
 		TaskKey: task.intentKey(),
@@ -957,7 +963,7 @@ func (w *productionPublicationWorkflow) verifyReentry(
 		DurableTransitionVerificationEvidence, DurableTransitionBefore); err != nil {
 		return productionReentryCheckpoint{}, err
 	}
-	if err := w.persistReentryCheckpoint(ctx, checkpointKey, task, checkpoint); err != nil {
+	if err := w.persistReentryCheckpoint(ctx, checkpointKey, task, checkpoint, commands); err != nil {
 		return productionReentryCheckpoint{}, err
 	}
 	if err := runDurableTransitionHook(w.transitionHook,
@@ -1090,7 +1096,7 @@ func (w *productionPublicationWorkflow) reuseReentryVerification(
 		DurableTransitionVerificationEvidence, DurableTransitionBefore); err != nil {
 		return productionReentryCheckpoint{}, false, err
 	}
-	if err := w.persistReentryCheckpoint(ctx, task.reentryCheckpointKey(), task, checkpoint); err != nil {
+	if err := w.persistReentryCheckpoint(ctx, task.reentryCheckpointKey(), task, checkpoint, nil); err != nil {
 		return productionReentryCheckpoint{}, false, err
 	}
 	if err := runDurableTransitionHook(w.transitionHook,
@@ -1319,11 +1325,15 @@ func parseNameStatus(out []byte) ([]importer.Change, error) {
 	return changes, nil
 }
 
+// persistReentryCheckpoint stores a cycle's checkpoint, its evidence, and
+// where each of its commands ran (verificationCommands), in one transaction.
+// A reused verification passes no commands: its predecessor recorded them.
 func (w *productionPublicationWorkflow) persistReentryCheckpoint(
 	ctx context.Context,
 	checkpointKey string,
 	task productionPublicationTask,
 	checkpoint productionReentryCheckpoint,
+	commands []domain.VerificationCommand,
 ) error {
 	payload, err := json.Marshal(checkpoint)
 	if err != nil {
@@ -1334,6 +1344,9 @@ func (w *productionPublicationWorkflow) persistReentryCheckpoint(
 			if err := tx.PutArtifact(ctx, artifact); err != nil {
 				return err
 			}
+		}
+		if err := tx.RecordVerificationCommands(ctx, commands); err != nil {
+			return err
 		}
 		entry, _, err := tx.RecordInbox(
 			ctx, checkpointKey, productionReentryCheckpointKind, payload)

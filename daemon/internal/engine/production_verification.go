@@ -112,27 +112,98 @@ func (w *productionPublicationWorkflow) verificationRoomAndRecipe(
 	return w.roomAndRecipe(ctx, task, binding, binding.verificationImage())
 }
 
+// verificationRoomSet is one verification's rooms by class, and the check
+// admission its check room runs under, nil when it has none.
+type verificationRoomSet struct {
+	rooms  map[verify.ExecutionClass]verify.Room
+	checks *domain.CordonedCheckAdmission
+}
+
 // verificationRooms is the one room choice of every verification path: a
 // first cycle, a remediation round, a re-entry, and the handoff merge check.
-// project_image always runs in imageRoom, the room the recipe was read
-// through. The host executor is asked to admit the job only when a macos_host
-// command will run against changes, the change set the caller passes to
+// For a project with an image, project_image always runs in imageRoom, the
+// room the recipe was read through, placed as the ward's. Its macos_host
+// commands go where candidateRoute sends the candidate, and only when one
+// will run against changes, the change set the caller passes to
 // verify.Verify, so a project_image-only recipe, or a change no macos_host
-// command's paths cover, never reaches its gate. A
-// refusal returns *hostVerificationUnavailable and no room for the class:
-// nothing has run, and the caller records the refusal on its own path. A
-// recipe that does not parse returns only imageRoom, for verify to refuse.
-// The host room records whether the executor refused a command for
-// quarantined slots (hostSlotsRoom).
+// command's paths cover, never reaches a gate or the selection rule:
+//
+//   - the slot executor (hostVerificationRoom). A refusal returns
+//     *hostVerificationUnavailable and no room for the class: nothing has
+//     run, and the caller records the refusal on its own path. The host
+//     room records whether the executor refused a command for quarantined
+//     slots (hostSlotsRoom);
+//   - the self-check, admitted once here before any command runs
+//     (admitCordonedCheck). A full host or a refused proof is a retryable
+//     refusal under the verification invocation, which the caller holds on
+//     (recordRetryableHold). The commands never move to another room;
+//   - the hold, the same retryable refusal, with nothing admitted.
+//
+// A recipe that does not parse returns only imageRoom, for verify to
+// refuse. workspaceSHA is the commit the workspace holds, for each check
+// run's record.
 func (w *productionPublicationWorkflow) verificationRooms(
-	ctx context.Context, task productionPublicationTask, imageRoom verify.Room, recipe []byte,
-	changes []importer.Change,
-) (map[verify.ExecutionClass]verify.Room, error) {
-	rooms := map[verify.ExecutionClass]verify.Room{verify.ClassProjectImage: imageRoom}
+	ctx context.Context, task productionPublicationTask, binding productionBinding,
+	imageRoom verify.Room, recipe []byte, changes []importer.Change, workspaceSHA string,
+) (verificationRoomSet, error) {
+	set := verificationRoomSet{rooms: map[verify.ExecutionClass]verify.Room{
+		verify.ClassProjectImage: placeRoom(imageRoom, wardPlacement),
+	}}
 	parsed, err := verify.ParseRecipe(recipe)
 	if err != nil || !parsed.RunsClass(verify.ClassMacOSHost, changes) {
-		return rooms, nil
+		return set, nil
 	}
+	route, err := w.candidateRoute(ctx, task, binding)
+	if err != nil {
+		return verificationRoomSet{}, verificationGateError(ctx, err)
+	}
+	switch route {
+	case routeSlotExecutor:
+		room, err := w.slotExecutorRoom(ctx, task)
+		if err != nil {
+			return verificationRoomSet{}, err
+		}
+		set.rooms[verify.ClassMacOSHost] = room
+		return set, nil
+	case routeSelfCheck:
+		admission, err := w.admitChecks(ctx, task, len(parsed.Commands))
+		if err != nil {
+			return verificationRoomSet{}, err
+		}
+		set.rooms[verify.ClassMacOSHost] = newCordonedCheckRoom(
+			w.cordonedChecks, admission, binding, workspaceSHA, parsed, changes, verify.ClassMacOSHost)
+		set.checks = &admission
+		return set, nil
+	case routeHold:
+		return verificationRoomSet{}, &verificationReservationRefused{
+			invocationID: task.verificationInvocationID(),
+			err: productionPublicationRetryableError(fmt.Errorf(
+				"run %s has a writer of a class no verification room is named for: %w",
+				task.RunID, errCordonedCheckUnavailable)),
+		}
+	}
+	return verificationRoomSet{}, fmt.Errorf("verification route %q", route)
+}
+
+// verificationGateError keeps a gate's read failure retryable: a pass
+// canceled while the gate read the store, or a transient store fault, is not
+// the gate's verdict, so the next pass asks again. A durable contradiction
+// stays what it is.
+func verificationGateError(ctx context.Context, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return productionPublicationRetryableError(ctxErr)
+	}
+	if productionPublicationStateContradiction(err) {
+		return err
+	}
+	return productionPublicationRetryableError(err)
+}
+
+// slotExecutorRoom admits the verification onto the host executor and
+// returns its room, placed as the executor's class on the daemon's host.
+func (w *productionPublicationWorkflow) slotExecutorRoom(
+	ctx context.Context, task productionPublicationTask,
+) (verify.Room, error) {
 	if w.hostVerificationRoom == nil {
 		return nil, &hostVerificationUnavailable{refusal: &HostVerificationRefusal{
 			InvocationID: task.verificationInvocationID(), Reason: "no host verification backend is configured",
@@ -140,9 +211,6 @@ func (w *productionPublicationWorkflow) verificationRooms(
 	}
 	room, admission, err := w.hostVerificationRoom(ctx, task)
 	if err != nil {
-		// A pass canceled while the gate read the store, or a transient
-		// store or host failure under it, is not the gate's verdict; the
-		// next pass asks again.
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, productionPublicationRetryableError(ctxErr)
 		}
@@ -157,8 +225,41 @@ func (w *productionPublicationWorkflow) verificationRooms(
 			"backend", admission.Backend, "configuration_digest", admission.BackendConfigurationDigest,
 			"operating_mode", admission.OperatingMode)
 	}
-	rooms[verify.ClassMacOSHost] = &hostSlotsRoom{Room: room}
-	return rooms, nil
+	return &hostSlotsRoom{Room: room}, nil
+}
+
+// admitChecks admits the verification to its checks (admitCordonedCheck)
+// and keeps its place in the cordoned launch order. A full host and every
+// other refusal are retryable under the verification invocation, so the
+// task stays pending under the hold recordRetryableHold raises.
+func (w *productionPublicationWorkflow) admitChecks(
+	ctx context.Context, task productionPublicationTask, commands int,
+) (domain.CordonedCheckAdmission, error) {
+	invocation := task.verificationInvocationID()
+	if w.admitCordonedCheck == nil {
+		return domain.CordonedCheckAdmission{}, &verificationReservationRefused{
+			invocationID: invocation, err: productionPublicationRetryableError(fmt.Errorf(
+				"cordoned check %s: admission is not configured: %w", invocation, errCordonedCheckUnavailable)),
+		}
+	}
+	admission, err := w.admitCordonedCheck(ctx, task, commands)
+	if err == nil {
+		if w.logger != nil {
+			w.logger.Info("cordoned check admitted",
+				"run_id", admission.RunID, "invocation_id", admission.InvocationID,
+				"host", admission.ExecutionHostID, "configuration_digest", admission.BackendConfigurationDigest,
+				"operating_mode", admission.OperatingMode)
+		}
+		return admission, nil
+	}
+	if !errors.Is(err, domain.ErrCordonedLaunchCap) && !errors.Is(err, errCordonedCheckUnavailable) {
+		return domain.CordonedCheckAdmission{}, verificationGateError(ctx, err)
+	}
+	refused := &verificationReservationRefused{invocationID: invocation, err: productionPublicationRetryableError(err)}
+	if orderErr := recordLaunchOrder(ctx, w.store, w.attention, task.RunID, invocation, err, w.now().UTC()); orderErr != nil {
+		return domain.CordonedCheckAdmission{}, errors.Join(refused, orderErr)
+	}
+	return domain.CordonedCheckAdmission{}, refused
 }
 
 // hostVerificationUnavailable is a recipe that names macos_host meeting a
@@ -412,6 +513,16 @@ func (w *productionPublicationWorkflow) releaseVerification(
 	})
 }
 
+// releaseRoomChecks ends the check admission rooms ran under, if any, once
+// every check is proved ended (releaseCordonedChecks). It runs beside
+// releaseVerification, on every return after the admission.
+func (w *productionPublicationWorkflow) releaseRoomChecks(ctx context.Context, rooms verificationRoomSet) error {
+	if rooms.checks == nil {
+		return nil
+	}
+	return w.releaseCordonedChecks(ctx, *rooms.checks)
+}
+
 // roomAndRecipe constructs a networkless room from image and reads the
 // image's recipe through it, refusing a recipe that is not the one the
 // admitted image was built with.
@@ -551,6 +662,10 @@ func (w *productionPublicationWorkflow) verifyAndCheckpoint(
 	if err != nil {
 		return productionVerificationCheckpoint{}, err
 	}
+	commands, err := verificationCommands(task.verificationInvocationID(), task.RunID, verified.Evidence)
+	if err != nil {
+		return productionVerificationCheckpoint{}, err
+	}
 	importDigest, err := digestJSON(imported)
 	if err != nil {
 		return productionVerificationCheckpoint{}, err
@@ -599,7 +714,7 @@ func (w *productionPublicationWorkflow) verifyAndCheckpoint(
 		DurableTransitionVerificationEvidence, DurableTransitionBefore); err != nil {
 		return productionVerificationCheckpoint{}, err
 	}
-	if err := w.persistCheckpoint(ctx, task, checkpoint); err != nil {
+	if err := w.persistCheckpoint(ctx, task, checkpoint, commands); err != nil {
 		return productionVerificationCheckpoint{}, err
 	}
 	if err := runDurableTransitionHook(w.transitionHook,
@@ -633,7 +748,7 @@ func (w *productionPublicationWorkflow) runVerification(
 	if err != nil {
 		return verify.Result{}, errors.Join(err, w.releaseVerification(ctx, task, binding.run, err))
 	}
-	rooms, err := w.verificationRooms(ctx, task, room, recipe, imported.Changes)
+	rooms, err := w.verificationRooms(ctx, task, binding, room, recipe, imported.Changes, imported.CommitSHA)
 	if err != nil {
 		if releaseErr := w.releaseVerification(ctx, task, binding.run, nil); releaseErr != nil {
 			return verify.Result{}, errors.Join(err, releaseErr)
@@ -645,13 +760,14 @@ func (w *productionPublicationWorkflow) runVerification(
 		return verify.Result{}, err
 	}
 	if err := w.recordVerificationStarted(ctx, task); err != nil {
-		return verify.Result{}, errors.Join(err, w.releaseVerification(ctx, task, binding.run, nil))
+		return verify.Result{}, errors.Join(err, w.releaseVerification(ctx, task, binding.run, nil),
+			w.releaseRoomChecks(ctx, rooms))
 	}
 	verified, err := verify.Verify(ctx, checkoutDir, verify.Options{
 		HeadSHA: imported.CommitSHA, BaseSHA: binding.admission.Base.BaseSHA,
 		InvocationID: task.verificationInvocationID(), RecipeSource: verify.ConfigRecipe(recipe),
 		RecipePath:      verify.DefaultRecipePath,
-		Rooms:           rooms,
+		Rooms:           rooms.rooms,
 		ScratchParent:   w.verifyScratchDir,
 		ApprovedRecipes: recipes, Changes: imported.Changes,
 		// A stable per-verification time, not a wall clock: the emitted evidence
@@ -663,10 +779,11 @@ func (w *productionPublicationWorkflow) runVerification(
 			binding.profile.ProtectedPaths.ExtraVerificationControlPatterns,
 		)},
 	})
-	if releaseErr := w.releaseVerification(ctx, task, binding.run, err); releaseErr != nil {
+	if releaseErr := errors.Join(w.releaseVerification(ctx, task, binding.run, err),
+		w.releaseRoomChecks(ctx, rooms)); releaseErr != nil {
 		return verify.Result{}, errors.Join(err, releaseErr)
 	}
-	if retireErr := w.retireHostSlotsNotice(ctx, task, rooms, err); retireErr != nil {
+	if retireErr := w.retireHostSlotsNotice(ctx, task, rooms.rooms, err); retireErr != nil {
 		return verify.Result{}, errors.Join(err, retireErr)
 	}
 	if err != nil {
@@ -712,10 +829,14 @@ func productionVerificationStateContradiction(err error) bool {
 		errors.Is(err, verify.ErrHistoryUnavailable)
 }
 
+// persistCheckpoint stores a verification's checkpoint, its evidence and
+// authorization, and where each of its commands ran (verificationCommands),
+// in one transaction.
 func (w *productionPublicationWorkflow) persistCheckpoint(
 	ctx context.Context,
 	task productionPublicationTask,
 	checkpoint productionVerificationCheckpoint,
+	commands []domain.VerificationCommand,
 ) error {
 	payload, err := json.Marshal(checkpoint)
 	if err != nil {
@@ -726,6 +847,9 @@ func (w *productionPublicationWorkflow) persistCheckpoint(
 			if err := tx.PutArtifact(ctx, artifact); err != nil {
 				return err
 			}
+		}
+		if err := tx.RecordVerificationCommands(ctx, commands); err != nil {
+			return err
 		}
 		if err := tx.RecordCandidateAuthorization(ctx, checkpoint.Authorization); err != nil {
 			return err
