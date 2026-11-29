@@ -45,15 +45,10 @@ func newInstallPollScheduler(
 		})
 }
 
-// armInstallationPoll converges the durable poll schedule onto the current
-// pending envelope: armed at intent recording, re-armed when the envelope's
-// epoch or revision moved, expiring exactly when the envelope does.
-func armInstallationPoll(
-	ctx context.Context,
-	sched *scheduler.Scheduler,
+func newInstallationPollSchedule(
 	registrationID, activeEpoch, durableIntentRevision int64,
 	expiresAt time.Time,
-) error {
+) (domain.Schedule, error) {
 	interval := int64(installPollInterval / time.Second)
 	expiry := expiresAt.UTC()
 	schedule, err := domain.NewSchedule(domain.ScheduleInput{
@@ -67,7 +62,23 @@ func armInstallationPoll(
 		CreatedAt: time.Now().UTC(), IntervalSeconds: &interval, ExpiresAt: &expiry,
 	})
 	if err != nil {
-		return fmt.Errorf("arm installation poll: %w", err)
+		return domain.Schedule{}, fmt.Errorf("arm installation poll: %w", err)
+	}
+	return schedule, nil
+}
+
+// armInstallationPoll converges the durable poll schedule onto the current
+// pending envelope: armed at intent recording, re-armed when the envelope's
+// epoch or revision moved, expiring exactly when the envelope does.
+func armInstallationPoll(
+	ctx context.Context,
+	sched *scheduler.Scheduler,
+	registrationID, activeEpoch, durableIntentRevision int64,
+	expiresAt time.Time,
+) error {
+	schedule, err := newInstallationPollSchedule(registrationID, activeEpoch, durableIntentRevision, expiresAt)
+	if err != nil {
+		return err
 	}
 	if err := sched.Arm(ctx, schedule, time.Now().UTC()); err != nil {
 		return fmt.Errorf("arm installation poll: %w", err)
@@ -95,11 +106,28 @@ func awaitInstallationPoll(
 	id domain.ScheduleID,
 	removed func(context.Context) error,
 ) error {
+	return awaitInstallationPollLoop(ctx, st, id, sched.RunOnce, removed)
+}
+
+// awaitInstallationPollLoop watches schedule id until it resolves, expires, or
+// terminates. drive runs before each status read when non-nil (the stopped-daemon
+// CLI passes its local scheduler's RunOnce; an executing daemon leaves it nil
+// because its own scheduler loop drives the schedule). While the schedule stays
+// armed, onArmed runs on each tick and any error it returns ends the wait.
+func awaitInstallationPollLoop(
+	ctx context.Context,
+	st *store.Store,
+	id domain.ScheduleID,
+	drive func(context.Context) error,
+	onArmed func(context.Context) error,
+) error {
 	ticker := time.NewTicker(installPollInterval / 2)
 	defer ticker.Stop()
 	for {
-		if err := sched.RunOnce(ctx); err != nil {
-			return err
+		if drive != nil {
+			if err := drive(ctx); err != nil {
+				return err
+			}
 		}
 		var schedule domain.Schedule
 		if err := st.Read(ctx, func(tx *store.ReadTx) error {
@@ -111,7 +139,7 @@ func awaitInstallationPoll(
 		}
 		switch schedule.Status {
 		case domain.ScheduleArmed:
-			if err := removed(ctx); err != nil {
+			if err := onArmed(ctx); err != nil {
 				return err
 			}
 		case domain.ScheduleResolved:

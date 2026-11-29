@@ -22,9 +22,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
-	"github.com/freeside-ai/freeside/daemon/internal/publish/publishtest"
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
@@ -217,8 +217,16 @@ func TestSetupCommandRegistersAppAndInitializesAuthority(t *testing.T) {
 		document.Registrations[0].TrustedInstallations == nil {
 		t.Fatalf("authority document = %+v", document)
 	}
-	installationURL, err := installationURLForRegistration(
-		publishtest.HoldAuthority(t, second.StateDir), second.CredentialsDir, second.Registration.AppID,
+	secondKeystore, err := openTestKeystore(t, second.StateDir, second.CredentialsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	installationURL, err := installationURLForKeystore(
+		secondKeystore,
+		server.Client(),
+		daemoncompose.DefaultGitHubAPIBase,
+		daemoncompose.DefaultGitHubRemoteBase,
+		second.Registration.AppID,
 	)
 	if err != nil {
 		t.Fatal(err)
