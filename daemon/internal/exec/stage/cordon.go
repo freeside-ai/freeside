@@ -235,10 +235,21 @@ func (d *Driver) cordonHandoff(ctx context.Context, in intent) (exec.StageResult
 	}
 	// From here on the run's directory may exist, and only the cordon's
 	// recovery may say how it ended.
+	handedOver := in.HandedOver
+	in.HandedOver = true
 	if err := d.advance(&in, phaseRunning, nil); err != nil {
 		return exec.StageResult{}, err
 	}
 	end, err := port.Launch(ctx, launch)
+	if errors.Is(err, ErrCordonHostLost) {
+		// The gate sent the host nothing, so there is nothing to ask it. An
+		// earlier launch may have reached it, and then recovery ends the
+		// attempt lost.
+		if handedOver {
+			return exec.StageResult{}, fmt.Errorf("%w: cordoned launch: %w", ErrRecoveryRetryable, err)
+		}
+		return d.cordonRefusedResult(in.InvocationID), nil
+	}
 	if err != nil {
 		return d.cordonLaunchFailed(ctx, port, in, err)
 	}
@@ -301,10 +312,7 @@ func (d *Driver) cordonLaunchFailed(ctx context.Context, port CordonGate, in int
 	if ctx.Err() != nil {
 		return d.cordonCanceledResult(in), nil
 	}
-	return exec.StageResult{
-		InvocationID: in.InvocationID, Status: exec.StatusFailed,
-		Summary: d.displayName + " cordoned launch was refused before the writer started.",
-	}, nil
+	return d.cordonRefusedResult(in.InvocationID), nil
 }
 
 // cordonFailedResult is the failed result of a run that exited nonzero or

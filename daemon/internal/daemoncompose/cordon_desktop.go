@@ -21,7 +21,8 @@ import (
 // Tier A: it decides whether a pass may capture and type on a host. What it
 // re-checks each time, against the store and the host's launcher rather than
 // anything the daemon remembers, is whether a desktop-control run may have
-// started there. A host that doesn't answer may have one.
+// started there. A host that doesn't answer may have one, and so may one
+// declared lost, whose runs' attempts ended without asking it.
 type hostDesktop struct {
 	// held is taken by sending to it.
 	held chan struct{}
@@ -32,6 +33,8 @@ type hostDesktop struct {
 	launches func(context.Context) ([]domain.InvocationID, error)
 	// started asks the host whether a run's directory exists there.
 	started func(context.Context, string) (bool, error)
+	// lost reports whether the operator declared the host lost.
+	lost func(context.Context) (bool, error)
 }
 
 func newHostDesktop(st *store.Store, host domain.ExecutionHostID) *hostDesktop {
@@ -49,6 +52,7 @@ func newHostDesktop(st *store.Store, host domain.ExecutionHostID) *hostDesktop {
 		started: func(context.Context, string) (bool, error) {
 			return false, errors.New("no launcher to ask")
 		},
+		lost: func(ctx context.Context) (bool, error) { return hostLost(st)(ctx, host) },
 	}
 }
 
@@ -83,6 +87,10 @@ func (d *hostDesktop) launch(ctx context.Context) (ended func(), err error) {
 		return nil, err
 	}
 	defer d.release()
+	// take may have won against a context that had ended too.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	d.launching.Add(1)
 	return func() { d.launching.Add(-1) }, nil
 }
@@ -109,5 +117,12 @@ func (d *hostDesktop) inUse(ctx context.Context) (bool, error) {
 			return true, nil //nolint:nilerr // a host that can't say may have the run
 		}
 	}
-	return false, nil
+	// Read after the runs, since a declaration is what ends a run that may
+	// still be alive: one missing above because of it finds the host lost
+	// here. The condition clears only once the host reports nothing left.
+	lost, err := d.lost(ctx)
+	if err != nil {
+		return false, fmt.Errorf("read whether the host is lost: %w", err)
+	}
+	return lost, nil
 }

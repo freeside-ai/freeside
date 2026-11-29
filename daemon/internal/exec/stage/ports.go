@@ -176,6 +176,11 @@ type Gate interface {
 // cancels any launch's context; the run keeps going under its supervisor
 // for the next daemon's Recover. Errors wrap the sentinels below where the
 // driver must tell them apart.
+//
+// For a host the operator declared lost, PreJob, Launch, and Recover return
+// ErrCordonHostLost and send the host nothing, and ReleaseFinished keeps its
+// runs. A call that is waiting on the host when it is declared lost returns
+// ErrCordonDetached, since the host may have taken what was sent.
 type CordonGate interface {
 	// PreJob is the pre-job probe a cordoned start runs in place of
 	// Config.PreJob. Its refusal holds the start (exec.ErrPreJobRefused).
@@ -222,6 +227,10 @@ var (
 	// ErrCordonDetached is a Launch or Recover that returned because the
 	// daemon is shutting down. The run keeps running for the next Recover.
 	ErrCordonDetached = errors.New("cordon detached")
+	// ErrCordonHostLost is a PreJob, Launch, or Recover refused because the
+	// operator declared the gate's host lost. A Launch refused with it sent
+	// the host nothing.
+	ErrCordonHostLost = errors.New("cordon host declared lost")
 	// ErrCordonEndUnproven is a run whose end couldn't be proven: something
 	// it started may still be alive, so only a later Recover may end it.
 	ErrCordonEndUnproven = errors.New("cordon run end unproven")

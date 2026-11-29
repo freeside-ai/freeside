@@ -141,6 +141,13 @@ func (h ExecutionHost) CordonedCount() int {
 	return DefaultCordonedCount
 }
 
+// Carries reports whether the host carries condition.
+func (h ExecutionHost) Carries(condition ExecutionHostCondition) bool {
+	return slices.ContainsFunc(h.Conditions, func(observed HostObservedCondition) bool {
+		return observed.Condition == condition
+	})
+}
+
 // Validate reports whether the host record is consistent: an id and a name
 // with no surrounding space or line break; a reach exactly when the host
 // isn't the daemon's; the daemon's host running as the daemon owner with no

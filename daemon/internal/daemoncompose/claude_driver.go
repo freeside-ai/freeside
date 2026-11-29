@@ -1365,6 +1365,7 @@ func composeClaudeDriver(
 		Logger:         logger,
 		Cordons:        cordons,
 		CordonRunsRoot: cordonRuns,
+		HostLost:       hostLost(st),
 	})
 	if driverErr != nil {
 		// The named hosts' forwards and observers and the pressure watcher

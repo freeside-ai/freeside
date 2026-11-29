@@ -85,6 +85,8 @@ type Config struct {
 	// cordon.
 	Cordons        map[domain.ExecutionHostID]stage.CordonGate
 	CordonRunsRoot string
+	// HostLost is stage.Config.HostLost.
+	HostLost func(context.Context, domain.ExecutionHostID) (bool, error)
 }
 
 // New constructs the Claude provider over the shared durable stage machine.
@@ -124,5 +126,6 @@ func New(cfg Config) (*Driver, error) {
 
 		Cordons:        cfg.Cordons,
 		CordonRunsRoot: cfg.CordonRunsRoot,
+		HostLost:       cfg.HostLost,
 	})
 }

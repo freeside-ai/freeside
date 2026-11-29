@@ -76,6 +76,8 @@ type cordonGate struct {
 	// facts reads the host's newest hello's, nil before one that had them.
 	// It is nil for the daemon's host, which sends no hello.
 	facts func() *cordon.HostFacts
+	// lost reports whether the operator declared host lost.
+	lost func(context.Context) (bool, error)
 	// admission reads the attempt's durable admission.
 	admission func(context.Context, domain.InvocationID) (domain.ExecutionAdmission, error)
 	// readToken is wardstore.CredentialReader.Read.
@@ -125,6 +127,7 @@ func newCordonGate(
 		},
 		deviceHold: simulatorHoldNotice(cfg.store, host, func() time.Time { return time.Now().UTC() }),
 		desktop:    proofs.Desktop(host),
+		lost:       func(ctx context.Context) (bool, error) { return hostLost(cfg.store)(ctx, host) },
 		admission: func(ctx context.Context, id domain.InvocationID) (domain.ExecutionAdmission, error) {
 			var admission domain.ExecutionAdmission
 			err := cfg.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -176,6 +179,16 @@ func (g *cordonGate) Close(context.Context) error {
 // is refused here, where it waits, since the launcher's refusal fails it. A
 // host that has reported none can't be shown to grant desktop control.
 func (g *cordonGate) PreJob(ctx context.Context, id domain.InvocationID) error {
+	if err := g.refuseLost(ctx); err != nil {
+		return err
+	}
+	// The driver's lock is held here, and an attempt of a lost host needs it
+	// to end.
+	_, err := untilHostLost(ctx, g, func() (struct{}, error) { return struct{}{}, g.preJob(ctx, id) })
+	return err
+}
+
+func (g *cordonGate) preJob(ctx context.Context, id domain.InvocationID) error {
 	admission, err := g.admission(ctx, id)
 	if err != nil {
 		return fmt.Errorf("read the admission of %s: %w", id, err)
@@ -212,6 +225,11 @@ func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (sta
 	if g.detaching.Load() {
 		return stage.CordonEnd{}, stage.ErrCordonDetached
 	}
+	// Before the token is read. A declaration that comes later ends the wait
+	// below, and lost can't clear while the host holds this launch.
+	if err := g.refuseLost(ctx); err != nil {
+		return stage.CordonEnd{}, err
+	}
 	class, token, requireProof, err := g.launchCredential(ctx, launch.InvocationID)
 	if err != nil {
 		// A shutdown that began during the read ends it with nothing
@@ -222,19 +240,8 @@ func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (sta
 		}
 		return stage.CordonEnd{}, err
 	}
-	if class.NeedsDesktopControl() {
-		// A pass that began since PreJob holds the launch here, with nothing
-		// started, until it ends.
-		done, err := g.desktop.launch(ctx)
-		if err != nil {
-			if g.detaching.Load() {
-				return stage.CordonEnd{}, fmt.Errorf("%w: %w", stage.ErrCordonDetached, err)
-			}
-			return stage.CordonEnd{}, err
-		}
-		defer done()
-	}
-	// The launch's context is canceled with ctx only until Detach begins.
+	// The launch's context is canceled with ctx only until Detach begins,
+	// and when its host is declared lost: the attempt ends lost either way.
 	launchCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() {
@@ -243,26 +250,63 @@ func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (sta
 		}
 	})
 	defer stop()
-	ended := func(error) {}
-	if class.NeedsSimulator() {
-		ended = g.watchDeviceHold(ctx, launch.RunID)
-	}
-	res, err := g.backend.Launch(launchCtx, cordon.LaunchRequest{
-		Class: class, RunID: launch.RunID, Repository: launch.Base.Repo, BaseRef: launch.Base.BaseRef, BaseSHA: launch.Base.BaseSHA,
-		Prompt: launch.Prompt, Args: launch.Args, Token: token, RequireProof: requireProof,
-	})
-	ended(err)
-	if err != nil {
-		if requireProof {
+	// The wait for the desktop ends with ctx, and when the wait for the
+	// launch is given up. Nothing has started by then.
+	waitCtx, giveUp := context.WithCancel(ctx)
+	defer giveUp()
+	res, err := untilHostLost(ctx, g, func() (cordon.LaunchResult, error) {
+		if class.NeedsDesktopControl() {
+			// A launch given up on keeps passes off the desktop until it
+			// returns, since until then it may still reach the host.
+			done, err := g.takeDesktop(waitCtx)
+			if err != nil {
+				return cordon.LaunchResult{}, err
+			}
+			defer done()
+		}
+		ended := func(error) {}
+		if class.NeedsSimulator() {
+			ended = g.watchDeviceHold(ctx, launch.RunID)
+		}
+		res, err := g.backend.Launch(launchCtx, cordon.LaunchRequest{
+			Class: class, RunID: launch.RunID, Repository: launch.Base.Repo, BaseRef: launch.Base.BaseRef, BaseSHA: launch.Base.BaseSHA,
+			Prompt: launch.Prompt, Args: launch.Args, Token: token, RequireProof: requireProof,
+		})
+		ended(err)
+		// Settled before the desktop is let go: settling a desktop class
+		// waits out a pass of it, which could begin as soon as that is.
+		if err != nil && requireProof {
 			// The launch's own error is what the driver acts on; a
 			// condition left unsettled is repaired by the host's next pass.
 			if settleErr := g.settle(ctx, class, err); settleErr != nil {
 				g.logger.Warn("settle the host's proof condition after a failed launch", "error", settleErr)
 			}
 		}
+		return res, err
+	})
+	if err != nil {
 		return stage.CordonEnd{}, cordonPortError(err)
 	}
 	return g.end(ctx, res.EndedBy, res.ExitCode, res.TranscriptPath, res.StderrPath)
+}
+
+// takeDesktop waits for the gate's desktop for a launch, which holds it until
+// the returned function is called. A pass that began since PreJob keeps the
+// launch here, with nothing started, until the pass ends, and the host may be
+// declared lost meanwhile.
+func (g *cordonGate) takeDesktop(ctx context.Context) (done func(), err error) {
+	done, err = g.desktop.launch(ctx)
+	if err != nil {
+		if g.detaching.Load() {
+			return nil, fmt.Errorf("%w: %w", stage.ErrCordonDetached, err)
+		}
+		return nil, err
+	}
+	if err := g.refuseLost(context.WithoutCancel(ctx)); err != nil {
+		done()
+		return nil, err
+	}
+	return done, nil
 }
 
 // launchCredential reads the attempt's admission, and from it the class the
@@ -310,7 +354,9 @@ func launchable(class domain.RunnerBackendClass, host domain.ExecutionHostID) bo
 }
 
 func (g *cordonGate) Export(ctx context.Context, req stage.CordonExportRequest) (stage.CordonExport, error) {
-	res, err := g.backend.Export(ctx, cordonExportRequest(req))
+	res, err := untilHostLost(ctx, g, func() (cordon.ExportResult, error) {
+		return g.backend.Export(ctx, cordonExportRequest(req))
+	})
 	if err != nil {
 		return stage.CordonExport{}, cordonPortError(err)
 	}
@@ -326,21 +372,30 @@ func (g *cordonGate) Started(ctx context.Context, runID string) (bool, error) {
 }
 
 func (g *cordonGate) RequestCancellation(ctx context.Context, runID string) error {
-	return cordonPortError(g.backend.RequestCancellation(ctx, runID))
+	_, err := untilHostLost(ctx, g, func() (struct{}, error) {
+		return struct{}{}, g.backend.RequestCancellation(ctx, runID)
+	})
+	return cordonPortError(err)
 }
 
 func (g *cordonGate) Recover(ctx context.Context, req stage.CordonExportRequest) (stage.CordonRecovery, error) {
 	if g.detaching.Load() {
 		return stage.CordonRecovery{}, stage.ErrCordonDetached
 	}
-	// Recovery doesn't read the run's class, so it watches every run on a
-	// host that may have launched a Simulator one.
-	ended := func(error) {}
-	if g.host != domain.DaemonHostID {
-		ended = g.watchDeviceHold(ctx, req.RunID)
+	if err := g.refuseLost(ctx); err != nil {
+		return stage.CordonRecovery{}, err
 	}
-	res, err := g.backend.Recover(ctx, cordon.RecoverRequest{RunID: req.RunID, Export: cordonExportRequest(req)})
-	ended(err)
+	res, err := untilHostLost(ctx, g, func() (cordon.RecoveryResult, error) {
+		// Recovery doesn't read the run's class, so it watches every run on
+		// a host that may have launched a Simulator one.
+		ended := func(error) {}
+		if g.host != domain.DaemonHostID {
+			ended = g.watchDeviceHold(ctx, req.RunID)
+		}
+		res, err := g.backend.Recover(ctx, cordon.RecoverRequest{RunID: req.RunID, Export: cordonExportRequest(req)})
+		ended(err)
+		return res, err
+	})
 	if err != nil {
 		return stage.CordonRecovery{}, cordonPortError(err)
 	}
@@ -388,7 +443,13 @@ func (g *cordonGate) AuthenticateReleasedExport(ctx context.Context, runID, dir 
 
 // ReleaseFinished logs a failed release; the directory stays, the safe
 // direction, and the next terminal pass releases it again.
+//
+// A lost host's runs stay: what is left of each there is what its report
+// names when it returns, and lost clears only once nothing is.
 func (g *cordonGate) ReleaseFinished(ctx context.Context, runIDs []string) {
+	if err := g.refuseLost(ctx); err != nil {
+		return
+	}
 	if err := g.backend.ReleaseFinished(ctx, runIDs); err != nil {
 		g.logger.Warn("release finished cordoned runs", "runs", runIDs, "error", err)
 	}

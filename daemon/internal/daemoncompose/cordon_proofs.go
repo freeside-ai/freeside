@@ -54,8 +54,9 @@ var (
 //
 // A pass of a class that needs desktop control captures and types at its
 // host's console. Add, Join, and RunScheduled skip it while a desktop-control
-// run may be running there, and record nothing for the skip; a skipped class
-// is proved at the next Join or scheduled pass after the run. The two desktop
+// run may be running there, as one may on any host declared lost, and record
+// nothing for the skip; a skipped class is proved at the next Join or
+// scheduled pass after the run, or once the host isn't lost. The two desktop
 // classes' passes never overlap on a host (hostDesktop).
 //
 // Tier A: it binds each record to the host whose suite wrote it, and
