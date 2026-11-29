@@ -21,6 +21,7 @@ import (
 
 	sqlite "modernc.org/sqlite"
 
+	"github.com/freeside-ai/freeside/daemon/internal/buildcache"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
@@ -160,6 +161,9 @@ type ProductionPublicationConfig struct {
 	// candidate whose dependency change stays within policy (plan §5.7). Nil
 	// leaves every such candidate refused as rebuild_not_configured.
 	RebuildProjectImage *ProjectImageRebuild
+	// BuildCaches is the store a ward room's build cache is chosen from
+	// (build_cache_choice.go). Nil runs every command cold.
+	BuildCaches *buildcache.Store
 	// ImageUpkeepPending is the pending-resolution lookup
 	// (ImageUpkeep.PendingResolution) of the upkeep serving the named
 	// repository, which the lane passes as the run's admitted one. A
@@ -318,6 +322,9 @@ type productionPublicationWorkflow struct {
 	verificationReproved   map[domain.InvocationID]bool
 	verificationHeldAlerts map[domain.InvocationID]bool
 	rebuild                *ProjectImageRebuild
+	// buildCaches holds the caches a ward room may be seeded from; nil
+	// seeds none.
+	buildCaches *buildcache.Store
 	// readinessGate is the engine's project readiness gate, which the
 	// readiness re-entry a moved head starts applies. engine.New sets it;
 	// nil checks nothing.
@@ -533,6 +540,7 @@ func newProductionPublicationWorkflow(
 		proveVerificationAbsent:           cfg.ProveVerificationAbsent,
 		proveVerificationContainersAbsent: cfg.ProveVerificationContainersAbsent,
 		rebuild:                           cfg.RebuildProjectImage,
+		buildCaches:                       cfg.BuildCaches,
 		imageUpkeepPending:                cfg.ImageUpkeepPending,
 		openIssues:                        cfg.OpenIssues,
 		remediationPromptPackage:          cfg.RemediationPromptPackageDigest,

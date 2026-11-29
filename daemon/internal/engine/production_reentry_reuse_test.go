@@ -32,6 +32,7 @@ type predecessorVerification struct {
 	reportHead string
 	outcome    verify.Outcome
 	findings   []verify.Finding
+	steps      []verify.Step
 	// secondReport adds another verification report to the evidence.
 	secondReport bool
 }
@@ -76,6 +77,7 @@ func newReentryReuseFixture(t *testing.T, edit func(*predecessorVerification)) r
 	raw, err := json.MarshalIndent(verify.Report{
 		HeadSHA: reportHead, BaseSHA: predecessor.base, EvaluatedSHA: predecessor.evaluated,
 		RecipeDigest: reuseRecipe, Outcome: predecessor.outcome, Findings: predecessor.findings,
+		Steps: predecessor.steps,
 	}, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -244,6 +246,27 @@ func TestReentryReusesItsPredecessorsCleanVerification(t *testing.T) {
 	loaded, found, err := f.load(t, f.task.reentryCheckpointKey())
 	if err != nil || !found || !reflect.DeepEqual(loaded, checkpoint) {
 		t.Fatalf("loadReentryCheckpoint = %+v, %t, %v; want the reused checkpoint", loaded, found, err)
+	}
+}
+
+// The build cache a verification started with is evidence and no part of
+// what was verified: a predecessor's report is reused whichever it names.
+func TestReentryReusesAVerificationUnderAnyBuildCache(t *testing.T) {
+	t.Parallel()
+	for name, cache := range map[string]*verify.StepBuildCache{
+		"a cache":    {Digest: reuseRecipe},
+		"cold":       {Cold: true},
+		"none named": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newReentryReuseFixture(t, func(p *predecessorVerification) {
+				p.steps = []verify.Step{{Argv: []string{"make", "test"}, BuildCache: cache}}
+			})
+			if _, reused := f.reuse(t); !reused {
+				t.Error("verification was not reused")
+			}
+		})
 	}
 }
 

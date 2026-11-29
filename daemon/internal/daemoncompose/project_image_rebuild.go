@@ -87,11 +87,13 @@ func newProjectImageRebuild(
 	}, nil
 }
 
-// repositoryUpkeep is one repository's loop entry and the image upkeep that
-// keeps that repository's image current.
+// repositoryUpkeep is one repository's loop entry, the image upkeep that
+// keeps that repository's image current, and the build cache builds that
+// follow it, nil where none are composed (composeBuildCaches).
 type repositoryUpkeep struct {
 	loop   repositoryLoop
 	upkeep *engine.ImageUpkeep
+	caches *engine.BuildCacheUpkeep
 }
 
 // imageUpkeeps are the daemon's image upkeeps, one per served repository, in

@@ -7187,6 +7187,76 @@ repositories may differ.
 A failed scheduled pass logs and waits for the next one; it does not stop
 the daemon.
 
+### Seed Verification Rooms From a Build Cache
+
+A verification command in the ward room (a `project_image` command) can
+start with a warm Go build cache and golangci-lint cache instead of empty
+ones. A cache only saves time: any trouble with one makes the command run
+cold, and never fails, skips, or passes a verification. Cordoned checks, the
+macOS slot executor, and writer rooms take no cache. Decision record:
+`devlog/2026-11-29-0115-warm-verification-caches.md`.
+
+**How one is built.** When an image-upkeep pass leaves a repository's image
+serving its default-branch tip, an unattended daemon builds a cache at that
+tip, on a worker of its own per repository. The build fetches the tip (a
+commit that isn't on the default branch is refused), checks that the image
+serves it and that current policy approves the image's recipe, and runs the
+recipe's `project_image` commands that don't ask for history in the image's
+own room. Every cache directory starts empty. A command that fails or runs
+over its time limit stores nothing. Candidates, writers, and earlier caches
+feed nothing into a build.
+
+A build reserves one verification room's memory while the recipe runs. It
+never waits for that memory: with none free it is skipped, and a later pass
+tries again. A build that finds room does run ahead of a launch waiting for
+more than is free. It counts as running `image_build`
+work for a restart, and is skipped under an update drain or an execution
+pause. Once a build has started the recipe at one tip and image, it isn't
+tried again for them until the daemon restarts, whatever stopped it. An
+`attended_dev` daemon, which verifies
+no candidate, builds none. A repository whose recipe leaves no Go build cache
+has none, and neither does a project with no image.
+
+**What is stored.** Each cache is a directory of `<state dir>/build-caches`
+holding `cache.tar` and `record.json`. The record names the repository, the
+commit, the project image, the image's toolchain digest, and the archive's
+length and SHA-256. The directory's name, which is the cache's digest, is the
+SHA-256 of the record. Sealing admits only regular files and directories
+under the two cache directories, follows no link, and refuses a cache over
+8 GiB, 262,144 entries, or eight levels deep.
+
+**How one is chosen.** Every verification re-checks the stored caches
+against its own room. A cache fits only when its repository, image, and
+toolchain digest are the room's, and its commit is the verification's base
+or an ancestor of it in the verification's own checkout. The fitting cache
+nearest the base is used. Each command gets a copy of its own, unpacked into
+the verification's scratch, mounted at `/freeside-build-cache`, and removed
+when the command ends, so nothing a command writes reaches the stored cache
+or the next command. No test result, coverage profile, or fuzz input is
+reused: sealing leaves out the files Go reads one back from, and every copy carries Go's test
+expiry mark at the last time a result can carry.
+
+**When one is refused.** The command runs cold when no cache fits, when a
+record isn't the bytes its directory name addresses, or when an archive
+doesn't match its record, can't be read, or takes over five minutes to
+unpack. The archive's check covers the
+whole file, each time it is unpacked. The daemon logs which (`no stored build
+cache fits`, `stored build cache left out`, `build cache refused`). The
+verification report's step for each ward-room command has a `build_cache`
+object, holding the `digest` of the cache the command started with or
+`"cold": true`. Reusing a verification of the same head accepts a report with
+any cache: the field is evidence, not part of the match.
+
+**How long one is kept.** After each build the daemon keeps the repository's
+four newest caches and removes the older ones, and it removes at start what a
+stopped daemon left half written or half removed. It removes only a cache
+directory's two files and then the directory. A directory that holds anything
+else, but for macOS's `.DS_Store`, stays whole, and so does one whose record
+can't be read, which each listing logs. A cache filled from Freeside's two
+daemon commands measured 982 MB, and a seeded command holds a copy that size
+while it runs. Caches of a repository the daemon no longer serves stay.
+Deleting a cache directory by hand while the daemon is stopped is safe.
+
 ### Retire A Project-Image Registry
 
 Each successful project-image or agent-base build on `-local-registry-port`

@@ -300,8 +300,10 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 			RebuildProjectImage: nil,
 			// No image upkeep is composed, so nothing is pending.
 			ImageUpkeepPending: nil,
-			Now:                now,
-			TransitionHook:     sc.PublicationTransitionHook,
+			// No build cache is composed, so every verification runs cold.
+			BuildCaches:    nil,
+			Now:            now,
+			TransitionHook: sc.PublicationTransitionHook,
 			NewRoom: func(image domain.ProjectImage, _ ward.ContainerSize) (engine.ProductionVerificationRoom, error) {
 				recipe, err := world.recipe(image)
 				if err != nil {

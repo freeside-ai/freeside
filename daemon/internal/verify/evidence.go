@@ -81,7 +81,12 @@ type Step struct {
 	// written before the fields existed keeps its bytes.
 	IsolationClass  domain.RunnerBackendClass `json:"isolation_class,omitempty"`
 	ExecutionHostID domain.ExecutionHostID    `json:"execution_host_id,omitempty"`
-	ExitCode        int                       `json:"exit_code"`
+	// BuildCache names the build cache the command started with, or that
+	// it started cold. Omitted for a command that didn't run and for one
+	// whose room takes no cache, so a report written before the field
+	// existed keeps its bytes.
+	BuildCache *StepBuildCache `json:"build_cache,omitempty"`
+	ExitCode   int             `json:"exit_code"`
 	// OutputTruncated reports that this step's output was cut at a
 	// byte cap, so the transcript is honest about being partial.
 	OutputTruncated bool `json:"output_truncated"`
@@ -158,6 +163,9 @@ func ParseReport(raw []byte) (Report, error) {
 		}
 		if placed := step.placement(); placed != (Placement{}) && (!placed.valid() || step.NotApplicable != nil) {
 			return Report{}, fmt.Errorf("verification report step %d names a partial or unknown placement, or one for a command that didn't run", i)
+		}
+		if cache := step.BuildCache; cache != nil && (!cache.valid() || step.NotApplicable != nil) {
+			return Report{}, fmt.Errorf("verification report step %d names a malformed build cache, or one for a command that didn't run", i)
 		}
 		// A skipped step ran nothing, so it has no exit, no output, and no
 		// history; one that claims any of them, or whose proof is

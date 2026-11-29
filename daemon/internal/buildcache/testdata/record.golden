@@ -1,0 +1,9 @@
+{
+  "repository_id": 42,
+  "commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "image_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+  "toolchain_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+  "archive_sha256": "sha256:568018b31b5c63ef6d8c61bd837daad3b01950da8f5e7ca82893c8714623c2b8",
+  "archive_bytes": 6656,
+  "built_at": "2026-11-29T06:00:00Z"
+}

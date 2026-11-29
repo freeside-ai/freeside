@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/buildcache"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
@@ -44,6 +45,19 @@ func confirmVerificationProcessExit(cmd *exec.Cmd, err error) error {
 // ProjectRecipePath is the fixed location where the project-image builder
 // embeds the exact verification-recipe bytes approved during onboarding.
 const ProjectRecipePath = "/usr/local/share/freeside/project-recipe.json"
+
+// buildCacheMount is where a seeded command's own build cache is mounted:
+// outside /workspace, so a recipe that reads its tree never sees it, and
+// outside the room's HOME.
+const buildCacheMount = "/freeside-build-cache"
+
+// buildCacheEnv points the toolchain at the mounted cache. The image's Go
+// launcher keeps a caller's GOCACHE, and scripts/check.sh passes a set
+// GOLANGCI_LINT_CACHE through.
+var buildCacheEnv = []string{
+	"GOCACHE=" + buildCacheMount + "/" + buildcache.GoBuildDir,
+	"GOLANGCI_LINT_CACHE=" + buildCacheMount + "/" + buildcache.LintDir,
+}
 
 // ProjectImageRoom runs trusted verification commands in the admitted
 // project image with no network. Every one-shot container carries an
@@ -106,7 +120,7 @@ func newProjectImageRoom(
 	}
 }
 
-var _ verify.EnvRoom = (*ProjectImageRoom)(nil)
+var _ verify.BuildCacheRoom = (*ProjectImageRoom)(nil)
 
 // ReadRecipe extracts the onboarding-bound recipe from the admitted image.
 // The extraction gets no workspace mount, credentials, or network, and the
@@ -117,7 +131,7 @@ func (r *ProjectImageRoom) ReadRecipe(ctx context.Context) ([]byte, error) {
 		return nil, errors.New("project-image verification room is not initialized")
 	}
 	result, err := r.runImageCommand(
-		ctx, "", []string{"/bin/cat", ProjectRecipePath}, nil, verify.DefaultMaxRecipeBytes,
+		ctx, "", "", []string{"/bin/cat", ProjectRecipePath}, nil, verify.DefaultMaxRecipeBytes,
 		r.readCommand,
 	)
 	if err != nil {
@@ -155,10 +169,36 @@ func (r *ProjectImageRoom) RunEnv(
 	workdir string,
 	argv, env []string,
 ) (verify.StepResult, error) {
+	return r.run(ctx, workdir, "", argv, env)
+}
+
+// RunWithBuildCache is RunEnv with cacheDir, a host directory only this
+// command uses, mounted read-write as the recipe command's Go and
+// golangci-lint caches. env may not name the two variables that point at
+// them. The preparation command gets neither the mount nor the variables:
+// it runs image-owned code and needs no build cache.
+func (r *ProjectImageRoom) RunWithBuildCache(
+	ctx context.Context, workdir, cacheDir string, argv, env []string,
+) (verify.StepResult, error) {
+	cache, err := authenticateVerificationDirectory("build cache", cacheDir)
+	if err != nil {
+		return verify.StepResult{}, err
+	}
+	if err := verify.CheckRoomEnv(env, "GOCACHE", "GOLANGCI_LINT_CACHE"); err != nil {
+		return verify.StepResult{}, err
+	}
+	return r.run(ctx, workdir, cache, argv, env)
+}
+
+// run is RunEnv and RunWithBuildCache; cache is an authenticated directory,
+// or empty for a command that starts cold.
+func (r *ProjectImageRoom) run(
+	ctx context.Context, workdir, cache string, argv, env []string,
+) (verify.StepResult, error) {
 	if r == nil || r.runtime == nil || r.runCommand == nil || r.containerPath == "" {
 		return verify.StepResult{}, errors.New("project-image verification room is not initialized")
 	}
-	workspace, err := authenticateVerificationWorkspace(workdir)
+	workspace, err := authenticateVerificationDirectory("workspace", workdir)
 	if err != nil {
 		return verify.StepResult{}, err
 	}
@@ -168,24 +208,24 @@ func (r *ProjectImageRoom) RunEnv(
 	if err := verify.CheckRoomEnv(env, "HOME", "LC_ALL"); err != nil {
 		return verify.StepResult{}, err
 	}
-	prepared, err := r.runContainer(ctx, workspace, r.image.PreparationCommand, nil)
+	prepared, err := r.runContainer(ctx, workspace, "", r.image.PreparationCommand, nil)
 	if err != nil || prepared.ExitCode != 0 {
 		return prepared, err
 	}
-	return r.runContainer(ctx, workspace, argv, env)
+	return r.runContainer(ctx, workspace, cache, argv, env)
 }
 
 func (r *ProjectImageRoom) runContainer(
 	ctx context.Context,
-	workspace string,
+	workspace, cache string,
 	argv, env []string,
 ) (result verify.StepResult, err error) {
-	return r.runImageCommand(ctx, workspace, argv, env, r.maxOutput, r.runCommand)
+	return r.runImageCommand(ctx, workspace, cache, argv, env, r.maxOutput, r.runCommand)
 }
 
 func (r *ProjectImageRoom) runImageCommand(
 	ctx context.Context,
-	workspace string,
+	workspace, cache string,
 	argv, env []string,
 	maxOutput int64,
 	command verificationCommand,
@@ -220,6 +260,12 @@ func (r *ProjectImageRoom) runImageCommand(
 			"--env", "HOME=/tmp/freeside-home",
 			"--env", "LC_ALL=C",
 		)
+		if cache != "" {
+			args = append(args, "--volume", cache+":"+buildCacheMount)
+			for _, entry := range buildCacheEnv {
+				args = append(args, "--env", entry)
+			}
+		}
 		for _, entry := range env {
 			args = append(args, "--env", entry)
 		}
@@ -404,25 +450,27 @@ func runRecipeReadCommand(
 	return verify.StepResult{}, err
 }
 
-func authenticateVerificationWorkspace(workdir string) (string, error) {
+// authenticateVerificationDirectory resolves a host directory a room may
+// mount: the command's workspace or its build cache, as what names it.
+func authenticateVerificationDirectory(what, workdir string) (string, error) {
 	if workdir == "" || !filepath.IsAbs(workdir) || filepath.Clean(workdir) != workdir ||
 		strings.ContainsAny(workdir, ":\x00\r\n") {
-		return "", errors.New("verification workspace is not a clean absolute container-volume source")
+		return "", fmt.Errorf("verification %s is not a clean absolute container-volume source", what)
 	}
 	info, err := os.Lstat(workdir)
 	if err != nil {
-		return "", fmt.Errorf("inspect verification workspace: %w", err)
+		return "", fmt.Errorf("inspect verification %s: %w", what, err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return "", errors.New("verification workspace is not a real directory")
+		return "", fmt.Errorf("verification %s is not a real directory", what)
 	}
 	resolved, err := filepath.EvalSymlinks(workdir)
 	if err != nil {
-		return "", fmt.Errorf("resolve verification workspace: %w", err)
+		return "", fmt.Errorf("resolve verification %s: %w", what, err)
 	}
 	resolvedInfo, err := os.Stat(resolved)
 	if err != nil || !os.SameFile(info, resolvedInfo) {
-		return "", fmt.Errorf("verification workspace identity changed: %w",
+		return "", fmt.Errorf("verification %s identity changed: %w", what,
 			errors.Join(err, domain.ErrParentKeyMismatch))
 	}
 	return resolved, nil

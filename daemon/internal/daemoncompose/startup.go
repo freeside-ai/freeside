@@ -421,17 +421,24 @@ func ComposeClaudeWorkflow(
 	for _, served := range upkeeps {
 		served.upkeep.Running = running
 	}
+	// The state dir, not the seed root: the cordon denies writes under the
+	// daemon's root, and the seed root can sit outside it.
+	stateDir, err := filepath.Abs(cfg.StateDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve state directory: %w", err)
+	}
+	verifyScratchDir := filepath.Join(stateDir, "verify-scratch")
+	buildCaches := openBuildCaches(stateDir, cfg.Logger)
+	composeBuildCaches(upkeeps, buildCaches, cfg, claudeWiring, memory, verifyScratchDir)
 	if claudeWiring.bindImageUpkeep != nil {
 		claudeWiring.bindImageUpkeep(upkeeps.pendingResolution)
 	}
 	claudeWiring.agentBaseBumps = composeAgentBaseBumps(st, attention, cfg, claudeWiring, upkeeps)
 	production.Publication = engine.ProductionPublicationConfig{
-		WorkDir: filepath.Join(cfg.Claude.SeedRoot, "production-publication"),
-		// The state dir, not the seed root: the cordon denies writes under
-		// the daemon's root, and the seed root can sit outside it.
-		VerifyScratchDir: filepath.Join(cfg.StateDir, "verify-scratch"),
-		Transport:        claudeWiring.publicationTransport,
-		Publisher:        claudeWiring.publisher, Artifacts: blobs,
+		WorkDir:          filepath.Join(cfg.Claude.SeedRoot, "production-publication"),
+		VerifyScratchDir: verifyScratchDir, BuildCaches: buildCaches,
+		Transport: claudeWiring.publicationTransport,
+		Publisher: claudeWiring.publisher, Artifacts: blobs,
 		ApprovedRecipes:                 cfg.ApprovedRecipes,
 		RemediationPromptPackageDigest:  claudeWiring.remediationPromptPackage,
 		ReviewSource:                    claudeWiring.reviewSource,
@@ -559,6 +566,7 @@ type ClaudeLoops struct {
 	ActiveReconciler     *ActiveResourceReconciler
 	IntakeReconcilerLoop *intakeReconciler
 	UpkeepTrigger        *imageUpkeepTrigger
+	BuildCacheTrigger    *buildCacheTrigger
 	// ReadinessLoop observes each evaluated project's GitHub-side readiness
 	// checks until its context ends; nil when the daemon evaluates none.
 	ReadinessLoop func(context.Context)
@@ -592,6 +600,7 @@ func ComposeClaudeLoops(
 	}
 	upkeepTrigger = newImageUpkeepTrigger(upkeeps.all()...)
 	late.UpkeepTrigger = upkeepTrigger
+	buildCaches := newBuildCacheTrigger(upkeeps)
 	activeReconciler = &ActiveResourceReconciler{
 		Store: st, Pull: claudeWiring.observePull,
 		issue:  claudeWiring.observeIssue,
@@ -624,7 +633,7 @@ func ComposeClaudeLoops(
 	}
 	loops := &ClaudeLoops{
 		ClaudeSched: claudeSched, ActiveReconciler: activeReconciler,
-		IntakeReconcilerLoop: intakeReconcilerLoop, UpkeepTrigger: upkeepTrigger,
+		IntakeReconcilerLoop: intakeReconcilerLoop, UpkeepTrigger: upkeepTrigger, BuildCacheTrigger: buildCaches,
 	}
 	if readiness := claudeWiring.readiness; readiness != nil {
 		doctor := operations.Doctor{

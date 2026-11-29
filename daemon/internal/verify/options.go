@@ -84,6 +84,10 @@ type Options struct {
 	// path should run. Empty runs every command. The verifier never
 	// re-derives the diff.
 	Changes []importer.Change
+	// BuildCache unpacks the build cache each command of a BuildCacheRoom
+	// starts with. Nil starts every command cold. It never decides whether
+	// a command runs or what its result is.
+	BuildCache BuildCacheSource
 	// GitPath is the git binary to run; empty means "git" from PATH.
 	GitPath string
 	// Now is the instant stamped as the emitted evidence's

@@ -793,6 +793,15 @@ lists only the names resolved against it. All under `daemon/`:
   `internal/store/entities.go`,
   `internal/domain/artifact.go`, and `internal/procbound/killgroup*.go`
   (decides whether a canceled step's group reads as done).
+- **Build caches a verification starts from:** `internal/buildcache/`
+  (seals the directory a build room wrote, checks a stored cache's record
+  and bytes each time it unpacks one, and deletes the caches retention
+  drops), `internal/engine/build_cache_choice.go` (re-checks each stored
+  cache against the room's image, toolchain, and base before a verification
+  uses it), `internal/engine/build_cache_upkeep.go` (decides which commit,
+  image, and recipe may feed a cache), and
+  `internal/daemoncompose/build_cache_trigger.go` (opens the store and
+  binds each build to its repository's upkeep and approved recipes).
 - **Approvals, decision binding, and trust records:**
   `internal/store/decision_surface.go`, `internal/store/trust.go`,
   `internal/domain/publication_successor.go` and

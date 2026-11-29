@@ -921,6 +921,7 @@ func (w *productionPublicationWorkflow) runVerification(
 		Rooms:           rooms.rooms,
 		ScratchParent:   w.verifyScratchDir,
 		ApprovedRecipes: recipes, Changes: imported.Changes,
+		BuildCache: w.verificationBuildCache(ctx, binding, checkoutDir, binding.admission.Base.BaseSHA),
 		// A stable per-verification time, not a wall clock: the emitted evidence
 		// is content-addressed and write-once, and this checkpoint can re-run, so
 		// the evidence metadata must converge byte-identically on replay (mirrors

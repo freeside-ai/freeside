@@ -928,6 +928,7 @@ func (w *productionPublicationWorkflow) verifyReentry(
 		Rooms:           rooms.rooms,
 		ScratchParent:   w.verifyScratchDir,
 		ApprovedRecipes: recipes, Changes: changes,
+		BuildCache: w.verificationBuildCache(ctx, binding, checkoutDir, baseSHA),
 		// A stable per-cycle time, as on a first cycle: the evidence is
 		// content-addressed and write-once, so a re-run must reproduce it.
 		Now: binding.reentry.createdAt,

@@ -71,20 +71,20 @@ func PrepareScratchParent(parent string) (unremoved []error, err error) {
 			continue
 		}
 		path := filepath.Join(parent, entry.Name())
-		if err := removeScratch(path); err != nil {
+		if err := RemoveScratch(path); err != nil {
 			unremoved = append(unremoved, fmt.Errorf("remove stale verify scratch %q: %w", path, err))
 		}
 	}
 	return unremoved, nil
 }
 
-// removeScratch removes path and everything under it. A room runs
+// RemoveScratch removes path and everything under it. A room runs
 // candidate code in a workspace it mounts read-write, and that code (or a
 // Go module cache it keeps there) can leave a directory without its
 // owner's write or search bit, which stops os.RemoveAll. So on failure it
 // restores the owner's bits on every real directory under path, never
 // through a symlink, and tries once more.
-func removeScratch(path string) error {
+func RemoveScratch(path string) error {
 	if err := os.RemoveAll(path); err == nil {
 		return nil
 	}
