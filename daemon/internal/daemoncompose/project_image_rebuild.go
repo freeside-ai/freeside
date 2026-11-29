@@ -21,6 +21,14 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
+// Scratch root directory names under seed_root, shared by the composition code
+// that creates each root and SweepImageScratch, which removes leftover
+// per-pass directories inside them.
+const (
+	projectImageRebuildScratchDir = "project-image-rebuild"
+	imageUpkeepScratchDir         = "image-upkeep"
+)
+
 // newProjectImageRebuild composes the builder the publication lane rebuilds a
 // project image with (plan §5.7), or nil when the operator supplied no
 // -base-build-ref: the lane then blocks a dependency change it cannot rebuild
@@ -35,7 +43,7 @@ func newProjectImageRebuild(
 	if cfg.Rebuild.BaseBuildRef == "" {
 		return nil, nil
 	}
-	scratch := filepath.Join(cfg.SeedRoot, "project-image-rebuild")
+	scratch := filepath.Join(cfg.SeedRoot, projectImageRebuildScratchDir)
 	if err := os.MkdirAll(scratch, 0o700); err != nil {
 		return nil, fmt.Errorf("create project-image rebuild scratch: %w", err)
 	}
@@ -155,7 +163,7 @@ func composeImageUpkeeps(
 	if cfg.Claude.noProjectImage() {
 		return nil, nil
 	}
-	workDir := filepath.Join(cfg.Claude.SeedRoot, "image-upkeep")
+	workDir := filepath.Join(cfg.Claude.SeedRoot, imageUpkeepScratchDir)
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create image upkeep scratch: %w", err)
 	}

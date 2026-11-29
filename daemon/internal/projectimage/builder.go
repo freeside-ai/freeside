@@ -36,6 +36,10 @@ const (
 	// SwiftMirrorsPath holds a Swift image's bare dependency mirrors and the
 	// git configuration that redirects fetches to them; the proofs mask it.
 	SwiftMirrorsPath = "/opt/freeside/swiftpm-mirrors"
+	// ScratchDirPrefix is the name prefix Builder.Build uses for each
+	// build's temporary directory under Options.TempDir. Exported so the
+	// startup sweep deletes leftover directories by the same prefix.
+	ScratchDirPrefix = "freeside-project-image-"
 
 	maxRecipeBytes   = 1 << 20
 	maxManifestBytes = 32 << 20
@@ -350,7 +354,7 @@ func (b *Builder) Build(
 		return domain.ProjectImage{}, err
 	}
 	defer progress.finish()
-	scratch, err := os.MkdirTemp(b.tempDir, "freeside-project-image-*")
+	scratch, err := os.MkdirTemp(b.tempDir, ScratchDirPrefix+"*")
 	if err != nil {
 		return domain.ProjectImage{}, fmt.Errorf("create project-image scratch: %w", err)
 	}

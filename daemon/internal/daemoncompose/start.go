@@ -394,6 +394,12 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 			return nil, composeErr(err)
 		}
 		cfg.ManualProjects, cfg.ManualInitiator = projects, ManualInitiatorLookup(projects)
+		// The seed_root host check below refuses a checkout holding a crash's
+		// leftover scratch, so the sweep goes first, once the gated order holds
+		// the lock.
+		if err := SweepImageScratch(claude.SeedRoot, logger); err != nil {
+			logger.Warn("sweep leftover image scratch", "seed_root", claude.SeedRoot, "error", err)
+		}
 		// The host checks run once the gated order holds the lock and
 		// before anything composes, so a declined gate runs none.
 		if err := checkHost(parent, claude, productionHostProbes()); err != nil {

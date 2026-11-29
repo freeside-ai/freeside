@@ -205,6 +205,18 @@ func runDeputy(
 		return err
 	}
 
+	logger, err := newLogger(stderr, defaultLogLevel)
+	if err != nil {
+		return err
+	}
+	// Remove image scratch a crashed process left before the preflight's
+	// seed_root check inspects the checkout; this start already holds the
+	// rig lease and the App authority lock.
+	seedRoot := lease.Manifest().Resources.SeedRoot
+	if err := daemoncompose.SweepImageScratch(seedRoot, logger); err != nil {
+		logger.Warn("sweep leftover image scratch", "seed_root", seedRoot, "error", err)
+	}
+
 	check, launch, err := deputySelfCheck(ctx, host, paths, settings, lease, authority, stderr)
 	if err != nil {
 		return err
@@ -221,10 +233,6 @@ func runDeputy(
 		return err
 	}
 
-	logger, err := newLogger(stderr, defaultLogLevel)
-	if err != nil {
-		return err
-	}
 	daemonConfig := deputyDaemonConfig(settings, paths, launch, logger)
 	daemonConfig.AuthorityLock = authority
 	// A run that fails before it serves takes the clean release: its
