@@ -3623,6 +3623,9 @@ The config is `scripts/prod-onboard/config.example.json` filled in:
   refused. Editing it before the import is safe: settings that differ from
   the ones `auth prepare` read are prepared and reviewed again, since the
   approval binds their digest.
+- **`settings.repository.writer_class`** may be left out. Any class but
+  `fresh_vm_read_only_volume_handoff` (warded) is refused before the script
+  changes anything, because the installed daemon composes no cordon.
 - **`prod_onboard.container_bin`**, optional, is the container CLI's
   absolute path when `container` isn't on `PATH`. `settings import` stores
   it, and `auth prepare` runs with its directory first on `PATH`.
@@ -3638,6 +3641,16 @@ The config is `scripts/prod-onboard/config.example.json` filled in:
   settings file has no key for (Store Instance And Project Settings):
   `image_builds` and `agent_base`, each optional. The retired
   `cordoned_launches` is refused before the script changes anything.
+
+**The script sets the project's `writer_class` to warded**, once for each
+directory, after the import and before the switches. The installed daemon
+launches only warded writers: it composes no cordon until #3850, and a
+writer of the default class, `cordoned_host_process`, would wait under
+`backend_not_conformant` (Cordoned Launches). A directory that finished
+before the script did this gets the class on its next run, with no new
+approval, import, or restart. A later `settings set` of yours stands. A
+warded project opens no agent-base bump tasks, whose writers must run
+cordoned (Keep Project Images Current).
 
 The script commits the agent tree `auth prepare` emits (Enroll An Agent
 Credential) on branch `prod-onboard/<project>` of `agent_tree.checkout`
@@ -3665,9 +3678,16 @@ By hand, the same steps are:
    -settings <absolute settings.json>` once, from a deputy settings file, or
    `freesided settings set` for each section (Store Instance And Project
    Settings). Both work on the running daemon.
-3. **Turn the switches on** (Store Instance And Project Settings).
+3. **Set the writer class, then turn the switches on** (Store Instance And
+   Project Settings). An import sets no class unless the settings file names
+   one, and the installed daemon launches only warded writers: it composes no
+   cordon (#3850), so a writer of the default class would wait under
+   `backend_not_conformant`. Skip this set for a project with no project
+   image: it is refused there, and that project's writers wait until #3850.
 
    ```sh
+   freesided settings set -db "$DB" -project <project> -section writer_class \
+     -value '"fresh_vm_read_only_volume_handoff"'
    freesided settings set -db "$DB" -section execution -value '{"enabled":true}'
    freesided settings set -db "$DB" -project <project> -section enabled -value '{"enabled":true}'
    ```
@@ -3776,7 +3796,8 @@ this one.
    own work by default, paused while waiting for the builder turn), and
    `image_build` running-work count. Other served projects keep running, and
    `prod` holds any submission for the new project until a start serves it.
-2. **Store and enable the project's settings.** Set the new project's sections
+2. **Store and enable the project's settings.** Set the new project's sections,
+   its `writer_class` to warded (none for a project with no project image),
    and its `enabled` switch (steps 2 and 3 of Run The Installed Daemon From Its
    Settings) while `prod` runs.
 3. **Pause and resume once.** Run `freesided execution pause -db "$DB"` to
@@ -3808,7 +3829,8 @@ five steps (nothing runs between steps 1 and 5):
    still holds it. The review and the approval are separate runs, as for the
    first project.
 4. **Start.** `FreesideMac daemon start --timeout 30`. The pause still
-   holds, so `prod` serves without execution.
+   holds, so `prod` serves without execution. For a new project, store its
+   settings now, as in step 2 above, its `writer_class` included.
 5. **Resume.** `freesided execution resume -db "$DB"` clears the pause and
    restarts `prod`, which serves all configured projects. Confirm as in step 5
    of Run The Installed Daemon From Its Settings, and that no
@@ -5036,7 +5058,10 @@ The installed daemon serves the project when it is the only servable one,
 and verifies its candidates as cordoned checks (Verify A Cordoned
 Candidate). With another project enabled it leaves this one out with a
 `project_left_out` card under the `project_image` host check; disable the
-others or give it an image (#3825).
+others or give it an image (#3825). Its writers can run only on the cordon,
+which the installed daemon doesn't compose, so they wait under
+`backend_not_conformant` until #3850. A deputy can't serve such a project:
+its settings file requires a project image.
 
 **Watch an onboarding build on stderr; read its whole output on disk.** The
 build can take most of an hour. As each step starts (source
@@ -6292,7 +6317,9 @@ the `fixture` its settings table fixes
 stored `writer_class` section holds it (Store Instance And Project
 Settings): `cordoned_host_process`, the default when it is absent, or
 `fresh_vm_read_only_volume_handoff`. The deputy refuses any other value and
-`settings import` stores it; no writer admission reads it until #3472.
+`settings import` stores it. Set it to `fresh_vm_read_only_volume_handoff`
+for a run with writers: a deputy composes no cordon (#3850), so a writer of
+the default class waits under `backend_not_conformant`.
 
 `repository.hand_back_label` is the label the landing batch puts on a pull
 request it hands back for rework (`needs-rework` for a repository whose
@@ -8341,7 +8368,10 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   attended one whose only host is so closed waits under
   `cordoned_launch_cap` until the proof passes, though attended needs no
   proof. So a daemon with no `-cordon-agent-cli` holds every writer until a
-  project sets `writer_class` to warded.
+  project sets `writer_class` to warded. The installed daemon and a deputy
+  are both such daemons: no stored setting or settings key configures their
+  cordon (#3850). `scripts/prod-onboard.sh` sets the class on `prod`, and
+  `repository.writer_class` sets it for a deputy.
 - **Attachments refuse a cordoned writer.** The cordoned driver can't
   deliver attached files yet (#3593), so an attempt whose stage inputs
   carry any stops before it starts, as any undeliverable writer input does, with a
