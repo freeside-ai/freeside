@@ -1,6 +1,8 @@
 # Tracker Comment Templates
 
-Four records an exit run writes on the tracker. The diagram follows
+Six records: five an exit run or its preparation writes on the tracker,
+and the Ready For Owner Record, which goes on the proof issue (on the
+tracker when there is none). The diagram follows
 `docs/tracker-format.md` (§status) with Freeside's additions in
 docs/coordination.md (Tracking Issues); this file only fixes the section
 order so consecutive runs read alike. Replace every bracketed placeholder;
@@ -64,7 +66,7 @@ output.>
 
 | Step | Result |
 | --- | --- |
-| Configuration rehearsal | <real-configuration rehearsal (SKILL.md, Rehearse The Real Configuration): build SHA; the base ref's tip it built; root; `image=`; probe result and `probe=` path; passed, or each finding's issue> |
+| Configuration rehearsal | <link to the Ready For Owner Record this run started from (SKILL.md, Prepare Without The Owner); its build SHA and the base ref's tip it built; when the run's build SHA differs, that SHA and the `scripts/runtime-diff.sh` verdict line> |
 | Rehearsal | <fixture pass: the pass's build SHA, and when the real run started from a newer tip, that SHA and the `scripts/runtime-diff.sh` verdict line; root; settings digest; canonical issue; task and run ids; `billable_cost`; record checks, alerts raised, lease released: passed or the finding> |
 | Seeded pass, <gate> | <the mechanism and its command; build SHA; root and each difference from the rehearsal, or the scenario's name; task and run ids; the record fields that show the response; `billable_cost`> |
 | State root | <fresh or retained; onboarding profile; anything the current daemon refused; if retained, the system-health items resolved at the pairing checkpoint (id and action) and any advisory ones left open, with why> |
@@ -92,6 +94,10 @@ The unit's checkboxes and state are untouched until the owner accepts the
 run.
 **Measure:** <live> of <total> clauses live; <owner> of <live> live clauses
 with an owner actor (`scripts/check-proof-clauses.py` summary: <its line>).
+Findings first seen in preparation: <n> (<issues, or none>); first seen in
+the owner phase: <n> (<issues, or none>). Owner turns in the owner phase:
+<n>, the messages the owner or operator sent between the go-ahead message
+and Close Out.
 
 **Actions exercised on real items:** <action (card, device)> ...
 **Not evidenced this run:** <action: why; what covers it instead> ...
@@ -195,6 +201,122 @@ policy. If the owner adopts <the reinterpretation>, that is a lasting
 decision and gets a devlog note in its own PR.> Reusable run mechanics live
 outside the repository at <redacted location>.
 ````
+
+## Ready For Owner Record
+
+One comment on the proof issue, posted when every preparation step has
+passed (SKILL.md, Prepare Without The Owner). It holds no pairing code,
+credential, device identifier, or address, and no value from the machine
+file. Quote no output that carries one. Count one only from an owner, member,
+or collaborator (docs/coordination.md, Claiming): the repository is public.
+
+The digests compare this record with a later run, so take them with these
+commands, just before the rehearsal and again before posting, and record
+only the hexadecimal digest. When the template's
+`pass.json` names a `base`, `exit-root.sh` merges that pass in from the
+checkout it runs in, whatever `--build` names. Run the first command in
+that checkout's `scripts/exit-root/passes/<base>` too, for the record and
+again in the run's checkout for the comparison:
+
+```sh
+(cd <template dir> && find -L . -type f ! -name .DS_Store -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 | shasum -a 256)
+shasum -a 256 <machine file>
+```
+
+```markdown
+<!-- freeside-<proof issue>-ready-for-owner:<short build sha> -->
+## Ready For Owner: <Proof Name>
+
+**Preparation passed on build `<full sha>`. The owner phase needs about <n>
+minutes of the owner.** <What wasn't covered that the owner should know
+before booking, in one sentence, or leave this out.>
+
+<With more than one project, repeat the project rows below and the What
+Passed lines for each.>
+
+This record is current for a run while the run's build SHA is this one, or
+`bash scripts/runtime-diff.sh <this sha> <run sha>` exits 0, and the
+template digest, machine-file digest, and lineup below are unchanged.
+
+### What Was Rehearsed
+
+| Input | Value |
+| --- | --- |
+| Build | `<full sha>` |
+| Project tip | `<owner/repo>` `<base ref>` at `<sha>` |
+| Template | <location, relative to the home directory or the repository>; sha256 `<digest>`; base `<name>` sha256 `<digest>`, or no base; with several targets, one digest for each, naming the one rehearsed |
+| Machine file | sha256 `<digest>` |
+| Lineup | <each writer role's model and effort; judgment's; review's> |
+| Root | `<root name>` |
+| Attempts | <used, across reopenings> of <budget> |
+
+### What Passed
+
+- Host: <OS and CPU; `container` version; each `not read:` section, with whether the proof needs it>.
+- Headroom: pressure level <n>; <free> of <needed> MiB, read at <UTC time>.
+- Rehearsal: image `<image ref>`; recipe commands run in the image: <n>; lineup probe: <result per role>.
+- `macos_host` commands, each run outside the executor slot from a `git archive` of the project tip: <each argv: exit code; both results when it ran twice>, or none in the recipe.
+- `freesided macverify check`: <exit code>, or the settings name no executor.
+
+### Not Covered
+
+- Onboarding's review and approval.
+- `prelaunch`.
+- The submit.
+- A private repository's image: <not this project; or the image, its recipe commands, and the lineup probe, first run at onboarding>.
+- <each history command's argv>: no candidate exists before the run.
+- <each `macos_host` command that failed only because it ran outside the slot: the line that shows it, quoted>.
+
+### Findings First Seen In Preparation
+
+- #<n>: <one line; fixed by PR #<n>, or why it fails no step>. <Or: none.>
+
+### Owner Actions, In Order
+
+| # | Action | Where | Minutes | Source of the estimate |
+| --- | --- | --- | --- | --- |
+| 1 | <action> | <Mac, iPhone, GitHub, chat> | <n> | <an earlier run's record, linked, or "agent's estimate, not timed"> |
+```
+
+The owner actions are the contract's and the checkpoint lists'
+(`checkpoints.md`) this proof will use, in the order the run reaches them,
+for only the devices a live clause's `Actor:` line names.
+The bottom line's minutes are their sum.
+
+## Exit-Preparation Comment (Preparation Attempt)
+
+One comment on the tracker per attempt that ends with no ready record, and
+one for a stop that spent no attempt (SKILL.md, Prepare Without The Owner).
+The no-secrets rule above applies.
+
+```markdown
+## Exit Preparation: <Proof Name> (#<preparation unit, or the proof when it has none>), Run <k>, Attempt <n, or none spent> of <budget>
+
+**<Bottom line: which step failed, and whether another attempt follows, in
+two sentences.>** <For a stop, the one ask: the budget, the enrollment
+(its command goes in the session's last message, not here), the host's
+memory, or the finding to assign.>
+
+Evidence basis: build `<sha>`, project tip `<sha>`, root `<name>`. No
+operator took part.
+
+| Step | Result |
+| --- | --- |
+| Clause check | <its `summary:` line; its `refused:` lines; or no proof unit> |
+| Host | <as the ready record's Host line> |
+| Headroom | <pressure level; free and needed MiB; time; "no attempt spent" when it failed> |
+| Rehearsal | <passed; or the step it reached and the refusal or error, verbatim; whether it reached the image build> |
+| `macos_host` commands | <each argv: exit code; or not reached> |
+| `macverify check` | <exit code; not reached; or no executor> |
+
+**Handover:** <"not reached" from a preparation session; otherwise as the
+exit-run comment's Handover entry, with its Under the pause and Hand-back
+lines>
+
+**Attempts used:** <n> of <budget>, across reopenings.
+
+**Findings:** #<n>: <one line>. <Or: none.>
+```
 
 ## Exit-Preparation Comment (Run Blocked Before Launch)
 

@@ -1,6 +1,6 @@
 ---
 name: exit-run
-description: Run a live exit run, the real-backlog production exercise that closes a wave tracker or an ad hoc tracker. Drive freesided deputy against a real issue in a real project from the default-branch tip, walk the operator through the device checks its proof names, file an issue per finding, propose exit dispositions and which findings to block exit on, and record the run, the dispositions, and the start order as a tracking comment on the tracker. Use when the user asks to "run the exit run", "run the exit exercise", "do the exit run for #N", "close out wave N with a real run", "prove the close condition", "run gh-imgup#<n> through production for #1211", or names a tracker plus a target issue to run, even without the words "exit run". Also use to run a tracker's mid-wave rehearsal (the fixture pass alone), to re-run a prior exit run, or to file and disposition a finished run's findings. Not for the fresh-context adversarial review (review-wave), wave planning (plan-wave), implementing an exit-required unit (ordinary work-unit flow), or a hermetic test run.
+description: Run a live exit run, the real-backlog production exercise that closes a wave or ad hoc tracker. Drive freesided deputy against a real issue in a real project from the default-branch tip, walk the operator through the device checks its proof names, file an issue per finding, propose exit dispositions and which findings to block exit on, and record the run as a tracking comment on the tracker. Use when the user asks to "run the exit run", "do the exit run for tracker N", "close out wave N with a real run", "prove the close condition", "run gh-imgup#<n> through production", or names a tracker plus a target issue to run, even without the words "exit run". Also use to run a proof's preparation unit, to run a tracker's mid-wave rehearsal (the fixture pass alone), to re-run a prior exit run, or to file and disposition a finished run's findings. Not for the fresh-context adversarial review (review-wave), wave planning (plan-wave), implementing an exit-required unit (ordinary work-unit flow), or a hermetic test run.
 ---
 
 # Exit Run
@@ -37,7 +37,8 @@ Three parties share it:
 Stop and report when a precondition fails, when the deputy's self-check
 fails before its daemon serves, when a fix would need a production store mutation, or
 when an exit disposition needs a call only the owner can make, and send a
-blocked notice when you do (When The Run Waits On A Person). A partial
+blocked notice when you do (When The Run Waits On A Person), except while
+preparation is still running (Prepare Without The Owner, Stops). A partial
 record on the tracker is better than a guessed one.
 
 ## Inputs
@@ -58,19 +59,29 @@ exit-gate comment, which may also pin daemon flags or target properties
 the target, runs a mid-wave rehearsal instead: the fixture pass alone, with
 no target and no operator (A Mid-Wave Rehearsal).
 
+A preparation unit's number alone, from `Handle #N` or from scheduling,
+runs that unit and nothing after it (Prepare Without The Owner): no
+operator and no go-ahead message. The unit names its proof, tracker, and
+target, and the session derives that proof's exit contract first (Derive
+the Exit Contract), for the ready record's owner actions and the
+specification gate the template's policy file sets. The clause check there
+runs on the proof's body, and a refusal is a stop. A number alone that
+isn't a preparation unit's is a missing target, as above.
+
 Every run has two passes on the same `freesided` build SHA, or on a
 newer one `scripts/runtime-diff.sh` carries the pass to: a fixture pass on
 Freeside's fixture repository (Rehearse Before The Operator), then the real
-run. Before either, a real-configuration rehearsal on that SHA screens the
-real run's own image, recipe, and lineup (Rehearse The Real
-Configuration). A contract with a seeded-condition row can add a pass for
-it (A Seeded Pass). Derive the exit contract (below), then state the
-derived mode, its reason, the expected spend of every pass (the
-rehearsal's is one probe call per distinct launch), every gate the contract leaves
-without a trigger, and the real run's lineup: each writer role's model and
-effort (specifier, the escalated specifier when set, implementer,
-remediator), judgment's, and review's, and whether it came from the
-tracker or the walkthrough's default (docs/production-walkthrough.md,
+run. Before either, preparation checks the host, the real run's own image,
+recipe, and lineup, and leaves a ready record (Prepare Without The Owner);
+the go-ahead message below waits for that record. A contract with a
+seeded-condition row can add a pass for it (A Seeded Pass). Derive the
+exit contract (below) first: it needs nobody. Once the ready record is
+current, send the go-ahead message. It links that record and states the
+derived mode, its reason, the expected spend of every pass, every gate the
+contract leaves without a trigger, and the real run's lineup: each writer
+role's model and effort (specifier, the escalated specifier when set,
+implementer, remediator), judgment's, and review's, and whether it came from
+the tracker or the walkthrough's default (docs/production-walkthrough.md,
 Choose The Real Run's Writers). When the contract names a routing gate,
 also state the routing orders the run will set, each role's enrollment ids
 in order, and any drain-first account.
@@ -291,7 +302,7 @@ reads "Not in this run". A trigger is one of four things:
   alternate-agent offer, and `quota-no-reset` the alternate-agent retry
   card on a quota failure with no known reset. The tracker says which
   gates the real run proves and which a seeded pass proves; where it
-  doesn't, ask before the go-ahead. Mark
+  doesn't, ask in the go-ahead message. Mark
   each such row a **seeded-condition proof**: it proves what the daemon
   does once the condition holds, not that the provider produces the
   condition. A Seeded Pass (below) says how it runs.
@@ -428,6 +439,202 @@ delegated command and its result, with the backup recorded as taken and
 never its path. The hand back runs after the comment is posted, so Close
 Out's edit adds its commands to the line.
 
+## Prepare Without The Owner
+
+A proof runs in two phases. In preparation an agent rehearses the proof's
+configuration with nobody booked. In the owner phase, from the go-ahead
+message to Close Out, the owner and the operator do only what needs them.
+Until 2026-11-29 the owner was booked first, and on the 2026-11-26 #3208
+attempt every defect an agent could have found alone cost them a turn.
+
+**The gate.** Send the owner nothing about a proof (no go-ahead message, no
+checkpoint list, no blocked notice) until a ready record exists that is
+current for the build the run will use (When it lapses, below). Check it
+before the go-ahead message, before the Hand Over From `prod` list, and
+before anything else goes out whenever the run's build SHA, template,
+machine file, or lineup has changed since the last check. The last check is
+the one before the first submit on the real run's root (Run the Deputy, step
+1): after it the run's inputs are fixed and money and a pull request are at
+stake, so a later change stops nothing. An in-run fix is exempt, its build
+and the image pins it changes in the machine file, as it is from a new
+fixture pass (Run the Deputy). Until the gate opens, ask the owner only for a
+missing tracker or target (Inputs) and what this section names: a missing
+budget, a host the unit can run on, the start of a unit, and the one ask a stop
+ends with. When a lapse is found after the hand-over and before the submit, the
+run stops: the Hand Back To `prod` list and its notice still go out (Close
+Out), and nothing else does.
+
+**Who prepares:**
+
+- **A preparation unit**, when the proof has one. The proof issue names it
+  in a note section outside its Dependencies field (docs/coordination.md,
+  Tracking Issues, Proofs). The session that runs the unit stops at its
+  ready record. A preparation unit carries no `needs-human`, and that
+  grants no start: it starts by the owner's `Handle #N`, or by scheduling
+  in an active wave. The owner's attended time is no longer the start
+  condition. When the unit hasn't left a current ready record,
+  the exit-run session doesn't prepare in its place: it ends with one ask,
+  that the owner start the unit.
+- **The exit-run session itself**, when the proof has no preparation unit,
+  as no proof filed before 2026-11-29 does, and for an exit run whose
+  tracker has no proof issue. It takes the same steps and writes the same
+  record before it asks the owner anything. Its budget is the count of
+  attempts the owner's word for the run names, or one attempt per project
+  when it names none. Each such word sets a new budget and counts only the
+  roots made after it.
+
+**Before a unit starts,** check the host with
+`python3 -I scripts/read-host.py` (docs/coordination.md, Session Start, step
+5) and read the `Budget:` line in its Acceptance: the count of rehearsal
+attempts the owner set when the proof was scheduled. A unit with no budget
+doesn't start; ask the owner for one and never pick it. The same holds for a
+unit whose target nobody has chosen. Nor does a unit whose attempts have used
+up its budget, or whose last stop's ask nobody has answered: claim nothing
+and say which. Scheduling keeps such a unit listed, so nothing else refuses
+it. The proof's template is the real run's, target included: use the one the
+unit names, or write it now from the unit's target
+(docs/production-walkthrough.md, The Inputs And What Refuses Them), outside
+every checkout. The run then uses those files unchanged, so the record
+doesn't lapse on them.
+
+Then claim with the ordinary comment lease. Nothing lands, so the `Claim:`
+line names a branch that is never created (`chore/prepare-proof-<unit>`)
+and no pull request takes the lease over: work past its 48 hours needs a
+new claim comment. The unit makes no branch, commit, or pull request.
+
+**One template per project.** A proof that runs two projects, as #3216
+does, has a template for each. Steps 2 to 4 run for each, each rehearsal
+is its own attempt, and the record has a row for each. The gate stays
+closed until all have passed, each on inputs still current for the record
+(When it lapses): one rehearsed before a lapse is rehearsed again. A proof
+with several targets in one project rehearses one of them, and the record
+lists every target's template digest.
+
+**The steps,** on one pinned build and in this order. The build SHA is
+the one the run will use: `origin/main`'s freshly fetched tip, unless the
+proof's contract names another, such as the build installed in `prod`. The
+template is the one above. The lineup is the tracker's, or
+docs/production-walkthrough.md's default (Choose The Real Run's Writers).
+
+1. **The host:** `python3 -I scripts/read-host.py`. Keep its output for
+   the record.
+2. **Headroom:** rehearse only when the report's `memory.pressure_level`
+   is exactly 1, the daemon's own test for normal, and free memory
+   (`physical_bytes` × `free_percent` / 100) is at least the rehearsal's
+   figure, which the walkthrough states with its source lines (Rehearse
+   Before The Real Run, **Headroom**). A `memory` section that reads `not
+   read: ...` fails the check. The rehearsal's VMs run outside `prod`'s
+   memory budget, so nothing else protects the host. Run the report again
+   right before each later attempt, not only before the first. A failed
+   check runs no rehearsal and spends no attempt. Read it again while
+   there is other work to do; when it still fails 30 minutes after the
+   first failure, the host stays short of memory, which is a stop.
+3. **The rehearsal:** take the template and machine-file digests, then run
+   `bash scripts/exit-root.sh --rehearse` with the proof's template
+   (Rehearse The Real Configuration). The ready record carries these digests.
+   Take them again before posting it: when one differs, the rehearsal
+   doesn't count. The root is named
+   `prep-<issue>-<k>`, where the issue is the unit (the proof or tracker
+   when there is no unit) and `<k>` numbers the runs. Each run that reaches
+   the image build is one attempt, whatever its result, and the count runs
+   across every reopening of the unit. A run reached it when its stderr
+   says `building the project image at <tip>` and its root has
+   `logs/project-image.err`. Count such a root of this unit's on this host
+   as an attempt even when no record names it, since an interrupted
+   session records nothing. The next `<k>` is one past the highest in any
+   record or root, so it numbers runs; the attempts used are counted
+   separately, since a run that stopped before the image build spent none.
+
+   A private repository's run stops at the builder's first read of it,
+   because the build has no token. Only when `logs/project-image.err`
+   says `resolve canonical repository identity: GitHub returned 404` and
+   `gh repo view <owner/repo> --json isPrivate` says true, list the image,
+   its recipe commands, and the lineup probe as not covered and go on to
+   the next step. Any other failure there is a failed rehearsal.
+4. **The recipe commands the image build leaves out.** Read the tip's
+   recipe at `<root>/rehearsal/verify.json`. The build runs only its
+   `project_image` commands that don't ask for history
+   (`daemon/internal/projectimage/builder.go`, the comment above the
+   `proveOffline` call).
+   - **A command with `"history": true`**, in either room, has no
+     candidate to read before the run. List it as not covered.
+   - **Every other `macos_host` command:** run its argv on the host from a
+     fresh `git archive` of the tip the rehearsal fetched, never from a
+     candidate or a pull request head (the walkthrough's **The commands the
+     image leaves out** has the command). Nothing runs one in an executor
+     slot outside a daemon task, so the record says each ran outside the
+     slot. A failure counts as "not covered", and isn't filed as a finding,
+     only when its output shows that the missing slot caused it: it names a
+     path or variable only the slot provides, or the slot's account or
+     network rules are what it needs. The record quotes that line. Any other
+     failure is a finding. Running one again at the same tip spends no
+     attempt, and the record keeps both results.
+   - **When the proof's settings name an executor**
+     (`macos_verification`), also run the read-only `freesided macverify
+     check` from the pinned build, with the flags the install was made
+     with. A nonzero exit is a finding.
+
+**What it never touches.** Preparation takes no App lock and writes
+nothing to `prod`. It reads `prod` once per report: `read-host.py`
+includes the `scripts/read-prod.py` report, which reads the installed
+bundle's `Info.plist`, `/health`, and the control socket, and never opens
+the database.
+
+**The ready record.** When every step has passed, post the Ready For Owner
+Record (`references/tracker-comment.md`) as a comment on the proof issue,
+or on the tracker when there is no proof issue. "Passed" allows what the
+record lists as not covered, and a finding that failed no step, which is
+filed and named in the record. A `not read:` section other than `memory`
+fails no step; the record says which the proof needs and whether the host
+has it.
+
+**When it lapses.** A ready record is current for a run only while all of
+these hold:
+
+- The run's build SHA is the record's, or `bash scripts/runtime-diff.sh
+  <record sha> <run sha>` exits 0.
+- The template digest (its base pass's too, when it names one; with several
+  targets, the one listed for that target), the machine-file digest, and the
+  lineup equal the record's. A lineup the owner changes in the go-ahead
+  answer lapses it, and so does a specification gate they change in CLI
+  mode, because the template's policy file carries it.
+
+A base ref that moved in the managed project doesn't lapse it: the record
+names the tip it built, and onboarding's recipe proof checks the new one.
+That rests on the template and machine file leaving `repository.base_sha`
+out, as a real run's do (Rehearse Before The Operator, step 1).
+Otherwise preparation runs again. The session that finds the lapse reopens
+the preparation unit with a comment naming what changed, unticks its Units
+line, and redraws its node on each open tracker that lists it
+(docs/coordination.md, Tracking Issues, Proofs). Reopening grants no start.
+With no unit, the exit-run session prepares again within its budget.
+
+**A failure.** File each finding as its own issue (File Findings), and
+record the attempt on the tracker at once with the Preparation Attempt
+comment (`references/tracker-comment.md`). Book nobody: no checkpoint and
+no blocked notice. Go on to the next attempt only when the budget allows
+it and a fix or a changed input gives it a reason to pass; otherwise stop.
+A fix of Freeside itself is its own unit and starts by the owner's word.
+
+**Stops.** The session stops for these, because only a person can clear
+them: the budget is reached with no current ready record, an
+`approval=codex_enrollment` stop (after the image build, so it spent an
+attempt), a host that stays short of memory, a host without the `container`
+CLI or the machine file when there is no unit (a unit doesn't start there),
+an input only the operator can change (a machine file `exit-root.sh`
+refuses, a credential the probe finds expired), a proof whose clauses the
+clause check refuses (it spends no attempt, and filling a field in is
+planning work), or findings whose fix has to be assigned. Each ends the session
+with a Preparation Attempt comment and one ask in its last message, with no
+checkpoint and no blocked notice. Release the unit's claim in a comment on the
+unit (docs/coordination.md, Claiming) and leave the unit open.
+
+**Close the unit** as completed once the ready record is posted: a
+closing comment links the record and carries the claim's release lines,
+so that a reopened unit isn't seen as claimed. The same session then ticks
+its Units line and applies the format's refresh (`docs/tracker-format.md`,
+§refresh) on each open tracker that lists it.
+
 ## Hand Over From `prod`
 
 Every command that takes the App authority writer lock refuses while the
@@ -437,12 +644,12 @@ With The Deputy).
 So before Preflight's first `prelaunch`, send the operator the Hand Over
 From `prod` list in `references/checkpoints.md` as one message, with a
 blocked notice (When The Run Waits On A Person). It is the run's first
-operator checkpoint, so send it only once a real-configuration rehearsal
-has passed (Rehearse The Real Configuration). Without a delegation its
-commands are the operator's (plan §10): never run a command against
-`prod`'s database yourself, here or at Close Out. The read-only report
-the go-ahead message cites (Inputs) is the one `prod` read you run, and
-it isn't such a command: it reads the bundle's `Info.plist`, `/health`,
+operator checkpoint, so check the gate again before it (Prepare Without
+The Owner). Without a delegation its commands are the operator's (plan
+§10): never run a command against `prod`'s database yourself, here or at
+Close Out. The read-only report the go-ahead message cites (Inputs), which
+preparation's `read-host.py` also prints, is the one `prod` read you run,
+and it isn't such a command: it reads the bundle's `Info.plist`, `/health`,
 and, while `prod` advertises a control socket, that socket's execution
 report and `auth list`, and never opens the database, takes its lock, or
 runs `freesided`. Under a delegation, run the list's rows 1 to 3
@@ -640,7 +847,9 @@ bold; this section says what makes a pass count. Decision record:
    built that tip's image: let it, then rerun; it isn't a finding. When `main` advances before the real run
    launches, the run may start from the newer tip only when `runtime-diff`
    carries the pass to it; the run record then names both SHAs and the
-   script's verdict line. Any other result means a new pass on the new tip.
+   script's verdict line. Any other result means a new pass on the new
+   tip, and it lapses the ready record too, so nothing goes to the operator
+   until the gate is open again (Prepare Without The Owner).
    An in-run fix keeps its own rule (Run the Deputy).
 2. **The fixture reset** (**The fixture**) ran before onboarding. A pass
    from another base or issue is not comparable with the last one and
@@ -699,44 +908,46 @@ so it can't find a defect in the real run's own configuration. Most of the
 #2382 rerun's findings and of the 2026-11-26 #3208 attempt's were of that
 kind (root-only and `HOME`-dependent recipe tests, the `auth add` probe
 stall), and an agent could have found them without the operator. A
-real-configuration rehearsal finds them first. docs/production-walkthrough.md
-(Rehearse Before The Real Run, **The real configuration**) holds the
-command and the machine key.
+real-configuration rehearsal finds them first, as the third step of
+preparation (Prepare Without The Owner), which holds the gate, the budget,
+and the headroom check. docs/production-walkthrough.md (Rehearse Before
+The Real Run, **The real configuration**) holds the command and the
+machine key.
 
-- **When:** after the go-ahead, on the build SHA the fixture pass and the
-  real run use, with the real run's `--template`, and before the Hand Over
-  From `prod` list. No operator checkpoint is sent until one passes. An
-  owner-run proof such as #3208 runs the same rehearsal first, with a
-  template naming its project and lineup.
+- **When:** in preparation, before the go-ahead message, on the build SHA
+  the fixture pass and the real run will use, with the real run's
+  `--template`. An owner-run proof such as #3208 runs the same rehearsal,
+  with a template naming its project and lineup.
 - **What it covers:** `bash scripts/exit-root.sh --rehearse --pass <label>
   --template <dir> --build <sha> <name>` builds the real project's image
-  at the base ref's fetched tip, which runs every command of its
-  `.freeside/verify.json` in the image as root, then runs `freesided
-  probe-lineup` on that image with the real writer, reviewer, and judgment
-  lineup. A writer call takes the probe path `auth add` takes for a new
-  token. It exits 0 and prints `rehearsal=passed` only when both pass.
+  at the base ref's fetched tip, which runs its `.freeside/verify.json`'s
+  `project_image` commands, except those that ask for history, in the
+  image as root, then runs `freesided probe-lineup` on that image with
+  the real writer, reviewer, and judgment lineup. A writer call takes the
+  probe path `auth add` takes for a new token. It exits 0 and prints
+  `rehearsal=passed` only when both pass.
 - **Where it stops short:** everything that needs the `prod` App's
   authority stays on the real root after the hand-over: onboarding's
   review and approval, `prelaunch`, the deputy, and the submit. It needs
   no hand-over, since it takes no App lock and reads nothing from `prod`,
-  but its build and probe VMs run outside `prod`'s memory budget, so run
-  it while the host has that headroom, or with `prod` idle.
-  A private repository's image can't build without the App's token, so
-  its recipe is proven at onboarding as before.
+  but its build and probe VMs run outside `prod`'s memory budget, so
+  preparation's headroom check comes first. `macos_host` commands and
+  history commands stay outside it; preparation's fourth step handles
+  them. A private repository's image can't build without the App's token,
+  so its recipe is proven at onboarding as before.
 - **Credentials:** only the machine file's existing writer volume and
   Codex review snapshot, the ones fixture passes use. It never runs `auth
   add`, never mints or holds a setup token, and never reads one itself:
   the probe reads the token inside its container.
-- **A failure:** file each finding as its own issue (File Findings), post
-  an Exit Preparation comment on the tracker naming them, and send no
-  operator checkpoint until a rehearsal on a new root passes; each root is
-  single-use, so each attempt keeps its own record. An
-  `approval=codex_enrollment` stop is handed to the operator on its own,
-  as a revoked Codex chain is, before the Hand Over list.
-- **Record it** as the Configuration rehearsal row of the run record
-  (`references/tracker-comment.md`). It screens the SHA before booking; it
-  isn't a proof at the run's tip. When `main` moves before the real root
-  onboards, onboarding's own recipe proof checks the new tip.
+- **A failure:** Prepare Without The Owner says what to file, record, and
+  ask. Each root is single-use, so each attempt keeps its own record. An
+  `approval=codex_enrollment` stop is one of preparation's stops: its one
+  ask is the enrollment command the script prints.
+- **Record it** in the ready record, which the Configuration rehearsal row
+  of the run record links (`references/tracker-comment.md`). It screens
+  the SHA before booking; it isn't a proof at the run's tip. When `main`
+  moves before the real root onboards, onboarding's own recipe proof checks the
+  new tip.
 
 ### A Seeded Pass
 
@@ -793,12 +1004,13 @@ Run this section's fixture pass, and any seeded pass the unit's Acceptance
 names, with these differences from an exit run:
 
 - **No real target, and the operator only for `prod`.** There is no
-  go-ahead on real spend and no other checkpoint. Preflight's checks of
-  the real project don't apply, and its exit set can't be resolved
-  mid-wave; run `prelaunch` on the pass's own root instead, and record the
-  `main` SHA the pass builds. That `prelaunch` and the pass take the App
-  authority writer lock too, so hand over from `prod` first (Hand Over
-  From `prod`) and hand back once the pass has ended (Close Out).
+  go-ahead on real spend and no other checkpoint. It gets no preparation
+  unit, since it takes the App lock, and the ready-record gate doesn't
+  apply to it. Preflight's checks of the real project don't apply, and its exit
+  set can't be resolved mid-wave; run `prelaunch` on the pass's own root
+  instead, and record the `main` SHA the pass builds. That `prelaunch` and the
+  pass take the App authority writer lock too, so hand over from `prod` first
+  (Hand Over From `prod`) and hand back once the pass has ended (Close Out).
 - **The contract is the unit's Acceptance list.** Say which line each
   step evidences.
 - **Record every attempt when it happens**, as an Exit Preparation comment
@@ -835,7 +1047,8 @@ Close Out) are checkpoints too. Between checkpoints, ask the operator nothing.
 Status, cards, timeline, delivery, and spend come from the record (Walk
 Through on Both Clients), never from the operator.
 
-1. Start only after a fixture pass completed on the same build, or on
+1. Check the gate first (Prepare Without The Owner). Start only after a
+   fixture pass completed on the same build, or on
    an older SHA that `runtime-diff` carries to this one (Rehearse Before
    The Operator, step 1), and its lease is released. Start the deputy on
    the real run's own root, from a build of the run's SHA, as a tracked
@@ -857,7 +1070,8 @@ Through on Both Clients), never from the operator.
    off, do step 2's pairing and notification rows before the submit: nothing
    holds the task for a client afterward, so a card or a state a clause
    needs seen could pass first. Row 7 waits for the submit; say when it has
-   happened. Then submit from a second shell:
+   happened. Then check the gate once more when a file it covers was edited
+   since, and submit from a second shell:
    the target in CLI mode, or the visibility seed on a fresh root in
    client-target mode (docs/production-walkthrough.md, The Visibility
    Seed). Record the submission id and task id. In CLI mode, check the
@@ -1192,11 +1406,18 @@ note.
   hand-back. A run that never paused `prod` and didn't find it paused says
   so, with no hand-back. An Exit Preparation comment carries the same
   entry.
+- **Ready record:** link it from the Configuration rehearsal row, naming
+  the run's build SHA and, when it differs from the record's, the
+  `runtime-diff` verdict (Prepare Without The Owner, When it lapses).
 - **Run record** as a table: the fixture pass, each seeded pass, state root,
   clients and their commit or that no clause names a device, how the
   specification was accepted (by whom, or by policy), each campaign and attempt
   with its result, review, task record, spend, PR, base and head.
 - **Gate table** from the contract, each row with its result.
+- **Measure line:** findings first seen in preparation against findings
+  first seen in the owner phase, and the owner turns in the owner phase.
+  A turn is one message the owner or the operator sent the session between
+  the go-ahead message and Close Out.
 - **Exit-proof unit**, when the tracker has one: one line per Acceptance
   clause, with its actor and any `Replaced by:` unit, saying what evidences
   it or why it isn't evidenced. Then the measure
@@ -1347,6 +1568,13 @@ win when this skill or its references disagree with them:
 - What a proof unit's clauses carry, how a substitute replaces one, and the
   measure: docs/coordination.md (Proof Units). What the clause check
   refuses: `scripts/check-proof-clauses.py`'s header.
+- Scheduling a preparation unit, its tracker line, and its claim:
+  docs/coordination.md (Tracking Issues, Claiming).
+- The rehearsal's headroom figure and how a recipe command runs outside
+  its slot: docs/production-walkthrough.md, under Rehearse Before The Real
+  Run.
+- What the host report reads, the `memory` section included:
+  `scripts/read-host.py`'s header.
 - The tracking-issue format and a finding's labels: docs/coordination.md
   (Tracking Issues, Deferral Escalation) and docs/tracker-format.md.
 - The Forge Edits and label rules: AGENTS.md.
