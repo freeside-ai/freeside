@@ -52,7 +52,7 @@ func Verify(ctx context.Context, checkoutDir string, opts Options) (Result, erro
 	if err != nil {
 		return Result{}, fmt.Errorf("create verify scratch: %w", err)
 	}
-	defer func() { _ = removeScratch(scratch) }()
+	defer func() { _ = RemoveScratch(scratch) }()
 	g, err := newGitRunner(ctx, opts.GitPath, checkoutDir, scratch)
 	if err != nil {
 		return Result{}, err
@@ -242,6 +242,9 @@ func (g *gitRunner) isTreeSymlink(ctx context.Context, commitSHA, path string) (
 // copy. Every other command runs exactly as before. Verify built hist
 // when any command asks and checked each such command's room is an
 // EnvRoom.
+//
+// A command whose room takes a build cache gets a copy of its own for the
+// same reason, unpacked from opts.BuildCache after its workspace is ready.
 func runRecipe(ctx context.Context, g *gitRunner, opts Options, recipe Recipe, skips []*NotApplicableProof, hist *history, scratch string) ([]Step, *procbound.TailBuffer, Outcome, error) {
 	steps := make([]Step, 0, len(recipe.Commands))
 	transcript := procbound.NewTailBuffer(opts.Policy.MaxTranscriptBytes)
@@ -269,12 +272,31 @@ func runRecipe(ctx context.Context, g *gitRunner, opts Options, recipe Recipe, s
 				return envRoom.RunEnv(ctx, workspace, cmd.Argv, hist.env)
 			}
 		}
+		// The unpacking is outside the command's timeout, as materializing
+		// its workspace is: it is the verifier's work, not the command's.
+		var seeded *StepBuildCache
+		cacheDir := buildCacheDir(scratch, i)
+		if cacheRoom, ok := room.(BuildCacheRoom); ok {
+			cache, err := seedBuildCache(ctx, opts, cacheDir)
+			if err != nil {
+				return nil, nil, "", err
+			}
+			if seeded = &cache; !cache.Cold {
+				var env []string
+				if cmd.History {
+					env = hist.env
+				}
+				run = func(ctx context.Context) (StepResult, error) {
+					return cacheRoom.RunWithBuildCache(ctx, workspace, cacheDir, cmd.Argv, env)
+				}
+			}
+		}
 		res, err := runStep(ctx, opts.Policy.CommandTimeout, run)
 		if err != nil {
 			return nil, nil, "", fmt.Errorf("recipe command %q: %w", cmd.Argv[0], err)
 		}
 		step := Step{
-			Argv: cmd.Argv, Room: cmd.Class, History: cmd.History,
+			Argv: cmd.Argv, Room: cmd.Class, History: cmd.History, BuildCache: seeded,
 			ExitCode: res.ExitCode, OutputTruncated: res.Truncated,
 		}
 		if placed, ok := room.(PlacedRoom); ok {
@@ -289,7 +311,8 @@ func runRecipe(ctx context.Context, g *gitRunner, opts Options, recipe Recipe, s
 		writeTranscriptStep(transcript, cmd.Argv, res)
 		// Remove the used workspace before the next materialization so
 		// the scratch does not hold N full checkouts at once.
-		_ = removeScratch(workspace)
+		_ = RemoveScratch(workspace)
+		_ = RemoveScratch(cacheDir)
 		if res.ExitCode != 0 {
 			outcome = OutcomeFailed
 			break
