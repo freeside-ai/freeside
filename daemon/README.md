@@ -2839,8 +2839,9 @@ host is unreachable.
 Admission places each cordoned launch on one host, in the transaction that
 records it. A host is eligible when the daemon composes a cordon for it
 whose declared capabilities clear the class's floor, its current proof
-covers that cordon, and it is in no condition that closes every launch
-(such as `lost`, `unreachable`, or `other_build`). Among eligible hosts
+covers that cordon, it is in no condition that closes every launch
+(such as `lost`, `unreachable`, or `other_build`), and its memory pressure
+is normal (The Pressure Hold, below). Among eligible hosts
 with room, a launch goes to the host of its task's latest cordoned launch,
 which holds the task's worktree, then to the host running fewest cordoned
 launches, ties to the lowest id. The daemon's own host gets no preference.
@@ -2862,9 +2863,9 @@ With no eligible host with room, a launch stays pending under a
 `cordoned_launch` fact names every host in id order, with what closes it
 (`proof_not_current` for a host whose cordon or proof doesn't cover the
 launch, `unreachable` for a host with no cordon composed,
-`cordoned_count_full` with the running count and the limit, and any
-stored condition that closes every launch), and how many older launches
-wait ahead. With no host's cordon clearing the floor at all, the launch
+`cordoned_count_full` with the running count and the limit,
+`memory_pressure`, and any stored condition that closes every launch), and
+how many older launches wait ahead. With no host's cordon clearing the floor at all, the launch
 holds under `backend_not_conformant` instead. Free places go to the oldest
 task first, in an order of their own: a launch waiting for a cordoned place
 never holds back a warded launch that fits the budget, and one waiting for
@@ -3225,6 +3226,10 @@ at the next admission. Lowering it stops no launch already running: those
 keep their places until each one's export or outcome is recorded. A
 verification's cordoned checks count against the same number (Verify A
 Cordoned Candidate).
+
+The count is a ceiling, not a target: a host whose memory pressure isn't
+normal takes no new launch however few it runs, and a normal reading never
+admits one above the count (Cordoned Launches, The Pressure Hold).
 
 ### Store Instance And Project Settings
 
@@ -7780,6 +7785,25 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   reaches securityd, because TLS clients that check trust through
   Security.framework, mise among them, need it; the keychain's file rule
   keeps the login keychain closed, but a launch can lock it (#3599).
+- **The Pressure Hold** (#3423). A host whose
+  `kern.memorystatus_vm_pressure_level` isn't exactly 1 takes no new launch
+  under the cordon: no cordoned writer, uncordoned writer, or cordoned check.
+  The daemon reads its own host's level every 10 seconds, and a named host's
+  arrives in its launcher's hello, every 30 seconds. The daemon records
+  `memory_pressure` on the host while the level isn't normal, a read fails,
+  a hello carries no level, or this daemon run has no reading yet.
+  Placement reads that record in the transaction that admits, so the launch
+  goes to another eligible host or waits under `cordoned_launch_cap`. The
+  next normal reading clears it, with no operator action. A launch already
+  running or holding its place keeps it: nothing is stopped or moved, and a
+  launch placed just before the level rose still starts. There is no
+  threshold to set. A launch whose start was refused gave its place back,
+  so starting it again waits until its recorded host is under no pressure
+  and has room. A
+  daemon with no cordon on its own host doesn't read that host's level, and
+  a named host it refused to compose sends none, so `memory_pressure` can
+  stay on either's record, where no launch depends on it. Decision record:
+  `devlog/2026-11-29-0015-memory-pressure-hold.md`.
 - **Configuration.** `Config.Home` must be the account's own home: cfprefsd
   writes the global preferences there for the launch, and on macOS 27 only
   the preference rule and the file rule together refuse that write. Every
@@ -8270,7 +8294,8 @@ Decision record: `devlog/2026-11-28-2153-cordoned-self-check.md`.
   (`cordoned_host_process`), the host, the cordon's configuration digest,
   the operating mode, and how many commands it covers, and it holds one
   place in the host's cordoned count beside the cordoned writers there. A
-  full host holds the verification under `cordoned_launch_cap`, and a host
+  full host, or one under memory pressure, holds the verification under
+  `cordoned_launch_cap`, and a host
   whose cordon or proof doesn't clear the class's floor holds it under
   `backend_not_conformant`; a grant clears either hold. `unattended`
   admits only on the host's current proof, and every check of such an
@@ -8410,7 +8435,9 @@ forward goes up or down. It sets `unreachable` while the forward is down,
 the hello fails, or the launcher runs another build, which the client
 refuses before anything else crosses (#3112 gives that its own
 condition), and `no_desktop_session` when the hello reports no desktop
-session. The first hello adds each class it names a digest for to the
+session. It sets `memory_pressure` when the hello's level isn't normal or
+the hello carries none, and at each daemon start until that run's first
+hello (Cordoned Launches, The Pressure Hold). The first hello adds each class it names a digest for to the
 conformance runner, which runs that class's full pass on the host; only the
 cordoned class's result sets the host's `proof_not_current`. Until placement
 lands (#2166), admission puts cordoned launches on the daemon's host alone,

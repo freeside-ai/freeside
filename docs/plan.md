@@ -1513,8 +1513,8 @@ far more than one machine holds.
   bounded by the machine, and neither Freeside nor the plan caps them
   system-wide.
 - **A count per host bounds cordoned runs, not the memory budget**
-  (revisions 134 and 137, #3471; the count per host and the pressure hold
-  not built yet, tracker #3619). A cordoned writer or self-check (Section
+  (revisions 134 and 137, #3471, tracker #3619; the count per host built in
+  #2166 and the pressure hold in #3423). A cordoned writer or self-check (Section
   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
   Runs and Cordoned Verification) has no VM, so it reserves nothing against
   the budget; a recipe command that runs in a ward still reserves as any
