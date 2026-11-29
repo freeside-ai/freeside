@@ -485,6 +485,134 @@ func TestALaneBuildsReservationCoversTheBuilder(t *testing.T) {
 	}
 }
 
+// TestRecoverLeftBuildTierAGate: RecoverLeftBuild refuses every id that is not
+// an open left image_build daemon reservation before RecoverBuild runs,
+// reports Busy without calling RecoverBuild while one gate slot is held at
+// BuildLimit 2, reports Busy without releasing or alerting when RecoverBuild
+// reports a held host builder turn, and releases a left build whose proof
+// passes while concluding its alert.
+func TestRecoverLeftBuildTierAGate(t *testing.T) {
+	t.Parallel()
+	rf := newReleaseFixture(t, true)
+	st := rf.w.store
+	bound := ward.LaunchBound{BudgetMiB: 16384, RuntimeVersion: ward.RuntimeNone}
+	// earlier stands for a prior daemon process; memory is this process.
+	earlier := &DaemonMemory{Store: st, Bound: bound, Now: time.Now}
+	memory := &DaemonMemory{Store: st, Bound: bound, Now: time.Now}
+
+	leftBuild, err := earlier.TryReserve(t.Context(), DaemonWork{
+		Kind: domain.ReservationImageBuild, ID: "image-build-left",
+		Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := earlier.TryReserve(t.Context(), DaemonWork{
+		Kind: domain.ReservationProofPass, ID: "proof-pass-left",
+		Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	releasedBuild, err := earlier.TryReserve(t.Context(), DaemonWork{
+		Kind: domain.ReservationImageBuild, ID: "image-build-released",
+		Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := releasedBuild.Release(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	liveBuild, err := memory.TryReserve(t.Context(), DaemonWork{
+		Kind: domain.ReservationImageBuild, ID: "image-build-live",
+		Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = liveBuild.Release(t.Context(), nil) }()
+
+	rebuild := &ProjectImageRebuild{
+		Memory:     memory,
+		BuildLimit: 2,
+		RecoverBuild: func(_ context.Context, id domain.InvocationID) error {
+			t.Fatalf("RecoverBuild called unexpectedly for %q", id)
+			return nil
+		},
+	}
+
+	// Refusal cases: none may reach RecoverBuild.
+	for name, id := range map[string]domain.InvocationID{
+		"verification invocation": rf.task.verificationInvocationID(),
+		"live build":              liveBuild.ID(),
+		"released build":          releasedBuild.ID(),
+		"unknown id":              "image-build-unknown",
+		"other daemon kind":       "proof-pass-left",
+	} {
+		outcome, err := rebuild.RecoverLeftBuild(t.Context(), id)
+		if !errors.Is(err, ErrLeftBuildNotFound) || outcome != (LeftBuildRecovery{}) {
+			t.Fatalf("%s (%q): got %+v, %v; want %v", name, id, outcome, err, ErrLeftBuildNotFound)
+		}
+	}
+
+	// Two-slot busy case: holding one of two build slots must report Busy
+	// without calling RecoverBuild.
+	if !rebuild.gate.tryAcquire(rebuild.BuildLimit) {
+		t.Fatal("failed to take one of two build slots")
+	}
+	outcome, err := rebuild.RecoverLeftBuild(t.Context(), leftBuild.ID())
+	rebuild.gate.release()
+	if err != nil || !outcome.Busy || outcome.Released || outcome.ProofErr != nil {
+		t.Fatalf("recover while one of two gate slots held = %+v, %v; want Busy", outcome, err)
+	}
+
+	// Host-wide builder turn busy: RecoverBuild receives laneTurnBusy and
+	// returns ErrContainerAbsenceUnproven joined with ErrProjectImageBuilderBusy.
+	// That must report Busy, keep the reservation, and file no alert.
+	var turnBusyCalls int
+	rebuild.RecoverBuild = func(_ context.Context, id domain.InvocationID) error {
+		turnBusyCalls++
+		if id != leftBuild.ID() {
+			t.Fatalf("RecoverBuild got %q, want %q", id, leftBuild.ID())
+		}
+		return errors.Join(projectimage.ErrContainerAbsenceUnproven, ErrProjectImageBuilderBusy)
+	}
+	outcome, err = rebuild.RecoverLeftBuild(t.Context(), leftBuild.ID())
+	if err != nil || !outcome.Busy || outcome.Released || outcome.ProofErr != nil || turnBusyCalls != 1 {
+		t.Fatalf("held builder turn = %+v, %v (calls=%d); want Busy", outcome, err, turnBusyCalls)
+	}
+	if !openReservation(t, memory, leftBuild.ID()) || len(daemonMemoryHeldAlerts(t, st)) != 0 {
+		t.Fatalf("held builder turn changed state: open=%t alerts=%d",
+			openReservation(t, memory, leftBuild.ID()), len(daemonMemoryHeldAlerts(t, st)))
+	}
+
+	// A real proof failure keeps the reservation, files one alert, and reports ProofErr.
+	proofErr := errors.Join(projectimage.ErrContainerAbsenceUnproven, errors.New("image builder is running after its stop"))
+	rebuild.RecoverBuild = func(_ context.Context, _ domain.InvocationID) error { return proofErr }
+	outcome, err = rebuild.RecoverLeftBuild(t.Context(), leftBuild.ID())
+	if err != nil || outcome.Released || outcome.Busy || !errors.Is(outcome.ProofErr, proofErr) {
+		t.Fatalf("failed build proof = %+v, %v; want ProofErr", outcome, err)
+	}
+	if !openReservation(t, memory, leftBuild.ID()) || len(daemonMemoryHeldAlerts(t, st)) != 1 {
+		t.Fatalf("after failed proof: open=%t alerts=%d, want open and 1 alert",
+			openReservation(t, memory, leftBuild.ID()), len(daemonMemoryHeldAlerts(t, st)))
+	}
+
+	// A passing proof releases the build reservation and concludes its alert.
+	rebuild.RecoverBuild = func(_ context.Context, _ domain.InvocationID) error { return nil }
+	outcome, err = rebuild.RecoverLeftBuild(t.Context(), leftBuild.ID())
+	if err != nil || !outcome.Released || outcome.Busy || outcome.ProofErr != nil {
+		t.Fatalf("passing build proof = %+v, %v; want Released", outcome, err)
+	}
+	if openReservation(t, memory, leftBuild.ID()) {
+		t.Fatal("passing build proof left reservation open")
+	}
+	alerts := daemonMemoryHeldAlerts(t, st)
+	if len(alerts) != 1 || alerts[0].Status != domain.StatusResolved {
+		t.Fatalf("alerts after passing build proof = %+v, want one resolved alert", alerts)
+	}
+}
+
 // A build whose caller cancels while the daemon runs on still alerts when its
 // containers are not proved gone, because the builder proves them uncanceled.
 func TestRunBuildAlertsOnUnprovenAbsenceAfterCallerCancels(t *testing.T) {

@@ -2933,8 +2933,9 @@ reservation is refused at once instead of waiting: the registry, the
 judgment read, and a start's `-run-conformance` pass, whose refusal fails the
 start. Each container carries its reservation's id in the
 `ai.freeside.reservation` label, and a reservation is released only once no
-container with that label still runs; one whose proof fails stays held,
-logged, until a later pass of the same kind or a restart proves it. The
+container with that label still runs; one whose proof fails raises one
+`daemon_memory_held` health item and stays held until a later pass of the
+same kind, a restart, or `freesided release-daemon-memory` proves it. The
 lane's build runs under its task's verification reservation.
 
 A daemon build starts the builder (`container builder start`) at 4 CPUs and
@@ -3027,6 +3028,57 @@ freesided release-verification-memory \
   still refuses a live call, retries owned cleanup, and proves every owned
   container absent; only the joined-command check is skipped. The daemon logs
   every release made this way.
+
+### Release A Held Daemon Reservation
+
+A daemon reservation (`image_build`, `image_registry`, `proof_pass`, or
+`probe`) is released only when its own proof shows no container it started
+still holds memory. When that proof fails, the daemon keeps the reservation
+and raises one `daemon_memory_held` system-health item naming the kind, the
+reservation id, the MiB held (memory plus overhead), the proof error, and the
+release command. Keeping the same reservation again raises no second item,
+even after the operator acknowledged the first; a reused id
+(`image-registry-<port>`) gets a new item if it is released, reserved again,
+and kept again. The item resolves itself when the reservation is released. A
+proof cut short when its work is canceled, as at shutdown, raises no item and
+leaves the reservation for the next start to prove.
+
+`freesided release-daemon-memory` re-runs each kind's own proof for open
+daemon reservations that no running work of the daemon holds (plus every open
+`image_registry` reservation, which outlives the builds that use it), releases
+each one that passes, and prints one JSON row per reservation (`released`, or
+held with the reason). It has no force flag and never releases without proof.
+It runs inside the daemon, so it refuses when no daemon runs for the database.
+With `-reservation`, an empty value is refused, and any id outside that set
+(such as a running build's, proof pass's, or probe's reservation, a run's
+reservation, or a released or unknown id) is refused before any proof runs. A
+registry the daemon's builds use is not refused; it is reported held while it
+runs, and busy while a build runs. A run's reservations (`execution`,
+`review`, and `verification`) are never its business.
+
+```sh
+freesided release-daemon-memory \
+  -db <state-root>/daemon/freeside.db \
+  [-reservation <id>]
+```
+
+- **`proof_pass` and `probe`:** checks that no container carrying the
+  reservation's label still runs, and names any that do.
+- **`image_registry`:** runs under an exclusive hold of the build gate and
+  checks that no loopback registry container for its port still runs. A
+  registry this daemon's builds reserved is included rather than refused: it
+  is reported held while it runs (not a failure, and raises no item), busy
+  while a build runs, and released once stopped.
+- **`image_build`:** runs under an exclusive hold of the build gate, takes
+  the host's builder turn, stops the host's one builder VM, and force-deletes
+  every container carrying the reservation's label. Stopping the host's one
+  builder VM can end a build someone else is running in it by hand. A failed
+  proof names the builder's state or the containers that remain.
+- **Busy builder:** while one of this daemon's builds holds the build gate,
+  either an `image_build` or an `image_registry` row reports the builder busy;
+  an `image_build` row also reports the builder busy while another build on
+  the host holds the builder turn. Nothing is stopped, deleted, or released;
+  retry once the build finishes.
 
 ### Refresh A Usage Pool's Usage Record
 

@@ -192,7 +192,7 @@
 //   - agent_base_upkeep.go keeping the Claude agent base current at the
 //     tip, inside the image upkeep pass (§5.7)
 //   - production_rebuild.go, project_image_build_gate.go
-//     candidate image rebuilds and the one-build-at-a-time gate
+//     candidate image rebuilds and the project-image build gate
 //   - build_cache_choice.go which stored build cache a verification starts from
 //   - build_cache_upkeep.go building a cache from a served default-branch tip
 //   - backup_payloads.go the outbox blob extractors the backup checkpoint reads

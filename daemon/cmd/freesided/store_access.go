@@ -133,6 +133,9 @@ type (
 		// releaseVerificationMemory is the running daemon's engine release
 		// (release-verification-memory), nil when no engine runs.
 		releaseVerificationMemory func(context.Context, domain.TaskID, bool) (engine.VerificationMemoryRelease, error)
+		// releaseDaemonMemory is the running daemon's release for held daemon
+		// reservations (release-daemon-memory), nil when no container driver runs.
+		releaseDaemonMemory func(context.Context, domain.InvocationID) (daemoncompose.DaemonMemoryRelease, error)
 		// usageCollection is the running daemon's usage collection. A
 		// command that opens the store itself never has one.
 		usageCollection *usagecollect.Coordinator

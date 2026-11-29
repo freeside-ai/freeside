@@ -247,7 +247,25 @@ func (m *DaemonMemory) leave(ctx context.Context, id domain.InvocationID) error 
 // work of this process holds: what an earlier process, or a pass of this one
 // that could not prove its containers gone, left. A start or a later pass
 // releases each once it proves that work's containers gone.
+// ProjectImageRebuild.RecoverLeftBuild relies on this filter before calling
+// RecoverBuild: an id some work of this process holds is never listed.
 func (m *DaemonMemory) ListLeft(ctx context.Context) ([]domain.LaunchReservation, error) {
+	return m.listOpen(ctx, false)
+}
+
+// ListReleasable returns the open daemon reservations the operator's release
+// may prove: everything ListLeft returns, plus every open image_registry
+// reservation whether or not this process reserved it. A loopback registry
+// outlives the build that reserved it, and builds reserve and start a registry
+// only while they hold the build gate, so the caller must prove and release a
+// registry under ProjectImageRebuild.WithExclusiveBuildGate. Every other kind
+// keeps ListLeft's filter so no live build, proof pass, or probe of this
+// process is listed.
+func (m *DaemonMemory) ListReleasable(ctx context.Context) ([]domain.LaunchReservation, error) {
+	return m.listOpen(ctx, true)
+}
+
+func (m *DaemonMemory) listOpen(ctx context.Context, includeHeldRegistries bool) ([]domain.LaunchReservation, error) {
 	if m == nil {
 		return nil, nil
 	}
@@ -261,13 +279,13 @@ func (m *DaemonMemory) ListLeft(ctx context.Context) ([]domain.LaunchReservation
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var left []domain.LaunchReservation
+	var listed []domain.LaunchReservation
 	for _, r := range open {
-		if !m.held[r.InvocationID] {
-			left = append(left, r)
+		if !m.held[r.InvocationID] || (includeHeldRegistries && r.Kind == domain.ReservationImageRegistry) {
+			listed = append(listed, r)
 		}
 	}
-	return left, nil
+	return listed, nil
 }
 
 // markHeld marks id held and reports whether it was held already.
@@ -288,8 +306,9 @@ func (m *DaemonMemory) unmarkHeld(id domain.InvocationID) {
 	delete(m.held, id)
 }
 
-// Recovered returns the handle of a reservation an earlier process left
-// open, so the start that proves its containers gone can release it.
+// Recovered returns the handle of a left daemon reservation, so a start, a
+// later pass, or the operator's release that proves its containers gone can
+// release it.
 func (m *DaemonMemory) Recovered(id domain.InvocationID) DaemonReservation {
 	if m == nil {
 		return DaemonReservation{}
