@@ -279,6 +279,73 @@ func TestEndOfTaskProofLeavesPendingTasks(t *testing.T) {
 	})
 }
 
+// TestWaitingReevaluationHoldsOnlyItsOwnRun: a reevaluation waiting on its
+// unfinished predecessor has a known run, so neither the end-of-task proof nor
+// the operator release of another run waits for it. Its own run still does.
+func TestWaitingReevaluationHoldsOnlyItsOwnRun(t *testing.T) {
+	t.Parallel()
+	const waitingRun domain.RunID = "run-waiting-reevaluation"
+	const waitingInvocation domain.InvocationID = "inv-waiting-verification"
+	seed := func(t *testing.T) (hf *heldFixture, waitingTask domain.TaskID) {
+		t.Helper()
+		hf = newHeldFixture(t)
+		entry := seedReevaluationBoundary(t, hf.w.store, "", waitingRun, "project-waiting-reevaluation",
+			reevaluationBoundaryCase{action: domain.ActionRerunTrustEvaluation, resolveItem: true, seedTask: true})
+		if err := hf.w.store.Write(t.Context(), func(tx *store.WriteTx) error {
+			run, err := tx.GetRun(t.Context(), waitingRun)
+			if err != nil {
+				return err
+			}
+			waitingTask = run.TaskID
+			if _, _, err := tx.EnqueueOutbox(t.Context(), entry.IdempotencyKey, entry.Kind, entry.Payload); err != nil {
+				return err
+			}
+			return tx.RequireMachineCapacity(t.Context(), 2*hf.size, domain.LaunchReservation{
+				InvocationID: waitingInvocation, RunID: waitingRun,
+				Kind: domain.ReservationVerification, MemoryMiB: hf.size,
+			}, hf.at)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return hf, waitingTask
+	}
+	wantOpen := func(t *testing.T, hf *heldFixture) {
+		t.Helper()
+		var open []domain.LaunchReservation
+		if err := hf.w.store.Read(t.Context(), func(tx *store.ReadTx) error {
+			var err error
+			open, err = tx.ListOpenVerificationReservations(t.Context())
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(open) != 1 || open[0].InvocationID != waitingInvocation ||
+			len(hf.asked) != 1 || hf.asked[0] != hf.task.verificationInvocationID() {
+			t.Fatalf("open reservations = %+v, proofs %v; want only the waiting run's left", open, hf.asked)
+		}
+	}
+	t.Run("end-of-task-proof", func(t *testing.T) {
+		t.Parallel()
+		hf, _ := seed(t)
+		// The pass's own handling of the predecessor may fail in this fixture;
+		// only the end-of-task proof's choice is under test.
+		_, _ = hf.w.reconcile(t.Context(), true)
+		wantOpen(t, hf)
+	})
+	t.Run("operator-release", func(t *testing.T) {
+		t.Parallel()
+		hf, waitingTask := seed(t)
+		if report := hf.release(t, false); !report.Invocations[0].Released {
+			t.Fatalf("release beside another run's waiting reevaluation = %+v", report)
+		}
+		_, err := (&Engine{productionPublication: hf.w}).ReleaseVerificationMemory(t.Context(), waitingTask, true)
+		if err == nil || !strings.Contains(err.Error(), "still has a pending publication task") {
+			t.Fatalf("release of the waiting run's task = %v, want a refusal", err)
+		}
+		wantOpen(t, hf)
+	})
+}
+
 // TestReleaseWithCommandGoneStillNeedsContainerAbsence: the operator's word
 // that the command is gone never stands in for container absence.
 func TestReleaseWithCommandGoneStillNeedsContainerAbsence(t *testing.T) {

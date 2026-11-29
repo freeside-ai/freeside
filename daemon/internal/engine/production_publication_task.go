@@ -556,6 +556,36 @@ func decodeProductionPublicationTaskWithPublication(
 	return task, nil
 }
 
+// errReevaluationPredecessorPending is reconstructProductionReevaluationTask's
+// refusal of a genuine reevaluation intent: every authority check passed, but
+// the task that opened the answered card hasn't marked its own row finished.
+// A card opens before that mark, in its own write, so a decision can arrive
+// between the two, and a restart can leave the gap open until the task runs
+// again. The intent may start once the row is finished, so a caller that reads
+// pending rows waits (waitingReevaluationRun). It wraps ErrParentKeyMismatch,
+// so every other caller, such as a publication continuation, refuses it.
+var errReevaluationPredecessorPending = fmt.Errorf(
+	"the task that opened the answered card is unfinished: %w", domain.ErrParentKeyMismatch)
+
+// waitingReevaluationRun returns the run of a reevaluation entry whose
+// reconstruction failed only because its predecessor is unfinished, and
+// whether it did. The intent's key names the run, and reconstruction has
+// authenticated it by the time it returns that error. An entry of another
+// kind never waits, even when it fails on the reevaluation it names.
+func waitingReevaluationRun(entry store.QueueEntry, err error) (domain.RunID, bool) {
+	if entry.Kind != signet.PublicationReevaluationRequestedKind ||
+		!errors.Is(err, errReevaluationPredecessorPending) {
+		return "", false
+	}
+	runID, _, ok := signet.PublicationReevaluationCoordinates(entry.IdempotencyKey)
+	return runID, ok
+}
+
+// reconstructProductionReevaluationTask rebuilds the task an accepted rerun
+// decision asks for, re-checking every record the intent names. The
+// predecessor check comes last, so only an intent that passed every authority
+// check can return errReevaluationPredecessorPending; any other mismatch fails
+// closed whatever state the predecessor is in.
 func (w *productionPublicationWorkflow) reconstructProductionReevaluationTask(
 	ctx context.Context, entry store.QueueEntry,
 ) (productionPublicationTask, error) {
@@ -575,6 +605,7 @@ func (w *productionPublicationWorkflow) reconstructProductionReevaluationTask(
 		command         domain.Command
 		item            domain.AttentionItem
 		taskRow         store.QueueEntry
+		predecessors    []store.QueueEntry
 		project         domain.Project
 		acceptedProfile domain.AutomationTrustProfile
 	)
@@ -597,7 +628,21 @@ func (w *productionPublicationWorkflow) reconstructProductionReevaluationTask(
 			return err
 		}
 		taskRow, err = productionTaskForBlockedItem(ctx, tx, request.RunID, request.ItemID)
-		return err
+		if err != nil {
+			return err
+		}
+		predecessors = []store.QueueEntry{taskRow}
+		// An earlier rerun that opened the card works the same task row, which
+		// was finished before it started, so only its own intent shows whether
+		// it has finished.
+		if _, priorCommandID, ok := signet.ReevaluatedBlockedItemCoordinates(request.ItemID); ok {
+			prior, err := tx.GetOutbox(ctx, signet.PublicationReevaluationKey(request.RunID, priorCommandID))
+			if err != nil {
+				return err
+			}
+			predecessors = append(predecessors, prior)
+		}
+		return nil
 	})
 	if err != nil {
 		return productionPublicationTask{}, err
@@ -632,8 +677,7 @@ func (w *productionPublicationWorkflow) reconstructProductionReevaluationTask(
 		item.DecidedAt == nil || item.ItemVersion != request.ItemVersion+1 ||
 		item.PRHeadSHA != request.PRHeadSHA ||
 		!slices.Equal(command.ArtifactDigests, item.ArtifactDigests) || !identityValid ||
-		!slices.Equal(item.RequestedDecision, productionRerunnableBlockActions) ||
-		!taskRow.Dispatched() {
+		!slices.Equal(item.RequestedDecision, productionRerunnableBlockActions) {
 		return productionPublicationTask{}, domain.ErrParentKeyMismatch
 	}
 	if _, definitive := domain.DefinitivePublicationBlockReason(item.Reason); !definitive {
@@ -641,6 +685,13 @@ func (w *productionPublicationWorkflow) reconstructProductionReevaluationTask(
 	}
 	if task.RunID != request.RunID || task.HeadSHA != request.PRHeadSHA {
 		return productionPublicationTask{}, domain.ErrParentKeyMismatch
+	}
+	// A quarantined predecessor never finishes, so nothing can wait on it.
+	if slices.ContainsFunc(predecessors, store.QueueEntry.Quarantined) {
+		return productionPublicationTask{}, domain.ErrParentKeyMismatch
+	}
+	if slices.ContainsFunc(predecessors, func(row store.QueueEntry) bool { return !row.Dispatched() }) {
+		return productionPublicationTask{}, errReevaluationPredecessorPending
 	}
 	task.reevaluation = &productionReevaluation{
 		CommandID: request.CommandID, ItemVersion: request.ItemVersion,

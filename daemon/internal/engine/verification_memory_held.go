@@ -548,6 +548,11 @@ func (e *Engine) releaseHeldVerifications(
 	pendingRuns := make(map[domain.RunID]bool, len(pending))
 	for _, entry := range pending {
 		task, err := w.decodePendingTask(ctx, entry)
+		if runID, waiting := waitingReevaluationRun(entry, err); waiting {
+			// Its run is known, so only that run's release waits for it.
+			pendingRuns[runID] = true
+			continue
+		}
 		if err != nil {
 			return fmt.Errorf("pending publication task %q cannot be read, so whether this task has ended is unknown: %w",
 				entry.IdempotencyKey, err)

@@ -122,6 +122,11 @@ func (w *productionPublicationWorkflow) recordAttendedPublicationHolds(ctx conte
 		var ok bool
 		if entry.Kind == signet.PublicationReevaluationRequestedKind {
 			task, err := w.reconstructProductionReevaluationTask(ctx, entry)
+			if _, waiting := waitingReevaluationRun(entry, err); waiting {
+				// The run's unfinished predecessor row is pending too and
+				// records the run's hold.
+				continue
+			}
 			if err != nil {
 				joined = errors.Join(joined, fmt.Errorf(
 					"reevaluation intent %q cannot be reconstructed: %w: %w",

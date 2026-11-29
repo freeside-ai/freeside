@@ -1963,19 +1963,205 @@ func validPublicationTask(
 	}
 }
 
+// reevaluationBoundaryCase is one reevaluation intent and the records it
+// names, as seedReevaluationBoundary stores them.
+type reevaluationBoundaryCase struct {
+	name            string
+	action          domain.Action
+	resolveItem     bool
+	seedTask        bool
+	dispatchTask    bool
+	quarantineTask  bool
+	priorRerun      bool // an earlier rerun opened the answered card
+	seedPrior       bool
+	dispatchPrior   bool
+	quarantinePrior bool
+	malformedSet    bool
+	tamperArtifacts bool
+	otherHead       bool // the card's head is not the task's
+	mutateRequest   func(*signet.PublicationReevaluationRequest)
+	wantValid       bool
+	wantWaiting     bool
+	wantMismatch    bool
+}
+
+// seedReevaluationBoundary stores the records tc names and returns the intent,
+// which it doesn't store.
+func seedReevaluationBoundary(
+	t *testing.T, st *store.Store, dbPath string, runID domain.RunID, projectID domain.ProjectID,
+	tc reevaluationBoundaryCase,
+) store.QueueEntry {
+	t.Helper()
+	ctx := t.Context()
+	execRaw := func(query string, args ...any) {
+		t.Helper()
+		db, err := sql.Open("sqlite", dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, updateErr := db.ExecContext(ctx, query, args...)
+		if err := errors.Join(updateErr, db.Close()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// seedRow stores one queue row in the status the flags pick.
+	seedRow := func(key, kind string, payload []byte, dispatched, quarantined bool) {
+		t.Helper()
+		if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+			if _, _, err := tx.EnqueueOutbox(ctx, key, kind, payload); err != nil || !dispatched {
+				return err
+			}
+			return tx.MarkOutboxDispatched(ctx, key)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if quarantined {
+			execRaw("UPDATE outbox SET status = 'quarantined' WHERE idempotency_key = ?", key)
+		}
+	}
+	task := validPublicationTask(t, runID, projectID)
+	profile, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
+		Repo: "acme/reevaluation", RepositoryID: 7,
+		PRExecution:                domain.PRExecutionAuditedSameRepo,
+		CandidateAutomationChanges: domain.AutomationChangesBlocked,
+		PRGitHubTokenPermissions:   domain.TokenPermissionsReadOnly,
+		CommitPlan:                 domain.CommitPlanSingleCommit, MessageRuleset: domain.MessageRulesetGitHub1,
+		WorkflowAuditDigest: "sha256:workflow-audit",
+		Review:              domain.ReviewSettings{Mode: domain.ReviewFreesideInvoked, ConfigDigest: "sha256:review-config"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := domain.NewProject(task.ProjectID, profile.Repo, profile.RepositoryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		if err := tx.RegisterProject(ctx, project); err != nil {
+			return err
+		}
+		return tx.RecordTrustProfile(ctx, profile, time.Date(2026, 8, 29, 0, 0, 0, 0, time.UTC))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var claims []domain.AgentClaim
+	if tc.tamperArtifacts {
+		claims = []domain.AgentClaim{reevaluationBoundaryClaim("original evidence")}
+	}
+	headSHA := task.HeadSHA
+	if tc.otherHead {
+		headSHA = strings.Repeat("d", 40)
+	}
+	// card stores a block card and the command answering it, and returns both
+	// with the card as the answer left it.
+	card := func(
+		id domain.ItemID, commandID string, action domain.Action, resolve bool,
+	) (domain.AttentionItem, domain.Command) {
+		t.Helper()
+		item, err := domain.NewAttentionItem(domain.AttentionItemInput{
+			ID: id, ProjectID: task.ProjectID,
+			Subject: domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(runID), RunID: &runID},
+			Type:    domain.AttentionPublishBlocked, Priority: domain.PriorityHigh,
+			Reason: domain.PublicationBlockVerification,
+			RequestedDecision: []domain.Action{
+				domain.ActionRerunTrustEvaluation, domain.ActionInspectTrustFailure, domain.ActionStop,
+			},
+			AgentClaims: claims,
+			PRHeadSHA:   headSHA, ItemVersion: 1,
+			InterruptionClass: domain.InterruptionExceptional, Status: domain.StatusOpen,
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.malformedSet {
+			item.RequestedDecision = []domain.Action{domain.ActionRerunTrustEvaluation}
+		}
+		command, err := domain.NewCommand(domain.CommandInput{
+			CommandID: commandID, DeviceID: "device-reevaluate", ItemID: item.ID,
+			ItemVersion: item.ItemVersion, PRHeadSHA: item.PRHeadSHA,
+			ArtifactDigests: item.ArtifactDigests, Action: action,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Write(ctx, func(tx *store.WriteTx) error { return storetest.BindSubject(ctx, tx, &item) }); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Write(ctx, func(tx *store.WriteTx) error {
+			if err := tx.PutAttentionItem(ctx, item); err != nil {
+				return err
+			}
+			if err := tx.PutCommand(ctx, command); err != nil {
+				return err
+			}
+			if resolve {
+				item.ItemVersion++
+				item.Status = domain.StatusResolved
+				item, err = item.WithDecidedAt(time.Date(2026, 8, 29, 1, 0, 0, 0, time.UTC))
+				if err != nil {
+					return err
+				}
+				item = domaintest.MustConclude(item)
+				return tx.PutAttentionItem(ctx, item)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return item, command
+	}
+	intent := func(command domain.Command, mutate func(*signet.PublicationReevaluationRequest)) store.QueueEntry {
+		t.Helper()
+		request := signet.PublicationReevaluationRequest{
+			RunID: runID, ItemID: command.ItemID, ItemVersion: command.ItemVersion,
+			CommandID: command.CommandID, PRHeadSHA: command.PRHeadSHA,
+			TrustProfileDigest: profile.ProfileDigest, ReviewRound: 1,
+		}
+		if mutate != nil {
+			mutate(&request)
+		}
+		payload, err := json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store.QueueEntry{
+			IdempotencyKey: signet.PublicationReevaluationKey(runID, command.CommandID),
+			Kind:           signet.PublicationReevaluationRequestedKind, Payload: payload,
+		}
+	}
+
+	itemID := domain.ProductionBlockedItemID(runID)
+	if tc.priorRerun {
+		_, prior := card(itemID, "cmd-prior", domain.ActionRerunTrustEvaluation, true)
+		itemID = signet.ReevaluatedBlockedItemID(runID, prior.CommandID)
+		if tc.seedPrior {
+			row := intent(prior, nil)
+			seedRow(row.IdempotencyKey, row.Kind, row.Payload, tc.dispatchPrior, tc.quarantinePrior)
+		}
+	}
+	item, command := card(itemID, "cmd-reevaluate", tc.action, tc.resolveItem)
+	if tc.tamperArtifacts {
+		item.AgentClaims = []domain.AgentClaim{reevaluationBoundaryClaim("tampered evidence")}
+		item.ArtifactDigests = []domain.Digest{item.AgentClaims[0].Digest}
+		body, err := json.Marshal(item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		execRaw("UPDATE attention_items SET body = ? WHERE id = ?", string(body), item.ID)
+	}
+	if tc.seedTask {
+		payload, err := json.Marshal(task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seedRow(task.intentKey(), KindProductionPublicationRequested, payload, tc.dispatchTask, tc.quarantineTask)
+	}
+	return intent(command, tc.mutateRequest)
+}
+
 func TestReconstructProductionReevaluationTaskFailsClosed(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name            string
-		action          domain.Action
-		resolveItem     bool
-		seedTask        bool
-		dispatchTask    bool
-		malformedSet    bool
-		tamperArtifacts bool
-		mutateRequest   func(*signet.PublicationReevaluationRequest)
-		wantValid       bool
-	}{
+	for _, tc := range []reevaluationBoundaryCase{
 		{name: "valid", action: domain.ActionRerunTrustEvaluation, resolveItem: true, seedTask: true, dispatchTask: true, wantValid: true},
 		{
 			name: "forged payload run", action: domain.ActionRerunTrustEvaluation, resolveItem: true, seedTask: true, dispatchTask: true,
@@ -1990,145 +2176,26 @@ func TestReconstructProductionReevaluationTaskFailsClosed(t *testing.T) {
 		{name: "artifact binding mismatch", action: domain.ActionRerunTrustEvaluation, resolveItem: true, seedTask: true, dispatchTask: true, tamperArtifacts: true},
 		{name: "open item", action: domain.ActionRerunTrustEvaluation, seedTask: true, dispatchTask: true},
 		{name: "missing task", action: domain.ActionRerunTrustEvaluation, resolveItem: true},
-		{name: "pending task", action: domain.ActionRerunTrustEvaluation, resolveItem: true, seedTask: true},
+		{name: "pending task", action: domain.ActionRerunTrustEvaluation, resolveItem: true, seedTask: true, wantWaiting: true},
+		{name: "quarantined task", action: domain.ActionRerunTrustEvaluation, resolveItem: true, seedTask: true, quarantineTask: true, wantMismatch: true},
+		// Over an unfinished row a forgery must not become a wait.
+		{
+			name: "forged payload run over a pending task", action: domain.ActionRerunTrustEvaluation, resolveItem: true, seedTask: true, wantMismatch: true,
+			mutateRequest: func(request *signet.PublicationReevaluationRequest) { request.RunID = "run-forged" },
+		},
+		{name: "wrong action over a pending task", action: domain.ActionStop, resolveItem: true, seedTask: true, wantMismatch: true},
+		{name: "wrong head over a pending task", action: domain.ActionRerunTrustEvaluation, resolveItem: true, seedTask: true, otherHead: true, wantMismatch: true},
+		{name: "finished prior rerun", action: domain.ActionRerunTrustEvaluation, resolveItem: true, seedTask: true, dispatchTask: true, priorRerun: true, seedPrior: true, dispatchPrior: true, wantValid: true},
+		{name: "pending prior rerun", action: domain.ActionRerunTrustEvaluation, resolveItem: true, seedTask: true, dispatchTask: true, priorRerun: true, seedPrior: true, wantWaiting: true},
+		{name: "quarantined prior rerun", action: domain.ActionRerunTrustEvaluation, resolveItem: true, seedTask: true, dispatchTask: true, priorRerun: true, seedPrior: true, quarantinePrior: true, wantMismatch: true},
+		{name: "missing prior rerun", action: domain.ActionRerunTrustEvaluation, resolveItem: true, seedTask: true, dispatchTask: true, priorRerun: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			dbPath := filepath.Join(t.TempDir(), "freeside.db")
 			st := storetest.Open(t, dbPath, store.Options{})
 			runID := domain.RunID("run-reevaluation-boundary")
-			task := validPublicationTask(t, runID, "project-reevaluation-boundary")
-			profile, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
-				Repo: "acme/reevaluation", RepositoryID: 7,
-				PRExecution:                domain.PRExecutionAuditedSameRepo,
-				CandidateAutomationChanges: domain.AutomationChangesBlocked,
-				PRGitHubTokenPermissions:   domain.TokenPermissionsReadOnly,
-				CommitPlan:                 domain.CommitPlanSingleCommit, MessageRuleset: domain.MessageRulesetGitHub1,
-				WorkflowAuditDigest: "sha256:workflow-audit",
-				Review:              domain.ReviewSettings{Mode: domain.ReviewFreesideInvoked, ConfigDigest: "sha256:review-config"},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			project, err := domain.NewProject(task.ProjectID, profile.Repo, profile.RepositoryID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
-				if err := tx.RegisterProject(ctx, project); err != nil {
-					return err
-				}
-				return tx.RecordTrustProfile(ctx, profile, time.Date(2026, 8, 29, 0, 0, 0, 0, time.UTC))
-			}); err != nil {
-				t.Fatal(err)
-			}
-			var claims []domain.AgentClaim
-			if tc.tamperArtifacts {
-				claims = []domain.AgentClaim{reevaluationBoundaryClaim("original evidence")}
-			}
-			item, err := domain.NewAttentionItem(domain.AttentionItemInput{
-				ID: domain.ProductionBlockedItemID(runID), ProjectID: task.ProjectID,
-				Subject: domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(runID), RunID: &runID},
-				Type:    domain.AttentionPublishBlocked, Priority: domain.PriorityHigh,
-				Reason: domain.PublicationBlockVerification,
-				RequestedDecision: []domain.Action{
-					domain.ActionRerunTrustEvaluation, domain.ActionInspectTrustFailure, domain.ActionStop,
-				},
-				AgentClaims: claims,
-				PRHeadSHA:   task.HeadSHA, ItemVersion: 1,
-				InterruptionClass: domain.InterruptionExceptional, Status: domain.StatusOpen,
-			}, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if tc.malformedSet {
-				item.RequestedDecision = []domain.Action{domain.ActionRerunTrustEvaluation}
-			}
-			command, err := domain.NewCommand(domain.CommandInput{
-				CommandID: "cmd-reevaluate", DeviceID: "device-reevaluate", ItemID: item.ID,
-				ItemVersion: item.ItemVersion, PRHeadSHA: item.PRHeadSHA,
-				ArtifactDigests: item.ArtifactDigests, Action: tc.action,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := st.Write(ctx, func(tx *store.WriteTx) error { return storetest.BindSubject(ctx, tx, &item) }); err != nil {
-				t.Fatal(err)
-			}
-			resolvedItem := item
-			if err := st.Write(ctx, func(tx *store.WriteTx) error {
-				if err := tx.PutAttentionItem(ctx, item); err != nil {
-					return err
-				}
-				if err := tx.PutCommand(ctx, command); err != nil {
-					return err
-				}
-				if tc.resolveItem {
-					resolvedItem.ItemVersion++
-					resolvedItem.Status = domain.StatusResolved
-					resolvedItem, err = resolvedItem.WithDecidedAt(time.Date(2026, 8, 29, 1, 0, 0, 0, time.UTC))
-					if err != nil {
-						return err
-					}
-					resolvedItem = domaintest.MustConclude(resolvedItem)
-					return tx.PutAttentionItem(ctx, resolvedItem)
-				}
-				return nil
-			}); err != nil {
-				t.Fatal(err)
-			}
-			if tc.tamperArtifacts {
-				resolvedItem.AgentClaims = []domain.AgentClaim{reevaluationBoundaryClaim("tampered evidence")}
-				resolvedItem.ArtifactDigests = []domain.Digest{resolvedItem.AgentClaims[0].Digest}
-				body, err := json.Marshal(resolvedItem)
-				if err != nil {
-					t.Fatal(err)
-				}
-				db, err := sql.Open("sqlite", dbPath)
-				if err != nil {
-					t.Fatal(err)
-				}
-				_, updateErr := db.ExecContext(ctx,
-					"UPDATE attention_items SET body = ? WHERE id = ?", string(body), item.ID,
-				)
-				closeErr := db.Close()
-				if updateErr != nil || closeErr != nil {
-					t.Fatal(errors.Join(updateErr, closeErr))
-				}
-			}
-			if tc.seedTask {
-				payload, err := json.Marshal(task)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
-					if _, _, err := tx.EnqueueOutbox(ctx, productionPublicationTaskKey(runID), KindProductionPublicationRequested, payload); err != nil {
-						return err
-					}
-					if tc.dispatchTask {
-						return tx.MarkOutboxDispatched(ctx, productionPublicationTaskKey(runID))
-					}
-					return nil
-				}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			request := signet.PublicationReevaluationRequest{
-				RunID: runID, ItemID: item.ID, ItemVersion: item.ItemVersion,
-				CommandID: command.CommandID, PRHeadSHA: item.PRHeadSHA,
-				TrustProfileDigest: profile.ProfileDigest, ReviewRound: 1,
-			}
-			if tc.mutateRequest != nil {
-				tc.mutateRequest(&request)
-			}
-			payload, err := json.Marshal(request)
-			if err != nil {
-				t.Fatal(err)
-			}
-			entry := store.QueueEntry{
-				IdempotencyKey: signet.PublicationReevaluationKey(runID, command.CommandID),
-				Kind:           signet.PublicationReevaluationRequestedKind, Payload: payload,
-			}
+			entry := seedReevaluationBoundary(t, st, dbPath, runID, "project-reevaluation-boundary", tc)
 			before, err := st.ServerState(ctx)
 			if err != nil {
 				t.Fatal(err)
@@ -2142,12 +2209,19 @@ func TestReconstructProductionReevaluationTaskFailsClosed(t *testing.T) {
 			} else if err == nil {
 				t.Fatalf("reconstruct succeeded: %#v", got)
 			}
+			if errors.Is(err, errReevaluationPredecessorPending) != tc.wantWaiting ||
+				(tc.wantWaiting || tc.wantMismatch) && !errors.Is(err, domain.ErrParentKeyMismatch) {
+				t.Fatalf("reconstruct error = %v, want waiting = %v", err, tc.wantWaiting)
+			}
 			after, err := st.ServerState(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if after != before {
 				t.Fatalf("read boundary moved state from %#v to %#v", before, after)
+			}
+			if tc.wantWaiting {
+				assertReevaluationWaits(t, st, runID, entry)
 			}
 			if tc.name == "wrong action" {
 				if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
@@ -2191,6 +2265,70 @@ func TestReconstructProductionReevaluationTaskFailsClosed(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// assertReevaluationWaits queues a genuine intent whose predecessor is
+// unfinished and runs both kinds of pass over it. The lane's goroutine for the
+// run is held, as it is while the predecessor's own work is under way.
+func assertReevaluationWaits(t *testing.T, st *store.Store, runID domain.RunID, entry store.QueueEntry) {
+	t.Helper()
+	ctx := t.Context()
+	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		_, _, err := tx.EnqueueOutbox(ctx, entry.IdempotencyKey, entry.Kind, entry.Payload)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	row := func() store.QueueEntry {
+		t.Helper()
+		var queued store.QueueEntry
+		if err := st.Read(ctx, func(tx *store.ReadTx) error {
+			var err error
+			queued, err = tx.GetOutbox(ctx, entry.IdempotencyKey)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return queued
+	}
+	queued := row()
+	workflow := &productionPublicationWorkflow{
+		store: st, now: func() time.Time { return time.Date(2026, 8, 29, 2, 0, 0, 0, time.UTC) },
+	}
+	before, err := st.ServerState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !workflow.holdRuns([]domain.RunID{runID}, func() {
+		if _, err := workflow.reconcile(ctx, true); err != nil {
+			t.Errorf("pass over a waiting reevaluation: %v", err)
+		}
+	}) {
+		t.Fatal("run is held already")
+	}
+	after, err := st.ServerState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after != before || !reflect.DeepEqual(row(), queued) {
+		t.Fatalf("pass over a waiting reevaluation moved state from %#v to %#v", before, after)
+	}
+	workflow.holdOnly = true
+	if _, err := workflow.reconcile(ctx, true); err != nil {
+		t.Fatalf("hold-only pass over a waiting reevaluation: %v", err)
+	}
+	if !reflect.DeepEqual(row(), queued) {
+		t.Fatal("hold-only pass changed a waiting reevaluation's row")
+	}
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		hold, held, err := tx.GetRunHold(ctx, runID)
+		if err == nil && (!held || hold.Reason != domain.HoldAttendedModeActive) {
+			t.Errorf("hold-only pass recorded hold %#v, %t; want the unfinished predecessor's", hold, held)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
