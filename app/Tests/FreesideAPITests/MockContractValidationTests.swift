@@ -1193,6 +1193,42 @@ import Testing
                 == "resolve_reenrollment lacks codex re-enrollment binding")
     }
 
+    @Test func hostLossBindingIsExactAndTypeScoped() {
+        var offered = AttentionFixtures.fixture(type: .system_health).item
+        offered.codex_reenrollment_recovery_binding = nil
+        offered.requested_decision = [.acknowledge, .declare_host_lost]
+        offered.host_loss_binding = .init(
+            value1: .init(
+                host_id: "mac-studio",
+                launches: [
+                    .init(invocation_id: "invocation-1", auth_identity_id: "claude-primary"),
+                    .init(invocation_id: "invocation-2", auth_identity_id: nil),
+                ]))
+        #expect(MockContractValidation.itemValidityBreach(offered) == nil)
+
+        var wrongType = AttentionFixtures.fixture(type: .spec_approval).item
+        wrongType.host_loss_binding = offered.host_loss_binding
+        #expect(
+            MockContractValidation.itemValidityBreach(wrongType)
+                == "host_loss_binding on a non-system_health item")
+
+        var unsorted = offered
+        unsorted.host_loss_binding?.value1.launches.reverse()
+        #expect(MockContractValidation.itemValidityBreach(unsorted) == "invalid host_loss_binding")
+
+        var missingAction = offered
+        missingAction.requested_decision.removeAll { $0 == .declare_host_lost }
+        #expect(
+            MockContractValidation.itemValidityBreach(missingAction)
+                == "host loss binding lacks declare_host_lost")
+
+        var missingBinding = offered
+        missingBinding.host_loss_binding = nil
+        #expect(
+            MockContractValidation.itemValidityBreach(missingBinding)
+                == "declare_host_lost lacks host loss binding")
+    }
+
     @Test func findingAdjudicationBindingIsExactAndTypeScoped() {
         let fixture = AttentionFixtures.fixture(type: .finding_adjudication).item
         #expect(MockContractValidation.itemValidityBreach(fixture) == nil)

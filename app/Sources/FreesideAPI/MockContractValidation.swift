@@ -688,6 +688,22 @@ enum MockContractValidation {
         } else if item.requested_decision.contains(.resolve_reenrollment) {
             return "resolve_reenrollment lacks codex re-enrollment binding"
         }
+        if let loss = item.host_loss_binding?.value1 {
+            if item._type != .system_health {
+                return "host_loss_binding on a non-system_health item"
+            }
+            let launches = loss.launches.map(\.invocation_id)
+            if loss.host_id.isEmpty || launches.isEmpty || launches.contains(where: \.isEmpty)
+                || zip(launches, launches.dropFirst()).contains(where: { $0 >= $1 })
+            {
+                return "invalid host_loss_binding"
+            }
+            if !item.requested_decision.contains(.declare_host_lost) {
+                return "host loss binding lacks declare_host_lost"
+            }
+        } else if item.requested_decision.contains(.declare_host_lost) {
+            return "declare_host_lost lacks host loss binding"
+        }
         if let recovery = item.review_configuration_recovery?.value1 {
             if item._type != .review_configuration {
                 return "review_configuration_recovery on a non-review_configuration item"

@@ -649,6 +649,10 @@ func (s *Service) submitDecisionTransaction(ctx context.Context, in ClientComman
 				if err := s.applyCodexReenrollmentRecovery(ctx, tx, command, item, status); err != nil {
 					return fmt.Errorf("submit command %q: %w", command.CommandID, err)
 				}
+			case outcomeDeclaresHostLost:
+				if err := s.applyDeclareHostLost(ctx, tx, command, item, status); err != nil {
+					return fmt.Errorf("submit command %q: %w", command.CommandID, err)
+				}
 			case outcomeAdjudicatesFindings:
 				if err := validateReviewDisputeDecision(command, item); err != nil {
 					return err
@@ -787,6 +791,9 @@ const (
 	// outcomeResolvesReenrollment: conclude the revoked-identity marker and
 	// append its latest-verified-operation-bound recovery transition.
 	outcomeResolvesReenrollment
+	// outcomeDeclaresHostLost: set the host's lost condition and conclude the
+	// notice with its binding kept (issue #2167; applyDeclareHostLost).
+	outcomeDeclaresHostLost
 	// Finding-adjudication outcomes validate the typed choice against the
 	// displayed binding before concluding the item.
 	outcomeAcceptsRecommendedRoute
@@ -945,6 +952,8 @@ func actionOutcome(action domain.Action) (domain.ItemStatus, outcomeKind) {
 		return domain.StatusResolved, outcomeAdoptsReviewConfiguration
 	case domain.ActionResolveReenrollment:
 		return domain.StatusResolved, outcomeResolvesReenrollment
+	case domain.ActionDeclareHostLost:
+		return domain.StatusResolved, outcomeDeclaresHostLost
 	case domain.ActionAcceptRecommendedRoute:
 		return domain.StatusResolved, outcomeAcceptsRecommendedRoute
 	case domain.ActionChooseAlternativeRoute:

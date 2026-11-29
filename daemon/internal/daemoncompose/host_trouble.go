@@ -114,15 +114,28 @@ type hostTroubleNotice struct {
 	key       string
 	condition domain.ExecutionHostCondition
 	reason    string
+	// loss is what declaring the host lost would cover, and nil when the
+	// notice doesn't offer that.
+	loss *domain.HostLossBinding
 }
 
-// shows reports whether item already shows the notice.
-func (n hostTroubleNotice) shows(item domain.AttentionItem) bool { return item.Reason == n.reason }
+// shows reports whether item already shows the notice. Its actions follow
+// from the binding, so they need no comparison of their own.
+func (n hostTroubleNotice) shows(item domain.AttentionItem) bool {
+	return item.Reason == n.reason && item.HostLossBinding.Equal(n.loss)
+}
 
 // show puts the notice's content on item.
 func (n hostTroubleNotice) show(item domain.AttentionItem) domain.AttentionItem {
-	item.Reason = n.reason
+	item.Reason, item.RequestedDecision, item.HostLossBinding = n.reason, n.actions(), n.loss
 	return item
+}
+
+func (n hostTroubleNotice) actions() []domain.Action {
+	if n.loss == nil {
+		return []domain.Action{domain.ActionAcknowledge}
+	}
+	return []domain.Action{domain.ActionAcknowledge, domain.ActionDeclareHostLost}
 }
 
 // hostTroublePlan is what a pass changes.
@@ -243,7 +256,7 @@ func hostTroubleItem(
 		ID:        domain.ItemID(fmt.Sprintf("%s-%d", notice.key, state.Revision+1)),
 		ProjectID: "project-system", Subject: subject,
 		Type: domain.AttentionSystemHealth, Priority: domain.PriorityHigh, Reason: notice.reason,
-		RequestedDecision: []domain.Action{domain.ActionAcknowledge},
+		RequestedDecision: notice.actions(), HostLossBinding: notice.loss,
 		HealthDiagnostic: &domain.HealthDiagnostic{
 			Code: "execution_host_" + string(notice.condition), Impairs: domain.ImpairedCapabilityNone,
 		},
@@ -264,11 +277,15 @@ func hostTroubleNoticeFor(
 			return hostTroubleNotice{}, err
 		}
 	}
-	return hostTroubleNotice{
+	notice := hostTroubleNotice{
 		key:       fmt.Sprintf("%s%s-%s", hostTroubleItemPrefix, condition, host.ID),
 		condition: condition,
 		reason:    hostTroubleReason(host, condition, launches),
-	}, nil
+	}
+	if !hostIn(host, domain.ExecutionHostLost) {
+		notice.loss = domain.NewHostLossBinding(host.ID, launches)
+	}
+	return notice, nil
 }
 
 // hostTroubleReason is a notice's text: what the state closes, what the host
@@ -295,15 +312,20 @@ func hostTroubleReason(
 		domain.ExecutionHostMemoryPressure, domain.ExecutionHostNoDesktopControl, domain.ExecutionHostNoSimulator:
 	}
 	var held string
-	if len(launches) > 0 {
+	switch {
+	case hostIn(host, domain.ExecutionHostLost):
+		held = "It was declared lost, so its attempts end without asking it, and it stays closed until " +
+			"a report it sends on its return names nothing left over. "
+	case len(launches) > 0:
 		ids := make([]string, len(launches))
 		for i, launch := range launches {
 			ids[i] = string(launch.InvocationID)
 		}
-		held = fmt.Sprintf("It holds %d launches that keep their identity and their place there until it returns: %s. ",
-			len(launches), strings.Join(ids, ", "))
+		held = fmt.Sprintf("It holds %d launches that keep their identity and their place there "+
+			"until it returns or you declare it lost: %s. ", len(launches), strings.Join(ids, ", "))
 		if len(launches) == 1 {
-			held = fmt.Sprintf("It holds launch %s, which keeps its identity and its place there until it returns. ", ids[0])
+			held = fmt.Sprintf("It holds launch %s, which keeps its identity and its place there "+
+				"until it returns or you declare it lost. ", ids[0])
 		}
 	}
 	return fmt.Sprintf("Execution host %s (%s) takes no new %s: %s. %s%s "+

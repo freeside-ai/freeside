@@ -934,6 +934,23 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	hostLossIdentity := domain.AuthIdentityID("claude-primary")
+	hostLossItem, err := domain.NewAttentionItem(domain.AttentionItemInput{
+		ID: "item-host-loss", ProjectID: "project-system",
+		Subject: domain.Subject{Type: domain.SubjectSystem, ID: "daemon"},
+		Type:    domain.AttentionSystemHealth, Priority: domain.PriorityHigh,
+		Reason:            "Execution host studio (host-1) takes no new launches",
+		RequestedDecision: []domain.Action{domain.ActionAcknowledge, domain.ActionDeclareHostLost},
+		HostLossBinding: &domain.HostLossBinding{HostID: "host-1", Launches: []domain.HostLossLaunch{
+			{InvocationID: "inv-1", AuthIdentityID: &hostLossIdentity},
+			{InvocationID: "inv-2"},
+		}},
+		ItemVersion: 1, InterruptionClass: domain.InterruptionExceptional,
+		Posture: &advisoryPosture, Status: domain.StatusOpen,
+	}, approved)
+	if err != nil {
+		t.Fatal(err)
+	}
 	reenrollmentCommandID := "command-resolve-reenrollment-1"
 	reenrollmentTransition := domain.CodexReenrollmentRecoveryTransition{
 		AuthIdentityID:       reenrollmentBinding.AuthIdentityID,
@@ -2886,6 +2903,7 @@ func TestGolden(t *testing.T) {
 		{"attention_item_review_configuration", configRecoveryItem},
 		{"attention_item_finding_adjudication", findingAdjudicationItem},
 		{"attention_item_codex_reenrollment", reenrollmentItem},
+		{"attention_item_host_loss", hostLossItem},
 		{"review_yield_history", yieldHistory},
 		{"review_yield_history_diff_metrics", yieldHistoryDiffMetrics},
 		{"review_yield_history_drift_verdict", yieldHistoryDriftVerdict},

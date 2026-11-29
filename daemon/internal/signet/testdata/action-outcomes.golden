@@ -208,5 +208,11 @@
     "status": "superseded",
     "kind": "retries_with_alternate_agent",
     "by_item_type": []
+  },
+  {
+    "action": "declare_host_lost",
+    "status": "resolved",
+    "kind": "declares_host_lost",
+    "by_item_type": []
   }
 ]

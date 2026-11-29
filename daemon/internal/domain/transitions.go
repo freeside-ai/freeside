@@ -208,6 +208,13 @@ func ValidateAttentionItemTransition(old, updated AttentionItem) error {
 		return fmt.Errorf("attention item %s: codex re-enrollment recovery binding cannot be attached in this transition: %w",
 			updated.ID, ErrImmutableTransition)
 	}
+	// The host loss binding follows the launches the host holds only while the
+	// item stays open; what a person declared lost is then fixed.
+	if !old.HostLossBinding.Equal(updated.HostLossBinding) &&
+		(old.Status != StatusOpen || updated.Status != StatusOpen) {
+		return fmt.Errorf("attention item %s: host loss binding would change as the item concludes: %w",
+			updated.ID, ErrImmutableTransition)
+	}
 	sameConfigRecovery, err := jsonEqual(old.ReviewConfigurationRecovery, updated.ReviewConfigurationRecovery)
 	if err != nil {
 		return fmt.Errorf("attention item %s: %w", updated.ID, err)

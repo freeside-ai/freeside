@@ -46,7 +46,7 @@ import Testing
             return .concludes(status)
         // Each concludes the item with the daemon's status; the rest of the
         // transaction (the trust reevaluation intent, the adjudication, the
-        // proposal ledger, the engine's retry) is server-side, and the client
+        // proposal ledger, the engine's retry, the host's condition) is server-side, and the client
         // shows only the conclusion. approve on an effect_proposal lands here
         // as starts_proposal, the outcome start has.
         case ("reruns_trust_evaluation", let status?),
@@ -58,7 +58,8 @@ import Testing
             ("answers_and_retries", let status?),
             ("returns_to_agent", let status?),
             ("retries_with_capabilities", let status?),
-            ("retries_with_alternate_agent", let status?):
+            ("retries_with_alternate_agent", let status?),
+            ("declares_host_lost", let status?):
             return .concludes(status)
         // The table says resolved, but the daemon's revise handler
         // supersedes the item with a revised replacement and starts it;

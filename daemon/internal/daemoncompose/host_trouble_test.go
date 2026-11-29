@@ -305,6 +305,71 @@ func TestHostTroubleNamesTheHeldLaunches(t *testing.T) {
 	}
 }
 
+// The unreachable notice offers the declaration only while the host holds a
+// launch and isn't lost, and its binding follows the launches.
+func TestHostTroubleOffersTheDeclaration(t *testing.T) {
+	t.Parallel()
+	st := troubleStore(t)
+	h := testTrouble(st)
+	a, b := holdLaunch(t, st.Store, "a"), holdLaunch(t, st.Store, "b")
+	key := troubleKey(domain.ExecutionHostUnreachable, namedTestHost)
+	setHostCondition(t, st.Store, namedTestHost, domain.ExecutionHostProofNotCurrent, true)
+	setHostCondition(t, st.Store, namedTestHost, domain.ExecutionHostUnreachable, true)
+	h.converges(t, st, 1)
+	// shows requires the one open unreachable notice to bind exactly the
+	// launches given, and to offer the declaration only if there are any.
+	shows := func(launches ...domain.InvocationID) domain.AttentionItem {
+		t.Helper()
+		items := troubleItems(t, st.Store)
+		item := items[key]
+		var bound []domain.InvocationID
+		if item.HostLossBinding != nil {
+			for _, launch := range item.HostLossBinding.Launches {
+				bound = append(bound, launch.InvocationID)
+			}
+		}
+		if !slices.Equal(bound, launches) || item.Offers(domain.ActionDeclareHostLost) != (len(launches) > 0) ||
+			!item.Offers(domain.ActionAcknowledge) {
+			t.Fatalf("notice = %+v, want it to offer the declaration over %v", item, launches)
+		}
+		other := items[troubleKey(domain.ExecutionHostProofNotCurrent, namedTestHost)]
+		if other.HostLossBinding != nil || other.Offers(domain.ActionDeclareHostLost) {
+			t.Fatalf("the proof notice offers the declaration: %+v", other)
+		}
+		return item
+	}
+	first := shows(a, b)
+	cancelLaunch(t, st.Store, a)
+	h.converges(t, st, 1)
+	left := shows(b)
+	if left.ID != first.ID {
+		t.Fatalf("the declaration moved to notice %s, want %s rewritten", left.ID, first.ID)
+	}
+
+	if err := st.Store.Write(t.Context(), func(tx *store.WriteTx) error {
+		return tx.PutDevice(t.Context(), domain.Device{
+			ID: "device-1", DisplayName: "Phone", Status: domain.DeviceActive, PairedAt: activeResourceTestTime,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := signet.NewService(st.Store).Submit(t.Context(), signet.ClientCommand{
+		CommandID: "declare", DeviceID: "device-1", ExpectedEntityVersion: int64(left.ItemVersion),
+		Payload: signet.DecisionPayload{
+			ItemID: left.ID, Action: domain.ActionDeclareHostLost, ItemVersion: left.ItemVersion,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The host is still unreachable, and nothing is left to declare.
+	h.converges(t, st, 1)
+	if lost := shows(); lost.ID == left.ID || !strings.Contains(lost.Reason, "declared lost") {
+		t.Fatalf("notice = %+v, want a new one that says the host was declared lost", lost)
+	}
+	cancelLaunch(t, st.Store, b)
+	h.converges(t, st, 0)
+}
+
 // The loop's first pass needs no change to act, and a change is shown at
 // once instead of at the next interval.
 func TestHostTroubleLoopFollowsChanges(t *testing.T) {

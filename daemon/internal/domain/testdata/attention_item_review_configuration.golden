@@ -62,6 +62,7 @@
   "alternate_agents": null,
   "elapsed_deadlines": null,
   "required_check": null,
+  "host_loss_binding": null,
   "item_version": 1,
   "interruption_class": "planned_gate",
   "conversation_id": null,

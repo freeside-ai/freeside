@@ -70,6 +70,7 @@ package enum ConclusionDisplay {
         case .recover_review: return "Review recovered."
         case .adopt_review_configuration: return "Review configuration adopted."
         case .resolve_reenrollment: return "Re-enrollment resolved."
+        case .declare_host_lost: return "Host declared lost."
         case .accept_recommended_route: return "Recommended route accepted."
         case .choose_alternative_route: return "Another route chosen."
         case .adjudicate_findings: return "Findings adjudicated."

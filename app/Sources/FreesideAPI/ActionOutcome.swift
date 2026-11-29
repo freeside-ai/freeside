@@ -36,7 +36,7 @@ public enum ActionOutcome: Equatable {
         case .approve, .stop, .finish_now, .apply_then_finish, .retry,
             .continue_under_policy,
             .accept_recommended_route, .choose_alternative_route, .adjudicate_findings,
-            .rerun_trust_evaluation, .start:
+            .rerun_trust_evaluation, .start, .declare_host_lost:
             return .concludes(.resolved)
         case .request_changes:
             return .concludes(.superseded)
