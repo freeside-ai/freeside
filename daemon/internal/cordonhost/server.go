@@ -712,7 +712,10 @@ func (s *Server) check(ctx context.Context, req *checkBody, staged string) *repl
 }
 
 // recoverCheck finds how a check ended on the backend. It never exports:
-// the backend's RecoverCheck has no export to run.
+// the backend's RecoverCheck has no export to run. A check this launcher has
+// received and whose run directory doesn't exist yet, because it is waiting
+// for the desktop or on its probe, may still start after its client has left,
+// so it is an end that isn't proven, never a run that doesn't exist.
 func (s *Server) recoverCheck(ctx context.Context, req *recoverCheckBody) *replyBody {
 	if err := checkOutputBound(req.MaxOutputBytes); err != nil {
 		return refuse(err)
@@ -720,6 +723,11 @@ func (s *Server) recoverCheck(ctx context.Context, req *recoverCheckBody) *reply
 	release := s.awake.hold()
 	defer release()
 	res, err := s.backend.RecoverCheck(ctx, cordon.CheckRecoverRequest{RunID: req.RunID, MaxOutputBytes: req.MaxOutputBytes})
+	if errors.Is(err, cordon.ErrNoRun) {
+		if _, statErr := os.Lstat(filepath.Join(s.seedRoot, req.RunID)); !errors.Is(statErr, os.ErrNotExist) {
+			err = fmt.Errorf("%w: %s was received and hasn't started", cordon.ErrRunEndUnproven, req.RunID)
+		}
+	}
 	if err != nil {
 		return refuse(err)
 	}

@@ -85,19 +85,6 @@ func liveForward(t *testing.T, h liveHost, key string) (*Forward, string) {
 	return forward, socket
 }
 
-// eventually polls cond until it holds or timeout passes. A live host's
-// timing is the network's, so the test waits on real time.
-func eventually(t *testing.T, timeout time.Duration, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("%s: not within %s", what, timeout)
-		}
-		time.Sleep(250 * time.Millisecond)
-	}
-}
-
 // TestLiveForwardReachesTheHost: a forward that pins another key never
 // comes up, so nothing reaches the launcher; the forward that pins the
 // host's key carries the suite's full pass; and a check started over it

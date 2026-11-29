@@ -235,7 +235,13 @@ func (w *productionPublicationWorkflow) verificationRooms(
 		if err != nil {
 			return verificationRoomSet{}, err
 		}
-		room := newCordonedCheckRoom(w.cordonedChecks, admission, binding, workspaceSHA, parsed, changes, routed...)
+		room, err := newCordonedCheckRoom(w.cordonedChecks, admission, binding, workspaceSHA, parsed, changes, routed...)
+		if err != nil {
+			return verificationRoomSet{}, &verificationReservationRefused{
+				invocationID: admission.InvocationID,
+				err:          productionPublicationRetryableError(errors.Join(errCordonedCheckUnavailable, err)),
+			}
+		}
 		for _, class := range routed {
 			set.rooms[class] = room
 		}

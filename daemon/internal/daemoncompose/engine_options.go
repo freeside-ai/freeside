@@ -66,9 +66,9 @@ type ProductionEngine struct {
 	// NamedHosts are the named hosts a gate is composed for, which admission
 	// offers cordoned writers on beside Cordon's.
 	NamedHosts []domain.ExecutionHostID
-	// CordonChecks, when set, is the port a cordoned self-check runs its
-	// commands through, on Cordon's host. It is set only with Cordon.
-	CordonChecks engine.CordonedCheckPort
+	// CordonChecks, when not empty, are the ports check launches run
+	// through, one for each composed host.
+	CordonChecks engine.CordonedCheckPorts
 	// Running is the daemon's count of in-process work, which the restart
 	// readiness read reports.
 	Running *engine.RunningWork
@@ -102,7 +102,7 @@ func (p ProductionEngine) Options() []engine.Option {
 	if len(p.NamedHosts) > 0 {
 		options = append(options, engine.WithNamedHosts(p.NamedHosts))
 	}
-	if p.CordonChecks != nil {
+	if len(p.CordonChecks) > 0 {
 		options = append(options, engine.WithCordonedChecks(p.CordonChecks))
 	}
 	if p.SelectImage != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
@@ -11,11 +12,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// CordonedCheckPort runs a cordoned self-check's recipe commands as check
-// launches on the daemon's host (docs/plan.md §5.7, Cordoned Verification):
-// one command per run, in a fresh copy of the verifier's workspace, under
-// the cordoned writer's rule file, with no agent and no credential. The
-// composition implements it over the cordon it composes.
+// CordonedCheckPort runs a verification's recipe commands as check launches
+// on one host (docs/plan.md §5.7, Cordoned Verification): one command per
+// run, in a fresh copy of the verifier's workspace, under the rule file of
+// the check's class, with no agent and no credential. The composition
+// implements it over each host's cordon.
 //
 // Errors follow the stage cordon port's: stage.ErrCordonNoRun for a run the
 // cordon never claimed, stage.ErrCordonEndUnproven for a run whose end it
@@ -72,17 +73,42 @@ type CordonedCheckEnd struct {
 	Reason string
 }
 
-// WithCordonedChecks gives the engine the port its cordoned self-checks run
-// through. It applies after WithCordonedWriters, whose daemon-host backend
-// is the one a check's admission reads its declaration and configuration
-// from. Without it a verification the selection rule sends to the
-// self-check holds.
-func WithCordonedChecks(port CordonedCheckPort) Option {
+// CordonedCheckPorts are the hosts checks can run on, each with its port. A
+// port offers its host nothing: admission picks the host, and an admission's
+// checks run, are recovered, and are released through that host's port alone.
+type CordonedCheckPorts map[domain.ExecutionHostID]CordonedCheckPort
+
+// errNoCheckPort is a check admission whose host has no port in this process,
+// so nothing can say whether its checks ended. It is never read as a run that
+// never started (stage.ErrCordonNoRun), so the admission keeps its place.
+var errNoCheckPort = errors.New("no check port is composed for the admission's host")
+
+// on is the port of admission's own host.
+func (p CordonedCheckPorts) on(admission domain.CordonedCheckAdmission) (CordonedCheckPort, error) {
+	port := p[admission.ExecutionHostID]
+	if port == nil {
+		return nil, fmt.Errorf("check admission %s on host %q: %w",
+			admission.InvocationID, admission.ExecutionHostID, errNoCheckPort)
+	}
+	return port, nil
+}
+
+// WithCordonedChecks gives the engine the ports its checks run through. It
+// applies after WithCordonedWriters, whose daemon-host backend is the one a
+// cordoned check's admission reads its declaration and configuration from.
+// Without a port for the host it needs, a verification the selection rule
+// sends to check launches holds.
+func WithCordonedChecks(ports CordonedCheckPorts) Option {
 	return func(e *Engine) error {
-		if port == nil {
-			return errors.New("with cordoned checks: nil port")
+		if len(ports) == 0 {
+			return errors.New("with cordoned checks: no ports")
 		}
-		e.cordonedChecks = port
+		for host, port := range ports {
+			if host == "" || port == nil {
+				return fmt.Errorf("with cordoned checks: host %q has no port", host)
+			}
+		}
+		e.cordonedChecks = maps.Clone(ports)
 		return nil
 	}
 }
@@ -103,7 +129,7 @@ var errCordonedCheckUnavailable = errors.New("the verification's cordoned self-c
 // in that host's cordoned count until releaseCordonedChecks proves every
 // check ended. What it re-checks, on every call:
 //
-//   - a check port and the daemon host's cordon are composed;
+//   - the daemon host's check port and cordon are composed;
 //   - the job is the task's own verification invocation
 //     (ownVerificationInvocation), never one a ward role runs under;
 //   - the operating mode is attended_dev or unattended;
@@ -130,7 +156,7 @@ func (e *Engine) admitCordonedCheck(
 		return domain.CordonedCheckAdmission{}, fmt.Errorf("cordoned check %s: %s: %w",
 			invocationID, reason, errCordonedCheckUnavailable)
 	}
-	if e.cordonedChecks == nil {
+	if e.cordonedChecks[domain.DaemonHostID] == nil {
 		return unavailable("no check port is composed", nil)
 	}
 	if e.admission == nil {

@@ -325,11 +325,12 @@ func (c *ClaudeComposition) cordonWriters() *cordon.Backend {
 	return c.cordon.Backend
 }
 
-// cordonChecks is the port cordoned self-checks run through, nil when no
-// cordon is configured. Checks run on the daemon's host only, until #3628.
-func (c *ClaudeComposition) cordonChecks() engine.CordonedCheckPort {
-	if c.daemonCordonGate == nil {
-		return nil
+// cordonChecks are the ports check launches run through: the gate of every
+// composed host, the daemon's among them when a cordon is configured.
+func (c *ClaudeComposition) cordonChecks() engine.CordonedCheckPorts {
+	ports := engine.CordonedCheckPorts{}
+	for host, gate := range c.cordonGates {
+		ports[host] = gate
 	}
-	return c.daemonCordonGate
+	return ports
 }

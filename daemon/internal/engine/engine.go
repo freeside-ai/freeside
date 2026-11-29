@@ -108,9 +108,9 @@ type Engine struct {
 	// newHostVerificationRoom builds the room an admitted host verification
 	// job runs in; it is set with hostVerification.
 	newHostVerificationRoom func() (verify.Room, error)
-	// cordonedChecks runs a cordoned self-check's commands (see
-	// WithCordonedChecks); nil means no verification can self-check.
-	cordonedChecks CordonedCheckPort
+	// cordonedChecks runs a verification's check launches on each host (see
+	// WithCordonedChecks); empty means no verification can self-check.
+	cordonedChecks CordonedCheckPorts
 	// derive supplies the per-attempt workspace and base when configured
 	// (see WithAdmissionDerivation); nil keeps the static environment.
 	derive AdmissionDerivation

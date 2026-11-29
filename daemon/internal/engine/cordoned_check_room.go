@@ -40,7 +40,8 @@ func CordonedCheckRunIDs(invocation domain.InvocationID, commands int) []string 
 
 // cordonedCheckRoom is the Tier A room that runs a verification's commands
 // as check launches under its admission (admitCordonedCheck). Its placement
-// is the admission's class and host. What it decides for each command:
+// is the admission's class and host, and port is that host's. What it decides
+// for each command:
 //
 //   - the run is named by the command's recipe ordinal, so the k-th Run is
 //     the k-th command routed to it that the change set doesn't skip, the
@@ -73,11 +74,16 @@ type cordonedCheckRoom struct {
 var _ verify.PlacedRoom = (*cordonedCheckRoom)(nil)
 
 // newCordonedCheckRoom builds the room for recipe's commands of the classes
-// routed, skipping the ones the change set skips, as verify does.
+// routed, skipping the ones the change set skips, as verify does. The checks
+// run through the port of the admission's own host.
 func newCordonedCheckRoom(
-	port CordonedCheckPort, admission domain.CordonedCheckAdmission, binding productionBinding,
+	ports CordonedCheckPorts, admission domain.CordonedCheckAdmission, binding productionBinding,
 	workspaceSHA string, recipe verify.Recipe, changes []importer.Change, routed ...verify.ExecutionClass,
-) *cordonedCheckRoom {
+) (*cordonedCheckRoom, error) {
+	port, err := ports.on(admission)
+	if err != nil {
+		return nil, err
+	}
 	skips := recipe.Skips(changes)
 	var ordinals []int
 	for i, command := range recipe.Commands {
@@ -89,7 +95,7 @@ func newCordonedCheckRoom(
 		port: port, admission: admission,
 		repository: binding.admission.Base.Repo, baseRef: binding.admission.Base.BaseRef,
 		workspaceSHA: workspaceSHA, ordinals: ordinals,
-	}
+	}, nil
 }
 
 func (r *cordonedCheckRoom) Placement() verify.Placement {
@@ -166,21 +172,30 @@ func checkStepResult(ctx context.Context, runID string, end CordonedCheckEnd) (v
 
 // releaseCordonedChecks ends a verification's check admission once every
 // check run it can have started has a proven end: none left under its name,
-// or one RecoverCheck returns an end for, which is then released. A run
-// whose end isn't proven, or a port or store failure, keeps the admission
-// and its place, the safe direction: an unproven check may still run. The
-// next pass's release of ended admissions tries again
-// (releaseEndedCordonedChecks). It runs
-// detached from the pass and bounded like a room's cleanup, so a pass
-// canceled at shutdown doesn't turn a provable end into a held place.
+// or one RecoverCheck returns an end for, which is then released. It asks the
+// admission's own host alone, since no other host knows the run. A host with
+// no port, one that doesn't answer, a run whose end isn't proven, or a store
+// failure keeps the admission and its place, the safe direction: an unproven
+// check may still run. The next pass's release of ended admissions tries again
+// (releaseEndedCordonedChecks). It runs detached from the pass and bounded
+// like a room's cleanup, so a pass canceled at shutdown doesn't turn a
+// provable end into a held place.
 func (w *productionPublicationWorkflow) releaseCordonedChecks(
 	ctx context.Context, admission domain.CordonedCheckAdmission,
 ) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ward.VerificationCleanupTimeout)
 	defer cancel()
+	port, err := w.cordonedChecks.on(admission)
+	if err != nil {
+		if w.logger != nil {
+			w.logger.Warn("cordoned check place kept: its host can't be asked",
+				"invocation", admission.InvocationID, "host", admission.ExecutionHostID, "error", err)
+		}
+		return nil
+	}
 	var ended []string
 	for _, runID := range CordonedCheckRunIDs(admission.InvocationID, admission.Commands) {
-		_, err := w.cordonedChecks.RecoverCheck(ctx, runID)
+		_, err := port.RecoverCheck(ctx, runID)
 		if errors.Is(err, stage.ErrCordonNoRun) {
 			continue
 		}
@@ -194,7 +209,7 @@ func (w *productionPublicationWorkflow) releaseCordonedChecks(
 		ended = append(ended, runID)
 	}
 	if len(ended) != 0 {
-		w.cordonedChecks.ReleaseFinished(ctx, ended)
+		port.ReleaseFinished(ctx, ended)
 	}
 	return w.store.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.EndCordonedCheck(ctx, admission.InvocationID, w.now().UTC())
@@ -304,7 +319,7 @@ func verificationCommands(
 func (w *productionPublicationWorkflow) releaseEndedCordonedChecks(
 	ctx context.Context, pendingRuns map[domain.RunID]bool, pendingKnown bool,
 ) ([]<-chan struct{}, error) {
-	if w.cordonedChecks == nil || !pendingKnown {
+	if len(w.cordonedChecks) == 0 || !pendingKnown {
 		return nil, nil
 	}
 	var ended []domain.CordonedCheckAdmission

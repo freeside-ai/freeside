@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,10 +21,12 @@ import (
 // it. RecoverCheck returns ends[runID], ErrCordonEndUnproven for a run named
 // in unproven, and ErrCordonNoRun otherwise.
 type fakeCheckPort struct {
-	mu        sync.Mutex
-	end       CordonedCheckEnd
-	ends      map[string]CordonedCheckEnd
-	unproven  map[string]bool
+	mu       sync.Mutex
+	end      CordonedCheckEnd
+	ends     map[string]CordonedCheckEnd
+	unproven map[string]bool
+	// err is what RecoverCheck returns of every run.
+	err       error
 	checks    []CordonedCheck
 	recovered []string
 	released  []string
@@ -45,6 +48,9 @@ func (p *fakeCheckPort) RecoverCheck(_ context.Context, runID string) (CordonedC
 	defer p.mu.Unlock()
 	p.recovered = append(p.recovered, runID)
 	p.events = append(p.events, "recover "+runID)
+	if p.err != nil {
+		return CordonedCheckEnd{}, p.err
+	}
 	if p.unproven[runID] {
 		return CordonedCheckEnd{}, stage.ErrCordonEndUnproven
 	}
@@ -153,11 +159,12 @@ func TestCordonedSelfCheckAdmitsRunsAndReleases(t *testing.T) {
 		t.Fatal("the cordoned writer did not start")
 	}
 	port := &fakeCheckPort{end: CordonedCheckEnd{EndedBy: stage.CordonEndedByExited, ExitCode: 3, Output: []byte("fail\n")}}
-	engine.cordonedChecks = port
+	ports := CordonedCheckPorts{domain.DaemonHostID: port}
+	engine.cordonedChecks = ports
 	running := NewRunningWork()
 	w := &productionPublicationWorkflow{
 		store: f.store, attention: f.signet, now: func() time.Time { return *f.now }, running: running,
-		cordonedChecks: port, admitCordonedCheck: engine.admitCordonedCheck,
+		cordonedChecks: ports, admitCordonedCheck: engine.admitCordonedCheck,
 	}
 	task := verificationTask(c.runID, c.id)
 	invocation := task.verificationInvocationID()
@@ -348,7 +355,7 @@ func TestCordonedSelfCheckAdmitsRunsAndReleases(t *testing.T) {
 	// its run's task is still pending, but no pass runs those checks
 	// again, so the next pass's release frees the place once the end is
 	// proven.
-	engine.cordonedChecks = port
+	engine.cordonedChecks = ports
 	if _, err := rooms(); err != nil {
 		t.Fatalf("verificationRooms to reopen the place = %v", err)
 	}
@@ -402,6 +409,70 @@ func checksEqual(a, b CordonedCheck) bool {
 	return a.Class == b.Class && a.RunID == b.RunID && a.Workspace == b.Workspace && a.Repository == b.Repository &&
 		a.BaseRef == b.BaseRef && a.BaseSHA == b.BaseSHA && slices.Equal(a.Argv, b.Argv) &&
 		a.OperatingMode == b.OperatingMode
+}
+
+// TestChecksAreReleasedByTheirOwnHost: a place is given back only on the word
+// of its admission's host. The daemon's host would say no such run ever
+// started, and is never asked; a host with no port, or one that doesn't
+// answer, keeps the place, and so does a room built on it.
+func TestChecksAreReleasedByTheirOwnHost(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newInputFilesFixture(t)
+	addRunnerHost(t, f.store, "studio")
+	class := domain.BackendUncordonedSimulatorHostProcess
+	admission := domain.CordonedCheckAdmission{
+		InvocationID: "verify-studio", RunID: f.run.ID, IsolationClass: class, ExecutionHostID: "studio",
+		BackendConfigurationDigest: domain.Digest("sha256:" + strings.Repeat("c", 64)),
+		OperatingMode:              domain.ModeAttendedDev, Commands: 1, AdmittedAt: agentTestAt,
+	}
+	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+		_, err := tx.AdmitCordonedCheck(ctx, admission, domain.UncordonedCapabilities(class))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	daemon, studio := &fakeCheckPort{}, &fakeCheckPort{}
+	w := &productionPublicationWorkflow{store: f.store, now: func() time.Time { return agentTestAt }}
+	release := func() bool {
+		t.Helper()
+		if err := w.releaseCordonedChecks(ctx, admission); err != nil {
+			t.Fatal(err)
+		}
+		var stored domain.CordonedCheckAdmission
+		if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+			var err error
+			stored, _, err = tx.CordonedCheckAdmission(ctx, admission.InvocationID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return stored.EndedAt != nil
+	}
+	w.cordonedChecks = CordonedCheckPorts{domain.DaemonHostID: daemon}
+	if release() {
+		t.Fatal("a host with no port gave the place back")
+	}
+	recipe := verify.Recipe{Commands: []verify.Command{{Argv: []string{"make"}, Class: verify.ClassMacOSHost}}}
+	if _, err := newCordonedCheckRoom(w.cordonedChecks, admission, productionBinding{}, "sha", recipe, nil, verify.ClassMacOSHost); !errors.Is(err, errNoCheckPort) {
+		t.Fatalf("a room on a host with no port = %v, want errNoCheckPort", err)
+	}
+	w.cordonedChecks["studio"] = studio
+	studio.err = errors.New("the forward is down")
+	if release() {
+		t.Fatal("a host that doesn't answer gave the place back")
+	}
+	studio.err = nil
+	studio.ends = map[string]CordonedCheckEnd{cordonedCheckRunID(admission.InvocationID, 0): {EndedBy: stage.CordonEndedByExited}}
+	if !release() {
+		t.Fatal("a proven end on the admission's host kept the place")
+	}
+	if len(daemon.events) != 0 {
+		t.Fatalf("the daemon's host was asked: %v", daemon.events)
+	}
+	if want := []string{cordonedCheckRunID(admission.InvocationID, 0)}; !slices.Equal(studio.released, want) {
+		t.Fatalf("released %v on the admission's host, want %v", studio.released, want)
+	}
 }
 
 // TestCordonedCheckRoomEnds: a check's exit is the step's result, a stall
@@ -464,8 +535,12 @@ func TestCordonedCheckRoomEnds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	room := newCordonedCheckRoom(port, domain.CordonedCheckAdmission{InvocationID: invocation, Commands: 2},
+	room, err := newCordonedCheckRoom(CordonedCheckPorts{domain.DaemonHostID: port},
+		domain.CordonedCheckAdmission{InvocationID: invocation, ExecutionHostID: domain.DaemonHostID, Commands: 2},
 		productionBinding{}, "sha", recipe, nil, verify.ClassMacOSHost)
+	if err != nil {
+		t.Fatal(err)
+	}
 	got, err := room.Run(context.Background(), "/work", []string{"/usr/bin/true"})
 	if err != nil || got.ExitCode != 1 {
 		t.Fatalf("Run = %+v, %v; want the new check's exit 1, not the left run's 0", got, err)

@@ -1220,6 +1220,58 @@ func TestRecoverCheckCarriesItsEndAndRefusals(t *testing.T) {
 	}
 }
 
+// TestAReceivedCheckIsNeverReadAsNoRun: a check whose client left before its
+// run directory existed may still start, so recovering it proves no end until
+// the launcher is done with it.
+func TestAReceivedCheckIsNeverReadAsNoRun(t *testing.T) {
+	t.Parallel()
+	began, release := make(chan struct{}), make(chan struct{})
+	backend := &fakeServed{digest: digestOf("config")}
+	backend.check = func(context.Context, cordon.CheckRequest) (cordon.CheckResult, error) {
+		close(began)
+		<-release
+		return cordon.CheckResult{}, errors.New("its probe failed")
+	}
+	backend.recoverCheck = func(context.Context, cordon.CheckRecoverRequest) (cordon.CheckResult, error) {
+		return cordon.CheckResult{}, cordon.ErrNoRun
+	}
+	s := serve(t, "build", backend)
+	leaving := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	left := make(chan error, 1)
+	go func() {
+		_, err := leaving.Check(t.Context(), checkRequest("check-1"))
+		left <- err
+	}()
+	<-began
+	leaving.Detach()
+	if err := <-left; err == nil {
+		t.Fatal("a check whose client left has an end")
+	}
+	c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	req := cordon.CheckRecoverRequest{RunID: "check-1", MaxOutputBytes: 1 << 10}
+	if _, err := c.RecoverCheck(t.Context(), req); !errors.Is(err, cordon.ErrRunEndUnproven) {
+		t.Fatalf("RecoverCheck of a check the launcher holds = %v, want an unproven end", err)
+	}
+	close(release)
+	eventually(t, time.Minute, "the launcher to be done with the check", func() bool {
+		_, err := c.RecoverCheck(t.Context(), req)
+		return errors.Is(err, cordon.ErrNoRun)
+	})
+}
+
+// eventually polls cond until it holds or timeout passes. What it waits on
+// happens in another process or behind a socket, so it waits on real time.
+func eventually(t *testing.T, timeout time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: not within %s", what, timeout)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
 // TestDeviceHoldCrossesOnlyWellFormed shows a hold returns as the launcher's
 // backend gave it, none as nil, and one that isn't a known reason and device
 // identifiers is refused rather than shown.
