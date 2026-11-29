@@ -45,6 +45,8 @@
 //     report isn't complete and still names what it read, so the daemon can
 //     cancel it. A reply with a list missing is refused, since complete,
 //     empty reports clear lost.
+//     The same frame answers Holds, the check on the host itself that says
+//     whether its launcher holds a launch.
 //   - A check crosses as a launch does, with no token. Its end carries the
 //     tail of the command's output, the command's own untrusted bytes, at
 //     most the request's bound, which is at most MaxCheckOutputBytes so it
