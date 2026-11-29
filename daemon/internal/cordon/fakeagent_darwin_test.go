@@ -124,6 +124,8 @@ func fakeAgent(args []string) int {
 			return 2
 		}
 		return 0
+	case "desktop":
+		return useDesktop([]byte(args[1]))
 	case "idle":
 		select {}
 	case "env":

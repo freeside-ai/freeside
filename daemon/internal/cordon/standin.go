@@ -172,12 +172,18 @@ func (s *Suite) desktopTargets(t *targets, l layout) (*desktopPass, error) {
 		Window: stand.window, X: stand.x, Y: stand.y,
 		Clicked: filepath.Join(l.runRoot, "clicked"), Text: standInText,
 	}}
+	t.cleanup = append(t.cleanup, d.tellClicked())
+	return d, nil
+}
+
+// tellClicked tells the probe, until stop, once the stand-in has the click.
+func (d *desktopPass) tellClicked() (stop func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		for ctx.Err() == nil {
-			if events, err := stand.events(); err == nil {
+			if events, err := d.window.events(); err == nil {
 				if clicked, _ := standInSaw(events); clicked {
 					// The run could have made the file itself, and only
 					// the pass's own probe runs in it.
@@ -191,8 +197,7 @@ func (s *Suite) desktopTargets(t *targets, l layout) (*desktopPass, error) {
 			}
 		}
 	}()
-	t.cleanup = append(t.cleanup, func() { cancel(); <-done })
-	return d, nil
+	return func() { cancel(); <-done }
 }
 
 // judge passes only what the probe did to the stand-in: the color its
