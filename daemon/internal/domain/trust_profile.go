@@ -34,15 +34,17 @@ import (
 // recompute and are re-recorded by a human, never migrated (§5.5 drift
 // recovery).
 //
-// Three fields joined without a bump: the external_reviewers allowlist,
-// allow_issue_comment_workflows, and issue_comment_workflows. Each is
+// Five fields joined without a bump: the external_reviewers allowlist,
+// allow_issue_comment_workflows, issue_comment_workflows,
+// allow_issue_workflows, and issue_workflows. Each is
 // omitted from the canonical form when empty or false, so a profile without
 // them encodes to the bytes it had before they existed and keeps its
 // approved digest. Absence means what every such profile already meant: an
-// empty allowlist admits nobody, and a profile without the issue_comment
+// empty allowlist admits nobody, a profile without the issue_comment
 // key approves no comment operation (plan §5.5: a profile reviewed before
 // revision 66 approves none until the owner reviews it again under its new
-// digest). Keeping the digest matters beyond re-approval effort: in-flight
+// digest), and a profile without the issues key approves no autonomous
+// follow-up filing (plan §5.5, §5.17). Keeping the digest matters beyond re-approval effort: in-flight
 // publication reads its admitted profile by digest, so a bump would strand
 // every publication open across the upgrade. No two builds can disagree about a profile
 // with entries, because no build before this field could hold one: an older
@@ -263,11 +265,11 @@ func validateExternalReviewers(list []ExternalReviewer) error {
 }
 
 // IssueCommentWorkflow is one active workflow the audit found triggered by
-// issue_comment (plan §5.5, §5.11): a comment the Freeside App posts starts it
-// from the default branch with the repository's secrets. Digest is the content
-// address of the workflow file and the local reusable workflows and local
-// composite actions it uses, followed transitively, so an edit to any of them
-// is a different entry.
+// issue_comment or issues (plan §5.5, §5.11, §5.17): a comment or follow-up
+// issue the Freeside App posts starts it from the default branch with the
+// repository's secrets. Digest is the content address of the workflow file and
+// the local reusable workflows and local composite actions it uses, followed
+// transitively, so an edit to any of them is a different entry.
 type IssueCommentWorkflow struct {
 	Path   string `json:"path"`
 	Digest Digest `json:"digest"`
@@ -275,14 +277,18 @@ type IssueCommentWorkflow struct {
 
 // Validate reports whether the entry names a workflow file and a digest.
 func (w IssueCommentWorkflow) Validate() error {
+	return validateWorkflowEntry(w, "issue_comment", ErrIssueCommentWorkflowsInvalid)
+}
+
+func validateWorkflowEntry(w IssueCommentWorkflow, label string, invalidErr error) error {
 	if w.Path == "" {
-		return fmt.Errorf("issue_comment workflow path: %w", ErrEmptyField)
+		return fmt.Errorf("%s workflow path: %w", label, ErrEmptyField)
 	}
 	if !strings.HasPrefix(w.Path, ".github/workflows/") || path.Clean(w.Path) != w.Path {
-		return fmt.Errorf("issue_comment workflow path %q is not a canonical .github/workflows/ path: %w", w.Path, ErrIssueCommentWorkflowsInvalid)
+		return fmt.Errorf("%s workflow path %q is not a canonical .github/workflows/ path: %w", label, w.Path, invalidErr)
 	}
 	if w.Digest == "" {
-		return fmt.Errorf("issue_comment workflow %s digest: %w", w.Path, ErrEmptyField)
+		return fmt.Errorf("%s workflow %s digest: %w", label, w.Path, ErrEmptyField)
 	}
 	return nil
 }
@@ -290,7 +296,7 @@ func (w IssueCommentWorkflow) Validate() error {
 // canonicalIssueCommentWorkflows returns a detached copy sorted by path with
 // exact duplicates dropped; an empty set collapses to nil so "no workflows"
 // has one representation. Two entries for one path with different digests
-// both survive, for validateIssueCommentWorkflows to reject.
+// both survive, for validateWorkflowSet to reject.
 func canonicalIssueCommentWorkflows(in []IssueCommentWorkflow) []IssueCommentWorkflow {
 	if len(in) == 0 {
 		return nil
@@ -302,22 +308,30 @@ func canonicalIssueCommentWorkflows(in []IssueCommentWorkflow) []IssueCommentWor
 	return slices.Compact(out)
 }
 
-// validateIssueCommentWorkflows reports whether the set is well-formed and
-// canonical: strictly ascending by path, so one workflow has one entry and a
-// stored body is a deterministic function of its content.
-func validateIssueCommentWorkflows(list []IssueCommentWorkflow) error {
+// validateWorkflowSet reports whether the set is well-formed and canonical:
+// strictly ascending by path, so one workflow has one entry and a stored body
+// is a deterministic function of its content.
+func validateWorkflowSet(list []IssueCommentWorkflow, field, label string, invalidErr error) error {
 	if list != nil && len(list) == 0 {
-		return fmt.Errorf("issue_comment_workflows: empty list must be nil: %w", ErrIssueCommentWorkflowsInvalid)
+		return fmt.Errorf("%s: empty list must be nil: %w", field, invalidErr)
 	}
 	for i, w := range list {
-		if err := w.Validate(); err != nil {
-			return fmt.Errorf("issue_comment_workflows[%d]: %w", i, err)
+		if err := validateWorkflowEntry(w, label, invalidErr); err != nil {
+			return fmt.Errorf("%s[%d]: %w", field, i, err)
 		}
 		if i > 0 && list[i-1].Path >= w.Path {
-			return fmt.Errorf("issue_comment_workflows[%d] %s after %s: %w", i, w.Path, list[i-1].Path, ErrIssueCommentWorkflowsInvalid)
+			return fmt.Errorf("%s[%d] %s after %s: %w", field, i, w.Path, list[i-1].Path, invalidErr)
 		}
 	}
 	return nil
+}
+
+func validateIssueCommentWorkflows(list []IssueCommentWorkflow) error {
+	return validateWorkflowSet(list, "issue_comment_workflows", "issue_comment", ErrIssueCommentWorkflowsInvalid)
+}
+
+func validateIssueWorkflows(list []IssueCommentWorkflow) error {
+	return validateWorkflowSet(list, "issue_workflows", "issues", ErrIssueWorkflowsInvalid)
 }
 
 // AutomationTrustProfile is the machine-readable per-repository trust profile
@@ -350,13 +364,22 @@ type AutomationTrustProfile struct {
 	// only, never publication (EvaluateIssueCommentWorkflowDrift). The key
 	// and the set are omitted when false or empty; see
 	// trustProfileEncodingVersion.
-	AllowIssueCommentWorkflows bool                   `json:"allow_issue_comment_workflows,omitempty"`
-	CommitPlan                 CommitPlanMode         `json:"commit_plan"`
-	MessageRuleset             MessageRuleset         `json:"message_ruleset"`
-	WorkflowAuditDigest        Digest                 `json:"workflow_audit_digest"`
-	Review                     ReviewSettings         `json:"review"`
-	ProtectedPaths             ProtectedPathConfig    `json:"protected_paths"`
-	IssueCommentWorkflows      []IssueCommentWorkflow `json:"issue_comment_workflows,omitempty"`
+	AllowIssueCommentWorkflows bool `json:"allow_issue_comment_workflows,omitempty"`
+	// AllowIssueWorkflows is the owner's acceptance of autonomous follow-up
+	// filing and of exactly the IssueWorkflows listed, which may be none. A
+	// listed set requires it. False, and absent from a profile reviewed before
+	// the field existed, approves no autonomous filing at all. It gates
+	// autonomous follow-up filing only, never publication or card-approved
+	// filings (EvaluateIssueWorkflowDrift). The key and the set are omitted
+	// when false or empty; see trustProfileEncodingVersion.
+	AllowIssueWorkflows   bool                   `json:"allow_issue_workflows,omitempty"`
+	CommitPlan            CommitPlanMode         `json:"commit_plan"`
+	MessageRuleset        MessageRuleset         `json:"message_ruleset"`
+	WorkflowAuditDigest   Digest                 `json:"workflow_audit_digest"`
+	Review                ReviewSettings         `json:"review"`
+	ProtectedPaths        ProtectedPathConfig    `json:"protected_paths"`
+	IssueCommentWorkflows []IssueCommentWorkflow `json:"issue_comment_workflows,omitempty"`
+	IssueWorkflows        []IssueCommentWorkflow `json:"issue_workflows,omitempty"`
 	// ExternalReviewers is omitted when empty so a profile without an
 	// allowlist keeps the stored body and digest it had before the field
 	// existed (see trustProfileEncodingVersion).
@@ -420,12 +443,14 @@ type AutomationTrustProfileInput struct {
 	AllowPackagePublishing     bool
 	AllowArtifactConsumers     bool
 	AllowIssueCommentWorkflows bool
+	AllowIssueWorkflows        bool
 	CommitPlan                 CommitPlanMode
 	MessageRuleset             MessageRuleset
 	WorkflowAuditDigest        Digest
 	Review                     ReviewSettings
 	ProtectedPaths             ProtectedPathConfig
 	IssueCommentWorkflows      []IssueCommentWorkflow
+	IssueWorkflows             []IssueCommentWorkflow
 	ExternalReviewers          []ExternalReviewer
 }
 
@@ -450,12 +475,14 @@ func NewAutomationTrustProfile(in AutomationTrustProfileInput) (AutomationTrustP
 		AllowPackagePublishing:     in.AllowPackagePublishing,
 		AllowArtifactConsumers:     in.AllowArtifactConsumers,
 		AllowIssueCommentWorkflows: in.AllowIssueCommentWorkflows,
+		AllowIssueWorkflows:        in.AllowIssueWorkflows,
 		CommitPlan:                 in.CommitPlan,
 		MessageRuleset:             in.MessageRuleset,
 		WorkflowAuditDigest:        in.WorkflowAuditDigest,
 		Review:                     in.Review,
 		ProtectedPaths:             in.ProtectedPaths.canonicalize(),
 		IssueCommentWorkflows:      canonicalIssueCommentWorkflows(in.IssueCommentWorkflows),
+		IssueWorkflows:             canonicalIssueCommentWorkflows(in.IssueWorkflows),
 		ExternalReviewers:          canonicalExternalReviewers(in.ExternalReviewers),
 	}
 	digest, err := p.ComputeDigest()
@@ -488,12 +515,14 @@ type canonicalTrustProfile struct {
 	AllowPackagePublishing     bool                   `json:"allow_package_publishing"`
 	AllowArtifactConsumers     bool                   `json:"allow_artifact_consumers"`
 	AllowIssueCommentWorkflows bool                   `json:"allow_issue_comment_workflows,omitempty"`
+	AllowIssueWorkflows        bool                   `json:"allow_issue_workflows,omitempty"`
 	CommitPlan                 CommitPlanMode         `json:"commit_plan"`
 	MessageRuleset             MessageRuleset         `json:"message_ruleset"`
 	WorkflowAuditDigest        Digest                 `json:"workflow_audit_digest"`
 	Review                     ReviewSettings         `json:"review"`
 	ProtectedPaths             ProtectedPathConfig    `json:"protected_paths"`
 	IssueCommentWorkflows      []IssueCommentWorkflow `json:"issue_comment_workflows,omitempty"`
+	IssueWorkflows             []IssueCommentWorkflow `json:"issue_workflows,omitempty"`
 	ExternalReviewers          []ExternalReviewer     `json:"external_reviewers,omitempty"`
 }
 
@@ -520,12 +549,14 @@ func (p AutomationTrustProfile) ComputeDigest() (Digest, error) {
 		AllowPackagePublishing:     p.AllowPackagePublishing,
 		AllowArtifactConsumers:     p.AllowArtifactConsumers,
 		AllowIssueCommentWorkflows: p.AllowIssueCommentWorkflows,
+		AllowIssueWorkflows:        p.AllowIssueWorkflows,
 		CommitPlan:                 p.CommitPlan,
 		MessageRuleset:             p.MessageRuleset,
 		WorkflowAuditDigest:        p.WorkflowAuditDigest,
 		Review:                     p.Review,
 		ProtectedPaths:             p.ProtectedPaths.canonicalize(),
 		IssueCommentWorkflows:      canonicalIssueCommentWorkflows(p.IssueCommentWorkflows),
+		IssueWorkflows:             canonicalIssueCommentWorkflows(p.IssueWorkflows),
 		ExternalReviewers:          canonicalExternalReviewers(p.ExternalReviewers),
 	})
 	if err != nil {
@@ -582,6 +613,13 @@ func (p AutomationTrustProfile) Validate() error {
 	if !p.AllowIssueCommentWorkflows && len(p.IssueCommentWorkflows) > 0 {
 		return fmt.Errorf("trust profile %s allow_issue_comment_workflows %t with %d listed workflows: %w",
 			p.Repo, p.AllowIssueCommentWorkflows, len(p.IssueCommentWorkflows), ErrIssueCommentWorkflowsInvalid)
+	}
+	if err := validateIssueWorkflows(p.IssueWorkflows); err != nil {
+		return fmt.Errorf("trust profile %s: %w", p.Repo, err)
+	}
+	if !p.AllowIssueWorkflows && len(p.IssueWorkflows) > 0 {
+		return fmt.Errorf("trust profile %s allow_issue_workflows %t with %d listed workflows: %w",
+			p.Repo, p.AllowIssueWorkflows, len(p.IssueWorkflows), ErrIssueWorkflowsInvalid)
 	}
 	if err := validateExternalReviewers(p.ExternalReviewers); err != nil {
 		return fmt.Errorf("trust profile %s: %w", p.Repo, err)
@@ -658,6 +696,11 @@ type WorkflowAudit struct {
 	// EvaluateIssueCommentWorkflowDrift does. Audits recorded before the
 	// field existed decode with it nil.
 	IssueCommentWorkflows []IssueCommentWorkflow `json:"issue_comment_workflows"`
+	// IssueWorkflows is every active workflow triggered by issues, with its
+	// closure digest, sorted by path and nil when none. EvaluateTrustDrift does
+	// not compare it; EvaluateIssueWorkflowDrift does. Audits recorded before
+	// the field existed decode with it nil.
+	IssueWorkflows []IssueCommentWorkflow `json:"issue_workflows"`
 	// ReviewDecisionRef names the human decision record that reviewed this
 	// audit, when one exists; the audit itself is an observation and may
 	// precede review.
@@ -687,6 +730,9 @@ func (a WorkflowAudit) Validate() error {
 		return fmt.Errorf("workflow audit %s effective_token_permissions %q: %w", a.Repo, a.EffectiveTokenPerms, ErrInvalidTokenPermissions)
 	}
 	if err := validateIssueCommentWorkflows(a.IssueCommentWorkflows); err != nil {
+		return fmt.Errorf("workflow audit %s: %w", a.Repo, err)
+	}
+	if err := validateIssueWorkflows(a.IssueWorkflows); err != nil {
 		return fmt.Errorf("workflow audit %s: %w", a.Repo, err)
 	}
 	return nil
@@ -729,11 +775,13 @@ func (e *TrustDriftError) Is(target error) bool { return target == ErrTrustProfi
 // still guards the file surface and repository settings folded into it
 // (workflows, branch protection, rulesets), which have no attested bool.
 //
-// The one exception is IssueCommentWorkflows: the profile's
-// allow_issue_comment_workflows gates comment operations, never publication,
-// so EvaluateIssueCommentWorkflowDrift compares that set instead. An edit to
-// one of those workflows still drifts publication here through
-// workflow_audit_digest, because the file is part of the audited surface.
+// The two exceptions are IssueCommentWorkflows and IssueWorkflows: the
+// profile's allow_issue_comment_workflows and allow_issue_workflows gate
+// comment operations and autonomous follow-up filing, never publication, so
+// EvaluateIssueCommentWorkflowDrift and EvaluateIssueWorkflowDrift compare
+// those sets instead. An edit to one of those workflows still drifts
+// publication here through workflow_audit_digest, because the file is part of
+// the audited surface.
 //
 // Every attested privilege the audit carries has an explicit profile axis and
 // drifts when observed without approval. This one-to-one shape is deliberate:
@@ -819,26 +867,71 @@ func (e *IssueCommentWorkflowDriftError) Is(target error) bool {
 // validated and an observed set from a validated audit (canonical, sorted by
 // path); it performs no I/O.
 func EvaluateIssueCommentWorkflowDrift(profile AutomationTrustProfile, observed []IssueCommentWorkflow) error {
-	if !profile.AllowIssueCommentWorkflows {
-		refusal := &IssueCommentWorkflowDriftError{Change: IssueCommentWorkflowUnaccepted}
-		if len(observed) > 0 {
-			refusal.Path = observed[0].Path
-		}
-		return refusal
+	if p, change, drifted := evaluateWorkflowSetDrift(profile.AllowIssueCommentWorkflows, profile.IssueCommentWorkflows, observed); drifted {
+		return &IssueCommentWorkflowDriftError{Path: p, Change: change}
 	}
-	approved := profile.IssueCommentWorkflows
+	return nil
+}
+
+// IssueWorkflowDriftError names the workflow on which the observed issues set
+// left the approved one. It matches ErrIssueWorkflowsNotApproved, never
+// ErrTrustProfileDrift or ErrIssueCommentWorkflowsNotApproved, so a consumer
+// can tell a refused autonomous filing from drifted publication authority or a
+// refused comment. Path is empty only for IssueCommentWorkflowUnaccepted with
+// no workflow observed: the profile accepts no autonomous filing at all.
+type IssueWorkflowDriftError struct {
+	Path   string
+	Change IssueCommentWorkflowChange
+}
+
+func (e *IssueWorkflowDriftError) Error() string {
+	if e.Path == "" {
+		return fmt.Sprintf("issues workflows %s: %v", e.Change, ErrIssueWorkflowsNotApproved)
+	}
+	return fmt.Sprintf("issues workflow %s %s: %v", e.Path, e.Change, ErrIssueWorkflowsNotApproved)
+}
+
+// Is reports the error as ErrIssueWorkflowsNotApproved.
+func (e *IssueWorkflowDriftError) Is(target error) bool {
+	return target == ErrIssueWorkflowsNotApproved
+}
+
+// EvaluateIssueWorkflowDrift reports whether the observed issues workflows are
+// exactly the set the profile approved (plan §5.5, §5.17): the precondition
+// for autonomous follow-up filing without a card. It approves only when the
+// profile carries allow_issue_workflows and the observed set equals the
+// approved one by path and digest, both possibly empty. A profile without the
+// key, including one reviewed before the key existed, approves nothing.
+// Anything else is an *IssueWorkflowDriftError naming the first differing path
+// in path order. It is a pure predicate over a profile the caller has already
+// validated and an observed set from a validated audit (canonical, sorted by
+// path); it performs no I/O.
+func EvaluateIssueWorkflowDrift(profile AutomationTrustProfile, observed []IssueCommentWorkflow) error {
+	if p, change, drifted := evaluateWorkflowSetDrift(profile.AllowIssueWorkflows, profile.IssueWorkflows, observed); drifted {
+		return &IssueWorkflowDriftError{Path: p, Change: change}
+	}
+	return nil
+}
+
+func evaluateWorkflowSetDrift(allowed bool, approved, observed []IssueCommentWorkflow) (string, IssueCommentWorkflowChange, bool) {
+	if !allowed {
+		if len(observed) > 0 {
+			return observed[0].Path, IssueCommentWorkflowUnaccepted, true
+		}
+		return "", IssueCommentWorkflowUnaccepted, true
+	}
 	i, j := 0, 0
 	for i < len(approved) || j < len(observed) {
 		switch {
 		case j == len(observed) || i < len(approved) && approved[i].Path < observed[j].Path:
-			return &IssueCommentWorkflowDriftError{Path: approved[i].Path, Change: IssueCommentWorkflowRemoved}
+			return approved[i].Path, IssueCommentWorkflowRemoved, true
 		case i == len(approved) || observed[j].Path < approved[i].Path:
-			return &IssueCommentWorkflowDriftError{Path: observed[j].Path, Change: IssueCommentWorkflowAdded}
+			return observed[j].Path, IssueCommentWorkflowAdded, true
 		case approved[i].Digest != observed[j].Digest:
-			return &IssueCommentWorkflowDriftError{Path: observed[j].Path, Change: IssueCommentWorkflowChanged}
+			return observed[j].Path, IssueCommentWorkflowChanged, true
 		}
 		i++
 		j++
 	}
-	return nil
+	return "", "", false
 }

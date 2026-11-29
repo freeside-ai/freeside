@@ -125,7 +125,8 @@
               "path": ".github/workflows/triage.yml",
               "digest": "sha256:triage-closure"
             }
-          ]
+          ],
+          "issue_workflows": null
         }
       },
       "evidence": {
@@ -157,7 +158,8 @@
               "path": ".github/workflows/triage.yml",
               "digest": "sha256:triage-closure"
             }
-          ]
+          ],
+          "issue_workflows": null
         }
       },
       "evidence": {
