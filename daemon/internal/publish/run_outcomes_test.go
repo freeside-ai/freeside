@@ -91,6 +91,38 @@ func TestRunOutcomesReadTheDispatchersCappedNotices(t *testing.T) {
 	}
 }
 
+// TestRunOutcomesShowAutonomousFilingsWaitingForFilerAsPending: a cardless
+// follow-up filing waiting for the filer's first recheck, and one that already
+// carries a policy approval before its intent opens, both show as pending
+// rather than withdrawn, until the run's workflow closes.
+func TestRunOutcomesShowAutonomousFilingsWaitingForFilerAsPending(t *testing.T) {
+	t.Parallel()
+	h := newFilingHarness(t)
+	run := h.seedRun("run-auto-outcomes", map[string]string{string(domain.WorkflowGateFollowUpFiling): "false"}, nil)
+	waitingRecheck := h.proposePending(run, 0)
+	policyApproved := h.proposePending(run, 1)
+	if err := h.store.Write(context.Background(), func(tx *store.WriteTx) error {
+		return tx.RecordPolicyFollowUpFilingApproval(context.Background(), policyApproved.ID, h.now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	outcomes := h.runOutcomes(run.id)
+	if !outcomes.Complete {
+		t.Fatal("outcome list incomplete")
+	}
+	posts := postsByInstance(t, outcomes, waitingRecheck, policyApproved)
+	assertPost(t, posts[waitingRecheck.ID], domain.EffectFollowUpFiling, signet.RunOutcomePending)
+	assertPost(t, posts[policyApproved.ID], domain.EffectFollowUpFiling, signet.RunOutcomePending)
+
+	// Once the workflow closes with no intent opened, both become withdrawn.
+	publish.CloseWorkflowForTest(t, h.store, run.id, h.now)
+	closedOutcomes := h.runOutcomes(run.id)
+	closedPosts := postsByInstance(t, closedOutcomes, waitingRecheck, policyApproved)
+	assertPost(t, closedPosts[waitingRecheck.ID], domain.EffectFollowUpFiling, signet.RunOutcomeWithdrawn)
+	assertPost(t, closedPosts[policyApproved.ID], domain.EffectFollowUpFiling, signet.RunOutcomeWithdrawn)
+}
+
 // TestRunOutcomesReadEachRefusedAndAmbiguousNotice drives the filer and the
 // comment dispatcher to a refusal and an ambiguous create of each, and shows
 // the list carries each notice. With the capped test, it pins every notice

@@ -85,10 +85,11 @@ func (tx *InternalTx) OpenFollowUpFilingIntent(
 	if err := tx.RequireProposalWorkflowOpen(ctx, instanceID); err != nil {
 		return fail(err)
 	}
-	repositoryID, _, err := tx.approvedFollowUpFiling(ctx, instanceID)
+	approved, err := tx.approvedFollowUpFiling(ctx, instanceID)
 	if err != nil {
 		return fail(err)
 	}
+	repositoryID := approved.RepositoryID
 	outstanding, err := tx.OutstandingFollowUpFilingIntent(ctx, repositoryID)
 	if err != nil {
 		return fail(err)
@@ -285,13 +286,13 @@ func (tx *InternalTx) ledgerFollowUpFiling(
 	}
 	_, err := tx.advanceFollowUpFiling(ctx, operation, instanceID, transition,
 		func(next domain.FollowUpFilingIntent) error {
-			_, origin, err := tx.approvedFollowUpFiling(ctx, instanceID)
+			approved, err := tx.approvedFollowUpFiling(ctx, instanceID)
 			if err != nil {
 				return err
 			}
 			filed := domain.FiledFollowUpIssue{
 				InstanceID: instanceID, RepositoryID: next.RepositoryID, IssueNumber: issueNumber,
-				Origin: origin, LedgeredAt: at.UTC(),
+				Origin: approved.Origin, LedgeredAt: at.UTC(),
 			}
 			if err := filed.BackedBy(next); err != nil {
 				return err
@@ -602,13 +603,13 @@ func (tx *ReadTx) reconstructFilingIntent(
 	if err := intent.Validate(); err != nil {
 		return inconsistent(err)
 	}
-	repositoryID, _, err := tx.approvedFollowUpFiling(ctx, intent.InstanceID)
+	approved, err := tx.approvedFollowUpFiling(ctx, intent.InstanceID)
 	if err != nil {
 		return fail(filingBackingError(err))
 	}
-	if repositoryID != intent.RepositoryID {
+	if approved.RepositoryID != intent.RepositoryID {
 		return fail(fmt.Errorf("%w: intent names repository %d, its proposal targets %d",
-			errRowInconsistent, intent.RepositoryID, repositoryID))
+			errRowInconsistent, intent.RepositoryID, approved.RepositoryID))
 	}
 	var ledgerRows int
 	if err := tx.tx.QueryRowContext(ctx,
@@ -800,32 +801,55 @@ func (tx *ReadTx) gateFiledFollowUpIssue(ctx context.Context, filed domain.Filed
 	if err := filed.BackedBy(intent); err != nil {
 		return fmt.Errorf("%w: %w", errRowInconsistent, err)
 	}
-	_, origin, err := tx.approvedFollowUpFiling(ctx, filed.InstanceID)
+	approved, err := tx.approvedFollowUpFiling(ctx, filed.InstanceID)
 	if err != nil {
 		return filingBackingError(err)
 	}
-	if origin != filed.Origin {
+	if approved.Origin != filed.Origin {
 		return fmt.Errorf("%w: ledger row origin differs from the proposal subject", errRowInconsistent)
 	}
 	return nil
 }
 
+// ApprovedFollowUpFiling is the re-gated determination of what an approved
+// follow-up filing instance authorizes: its derived target repository, its
+// origin project and run, and whether the policy actor approved it rather than
+// a person on a card.
+type ApprovedFollowUpFiling struct {
+	RepositoryID int64
+	Origin       domain.FollowUpFilingOrigin
+	ByPolicy     bool
+}
+
+// ApprovedFollowUpFiling re-derives what an approved follow-up filing instance
+// authorizes from current rows. ErrFollowUpFilingNotApproved means the
+// instance is not an approved follow-up filing; any inconsistency fails closed.
+func (tx *ReadTx) ApprovedFollowUpFiling(
+	ctx context.Context, instanceID domain.ProposalInstanceID,
+) (ApprovedFollowUpFiling, error) {
+	approved, err := tx.approvedFollowUpFiling(ctx, instanceID)
+	if err != nil {
+		return ApprovedFollowUpFiling{}, fmt.Errorf("approved follow-up filing %q: %w", instanceID, err)
+	}
+	return approved, nil
+}
+
 // approvedFollowUpFiling re-derives, from current rows, what an approved
-// follow-up filing instance authorizes: the repository it files into and the
-// project and run it originates from. GetProposalInstance re-runs the
-// registry gate; the target comes from the project row and the run's pinned
-// policy, not the decoded proposal body; and the approval is re-tied to its
-// authoring command and the rendered digest that command decided, as
-// RecordProposalDecision checked on write. A decision row whose action was
-// changed to approve still names its original command and fails here.
-//
-// ErrFollowUpFilingNotApproved covers an instance of another effect kind, an
-// undecided one, and a declined one.
+// follow-up filing instance authorizes: the repository it files into, the
+// project and run it originates from, and which actor approved it.
+// GetProposalInstance re-runs the registry gate; the target comes from the
+// project row and the run's pinned policy, not the decoded proposal body; and
+// the approval comes from exactly one recorder: a human approve, re-tied to
+// its authoring command and the rendered digest that command decided, or a
+// policy approval, re-checked against the instance and the run's resolved
+// policy (followUpFilingPolicyApproval). Both recorded is corruption and fails
+// closed. ErrFollowUpFilingNotApproved covers an instance of another effect
+// kind, an undecided one, and a declined one.
 func (tx *ReadTx) approvedFollowUpFiling(
 	ctx context.Context, instanceID domain.ProposalInstanceID,
-) (int64, domain.FollowUpFilingOrigin, error) {
-	fail := func(err error) (int64, domain.FollowUpFilingOrigin, error) {
-		return 0, domain.FollowUpFilingOrigin{}, err
+) (ApprovedFollowUpFiling, error) {
+	fail := func(err error) (ApprovedFollowUpFiling, error) {
+		return ApprovedFollowUpFiling{}, err
 	}
 	instance, err := tx.GetProposalInstance(ctx, instanceID)
 	if err != nil {
@@ -843,35 +867,65 @@ func (tx *ReadTx) approvedFollowUpFiling(
 	if err != nil {
 		return fail(err)
 	}
+	decisions, err := tx.countProposalDecisions(ctx, instanceID)
+	if err != nil {
+		return fail(err)
+	}
+	policies, err := tx.countFollowUpFilingPolicyApprovals(ctx, instanceID)
+	if err != nil {
+		return fail(err)
+	}
+	switch {
+	case decisions > 0 && policies > 0:
+		return fail(fmt.Errorf("%w: both a decision and a policy approval are recorded", errRowInconsistent))
+	case policies > 0:
+		err = tx.followUpFilingPolicyApproval(ctx, instance, policy)
+	default:
+		err = tx.humanFollowUpFilingApproval(ctx, instanceID)
+	}
+	if err != nil {
+		return fail(err)
+	}
+	return ApprovedFollowUpFiling{
+		RepositoryID: target.RepositoryID,
+		Origin: domain.FollowUpFilingOrigin{
+			ProjectID: declaration.ProjectID, RunID: declaration.RunID,
+		},
+		ByPolicy: policies > 0,
+	}, nil
+}
+
+// humanFollowUpFilingApproval re-ties a filing's recorded decision to its
+// authoring command and the rendered digest that command decided. An undecided
+// or declined filing is ErrFollowUpFilingNotApproved.
+func (tx *ReadTx) humanFollowUpFilingApproval(ctx context.Context, instanceID domain.ProposalInstanceID) error {
 	var commandID, action string
 	var selectedDigest sql.NullString
-	err = tx.tx.QueryRowContext(ctx, `SELECT command_id, action, selected_digest
+	err := tx.tx.QueryRowContext(ctx, `SELECT command_id, action, selected_digest
 		FROM effect_proposal_decisions WHERE instance_id = ?`,
 		instanceID).Scan(&commandID, &action, &selectedDigest)
 	if errors.Is(err, sql.ErrNoRows) {
-		return fail(fmt.Errorf("%w: no decision is recorded", domain.ErrFollowUpFilingNotApproved))
+		return fmt.Errorf("%w: no decision is recorded", domain.ErrFollowUpFilingNotApproved)
 	}
 	if err != nil {
-		return fail(err)
+		return err
 	}
 	if domain.Action(action) != domain.ActionApprove {
-		return fail(fmt.Errorf("%w: the recorded decision is %q", domain.ErrFollowUpFilingNotApproved, action))
+		return fmt.Errorf("%w: the recorded decision is %q", domain.ErrFollowUpFilingNotApproved, action)
 	}
 	command, err := tx.GetCommand(ctx, commandID)
 	if err != nil {
-		return fail(err)
+		return err
 	}
 	boundInstance, boundDigest, _, err := tx.proposalItemBinding(ctx, command.ItemID)
 	if err != nil {
-		return fail(err)
+		return err
 	}
 	if command.Action != domain.ActionApprove || boundInstance != instanceID ||
 		!selectedDigest.Valid || domain.Digest(selectedDigest.String) != boundDigest {
-		return fail(fmt.Errorf("%w: approval does not bind its command and digest", errRowInconsistent))
+		return fmt.Errorf("%w: approval does not bind its command and digest", errRowInconsistent)
 	}
-	return target.RepositoryID, domain.FollowUpFilingOrigin{
-		ProjectID: declaration.ProjectID, RunID: declaration.RunID,
-	}, nil
+	return nil
 }
 
 // filingBackingError keeps a missing or unapproved backing row from reading

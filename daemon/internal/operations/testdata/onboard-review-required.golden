@@ -26,6 +26,7 @@
     "allow_package_publishing": false,
     "allow_artifact_consumers": false,
     "allow_issue_comment_workflows": true,
+    "allow_issue_workflows": true,
     "commit_plan": "single_commit",
     "message_ruleset": "github/1",
     "workflow_audit_digest": "sha256:c1467a6321f458d7d21d1b1abf8800a03e581cf69f1f17a2cb96545001ba8132",
@@ -54,7 +55,13 @@
         "digest": "sha256:triage-closure"
       }
     ],
-    "profile_digest": "sha256:16527b0748adddce79b5460d25d954f5fcd47a7214e8c95dd1ab7a1329bc73be"
+    "issue_workflows": [
+      {
+        "path": ".github/workflows/label.yml",
+        "digest": "sha256:label-closure"
+      }
+    ],
+    "profile_digest": "sha256:0040ac1d9e731c312681437439dc2d19e34fa2a4b7937a7c1f542faf7f5cd240"
   },
   "review": {
     "profile": {
@@ -72,6 +79,7 @@
       "allow_package_publishing": false,
       "allow_artifact_consumers": false,
       "allow_issue_comment_workflows": true,
+      "allow_issue_workflows": true,
       "commit_plan": "single_commit",
       "message_ruleset": "github/1",
       "workflow_audit_digest": "sha256:c1467a6321f458d7d21d1b1abf8800a03e581cf69f1f17a2cb96545001ba8132",
@@ -100,7 +108,13 @@
           "digest": "sha256:triage-closure"
         }
       ],
-      "profile_digest": "sha256:16527b0748adddce79b5460d25d954f5fcd47a7214e8c95dd1ab7a1329bc73be"
+      "issue_workflows": [
+        {
+          "path": ".github/workflows/label.yml",
+          "digest": "sha256:label-closure"
+        }
+      ],
+      "profile_digest": "sha256:0040ac1d9e731c312681437439dc2d19e34fa2a4b7937a7c1f542faf7f5cd240"
     },
     "approved": {
       "audit": {
@@ -124,6 +138,12 @@
             {
               "path": ".github/workflows/triage.yml",
               "digest": "sha256:triage-closure"
+            }
+          ],
+          "issue_workflows": [
+            {
+              "path": ".github/workflows/label.yml",
+              "digest": "sha256:label-closure"
             }
           ]
         }
@@ -156,6 +176,12 @@
             {
               "path": ".github/workflows/triage.yml",
               "digest": "sha256:triage-closure"
+            }
+          ],
+          "issue_workflows": [
+            {
+              "path": ".github/workflows/label.yml",
+              "digest": "sha256:label-closure"
             }
           ]
         }

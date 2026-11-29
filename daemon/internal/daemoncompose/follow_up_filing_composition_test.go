@@ -10,6 +10,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/publish/publishtest"
+	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
@@ -44,7 +45,11 @@ func TestFollowUpFilerCompositionAndBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	posters, err := composeFollowUpFiler(st, minter, ks, client, "https://github.test", auditor)
+	blobs, err := signet.NewBlobStore(filepath.Join(root, "blobs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	posters, err := composeFollowUpFiler(st, blobs, minter, ks, client, "https://github.test", auditor)
 	if err != nil {
 		t.Fatal(err)
 	}

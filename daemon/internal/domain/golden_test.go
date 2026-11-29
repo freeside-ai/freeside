@@ -1008,6 +1008,17 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	issueWorkflowInput := trustProfileInput
+	issueWorkflowInput.AllowIssueWorkflows = true
+	issueWorkflowInput.IssueWorkflows = []domain.IssueCommentWorkflow{
+		{Path: ".github/workflows/label.yml", Digest: "sha256:label-closure"},
+		{Path: ".github/workflows/auto.yml", Digest: "sha256:auto-closure"},
+		{Path: ".github/workflows/label.yml", Digest: "sha256:label-closure"},
+	}
+	trustProfileIssueWorkflows, err := domain.NewAutomationTrustProfile(issueWorkflowInput)
+	if err != nil {
+		t.Fatal(err)
+	}
 	workflowAudit := domain.WorkflowAudit{
 		Repo:                "freeside-ai/demo",
 		AuditedCommitSHA:    "cafebabe",
@@ -1020,6 +1031,9 @@ func TestGolden(t *testing.T) {
 		ReusableWorkflows:   true,
 		IssueCommentWorkflows: []domain.IssueCommentWorkflow{
 			{Path: ".github/workflows/triage.yml", Digest: "sha256:triage-closure"},
+		},
+		IssueWorkflows: []domain.IssueCommentWorkflow{
+			{Path: ".github/workflows/label.yml", Digest: "sha256:label-closure"},
 		},
 		ReviewDecisionRef: "decision-1",
 	}
@@ -2965,6 +2979,7 @@ func TestGolden(t *testing.T) {
 		{"trust_profile", trustProfile},
 		{"trust_profile_external_reviewers", trustProfileExternalReviewers},
 		{"trust_profile_issue_comment_workflows", trustProfileIssueCommentWorkflows},
+		{"trust_profile_issue_workflows", trustProfileIssueWorkflows},
 		{"workflow_audit", workflowAudit},
 		{"candidate_authorization", authorization},
 		{"candidate_authorization_blocked", blockedAuthorization},

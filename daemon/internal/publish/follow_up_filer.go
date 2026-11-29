@@ -54,13 +54,23 @@ const (
 
 // Health diagnostic codes for the filer's system_health items.
 const (
-	followUpFilingAmbiguousCode  = "follow_up_filing_ambiguous"
-	followUpFilingRefusedCode    = "follow_up_filing_refused"
-	followUpFilingCappedCode     = "follow_up_filing_capped"
-	followUpFilingWaitingCode    = "follow_up_filing_waiting"
-	followUpFilingStalledCode    = "follow_up_filing_stalled"
-	followUpFilingUnreadableCode = "follow_up_filing_unreadable"
+	followUpFilingAmbiguousCode       = "follow_up_filing_ambiguous"
+	followUpFilingRefusedCode         = "follow_up_filing_refused"
+	followUpFilingCappedCode          = "follow_up_filing_capped"
+	followUpFilingWaitingCode         = "follow_up_filing_waiting"
+	followUpFilingStalledCode         = "follow_up_filing_stalled"
+	followUpFilingUnreadableCode      = "follow_up_filing_unreadable"
+	followUpFilingFiledCode           = "follow_up_filing_filed"
+	followUpFilingAutonomyRefusedCode = "follow_up_filing_autonomy_refused"
 )
+
+// FollowUpFilingCardOpener opens the effect_proposal card for one stored
+// follow-up filing instance inside tx when autonomous filing is refused at
+// the filer's first issues-workflow recheck. Supplied by daemoncompose so
+// publish does not import signet.
+type FollowUpFilingCardOpener func(
+	ctx context.Context, tx *store.WriteTx, instanceID domain.ProposalInstanceID, now time.Time,
+) error
 
 // FollowUpFilingIdentitySource resolves the App bot account that authors
 // issues in a repository. Candidate validation compares its numeric user ID,
@@ -69,12 +79,15 @@ type FollowUpFilingIdentitySource interface {
 	Resolve(ctx context.Context, repo string) (AppBotIdentity, error)
 }
 
-// FollowUpFiler files the follow-up issues a human approved, exactly once
-// each, and recovers a filing a crash interrupted.
+// FollowUpFiler files the follow-up issues a human or the policy actor
+// approved, exactly once each, rechecks pending autonomous filings before
+// recording policy approval, and recovers a filing a crash interrupted.
 type FollowUpFiler struct {
 	store    *store.Store
 	forge    *forge
 	identity FollowUpFilingIdentitySource
+	auditor  WorkflowAuditor
+	openCard FollowUpFilingCardOpener
 	now      func() time.Time
 	wake     chan struct{}
 
@@ -99,17 +112,21 @@ var transientFilingNoticeCodes = []string{
 const followUpFilingItemPrefix = "follow-up-filing/"
 
 // NewFollowUpFiler wires a filer. tokens must mint the filing permission set
-// (issues: write, metadata: read); the filer holds no other credential.
+// (issues: write, metadata: read); auditor reads workflow files for the issues
+// workflow recheck on its own read token; openCard opens a filing's card when
+// autonomy is refused at the first recheck. The filer holds no other credential.
 func NewFollowUpFiler(
 	s *store.Store, tokens TokenSource, client *http.Client, baseURL string,
-	identity FollowUpFilingIdentitySource, now func() time.Time,
+	identity FollowUpFilingIdentitySource, auditor WorkflowAuditor,
+	openCard FollowUpFilingCardOpener, now func() time.Time,
 ) (*FollowUpFiler, error) {
-	if s == nil || tokens == nil || client == nil || strings.TrimSpace(baseURL) == "" || identity == nil || now == nil {
+	if s == nil || tokens == nil || client == nil || strings.TrimSpace(baseURL) == "" ||
+		identity == nil || auditor == nil || openCard == nil || now == nil {
 		return nil, errors.New("follow-up filer: nil or empty dependency")
 	}
 	return &FollowUpFiler{
 		store: s, forge: newForge(tokens, client, strings.TrimRight(baseURL, "/")),
-		identity: identity, now: now, wake: make(chan struct{}, 1),
+		identity: identity, auditor: auditor, openCard: openCard, now: now, wake: make(chan struct{}, 1),
 		failures: newProposalFailures(),
 		notices: newProposalNotices(followUpFilingItemPrefix, transientFilingNoticeCodes,
 			"Resolved when the condition holding the follow-up filing cleared.", now),
@@ -159,13 +176,13 @@ func (f *FollowUpFiler) Run(ctx context.Context, interval time.Duration, report 
 	}
 }
 
-// Pass drives every approved filing one step at a time, oldest first within
-// each repository, one goroutine per repository, and returns once the
-// repositories it started finish. A repository whose previous run has not
+// Pass drives every pending and approved filing one step at a time, oldest
+// first within each repository, one goroutine per repository, and returns once
+// the repositories it started finish. A repository whose previous run has not
 // returned is skipped. An error on one filing is collected and does not stop
 // the pass.
 func (f *FollowUpFiler) Pass(ctx context.Context) error {
-	filings, unreadable, err := f.discover(ctx)
+	filings, pending, unreadable, err := f.discover(ctx)
 	if err != nil {
 		return fmt.Errorf("follow-up filing: %w", err)
 	}
@@ -176,6 +193,9 @@ func (f *FollowUpFiler) Pass(ctx context.Context) error {
 	for _, filing := range filings {
 		present[filing.instanceID] = true
 	}
+	for _, p := range pending {
+		present[p.instanceID] = true
+	}
 	f.notices.startPass(present)
 	var errs []error
 	// An unreadable filing has no repository to wait on, and reporting it
@@ -185,11 +205,30 @@ func (f *FollowUpFiler) Pass(ctx context.Context) error {
 		errs = append(errs, f.reportUnreadable(ctx, ref.filingRef, ref.err))
 		f.notices.finish(ref.instanceID)
 	}
-	parts := keyedrun.Partition(filings, func(filing approvedFiling) int64 { return filing.repositoryID })
-	errs = append(errs, keyedrun.Run(&f.repositories, parts, func(repositoryFilings []approvedFiling) error {
-		// The cap counts read every discovered filing, so drive still sees
-		// the whole list.
-		return f.driveRepository(ctx, repositoryFilings, filings)
+	type repositoryWork struct {
+		repositoryID int64
+		approved     *approvedFiling
+		pending      *pendingFiling
+	}
+	work := make([]repositoryWork, 0, len(pending)+len(filings))
+	for i := range pending {
+		work = append(work, repositoryWork{repositoryID: pending[i].repositoryID, pending: &pending[i]})
+	}
+	for i := range filings {
+		work = append(work, repositoryWork{repositoryID: filings[i].repositoryID, approved: &filings[i]})
+	}
+	parts := keyedrun.Partition(work, func(item repositoryWork) int64 { return item.repositoryID })
+	errs = append(errs, keyedrun.Run(&f.repositories, parts, func(items []repositoryWork) error {
+		var repoPending []pendingFiling
+		var repoFilings []approvedFiling
+		for _, item := range items {
+			if item.pending != nil {
+				repoPending = append(repoPending, *item.pending)
+			} else if item.approved != nil {
+				repoFilings = append(repoFilings, *item.approved)
+			}
+		}
+		return f.driveRepository(ctx, repoPending, repoFilings, filings)
 	}))
 	if ctx.Err() != nil {
 		return errors.Join(append(errs, ctx.Err())...)
@@ -198,27 +237,200 @@ func (f *FollowUpFiler) Pass(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// driveRepository drives one repository's filings in order. Each filing's
-// notice holds count from its begin to its finish.
-func (f *FollowUpFiler) driveRepository(ctx context.Context, filings, all []approvedFiling) error {
+// driveRepository evaluates one repository's pending autonomous filings and
+// drives its approved filings in order. Each filing's notice holds count from
+// its begin to its finish.
+func (f *FollowUpFiler) driveRepository(
+	ctx context.Context, pending []pendingFiling, filings, all []approvedFiling,
+) error {
 	var errs []error
+	allForRepo := all
+	if len(pending) > 0 {
+		allForRepo = slices.Clone(all)
+		for _, p := range pending {
+			allForRepo = append(allForRepo, approvedFiling{
+				filingRef: p.filingRef, handle: p.handle, repositoryID: p.repositoryID, createdAt: p.createdAt,
+			})
+		}
+	}
+	minutes := int(followUpFilingStallNoticeAfter.Minutes())
+	for _, p := range pending {
+		if ctx.Err() != nil {
+			return errors.Join(errs...)
+		}
+		f.notices.begin(p.instanceID)
+		approved, err := f.evaluatePending(ctx, p)
+		if err == nil {
+			f.failures.passed(p.instanceID)
+		} else {
+			errs = append(errs, fmt.Errorf("follow-up filing %q: %w", p.instanceID, err))
+			if ctx.Err() == nil && !errors.Is(err, errFollowUpFilingUnreadable) {
+				errs = append(errs, f.noteStall(ctx, p.filingRef, pendingFilingStallReason(p.instanceID, minutes)))
+			}
+		}
+		f.notices.finish(p.instanceID)
+		if approved != nil {
+			filings = append(filings, *approved)
+		}
+	}
+	if len(pending) > 0 && len(filings) > 1 {
+		slices.SortFunc(filings, func(a, b approvedFiling) int {
+			return cmp.Or(a.createdAt.Compare(b.createdAt), cmp.Compare(a.instanceID, b.instanceID))
+		})
+	}
 	for _, filing := range filings {
 		if ctx.Err() != nil {
 			return errors.Join(errs...)
 		}
 		f.notices.begin(filing.instanceID)
-		err := f.drive(ctx, filing, all)
+		hasIntent, err := f.drive(ctx, filing, allForRepo)
 		if err == nil {
 			f.failures.passed(filing.instanceID)
 		} else {
 			errs = append(errs, fmt.Errorf("follow-up filing %q: %w", filing.instanceID, err))
 			if ctx.Err() == nil && !errors.Is(err, errFollowUpFilingUnreadable) {
-				errs = append(errs, f.noteStall(ctx, filing.filingRef))
+				errs = append(errs, f.noteStall(ctx, filing.filingRef, approvedFilingStallReason(filing.instanceID, minutes, hasIntent)))
 			}
 		}
 		f.notices.finish(filing.instanceID)
 	}
 	return errors.Join(errs...)
+}
+
+// evaluatePending runs the filer's first issues-workflow recheck for a
+// cardless filing under a gate-off run policy. Accepted records a policy
+// approval and returns the filing ready to drive; a definite refusal opens its
+// card and raises the run's one follow_up_filing_autonomy_refused notice; an
+// audit failure approves nothing and opens no card so the next pass retries.
+// A closed workflow gets neither.
+func (f *FollowUpFiler) evaluatePending(ctx context.Context, p pendingFiling) (*approvedFiling, error) {
+	fenceErr := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		return tx.RequireRunWorkflowOpen(ctx, p.runID)
+	})
+	if errors.Is(fenceErr, store.ErrTaskWorkflowClosed) {
+		return nil, nil
+	}
+	if fenceErr != nil {
+		return nil, fenceErr
+	}
+	repo, err := parseRepo(p.repo)
+	if err != nil {
+		return nil, f.refusePendingAutonomy(ctx, p)
+	}
+	liveRepoID, defaultBranch, err := f.forge.getRepositoryDefaultBranch(ctx, repo)
+	if err != nil {
+		var precondition *filingPreconditionError
+		if errors.As(classifyTargetError(err), &precondition) {
+			return nil, f.refusePendingAutonomy(ctx, p)
+		}
+		return nil, err
+	}
+	if liveRepoID != p.repositoryID {
+		return nil, f.refusePendingAutonomy(ctx, p)
+	}
+	refusal, err := f.recheckWorkflows(ctx, p.repo, p.repositoryID, defaultBranch)
+	if err != nil {
+		return nil, err
+	}
+	if refusal != "" {
+		return nil, f.refusePendingAutonomy(ctx, p)
+	}
+	err = f.store.Write(ctx, func(tx *store.WriteTx) error {
+		return tx.RecordPolicyFollowUpFilingApproval(ctx, p.instanceID, f.now())
+	})
+	switch {
+	case errors.Is(err, store.ErrTaskWorkflowClosed),
+		errors.Is(err, store.ErrFollowUpFilingApprovalActorConflict),
+		errors.Is(err, store.ErrFollowUpFilingGateOn),
+		errors.Is(err, domain.ErrFollowUpFilingSourceStale):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	return &approvedFiling{
+		filingRef: p.filingRef, handle: p.handle, repositoryID: p.repositoryID, createdAt: p.createdAt,
+	}, nil
+}
+
+// refusePendingAutonomy opens the filing's card and raises the run's one
+// follow_up_filing_autonomy_refused notice in a single write transaction. It
+// rechecks under the write lock that the workflow is open and the filing's
+// source is still current so a stale pending filing never gets a card.
+func (f *FollowUpFiler) refusePendingAutonomy(ctx context.Context, p pendingFiling) error {
+	err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.RequireProposalWorkflowOpen(ctx, p.instanceID); err != nil {
+			return err
+		}
+		if err := tx.RequireFollowUpFilingSourceCurrent(ctx, p.instanceID); err != nil {
+			return err
+		}
+		if err := f.openCard(ctx, tx, p.instanceID, f.now()); err != nil {
+			return err
+		}
+		return f.recordAutonomyRefused(ctx, tx, p.projectID, p.runID, p.repo)
+	})
+	if errors.Is(err, store.ErrTaskWorkflowClosed) ||
+		errors.Is(err, domain.ErrFollowUpFilingSourceStale) ||
+		errors.Is(err, store.ErrFollowUpFilingApprovalActorConflict) {
+		return nil
+	}
+	return err
+}
+
+// FollowUpFilingAutonomyRefusedItemID identifies the one notice a run raises
+// when gates.follow_up_filing is off and a filing takes its card instead of
+// filing without one. Both the engine and the filer use it so a run gets at
+// most one notice.
+func FollowUpFilingAutonomyRefusedItemID(runID domain.RunID) domain.ItemID {
+	return domain.ItemID("follow-up-filing-autonomy-refused-" + string(runID))
+}
+
+// FollowUpFilingAutonomyRefusedReason is the operator-facing text of the
+// follow_up_filing_autonomy_refused notice, shared by the engine and the filer.
+func FollowUpFilingAutonomyRefusedReason(runID domain.RunID, repo string) string {
+	return fmt.Sprintf(
+		"A follow-up issue for run %s waits for your approval, although gates.follow_up_filing is off. Freeside files one without a card only when it can read and verify %s and the repository's trust profile accepts its current audited issues workflows, which an issue Freeside opens would start. Every filing that did not meet that has its card.",
+		runID, repo)
+}
+
+func (f *FollowUpFiler) recordAutonomyRefused(
+	ctx context.Context, tx *store.WriteTx, projectID domain.ProjectID, runID domain.RunID, repo string,
+) error {
+	itemID := FollowUpFilingAutonomyRefusedItemID(runID)
+	existing, err := tx.GetAttentionItem(ctx, itemID)
+	if err == nil {
+		validSubject := existing.Subject.Type == domain.SubjectRun &&
+			existing.Subject.ID == domain.SubjectID(runID) &&
+			existing.Subject.RunID != nil && *existing.Subject.RunID == runID
+		if existing.Type != domain.AttentionSystemHealth || existing.ProjectID != projectID || !validSubject {
+			return fmt.Errorf("run proposal notice %q disagrees with run %q: %w",
+				itemID, runID, domain.ErrParentKeyMismatch)
+		}
+		return nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	subject := domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(runID), RunID: &runID}
+	names, err := tx.DisplayNamesFor(ctx, projectID, subject)
+	if err != nil {
+		return err
+	}
+	createdAt := f.now().UTC()
+	advisory := domain.HealthPostureAdvisory
+	item, err := domain.NewAttentionItem(domain.AttentionItemInput{
+		ID: itemID, ProjectID: projectID, Subject: subject,
+		Type: domain.AttentionSystemHealth, Priority: domain.PriorityNormal,
+		Reason:            FollowUpFilingAutonomyRefusedReason(runID, repo),
+		RequestedDecision: []domain.Action{domain.ActionAcknowledge},
+		HealthDiagnostic:  &domain.HealthDiagnostic{Code: followUpFilingAutonomyRefusedCode, Impairs: domain.ImpairedCapabilityNone},
+		ItemVersion:       1, InterruptionClass: domain.InterruptionExceptional,
+		CreatedAt: &createdAt, DisplayNames: names, Status: domain.StatusOpen, Posture: &advisory,
+	}, nil)
+	if err != nil {
+		return err
+	}
+	return tx.PutAttentionItem(ctx, item)
 }
 
 // errFollowUpFilingUnreadable marks a pass error whose filing already has
@@ -228,7 +440,7 @@ var errFollowUpFilingUnreadable = errors.New("follow-up filing does not read")
 // noteStall raises the stall notice once a filing has failed every pass for
 // followUpFilingStallNoticeAfter. The run of failures is held in memory, so a
 // restart starts it again.
-func (f *FollowUpFiler) noteStall(ctx context.Context, ref filingRef) error {
+func (f *FollowUpFiler) noteStall(ctx context.Context, ref filingRef, reason string) error {
 	f.notices.hold(ref.instanceID, followUpFilingStalledCode)
 	since, failing := f.failures.failing(ref.instanceID, f.now())
 	if !failing {
@@ -238,10 +450,25 @@ func (f *FollowUpFiler) noteStall(ctx context.Context, ref filingRef) error {
 		return nil
 	}
 	return f.store.Write(ctx, func(tx *store.WriteTx) error {
-		return f.notices.put(ctx, tx, ref, followUpFilingStalledCode, fmt.Sprintf(
-			"Follow-up issue filing for proposal instance %s has failed on every attempt for %d minutes and is not finished. It is retried automatically, and later filings in the same repository wait behind it. The daemon log carries the error.",
-			ref.instanceID, int(followUpFilingStallNoticeAfter.Minutes())))
+		return f.notices.put(ctx, tx, ref, followUpFilingStalledCode, reason)
 	})
+}
+
+func pendingFilingStallReason(id domain.ProposalInstanceID, minutes int) string {
+	return fmt.Sprintf(
+		"Follow-up issue filing for proposal instance %s could not check whether it may file without a card for %d minutes. Nothing was filed and no approval card opened. It is retried automatically. The daemon log carries the error.",
+		id, minutes)
+}
+
+func approvedFilingStallReason(id domain.ProposalInstanceID, minutes int, hasIntent bool) string {
+	if hasIntent {
+		return fmt.Sprintf(
+			"Follow-up issue filing for proposal instance %s has failed on every attempt for %d minutes and is not finished. It is retried automatically, and later filings in the same repository wait behind it. The daemon log carries the error.",
+			id, minutes)
+	}
+	return fmt.Sprintf(
+		"Follow-up issue filing for proposal instance %s has failed on every attempt for %d minutes and is not finished. It is retried automatically. The daemon log carries the error.",
+		id, minutes)
 }
 
 type approvedFiling struct {
@@ -251,22 +478,34 @@ type approvedFiling struct {
 	createdAt    time.Time
 }
 
+type pendingFiling struct {
+	filingRef
+	runID        domain.RunID
+	handle       domain.OpaqueSubjectHandle
+	repositoryID int64
+	repo         string
+	createdAt    time.Time
+}
+
 type unreadableFiling struct {
 	filingRef
 	err error
 }
 
-// discover lists the filings whose proposal card a human approved. It is a
-// pre-filter only: the store re-derives the approval when the intent opens,
-// so a card that was not an approved filing opens nothing.
+// discover lists the filings whose proposal card a human approved, the filings
+// the policy actor approved, and the cardless gate-off filings waiting for
+// their first issues-workflow recheck. It is a pre-filter only: the store
+// re-derives the approval when the intent opens and on every view, so a card
+// that was not an approved filing opens nothing.
 //
 // It walks the accepted approve commands and reads each item's record, never
 // the gated item listing: that listing fails as a whole when one item's
 // proposal no longer passes its gate, which would let one tampered instance
 // stop every other filing. The record read trusts none of the item's
 // evidence; the instance read behind it is the gate.
-func (f *FollowUpFiler) discover(ctx context.Context) ([]approvedFiling, []unreadableFiling, error) {
+func (f *FollowUpFiler) discover(ctx context.Context) ([]approvedFiling, []pendingFiling, []unreadableFiling, error) {
 	var filings []approvedFiling
+	var pending []pendingFiling
 	var unreadable []unreadableFiling
 	err := f.store.Read(ctx, func(tx *store.ReadTx) error {
 		commands, err := tx.ListCommandsForActions(ctx, domain.ActionApprove)
@@ -316,32 +555,88 @@ func (f *FollowUpFiler) discover(ctx context.Context) ([]approvedFiling, []unrea
 				createdAt:    instance.CreatedAt,
 			})
 		}
+		policyApproved, err := tx.ListPolicyApprovedFollowUpFilings(ctx)
+		if err != nil {
+			return err
+		}
+		for _, approved := range policyApproved {
+			ref := filingRef{
+				instanceID: approved.InstanceID, projectID: approved.ProjectID,
+				subject: domain.Subject{
+					Type: domain.SubjectProposalBatch, ID: domain.SubjectID(approved.ProposalBatchID),
+				},
+			}
+			if approved.Err != nil {
+				unreadable = append(unreadable, unreadableFiling{ref, approved.Err})
+				continue
+			}
+			filings = append(filings, approvedFiling{
+				filingRef: ref, handle: approved.Handle, repositoryID: approved.RepositoryID,
+				createdAt: approved.CreatedAt,
+			})
+		}
+		listedPending, err := tx.ListPendingFollowUpFilings(ctx)
+		if err != nil {
+			return err
+		}
+		for _, p := range listedPending {
+			ref := filingRef{
+				instanceID: p.InstanceID, projectID: p.ProjectID,
+				subject: domain.Subject{
+					Type: domain.SubjectProposalBatch, ID: domain.SubjectID(p.ProposalBatchID),
+				},
+			}
+			if p.Err != nil {
+				unreadable = append(unreadable, unreadableFiling{ref, p.Err})
+				continue
+			}
+			pending = append(pending, pendingFiling{
+				filingRef: ref, runID: p.RunID, handle: p.Handle,
+				repositoryID: p.RepositoryID, repo: p.Repo, createdAt: p.CreatedAt,
+			})
+		}
 		return nil
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	slices.SortFunc(filings, func(a, b approvedFiling) int {
 		return cmp.Or(a.createdAt.Compare(b.createdAt), cmp.Compare(a.instanceID, b.instanceID))
 	})
-	return filings, unreadable, nil
+	slices.SortFunc(pending, func(a, b pendingFiling) int {
+		return cmp.Or(a.createdAt.Compare(b.createdAt), cmp.Compare(a.instanceID, b.instanceID))
+	})
+	return filings, pending, unreadable, nil
 }
 
 // filingView is one filing's durable state, read in one transaction. Every
 // read here re-runs the store's gates, so nothing in it is a decoded trust
 // bit.
 type filingView struct {
-	params  domain.FollowUpFilingParameters
-	project domain.Project
-	runID   domain.RunID
-	caps    followUpFilingCaps
-	capsErr error
-	intent  *domain.FollowUpFilingIntent
+	params   domain.FollowUpFilingParameters
+	project  domain.Project
+	runID    domain.RunID
+	byPolicy bool
+	caps     followUpFilingCaps
+	capsErr  error
+	intent   *domain.FollowUpFilingIntent
 }
 
 func (f *FollowUpFiler) view(ctx context.Context, id domain.ProposalInstanceID) (filingView, error) {
 	var view filingView
 	err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		// Read any open intent before ApprovedFollowUpFiling: once an intent
+		// exists, an approval that stopped reading comes back from
+		// GetFollowUpFilingIntent as errRowInconsistent and raises
+		// follow_up_filing_unreadable instead of stopping silently.
+		intent, err := tx.GetFollowUpFilingIntent(ctx, id)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+		case err != nil:
+			return err
+		default:
+			view.intent = &intent
+		}
 		// The instance gate re-screens the title and body under the ruleset
 		// the proposal records, so this read is the screen re-run before
 		// every create.
@@ -352,6 +647,11 @@ func (f *FollowUpFiler) view(ctx context.Context, id domain.ProposalInstanceID) 
 		if instance.Proposal.Kind != domain.EffectFollowUpFiling || instance.Proposal.FilingProposal == nil {
 			return fmt.Errorf("proposal instance is not a follow-up filing: %w", domain.ErrFollowUpFilingNotApproved)
 		}
+		approved, err := tx.ApprovedFollowUpFiling(ctx, id)
+		if err != nil {
+			return err
+		}
+		view.byPolicy = approved.ByPolicy
 		view.params = *instance.Proposal.FilingProposal
 		declaration, policy, err := tx.ResolveProposalSubject(ctx, view.params.SubjectHandle)
 		if err != nil {
@@ -363,48 +663,47 @@ func (f *FollowUpFiler) view(ctx context.Context, id domain.ProposalInstanceID) 
 			return err
 		}
 		view.caps, view.capsErr = parseFollowUpFilingCaps(policy)
-		intent, err := tx.GetFollowUpFilingIntent(ctx, id)
-		switch {
-		case errors.Is(err, store.ErrNotFound):
-		case err != nil:
-			return err
-		default:
-			view.intent = &intent
-		}
 		return nil
 	})
 	return view, err
 }
 
 // drive advances one filing as far as its durable state and GitHub's answers
-// allow in this pass.
-func (f *FollowUpFiler) drive(ctx context.Context, filing approvedFiling, all []approvedFiling) error {
-	err := f.driveWorkflow(ctx, filing, all)
+// allow in this pass, and reports whether the filing holds an outstanding
+// creation intent.
+func (f *FollowUpFiler) drive(ctx context.Context, filing approvedFiling, all []approvedFiling) (bool, error) {
+	hasIntent, err := f.driveWorkflow(ctx, filing, all)
 	if errors.Is(err, store.ErrTaskWorkflowClosed) {
-		return nil
+		return hasIntent, nil
 	}
-	return err
+	return hasIntent, err
 }
 
-func (f *FollowUpFiler) driveWorkflow(ctx context.Context, filing approvedFiling, all []approvedFiling) error {
+func (f *FollowUpFiler) driveWorkflow(ctx context.Context, filing approvedFiling, all []approvedFiling) (bool, error) {
 	view, err := f.view(ctx, filing.instanceID)
-	if err != nil {
-		return f.reportUnreadable(ctx, filing.filingRef, err)
+	if errors.Is(err, domain.ErrFollowUpFilingNotApproved) {
+		// discover is a pre-filter; the store's approval read is the gate,
+		// and a card it does not find approved files nothing.
+		return false, nil
 	}
+	if err != nil {
+		return false, f.reportUnreadable(ctx, filing.filingRef, err)
+	}
+	hasIntent := view.intent != nil && view.intent.Terminal == nil
 	fenceErr := f.store.Read(ctx, func(tx *store.ReadTx) error {
 		return tx.RequireRunWorkflowOpen(ctx, view.runID)
 	})
 	closed := errors.Is(fenceErr, store.ErrTaskWorkflowClosed)
 	if fenceErr != nil && !closed {
-		return fenceErr
+		return hasIntent, fenceErr
 	}
 	if closed {
 		if view.intent == nil {
-			return nil
+			return false, nil
 		}
 		retired, err := f.retireClosed(ctx, filing.instanceID)
 		if err != nil || retired {
-			return err
+			return hasIntent, err
 		}
 	}
 	if view.intent == nil {
@@ -412,19 +711,19 @@ func (f *FollowUpFiler) driveWorkflow(ctx context.Context, filing approvedFiling
 		if err != nil {
 			// An uncertain cap or intent result cannot clear an existing notice.
 			f.notices.hold(filing.instanceID, followUpFilingWaitingCode)
-			return err
+			return false, err
 		}
 		if !opened {
-			return nil
+			return false, nil
 		}
 		view.intent = &intent
 	}
 	intent := *view.intent
 	if intent.Terminal != nil {
-		return nil
+		return false, nil
 	}
 	if len(intent.Attempts) == 0 {
-		return f.dispatch(ctx, filing, view, all)
+		return true, f.dispatch(ctx, filing, view, all)
 	}
 	// An attempt whose response was never recorded was dispatched: the crash
 	// fell between the marker and the response, so its create is unproven.
@@ -438,22 +737,22 @@ func (f *FollowUpFiler) driveWorkflow(ctx context.Context, filing approvedFiling
 		// A recorded success always carries its ledgered outcome, so an
 		// outstanding intent never shows one; if it did, settling is the
 		// reading that creates nothing.
-		return f.settle(ctx, filing, view, at)
+		return true, f.settle(ctx, filing, view, at)
 	case domain.FollowUpFilingResponseDefiniteRejection:
 		// The crash fell between the response and its refusal.
-		return f.refuse(ctx, filing, domain.FollowUpFilingRefusalDefiniteRejection, followUpFilingRefusedCode,
+		return true, f.refuse(ctx, filing, domain.FollowUpFilingRefusalDefiniteRejection, followUpFilingRefusedCode,
 			"GitHub rejected the create request", nil)
 	case domain.FollowUpFilingResponseTransientRejection:
 		if len(intent.Attempts) >= followUpFilingAttemptBound {
-			return f.refuse(ctx, filing, domain.FollowUpFilingRefusalRetryBoundSpent, followUpFilingRefusedCode,
+			return true, f.refuse(ctx, filing, domain.FollowUpFilingRefusalRetryBoundSpent, followUpFilingRefusedCode,
 				retryBoundSpentReason, nil)
 		}
 		if f.now().Before(at.Add(followUpFilingRetryBackoff)) {
-			return nil
+			return true, nil
 		}
-		return f.dispatch(ctx, filing, view, all)
+		return true, f.dispatch(ctx, filing, view, all)
 	}
-	return fmt.Errorf("attempt response class %q is not registered", class)
+	return true, fmt.Errorf("attempt response class %q is not registered", class)
 }
 
 // retireClosed releases only proven-unsent reservations. Closure and the
@@ -498,8 +797,10 @@ var retryBoundSpentReason = fmt.Sprintf(
 	"GitHub rate-limited the create request %d times", followUpFilingAttemptBound)
 
 // open opens the creation intent unless the repository's rate cap holds the
-// filing or another filing there is still outstanding. Neither is an error:
-// the next pass asks again.
+// filing, another filing there is still outstanding, or a policy-approved
+// filing's issues-workflow audit cannot complete. Rate-cap and busy holds are
+// not errors: the next pass asks again. An incomplete audit returns its error
+// without opening an intent so no repository slot is held.
 func (f *FollowUpFiler) open(
 	ctx context.Context, filing approvedFiling, view filingView, all []approvedFiling,
 ) (domain.FollowUpFilingIntent, bool, error) {
@@ -522,6 +823,25 @@ func (f *FollowUpFiler) open(
 					filing.instanceID, view.project.Repo, recent, policyFollowUpFilingMaxPerDay, view.caps.MaxPerDay))
 			})
 		}
+		if view.byPolicy {
+			var busy bool
+			if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+				outstanding, err := tx.OutstandingFollowUpFilingIntent(ctx, filing.repositoryID)
+				if err != nil {
+					return err
+				}
+				busy = outstanding != nil && outstanding.InstanceID != filing.instanceID
+				return nil
+			}); err != nil {
+				return domain.FollowUpFilingIntent{}, false, err
+			}
+			if busy {
+				return domain.FollowUpFilingIntent{}, false, nil
+			}
+			if err := f.ensureWorkflowAuditCompletes(ctx, view); err != nil {
+				return domain.FollowUpFilingIntent{}, false, err
+			}
+		}
 	}
 	var intent domain.FollowUpFilingIntent
 	err := f.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
@@ -536,6 +856,32 @@ func (f *FollowUpFiler) open(
 		return domain.FollowUpFilingIntent{}, false, err
 	}
 	return intent, true, nil
+}
+
+// ensureWorkflowAuditCompletes confirms that the issues-workflow audit at the
+// default-branch tip completes before a policy-approved filing opens its
+// intent and takes the repository's only filing slot. A definite target error
+// or an audit that completes with a refusal returns nil so the intent opens
+// and dispatch ends the filing refused; a transient target read or incomplete
+// audit returns its error without holding the slot.
+func (f *FollowUpFiler) ensureWorkflowAuditCompletes(ctx context.Context, view filingView) error {
+	repo, err := parseRepo(view.project.Repo)
+	if err != nil {
+		return nil
+	}
+	liveRepoID, defaultBranch, err := f.forge.getRepositoryDefaultBranch(ctx, repo)
+	if err != nil {
+		var precondition *filingPreconditionError
+		if errors.As(classifyTargetError(err), &precondition) {
+			return nil
+		}
+		return err
+	}
+	if liveRepoID != view.params.Repository.RepositoryID {
+		return nil
+	}
+	_, err = f.recheckWorkflows(ctx, view.project.Repo, view.params.Repository.RepositoryID, defaultBranch)
+	return err
 }
 
 // lastCreateSentAt is the latest time a create under this intent can have
@@ -633,10 +979,11 @@ func (f *FollowUpFiler) filingDepth(ctx context.Context, runID domain.RunID, lim
 // filingTarget is the live GitHub state one create or listing needs, each
 // field read through the filing token and checked against the stored target.
 type filingTarget struct {
-	repo         repoRef
-	repositoryID int64
-	bot          AppBotIdentity
-	milestone    *int
+	repo          repoRef
+	repositoryID  int64
+	defaultBranch string
+	bot           AppBotIdentity
+	milestone     *int
 }
 
 // filingPreconditionError marks a precondition failure no retry changes. Its
@@ -645,6 +992,26 @@ type filingPreconditionError struct{ reason string }
 
 func (e *filingPreconditionError) Error() string { return e.reason }
 
+// classifyTargetError turns a definite forge target error (missing filing
+// permission, unresolved milestone, or missing repository) into a
+// *filingPreconditionError; every other error returns unchanged as transient.
+func classifyTargetError(err error) error {
+	var api *APIError
+	switch {
+	case errors.Is(err, ErrGrantMismatch),
+		errors.As(err, &api) && api.Status == http.StatusUnprocessableEntity &&
+			strings.HasSuffix(api.RequestPath, "/access_tokens"):
+		return &filingPreconditionError{
+			"the GitHub App installation does not grant the issues: write permission filing needs",
+		}
+	case errors.Is(err, errMilestoneUnresolved):
+		return &filingPreconditionError{"the target milestone title does not name exactly one milestone in the repository"}
+	case errors.As(err, &api) && (api.Status == http.StatusNotFound || api.Status == http.StatusGone):
+		return &filingPreconditionError{"the target repository is gone or no longer visible to the GitHub App"}
+	}
+	return err
+}
+
 // resolveTarget reads the live target. A definite failure returns
 // *filingPreconditionError; anything else is a transient read failure.
 func (f *FollowUpFiler) resolveTarget(ctx context.Context, view filingView, withMilestone bool) (filingTarget, error) {
@@ -652,35 +1019,18 @@ func (f *FollowUpFiler) resolveTarget(ctx context.Context, view filingView, with
 	if err != nil {
 		return filingTarget{}, &filingPreconditionError{"the project names no owner/name repository"}
 	}
-	definite := func(err error) error {
-		var api *APIError
-		switch {
-		case errors.Is(err, ErrGrantMismatch),
-			errors.As(err, &api) && api.Status == http.StatusUnprocessableEntity &&
-				strings.HasSuffix(api.RequestPath, "/access_tokens"):
-			return &filingPreconditionError{
-				"the GitHub App installation does not grant the issues: write permission filing needs",
-			}
-		case errors.Is(err, errMilestoneUnresolved):
-			return &filingPreconditionError{"the target milestone title does not name exactly one milestone in the repository"}
-		case errors.As(err, &api) && (api.Status == http.StatusNotFound || api.Status == http.StatusGone):
-			return &filingPreconditionError{"the target repository is gone or no longer visible to the GitHub App"}
-		}
-		return err
-	}
 	target := filingTarget{repo: repo}
-	repositoryID, err := f.forge.getRepositoryID(ctx, repo)
+	target.repositoryID, target.defaultBranch, err = f.forge.getRepositoryDefaultBranch(ctx, repo)
 	if err != nil {
-		return filingTarget{}, definite(err)
+		return filingTarget{}, classifyTargetError(err)
 	}
 	// A name rebound to another repository is detectable only by ID.
-	if repositoryID != view.params.Repository.RepositoryID {
+	if target.repositoryID != view.params.Repository.RepositoryID {
 		return filingTarget{}, &filingPreconditionError{"the repository name now resolves to a different repository"}
 	}
-	target.repositoryID = repositoryID
 	target.bot, err = f.identity.Resolve(ctx, repo.path())
 	if err != nil {
-		return filingTarget{}, definite(err)
+		return filingTarget{}, classifyTargetError(err)
 	}
 	if target.bot.BotUserID <= 0 || target.bot.AppSlug == "" {
 		return filingTarget{}, errors.New("resolve App bot identity: incomplete identity")
@@ -688,7 +1038,7 @@ func (f *FollowUpFiler) resolveTarget(ctx context.Context, view filingView, with
 	if withMilestone && view.params.Milestone != nil {
 		number, err := f.forge.getMilestoneNumber(ctx, repo, *view.params.Milestone)
 		if err != nil {
-			return filingTarget{}, definite(err)
+			return filingTarget{}, classifyTargetError(err)
 		}
 		target.milestone = &number
 	}
@@ -837,6 +1187,17 @@ func (f *FollowUpFiler) dispatch(ctx context.Context, filing approvedFiling, vie
 			return err
 		}
 	}
+	// For a policy-approved filing, recheck the issues workflows at the
+	// current default-branch tip immediately before each create (plan §5.5,
+	// §5.17). A card-approved filing skips this check.
+	if view.byPolicy {
+		if refusal, err := f.recheckWorkflows(ctx, view.project.Repo, view.params.Repository.RepositoryID, target.defaultBranch); err != nil || refusal != "" {
+			if refusal != "" {
+				return refusePrecondition(followUpFilingRefusedCode, refusal)
+			}
+			return err
+		}
+	}
 	// Build the request, token included, before the dispatch marker: once the
 	// marker is durable the only thing left that can fail is the send, and a
 	// failed send is unproven by rule.
@@ -882,7 +1243,7 @@ func (f *FollowUpFiler) dispatch(ctx context.Context, filing approvedFiling, vie
 	}
 	switch class {
 	case domain.FollowUpFilingResponseSuccess:
-		return f.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return f.recordFiled(ctx, filing, view, result.Issue.Number, func(tx *store.InternalTx) error {
 			_, err := tx.LedgerFollowUpFilingSuccess(ctx, filing.instanceID, result.Issue.Number, f.now())
 			return err
 		})
@@ -899,6 +1260,43 @@ func (f *FollowUpFiler) dispatch(ctx context.Context, filing approvedFiling, vie
 		return f.recordResponse(ctx, filing.instanceID, class)
 	}
 	return fmt.Errorf("attempt response class %q is not registered", class)
+}
+
+// recheckWorkflows reruns the trust profile's issues workflow check against a
+// fresh audit at the default-branch tip. It returns a refusal reason for a
+// definite answer (no profile, an unreadable or invalid profile, a profile for
+// another repository, missing acceptance, or drift) and an error for a store
+// fault or an audit that could not complete, which the next pass retries.
+func (f *FollowUpFiler) recheckWorkflows(
+	ctx context.Context, repo string, repositoryID int64, defaultBranch string,
+) (string, error) {
+	var profile domain.AutomationTrustProfile
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		profile, err = tx.LatestTrustProfile(ctx, repo)
+		return err
+	}); err != nil {
+		if ctx.Err() != nil {
+			return "", err
+		}
+		if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrTrustProfileUnreadable) {
+			return "the repository's latest trust profile does not read", nil
+		}
+		return "", err
+	}
+	if err := profile.Validate(); err != nil {
+		return "the repository's latest trust profile does not validate", nil
+	}
+	if profile.RepositoryID != repositoryID {
+		return "the repository's latest trust profile names another repository", nil
+	}
+	err := RecheckIssueWorkflows(ctx, f.auditor, profile, defaultBranch)
+	if errors.Is(err, domain.ErrIssueWorkflowsNotApproved) {
+		return fmt.Sprintf(
+			"the issues workflows on %s are no longer the set the repository's trust profile accepted",
+			defaultBranch), nil
+	}
+	return "", err
 }
 
 func (f *FollowUpFiler) recordResponse(
@@ -965,7 +1363,7 @@ func (f *FollowUpFiler) settle(ctx context.Context, filing approvedFiling, view 
 		return f.recordAmbiguous(ctx, filing, view, fmt.Sprintf(
 			"%d issues could be the one this filing created", len(candidates)))
 	}
-	err = f.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+	err = f.recordFiled(ctx, filing, view, candidates[0], func(tx *store.InternalTx) error {
 		_, err := tx.AdoptFollowUpFilingCandidate(ctx, filing.instanceID, candidates[0], f.now())
 		return err
 	})
@@ -973,6 +1371,29 @@ func (f *FollowUpFiler) settle(ctx context.Context, filing approvedFiling, view 
 		return f.recordAmbiguous(ctx, filing, view, "the ledger refused the only issue that could be this filing's")
 	}
 	return err
+}
+
+// recordFiled runs the ledger write that records a filed issue. For a
+// policy-approved filing it raises the filed notice in the same transaction,
+// so the notice exists exactly when the issue is recorded and a crash cannot
+// leave one without the other. The notice is raised even when the run's
+// workflow closed while the create was in flight, because the issue is public
+// either way.
+func (f *FollowUpFiler) recordFiled(
+	ctx context.Context, filing approvedFiling, view filingView, issueNumber int,
+	ledger func(tx *store.InternalTx) error,
+) error {
+	if !view.byPolicy {
+		return f.store.WriteInternal(ctx, ledger)
+	}
+	return f.store.Write(ctx, func(tx *store.WriteTx) error {
+		if err := ledger(&tx.InternalTx); err != nil {
+			return err
+		}
+		return f.notices.observe(ctx, tx, filing.filingRef, followUpFilingFiledCode, fmt.Sprintf(
+			"Freeside filed %s#%d without asking, because gates.follow_up_filing is off for its run: https://github.com/%s/issues/%d (proposal instance %s).",
+			view.project.Repo, issueNumber, view.project.Repo, issueNumber, filing.instanceID))
+	})
 }
 
 // candidates lists the issues that could be this intent's create: authored
@@ -1046,11 +1467,18 @@ func (f *FollowUpFiler) recordAmbiguous(ctx context.Context, filing approvedFili
 // notice does not say whether a create was sent before, because the intent
 // that would say so is behind the same gates and does not read.
 func (f *FollowUpFiler) reportUnreadable(ctx context.Context, ref filingRef, cause error) error {
+	failed := fmt.Errorf("%w: %q: %w", errFollowUpFilingUnreadable, ref.instanceID, cause)
+	if ref.projectID == "" {
+		// A policy-approved or pending filing whose subject does not resolve
+		// has no project to raise a notice in; the pass error carries it to
+		// the log.
+		return failed
+	}
 	f.notices.hold(ref.instanceID, followUpFilingUnreadableCode)
 	err := f.store.Write(ctx, func(tx *store.WriteTx) error {
 		return f.notices.put(ctx, tx, ref, followUpFilingUnreadableCode, fmt.Sprintf(
 			"Follow-up issue filing for proposal instance %s is stopped: its stored proposal, approval, or ledger rows no longer pass validation, so nothing more is sent to GitHub for it. If a create request had already been sent, its outcome is not recorded and the issue may exist; check the repository before filing it by hand. If it had begun filing, later filings in the same repository wait until its rows are repaired.",
 			ref.instanceID))
 	})
-	return errors.Join(fmt.Errorf("%w: %q: %w", errFollowUpFilingUnreadable, ref.instanceID, cause), err)
+	return errors.Join(failed, err)
 }

@@ -136,12 +136,14 @@ func changedTrustProfile(t *testing.T, admitted domain.AutomationTrustProfile) d
 		AllowPackagePublishing:     admitted.AllowPackagePublishing,
 		AllowArtifactConsumers:     admitted.AllowArtifactConsumers,
 		AllowIssueCommentWorkflows: admitted.AllowIssueCommentWorkflows,
+		AllowIssueWorkflows:        admitted.AllowIssueWorkflows,
 		CommitPlan:                 admitted.CommitPlan,
 		MessageRuleset:             admitted.MessageRuleset,
 		WorkflowAuditDigest:        admitted.WorkflowAuditDigest,
 		Review:                     admitted.Review,
 		ProtectedPaths:             admitted.ProtectedPaths,
 		IssueCommentWorkflows:      admitted.IssueCommentWorkflows,
+		IssueWorkflows:             admitted.IssueWorkflows,
 		ExternalReviewers:          admitted.ExternalReviewers,
 	})
 	if err != nil {

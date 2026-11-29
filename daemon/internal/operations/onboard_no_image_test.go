@@ -18,9 +18,11 @@ import (
 
 const noImageProject = domain.ProjectID("project-no-image")
 
-// pinnedImageApproval is newReviewFixture's image approval digest, as it was
-// before no-image onboarding existed.
-const pinnedImageApproval = domain.Digest("sha256:c4fd885c6de79ade515bd82cedf29ce1070c7d9eca36643753d8e787ef65e453")
+// pinnedImageApproval is newReviewFixture's image approval digest. It proves
+// that no-image onboarding leaves the image-review digest format unchanged and
+// distinct from a no-image review. Moved for #3198 because the proposed trust
+// profile now carries the issues workflow keys.
+const pinnedImageApproval = domain.Digest("sha256:8c6441b412b14bfcd830bcf096d74c30f82f13bbded0ff4227f057c4a5e26898")
 
 var noImageSetAt = time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 
@@ -180,9 +182,9 @@ func TestOnboardNoImageBindsTheReviewedRecipe(t *testing.T) {
 	}
 }
 
-// TestOnboardApprovalDigestKinds: an image review's digest is the value it
-// had before no-image onboarding, so an approval in hand still applies, and
-// no approval of one kind is an approval of the other.
+// TestOnboardApprovalDigestKinds: an image review's digest matches its pinned
+// value (updated for #3198 when the proposed profile gained the issues keys),
+// and no approval of one kind is an approval of the other.
 func TestOnboardApprovalDigestKinds(t *testing.T) {
 	image := newReviewFixture(t)
 	imageReview, err := image.onboard.Run(t.Context(), image.req)

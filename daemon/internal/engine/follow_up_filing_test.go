@@ -14,6 +14,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	execfake "github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/publicationtext"
+	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
@@ -590,42 +591,159 @@ func TestFollowUpFilingTextScreensEachField(t *testing.T) {
 	}
 }
 
-// With gates.follow_up_filing off, a filing still takes its card, because no
-// trust profile accepts an issues workflow set yet, and the run gets one
-// notice naming that. A replayed pass writes nothing more.
+// seedIssueWorkflowTrust records the fixture repository's trust profile. allow
+// sets whether it accepts the repository's issues workflows; repoID lets a
+// test pin a mismatched repository ID.
+func seedIssueWorkflowTrust(t *testing.T, f *findingAdjudicationFixture, allow bool, repoID int64) {
+	t.Helper()
+	input := domain.AutomationTrustProfileInput{
+		Repo: "owner/repo", RepositoryID: repoID,
+		PRExecution:                domain.PRExecutionAuditedSameRepo,
+		CandidateAutomationChanges: domain.AutomationChangesBlocked,
+		PRGitHubTokenPermissions:   domain.TokenPermissionsReadOnly,
+		CommitPlan:                 domain.CommitPlanPlanPreferred,
+		MessageRuleset:             domain.MessageRulesetGitHub1,
+		WorkflowAuditDigest:        "sha256:workflow-audit",
+		Review: domain.ReviewSettings{
+			Mode: domain.ReviewFreesideInvoked, ConfigDigest: f.record.ConfigurationDigest,
+		},
+	}
+	if allow {
+		input.AllowIssueWorkflows = true
+		input.IssueWorkflows = []domain.IssueCommentWorkflow{
+			{Path: ".github/workflows/label.yml", Digest: adjudicationDigest("8")},
+		}
+	}
+	profile, err := domain.NewAutomationTrustProfile(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.WriteInternal(f.ctx, func(tx *store.InternalTx) error {
+		return tx.RecordTrustProfile(f.ctx, profile, time.Date(2026, 8, 24, 4, 0, 0, 0, time.UTC))
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// With gates.follow_up_filing off and no profile accepting the repository's
+// issues workflows, a filing still takes its card and the run gets one notice
+// naming that. A replayed pass writes nothing more.
 func TestFollowUpFilingWithTheGateOffKeepsItsCardAndSaysWhy(t *testing.T) {
 	t.Parallel()
-	f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteParkSeparateWork,
-		map[string]string{string(domain.WorkflowGateFollowUpFiling): "false"})
-	seedFollowUpFilingSubject(t, f, true)
-	reconcileFollowUpFiling(t, f, productionReviewPending)
-	acceptFindingAdjudicationItem(t, f, productionReviewItemID(f.task.RunID, 1))
-	artifact := readFollowUpFilingState(t, f, 1).artifact
-	routes := map[domain.FindingID]domain.AdjudicationRoute{f.finding.ID: domain.RouteParkSeparateWork}
-	var revisions [2]int64
-	for pass := range revisions {
-		if err := f.workflow.proposeSeparateWorkFilings(f.ctx, f.task, artifact, routes); err != nil {
-			t.Fatalf("pass %d: %v", pass, err)
+	for _, tc := range []struct {
+		name      string
+		seedTrust func(t *testing.T, f *findingAdjudicationFixture)
+	}{
+		{name: "no profile", seedTrust: func(*testing.T, *findingAdjudicationFixture) {}},
+		{name: "unaccepted profile", seedTrust: func(t *testing.T, f *findingAdjudicationFixture) {
+			seedIssueWorkflowTrust(t, f, false, 123)
+		}},
+		{name: "mismatched repository ID", seedTrust: func(t *testing.T, f *findingAdjudicationFixture) {
+			seedIssueWorkflowTrust(t, f, true, 999)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteParkSeparateWork,
+				map[string]string{string(domain.WorkflowGateFollowUpFiling): "false"})
+			seedFollowUpFilingSubject(t, f, true)
+			tc.seedTrust(t, f)
+			reconcileFollowUpFiling(t, f, productionReviewPending)
+			acceptFindingAdjudicationItem(t, f, productionReviewItemID(f.task.RunID, 1))
+			artifact := readFollowUpFilingState(t, f, 1).artifact
+			routes := map[domain.FindingID]domain.AdjudicationRoute{f.finding.ID: domain.RouteParkSeparateWork}
+			var revisions [2]int64
+			for pass := range revisions {
+				if err := f.workflow.proposeSeparateWorkFilings(f.ctx, f.task, artifact, routes); err != nil {
+					t.Fatalf("pass %d: %v", pass, err)
+				}
+				server, err := f.store.ServerState(f.ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				revisions[pass] = server.Revision
+			}
+			if revisions[0] != revisions[1] {
+				t.Fatalf("revisions = %v, want no write on the replayed pass", revisions)
+			}
+			state := readFollowUpFilingState(t, f, 1)
+			if len(state.instances) != 1 || len(state.cards) != 1 || len(state.notices) != 1 {
+				t.Fatalf("instances, cards, notices = %d, %d, %d, want 1, 1, 1",
+					len(state.instances), len(state.cards), len(state.notices))
+			}
+			notice := state.notices[0]
+			if notice.ID != publish.FollowUpFilingAutonomyRefusedItemID(f.task.RunID) || notice.HealthDiagnostic == nil ||
+				notice.HealthDiagnostic.Code != "follow_up_filing_autonomy_refused" ||
+				notice.Posture == nil || *notice.Posture != domain.HealthPostureAdvisory ||
+				!strings.Contains(notice.Reason, "owner/repo") ||
+				!strings.Contains(notice.Reason, "issues workflows") ||
+				strings.Contains(notice.Reason, "does not audit that set yet") {
+				t.Fatalf("notice = %#v, want the run's follow_up_filing_autonomy_refused advisory", notice)
+			}
+		})
+	}
+}
+
+// With gates.follow_up_filing off and a trust profile accepting the
+// repository's issues workflows, the engine allocates the filing with no card
+// and no notice so the filer can recheck and approve it. With the gate on, the
+// same trust profile still opens the card.
+func TestFollowUpFilingWithAcceptedIssuesWorkflowsFollowsGate(t *testing.T) {
+	t.Parallel()
+	t.Run("gate off allocates without card or notice", func(t *testing.T) {
+		f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteParkSeparateWork,
+			map[string]string{string(domain.WorkflowGateFollowUpFiling): "false"})
+		seedFollowUpFilingSubject(t, f, true)
+		seedIssueWorkflowTrust(t, f, true, 123)
+		reconcileFollowUpFiling(t, f, productionReviewPending)
+		acceptFindingAdjudicationItem(t, f, productionReviewItemID(f.task.RunID, 1))
+		artifact := readFollowUpFilingState(t, f, 1).artifact
+		routes := map[domain.FindingID]domain.AdjudicationRoute{f.finding.ID: domain.RouteParkSeparateWork}
+		var revisions [2]int64
+		for pass := range revisions {
+			if err := f.workflow.proposeSeparateWorkFilings(f.ctx, f.task, artifact, routes); err != nil {
+				t.Fatalf("pass %d: %v", pass, err)
+			}
+			server, err := f.store.ServerState(f.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			revisions[pass] = server.Revision
 		}
-		server, err := f.store.ServerState(f.ctx)
-		if err != nil {
+		if revisions[0] != revisions[1] {
+			t.Fatalf("revisions = %v, want no write on the replayed pass", revisions)
+		}
+		state := readFollowUpFilingState(t, f, 1)
+		if len(state.instances) != 1 || len(state.cards) != 0 || len(state.notices) != 0 {
+			t.Fatalf("instances, cards, notices = %d, %d, %d, want 1, 0, 0",
+				len(state.instances), len(state.cards), len(state.notices))
+		}
+		// Policy approval is the filer's job after rechecking the default branch,
+		// so the engine leaves the instance pending and unapproved.
+		if err := f.store.Read(f.ctx, func(tx *store.ReadTx) error {
+			_, err := tx.ApprovedFollowUpFiling(f.ctx, state.instances[0].ID)
+			if !errors.Is(err, domain.ErrFollowUpFilingNotApproved) {
+				t.Fatalf("ApprovedFollowUpFiling = %v, want ErrFollowUpFilingNotApproved", err)
+			}
+			pending, err := tx.ListPendingFollowUpFilings(f.ctx)
+			if err != nil {
+				return err
+			}
+			if len(pending) != 1 || pending[0].InstanceID != state.instances[0].ID {
+				t.Fatalf("pending = %#v, want [%s]", pending, state.instances[0].ID)
+			}
+			return nil
+		}); err != nil {
 			t.Fatal(err)
 		}
-		revisions[pass] = server.Revision
-	}
-	if revisions[0] != revisions[1] {
-		t.Fatalf("revisions = %v, want no write on the replayed pass", revisions)
-	}
-	state := readFollowUpFilingState(t, f, 1)
-	if len(state.instances) != 1 || len(state.cards) != 1 || len(state.notices) != 1 {
-		t.Fatalf("instances, cards, notices = %d, %d, %d, want 1, 1, 1",
-			len(state.instances), len(state.cards), len(state.notices))
-	}
-	notice := state.notices[0]
-	if notice.ID != followUpFilingAutonomyRefusedItemID(f.task.RunID) || notice.HealthDiagnostic == nil ||
-		notice.HealthDiagnostic.Code != "follow_up_filing_autonomy_refused" ||
-		notice.Posture == nil || *notice.Posture != domain.HealthPostureAdvisory ||
-		!strings.Contains(notice.Reason, "owner/repo") || !strings.Contains(notice.Reason, "issues workflows") {
-		t.Fatalf("notice = %#v, want the run's follow_up_filing_autonomy_refused advisory", notice)
-	}
+	})
+
+	t.Run("gate on still opens card", func(t *testing.T) {
+		f := newFollowUpFilingFixture(t, domain.FindingSeverityP2, domain.RouteDefer,
+			map[string]string{string(domain.WorkflowGateFollowUpFiling): "true"})
+		seedFollowUpFilingSubject(t, f, true)
+		seedIssueWorkflowTrust(t, f, true, 123)
+		reconcileFollowUpFiling(t, f, productionReviewPassed)
+		state := readFollowUpFilingState(t, f, 1)
+		assertOneFilingCard(t, f, state, domain.FollowUpSourceDeferredDisposition)
+	})
 }

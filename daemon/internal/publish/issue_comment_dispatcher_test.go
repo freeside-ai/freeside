@@ -145,6 +145,9 @@ type harnessAuditor struct{ h *filingHarness }
 func (a harnessAuditor) Audit(_ context.Context, repo, baseRef string) (domain.WorkflowAudit, error) {
 	a.h.audits++
 	a.h.auditedRefs = append(a.h.auditedRefs, baseRef)
+	if a.h.auditFn != nil {
+		return a.h.auditFn(repo, baseRef)
+	}
 	audit := a.h.audit
 	audit.AuditedRef = baseRef
 	return audit, nil

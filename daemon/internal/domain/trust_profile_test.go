@@ -119,6 +119,42 @@ func TestTrustProfileDigest(t *testing.T) {
 		t.Fatalf("issue_comment entry edit error = %v, want ErrProfileDigestMismatch", err)
 	}
 
+	// The issues key and each audited entry participate in the address as well.
+	withIssues := validTrustProfileInput()
+	withIssues.AllowIssueWorkflows = true
+	withIssues.IssueWorkflows = []domain.IssueCommentWorkflow{
+		{Path: ".github/workflows/label.yml", Digest: "sha256:label-closure"},
+	}
+	acceptedIssues, err := domain.NewAutomationTrustProfile(withIssues)
+	if err != nil {
+		t.Fatalf("NewAutomationTrustProfile with issues set: %v", err)
+	}
+	if acceptedIssues.ProfileDigest == base.ProfileDigest {
+		t.Fatal("accepting an issues workflow left the digest unchanged")
+	}
+	issuesOnly := validTrustProfileInput()
+	issuesOnly.AllowIssueWorkflows = true
+	acceptedNoIssues, err := domain.NewAutomationTrustProfile(issuesOnly)
+	if err != nil {
+		t.Fatalf("NewAutomationTrustProfile accepting filings with no workflows: %v", err)
+	}
+	if acceptedNoIssues.ProfileDigest == base.ProfileDigest || acceptedNoIssues.ProfileDigest == acceptedIssues.ProfileDigest {
+		t.Fatal("accepting autonomous filing over no workflows shares another profile's digest")
+	}
+	issuesKeyFlipped := acceptedIssues
+	issuesKeyFlipped.AllowIssueWorkflows = false
+	issuesKeyFlipped.IssueWorkflows = nil
+	if err := issuesKeyFlipped.Validate(); !errors.Is(err, domain.ErrProfileDigestMismatch) {
+		t.Fatalf("issues key flip error = %v, want ErrProfileDigestMismatch", err)
+	}
+	issuesEntryEdited := acceptedIssues
+	issuesEntryEdited.IssueWorkflows = []domain.IssueCommentWorkflow{
+		{Path: ".github/workflows/label.yml", Digest: "sha256:edited-closure"},
+	}
+	if err := issuesEntryEdited.Validate(); !errors.Is(err, domain.ErrProfileDigestMismatch) {
+		t.Fatalf("issues entry edit error = %v, want ErrProfileDigestMismatch", err)
+	}
+
 	// Pattern order and duplication do not change the address: the
 	// constructor canonicalizes, so equal content converges on one digest.
 	in := validTrustProfileInput()
@@ -228,6 +264,32 @@ func TestTrustProfileValidation(t *testing.T) {
 				{Path: ".github/workflows/a.yml", Digest: "sha256:b"},
 			}
 		}, domain.ErrIssueCommentWorkflowsInvalid},
+		{"issues key false with a workflow", func(in *domain.AutomationTrustProfileInput) {
+			in.IssueWorkflows = []domain.IssueCommentWorkflow{{Path: ".github/workflows/a.yml", Digest: "sha256:a"}}
+		}, domain.ErrIssueWorkflowsInvalid},
+		{"issues workflow empty path", func(in *domain.AutomationTrustProfileInput) {
+			in.AllowIssueWorkflows = true
+			in.IssueWorkflows = []domain.IssueCommentWorkflow{{Digest: "sha256:a"}}
+		}, domain.ErrEmptyField},
+		{"issues workflow empty digest", func(in *domain.AutomationTrustProfileInput) {
+			in.AllowIssueWorkflows = true
+			in.IssueWorkflows = []domain.IssueCommentWorkflow{{Path: ".github/workflows/a.yml"}}
+		}, domain.ErrEmptyField},
+		{"issues workflow outside workflows directory", func(in *domain.AutomationTrustProfileInput) {
+			in.AllowIssueWorkflows = true
+			in.IssueWorkflows = []domain.IssueCommentWorkflow{{Path: ".github/actions/a.yml", Digest: "sha256:a"}}
+		}, domain.ErrIssueWorkflowsInvalid},
+		{"issues workflow non-canonical path", func(in *domain.AutomationTrustProfileInput) {
+			in.AllowIssueWorkflows = true
+			in.IssueWorkflows = []domain.IssueCommentWorkflow{{Path: ".github/workflows/../a.yml", Digest: "sha256:a"}}
+		}, domain.ErrIssueWorkflowsInvalid},
+		{"issues workflow listed twice with different digests", func(in *domain.AutomationTrustProfileInput) {
+			in.AllowIssueWorkflows = true
+			in.IssueWorkflows = []domain.IssueCommentWorkflow{
+				{Path: ".github/workflows/a.yml", Digest: "sha256:a"},
+				{Path: ".github/workflows/a.yml", Digest: "sha256:b"},
+			}
+		}, domain.ErrIssueWorkflowsInvalid},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -293,6 +355,27 @@ func TestTrustProfileValidation(t *testing.T) {
 	emptySet.IssueCommentWorkflows = []domain.IssueCommentWorkflow{}
 	if err := emptySet.Validate(); !errors.Is(err, domain.ErrIssueCommentWorkflowsInvalid) {
 		t.Fatalf("empty-list issue_comment set error = %v, want ErrIssueCommentWorkflowsInvalid", err)
+	}
+
+	withIssuesSet := validTrustProfileInput()
+	withIssuesSet.AllowIssueWorkflows = true
+	withIssuesSet.IssueWorkflows = []domain.IssueCommentWorkflow{
+		{Path: ".github/workflows/a.yml", Digest: "sha256:a"},
+		{Path: ".github/workflows/b.yml", Digest: "sha256:b"},
+	}
+	listedIssues, err := domain.NewAutomationTrustProfile(withIssuesSet)
+	if err != nil {
+		t.Fatalf("NewAutomationTrustProfile with issues set: %v", err)
+	}
+	unsortedIssues := listedIssues
+	unsortedIssues.IssueWorkflows = []domain.IssueCommentWorkflow{listedIssues.IssueWorkflows[1], listedIssues.IssueWorkflows[0]}
+	if err := unsortedIssues.Validate(); !errors.Is(err, domain.ErrIssueWorkflowsInvalid) {
+		t.Fatalf("unsorted issues set error = %v, want ErrIssueWorkflowsInvalid", err)
+	}
+	emptyIssues := base
+	emptyIssues.IssueWorkflows = []domain.IssueCommentWorkflow{}
+	if err := emptyIssues.Validate(); !errors.Is(err, domain.ErrIssueWorkflowsInvalid) {
+		t.Fatalf("empty-list issues set error = %v, want ErrIssueWorkflowsInvalid", err)
 	}
 }
 
@@ -446,6 +529,165 @@ func TestEvaluateIssueCommentWorkflowDrift(t *testing.T) {
 			var drift *domain.IssueCommentWorkflowDriftError
 			if !errors.As(err, &drift) {
 				t.Fatalf("error %T is not *IssueCommentWorkflowDriftError", err)
+			}
+			if drift.Path != tt.wantPath || drift.Change != tt.wantChange {
+				t.Fatalf("drift = %s %s, want %s %s", drift.Path, drift.Change, tt.wantPath, tt.wantChange)
+			}
+		})
+	}
+}
+
+// TestTrustProfileIssueWorkflowsDecode: the issues key and set round-trip
+// through a stored body in every state, and a profile without them omits both
+// members so its body and digest stay unchanged.
+func TestTrustProfileIssueWorkflowsDecode(t *testing.T) {
+	withSet := validTrustProfileInput()
+	withSet.AllowIssueWorkflows = true
+	withSet.IssueWorkflows = []domain.IssueCommentWorkflow{
+		{Path: ".github/workflows/label.yml", Digest: "sha256:label-closure"},
+	}
+	issuesOnly := validTrustProfileInput()
+	issuesOnly.AllowIssueWorkflows = true
+	for name, in := range map[string]domain.AutomationTrustProfileInput{
+		"key true with set":   withSet,
+		"key true, no set":    issuesOnly,
+		"key false and empty": validTrustProfileInput(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			original, err := domain.NewAutomationTrustProfile(in)
+			if err != nil {
+				t.Fatalf("NewAutomationTrustProfile: %v", err)
+			}
+			body, err := json.Marshal(original)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			var decoded domain.AutomationTrustProfile
+			if err := json.Unmarshal(body, &decoded); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if err := decoded.Validate(); err != nil {
+				t.Fatalf("decoded profile rejected: %v", err)
+			}
+			if !reflect.DeepEqual(decoded, original) {
+				t.Fatalf("round trip diverged:\n got %#v\nwant %#v", decoded, original)
+			}
+		})
+	}
+
+	t.Run("members absent", func(t *testing.T) {
+		original, err := domain.NewAutomationTrustProfile(validTrustProfileInput())
+		if err != nil {
+			t.Fatalf("NewAutomationTrustProfile: %v", err)
+		}
+		body, err := json.Marshal(original)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(body, &fields); err != nil {
+			t.Fatalf("unmarshal fields: %v", err)
+		}
+		for _, member := range []string{"allow_issue_workflows", "issue_workflows"} {
+			if _, ok := fields[member]; ok {
+				t.Fatalf("profile without issues acceptance stores %s: %s", member, body)
+			}
+		}
+		var decoded domain.AutomationTrustProfile
+		if err := json.Unmarshal(body, &decoded); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if decoded.AllowIssueWorkflows || decoded.IssueWorkflows != nil {
+			t.Fatalf("absent members decoded as %t, %#v; want false and nil",
+				decoded.AllowIssueWorkflows, decoded.IssueWorkflows)
+		}
+		if err := decoded.Validate(); err != nil {
+			t.Fatalf("profile without the members rejected: %v", err)
+		}
+	})
+}
+
+// TestEvaluateIssueWorkflowDrift: the autonomous-filing precondition approves
+// only the set the owner accepted, compared by path and digest, and names the
+// first differing path. Its refusal is distinct from publication drift and
+// from an issue_comment refusal.
+func TestEvaluateIssueWorkflowDrift(t *testing.T) {
+	label := domain.IssueCommentWorkflow{Path: ".github/workflows/label.yml", Digest: "sha256:label"}
+	auto := domain.IssueCommentWorkflow{Path: ".github/workflows/auto.yml", Digest: "sha256:auto"}
+	none, err := domain.NewAutomationTrustProfile(validTrustProfileInput())
+	if err != nil {
+		t.Fatalf("NewAutomationTrustProfile: %v", err)
+	}
+	in := validTrustProfileInput()
+	in.AllowIssueWorkflows = true
+	acceptedNone, err := domain.NewAutomationTrustProfile(in)
+	if err != nil {
+		t.Fatalf("NewAutomationTrustProfile accepting no workflows: %v", err)
+	}
+	in.IssueWorkflows = []domain.IssueCommentWorkflow{label}
+	accepted, err := domain.NewAutomationTrustProfile(in)
+	if err != nil {
+		t.Fatalf("NewAutomationTrustProfile accepted: %v", err)
+	}
+
+	tests := []struct {
+		name       string
+		profile    domain.AutomationTrustProfile
+		observed   []domain.IssueCommentWorkflow
+		wantPath   string
+		wantChange domain.IssueCommentWorkflowChange
+	}{
+		{name: "key false, none observed", profile: none, wantChange: domain.IssueCommentWorkflowUnaccepted},
+		{
+			name: "key false, one observed", profile: none, observed: []domain.IssueCommentWorkflow{label},
+			wantPath: label.Path, wantChange: domain.IssueCommentWorkflowUnaccepted,
+		},
+		{name: "key true, no set, none observed", profile: acceptedNone},
+		{
+			name: "key true, no set, one observed", profile: acceptedNone, observed: []domain.IssueCommentWorkflow{label},
+			wantPath: label.Path, wantChange: domain.IssueCommentWorkflowAdded,
+		},
+		{name: "key true, audited set observed", profile: accepted, observed: []domain.IssueCommentWorkflow{label}},
+		{
+			name: "added workflow", profile: accepted, observed: []domain.IssueCommentWorkflow{auto, label},
+			wantPath: auto.Path, wantChange: domain.IssueCommentWorkflowAdded,
+		},
+		{
+			name: "removed workflow", profile: accepted,
+			wantPath: label.Path, wantChange: domain.IssueCommentWorkflowRemoved,
+		},
+		{
+			name: "changed digest", profile: accepted,
+			observed: []domain.IssueCommentWorkflow{{Path: label.Path, Digest: "sha256:edited"}},
+			wantPath: label.Path, wantChange: domain.IssueCommentWorkflowChanged,
+		},
+		{
+			name: "added after the audited set", profile: accepted,
+			observed: []domain.IssueCommentWorkflow{label, {Path: ".github/workflows/zz.yml", Digest: "sha256:zz"}},
+			wantPath: ".github/workflows/zz.yml", wantChange: domain.IssueCommentWorkflowAdded,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := domain.EvaluateIssueWorkflowDrift(tt.profile, tt.observed)
+			if tt.wantChange == "" {
+				if err != nil {
+					t.Fatalf("approved set refused: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, domain.ErrIssueWorkflowsNotApproved) {
+				t.Fatalf("error = %v, want ErrIssueWorkflowsNotApproved", err)
+			}
+			if errors.Is(err, domain.ErrTrustProfileDrift) {
+				t.Fatalf("issues refusal %v matches ErrTrustProfileDrift", err)
+			}
+			if errors.Is(err, domain.ErrIssueCommentWorkflowsNotApproved) {
+				t.Fatalf("issues refusal %v matches ErrIssueCommentWorkflowsNotApproved", err)
+			}
+			var drift *domain.IssueWorkflowDriftError
+			if !errors.As(err, &drift) {
+				t.Fatalf("error %T is not *IssueWorkflowDriftError", err)
 			}
 			if drift.Path != tt.wantPath || drift.Change != tt.wantChange {
 				t.Fatalf("drift = %s %s, want %s %s", drift.Path, drift.Change, tt.wantPath, tt.wantChange)
@@ -890,6 +1132,18 @@ func TestWorkflowAuditValidation(t *testing.T) {
 		{"issue_comment workflows empty non-nil", func(a *domain.WorkflowAudit) {
 			a.IssueCommentWorkflows = []domain.IssueCommentWorkflow{}
 		}, domain.ErrIssueCommentWorkflowsInvalid},
+		{"issues workflow without digest", func(a *domain.WorkflowAudit) {
+			a.IssueWorkflows = []domain.IssueCommentWorkflow{{Path: ".github/workflows/a.yml"}}
+		}, domain.ErrEmptyField},
+		{"issues workflows unsorted", func(a *domain.WorkflowAudit) {
+			a.IssueWorkflows = []domain.IssueCommentWorkflow{
+				{Path: ".github/workflows/b.yml", Digest: "sha256:b"},
+				{Path: ".github/workflows/a.yml", Digest: "sha256:a"},
+			}
+		}, domain.ErrIssueWorkflowsInvalid},
+		{"issues workflows empty non-nil", func(a *domain.WorkflowAudit) {
+			a.IssueWorkflows = []domain.IssueCommentWorkflow{}
+		}, domain.ErrIssueWorkflowsInvalid},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -925,8 +1179,14 @@ func TestEvaluateTrustDrift(t *testing.T) {
 		t.Fatalf("NewAutomationTrustProfile: %v", err)
 	}
 
-	// A conformant audit is not drift.
-	if err := domain.EvaluateTrustDrift(profile, conformantWorkflowAudit()); err != nil {
+	// A conformant audit is not drift, even when it lists issues workflows the
+	// profile has not accepted: EvaluateTrustDrift never gates publication on
+	// the issues set.
+	conformant := conformantWorkflowAudit()
+	conformant.IssueWorkflows = []domain.IssueCommentWorkflow{
+		{Path: ".github/workflows/label.yml", Digest: "sha256:label"},
+	}
+	if err := domain.EvaluateTrustDrift(profile, conformant); err != nil {
 		t.Fatalf("conformant audit reported drift: %v", err)
 	}
 

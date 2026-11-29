@@ -91,6 +91,8 @@ type fakeFiling struct {
 	listRequests   int
 	canonicalReads int
 	foreignReads   int
+	// repoStatus, when non-zero, answers GET /repos/{repo} with that HTTP status.
+	repoStatus int
 }
 
 func (f *fakeFiling) clock() time.Time {
@@ -233,6 +235,8 @@ func (t fakeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	recorder := httptest.NewRecorder()
 	if t.h.serveIssueComments(recorder, req) {
 		// The issue comment endpoints, which only the comment dispatcher calls.
+	} else if req.Method == http.MethodGet && req.URL.Path == testRepoPath && t.h.gh.filing.repoStatus != 0 {
+		recorder.WriteHeader(t.h.gh.filing.repoStatus)
 	} else if next := t.h.gh.filing.nextPath; next != "" && req.URL.Path == strings.SplitN(next, "?", 2)[0] &&
 		(!strings.Contains(next, "?") || strings.TrimPrefix(next, req.URL.Path+"?") == req.URL.RawQuery) {
 		// The foreign collection is empty: checking rows after following the
@@ -309,9 +313,11 @@ type filingHarness struct {
 	// and issueComments the fake's issue comment state.
 	comments      *publish.IssueCommentDispatcher
 	issueComments fakeIssueComments
-	// audit is what the dispatcher's workflow auditor answers; audits counts
-	// its calls and auditedRefs records the ref each read.
+	// audit is what the dispatcher's workflow auditor answers; auditFn, when
+	// set, overrides it per call; audits counts its calls and auditedRefs
+	// records the ref each read.
 	audit       domain.WorkflowAudit
+	auditFn     func(repo, baseRef string) (domain.WorkflowAudit, error)
 	audits      int
 	auditedRefs []string
 	// step, when set, sees every point at which the filer reaches outside the
@@ -359,7 +365,12 @@ func (h *filingHarness) open() {
 	var err error
 	h.filer, err = publish.NewFollowUpFiler(
 		s, steppedTokens{h}, &http.Client{Transport: fakeTransport{h}}, "http://github.test",
-		harnessBotIdentity{h}, func() time.Time { return h.now })
+		harnessBotIdentity{h}, harnessAuditor{h},
+		func(ctx context.Context, tx *store.WriteTx, id domain.ProposalInstanceID, now time.Time) error {
+			_, err := signet.OpenFollowUpFilingItem(ctx, tx, h.blobs, id, now)
+			return err
+		},
+		func() time.Time { return h.now })
 	if err != nil {
 		h.t.Fatalf("NewFollowUpFiler: %v", err)
 	}

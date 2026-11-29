@@ -19,5 +19,11 @@
       "digest": "sha256:triage-closure"
     }
   ],
+  "issue_workflows": [
+    {
+      "path": ".github/workflows/label.yml",
+      "digest": "sha256:label-closure"
+    }
+  ],
   "review_decision_ref": "decision-1"
 }

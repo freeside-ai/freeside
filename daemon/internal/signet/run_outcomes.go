@@ -335,6 +335,18 @@ func undispatchedState(
 			return RunOutcomePending, nil
 		}
 	}
+	if candidate.Kind == domain.EffectFollowUpFiling {
+		// A filing whose gate is off waits for the filer's first recheck
+		// without a card, and then waits with its policy approval until its
+		// intent opens.
+		waiting, err := tx.FollowUpFilingWaitingForFiler(ctx, instanceID)
+		if err != nil {
+			return "", err
+		}
+		if waiting {
+			return RunOutcomePending, nil
+		}
+	}
 	_, _, open, err := tx.OpenEffectItemForInstance(ctx, instanceID)
 	if err != nil {
 		return "", err

@@ -28,6 +28,9 @@ func TestOperationalContractGoldens(t *testing.T) {
 		IssueCommentWorkflows: []domain.IssueCommentWorkflow{
 			{Path: ".github/workflows/triage.yml", Digest: "sha256:triage-closure"},
 		},
+		IssueWorkflows: []domain.IssueCommentWorkflow{
+			{Path: ".github/workflows/label.yml", Digest: "sha256:label-closure"},
+		},
 	}
 	if err := audit.Validate(); err != nil {
 		t.Fatal(err)
@@ -40,9 +43,12 @@ func TestOperationalContractGoldens(t *testing.T) {
 		CommitPlan:                 domain.CommitPlanSingleCommit,
 		MessageRuleset:             domain.MessageRulesetGitHub1,
 		WorkflowAuditDigest:        audit.WorkflowAuditDigest,
-		// Onboarding proposes the comment operation over the audited set.
+		// Onboarding proposes comments and autonomous follow-up filings over
+		// their audited sets.
 		AllowIssueCommentWorkflows: true,
 		IssueCommentWorkflows:      audit.IssueCommentWorkflows,
+		AllowIssueWorkflows:        true,
+		IssueWorkflows:             audit.IssueWorkflows,
 		Review: domain.ReviewSettings{
 			Mode: domain.ReviewFreesideInvoked, ConfigDigest: "sha256:review-config",
 		},

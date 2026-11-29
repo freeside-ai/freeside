@@ -1436,9 +1436,31 @@ Follow-up filing mints a separate token with only `issues: write` and
 identity reads use that token. An existing installation gains the permission
 only after its owner accepts the App's permission change on GitHub. Until
 then, filing is refused before dispatch with a `follow_up_filing_refused`
-attention item naming the missing permission; publication can continue.
-The deployed App's managed installations accepted this change under #1416 on
+attention item naming the missing permission; publication can continue. The
+deployed App's managed installations accepted this change under #1416 on
 2026-09-20.
+
+When `gates.follow_up_filing` resolves off and the repository's latest trust
+profile carries `allow_issue_workflows`, a new filing starts pending with no
+card. The filer runs three rechecks of the audited `issues` workflow set at the
+default-branch tip: before recording a policy approval, before opening the
+creation intent, and immediately before each create request. A policy-approved
+filing's audit must complete before its intent opens, so an incomplete audit
+holds no other filing in the repository. If the profile is missing, lacks the
+key, or drifted at the first recheck, or reading the target repository fails
+with a definite error (missing `issues: write` permission, repository gone or
+rebound), the filer opens the approval card with no policy approval and raises
+at most one `follow_up_filing_autonomy_refused` advisory notice per run
+(matching the notice the engine raises when acceptance is already absent at
+proposal time); approving that card then reaches the usual
+`follow_up_filing_refused` notice. If the set drifts at the pre-create recheck,
+after policy approval is recorded, the filing ends refused with a
+`follow_up_filing_refused` notice and sends nothing. If an audit cannot
+complete at any recheck, the filer approves nothing, opens no card, sends
+nothing, and retries on the next pass. When a policy-approved filing ledgers
+an issue, directly or by adopting a candidate, the ledger transaction raises
+one advisory `follow_up_filing_filed` notice naming the issue, even if the
+run's workflow closed meanwhile.
 
 Rerunning a required check that failed on infrastructure mints a separate
 token with only `actions: write` and `metadata: read` (#3598); publication
@@ -4984,20 +5006,23 @@ The selected npm recipe is detected at `.freeside/verify.json` under `-source`,
 or may be supplied explicitly with `-recipe`. Run the command once without
 `-approve`, inspect the complete JSON review, then repeat it with the returned
 approval digest. The review lists every active workflow the repository triggers
-on `issue_comment` under `profile.issue_comment_workflows`, each with a digest
-of its file and the local workflows and actions it uses, and sets
-`profile.allow_issue_comment_workflows`; approving the digest accepts the
-comments Freeside will post over exactly those workflows. A profile approved
-before these keys existed keeps its digest and publishes as before, but
-approves no comment until onboarding runs again and the owner approves the
-new review. A changed workflow head, owner policy, recipe, agent base,
-image destination, or dependency manifest needs a new approval, as does a
-pending installation or the replacement of the bounded pending intent; a
-commit that changes none of these carries the approval forward. Only `-replace-intent` replaces the intent,
-live or expired, and it takes no `-resume` or `-approve`: it records a new
-intent revision and returns `installation_pending`, so the next review carries
-a new approval digest. That is the one Freeside manual review; a GitHub
-organization approval remains a separate native prerequisite.
+on `issue_comment` under `profile.issue_comment_workflows` and every active
+workflow it triggers on `issues` under `profile.issue_workflows`, each with a
+digest of its file and the local workflows and actions it uses, and sets
+`profile.allow_issue_comment_workflows` and `profile.allow_issue_workflows`;
+approving the digest accepts the comments and autonomous follow-up filings
+Freeside will post over exactly those workflows. A profile approved before
+these keys existed keeps its digest and publishes as before, but approves no
+comment or autonomous follow-up filing until onboarding runs again and the
+owner approves the new review. A changed workflow head, owner policy, recipe,
+agent base, image destination, or dependency manifest needs a new approval, as
+does a pending installation or the replacement of the bounded pending intent; a
+commit that changes none of these carries the approval forward. Only
+`-replace-intent` replaces the intent, live or expired, and it takes no
+`-resume` or `-approve`: it records a new intent revision and returns
+`installation_pending`, so the next review carries a new approval digest. That
+is the one Freeside manual review; a GitHub organization approval remains a
+separate native prerequisite.
 
 **Each recipe command names the room that runs it.** A command is one of two
 JSON forms:
