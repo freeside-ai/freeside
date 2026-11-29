@@ -221,6 +221,19 @@ func (r placedEnvRoom) RunEnv(ctx context.Context, workdir string, argv, env []s
 	return r.env.RunEnv(ctx, workdir, argv, env)
 }
 
+// placedCacheRoom keeps a BuildCacheRoom's RunWithBuildCache, so a command
+// in the ward room can still start warm.
+type placedCacheRoom struct {
+	placedEnvRoom
+	cache verify.BuildCacheRoom
+}
+
+func (r placedCacheRoom) RunWithBuildCache(
+	ctx context.Context, workdir, cacheDir string, argv, env []string,
+) (verify.StepResult, error) {
+	return r.cache.RunWithBuildCache(ctx, workdir, cacheDir, argv, env)
+}
+
 // wardPlacement is where the ward's verification room runs: the class ward
 // declares (ward.BackendName) on the daemon's host.
 var wardPlacement = verify.Placement{
@@ -228,9 +241,13 @@ var wardPlacement = verify.Placement{
 	ExecutionHostID: domain.DaemonHostID,
 }
 
-// placeRoom wraps room with placement, keeping RunEnv when room has it.
+// placeRoom wraps room with placement, keeping RunEnv and RunWithBuildCache
+// when room has them.
 func placeRoom(room verify.Room, placement verify.Placement) verify.Room {
 	inner := placedRoom{Room: room, placement: placement}
+	if cache, ok := room.(verify.BuildCacheRoom); ok {
+		return placedCacheRoom{placedEnvRoom: placedEnvRoom{placedRoom: inner, env: cache}, cache: cache}
+	}
 	if env, ok := room.(verify.EnvRoom); ok {
 		return placedEnvRoom{placedRoom: inner, env: env}
 	}
