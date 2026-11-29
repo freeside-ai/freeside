@@ -606,3 +606,94 @@ func TestRequireHostVerificationConformant(t *testing.T) {
 		t.Fatalf("pending recheck = %v, want ErrBackendNotConformant", err)
 	}
 }
+
+// TestRequireCollectingConfigurationConformant is #3855's store gate: a run's
+// end may be read under the configuration its host runs now only on that
+// configuration's own current pass, for the admission's class and host,
+// covering the admission's capabilities.
+func TestRequireCollectingConfigurationConformant(t *testing.T) {
+	t.Parallel()
+	full := conformantCapabilities(t)
+	pass := func(t *testing.T) domain.BackendConformance {
+		return conformanceFor(t, domain.ConformancePassed, full, configurationB, admissionEpoch)
+	}
+	cases := map[string]struct {
+		seed    func(t *testing.T, s *store.Store)
+		current domain.Digest
+		want    error
+	}{
+		"its own pass on the admission's host": {
+			seed:    func(t *testing.T, s *store.Store) { recordConformance(t, s, pass(t)) },
+			current: configurationB,
+		},
+		"no configuration named": {
+			seed: func(t *testing.T, s *store.Store) { recordConformance(t, s, pass(t)) },
+			want: domain.ErrAdmissionConfigurationMismatch,
+		},
+		"no record of its own": {
+			seed: func(t *testing.T, s *store.Store) {
+				recordConformance(t, s, conformanceAt(t, domain.ConformancePassed, full, admissionEpoch))
+			},
+			current: configurationB,
+			want:    store.ErrBackendNotConformant,
+		},
+		"a newer failure": {
+			seed: func(t *testing.T, s *store.Store) {
+				recordConformance(t, s, pass(t))
+				recordConformance(t, s, conformanceFor(t, domain.ConformanceFailed, nil, configurationB, admissionEpoch.Add(time.Minute)))
+			},
+			current: configurationB,
+			want:    store.ErrBackendNotConformant,
+		},
+		"a re-proof under way": {
+			seed: func(t *testing.T, s *store.Store) {
+				recordConformance(t, s, pass(t))
+				recordConformance(t, s, conformanceFor(t, domain.ConformanceSuperseded, nil, configurationB, admissionEpoch.Add(time.Minute)))
+			},
+			current: configurationB,
+			want:    store.ErrBackendNotConformant,
+		},
+		"a pass short of the admission's capabilities": {
+			seed: func(t *testing.T, s *store.Store) {
+				recordConformance(t, s, conformanceFor(t, domain.ConformancePassed, full[:1], configurationB, admissionEpoch))
+			},
+			current: configurationB,
+			want:    domain.ErrAdmissionExceedsConformance,
+		},
+		"another host's pass": {
+			seed: func(t *testing.T, s *store.Store) {
+				addHostB(t, s)
+				recordConformanceOn(t, s, hostB, pass(t))
+			},
+			current: configurationB,
+			want:    store.ErrBackendNotConformant,
+		},
+		"another class's pass": {
+			seed: func(t *testing.T, s *store.Store) {
+				record, err := domain.NewBackendConformance(domain.BackendConformanceInput{
+					Backend: domain.BackendCordonedHostProcess, Outcome: domain.ConformancePassed,
+					ConfigurationDigest: configurationB, Capabilities: domain.CordonedCapabilities(),
+					ProvedAt: admissionEpoch,
+				})
+				if err != nil {
+					t.Fatalf("NewBackendConformance: %v", err)
+				}
+				recordConformance(t, s, record)
+			},
+			current: configurationB,
+			want:    store.ErrBackendNotConformant,
+		},
+	}
+	for name, test := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, f := openUnattendedNoConformance(t)
+			test.seed(t, s)
+			if err := s.Read(t.Context(), func(tx *store.ReadTx) error {
+				return tx.RequireCollectingConfigurationConformant(t.Context(), f.admission, test.current)
+			}); !errors.Is(err, test.want) {
+				t.Fatalf("collect = %v, want %v", err, test.want)
+			}
+		})
+	}
+}

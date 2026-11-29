@@ -285,6 +285,43 @@ func (tx *ReadTx) AuthenticateBackendConformant(
 	return tx.requireBackendConformant(ctx, admission, backendConformanceAuthenticate)
 }
 
+// RequireCollectingConfigurationConformant gates reading the end of a run
+// that started, from a host that runs another configuration than the one the
+// run was admitted under (#3855). current is the configuration the host runs
+// now. It is a Tier A gate: it re-checks, against the durable proofs as they
+// stand, that current's newest record for the admission's class on the
+// admission's host is a pass, bound to current, covering the admission's
+// capabilities. A host that names no configuration is refused with
+// domain.ErrAdmissionConfigurationMismatch. The host and class come from the
+// admission, never from the caller.
+//
+// It authorizes no launch, and says nothing about the admitted configuration,
+// whose own record the caller re-checks (AuthenticateBackendConformant). It
+// takes the mint gate, which refuses while current is being re-proved:
+// nothing is recorded against current, so a refusal is a hold the next read
+// retries, never an admission that can no longer authenticate. An attended
+// admission binds no configuration and needs none.
+func (tx *ReadTx) RequireCollectingConfigurationConformant(
+	ctx context.Context, admission domain.ExecutionAdmission, current domain.Digest,
+) error {
+	if admission.OperatingMode != domain.ModeUnattended {
+		return nil
+	}
+	if current == "" {
+		return fmt.Errorf("collect admission %q: host %q names no %q configuration: %w",
+			admission.InvocationID, admissionHost(admission), admission.Backend,
+			domain.ErrAdmissionConfigurationMismatch)
+	}
+	return tx.requireConformantDeclaration(ctx, conformanceSubject{
+		label:            fmt.Sprintf("collect admission %q", admission.InvocationID),
+		host:             admissionHost(admission),
+		class:            domain.RunnerBackendClass(admission.Backend),
+		digest:           current,
+		capabilities:     admission.Capabilities,
+		perConfiguration: true,
+	}, backendConformanceMint)
+}
+
 // backendConformanceGate selects how requireBackendConformant treats a latest
 // row that is not itself a current passed proof. The mint gate refuses
 // anything but a current passed row (work not yet admitted loses nothing by
