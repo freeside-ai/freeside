@@ -182,6 +182,11 @@ type ClaudeWorkflow struct {
 	Workflow     *engine.Engine
 	// ImageUpkeeps are the per-repository image upkeeps.
 	ImageUpkeeps imageUpkeeps
+	// Rebuild is the shared project-image rebuild gate (nil without
+	// -base-build-ref), and Memory is the daemon's own memory reservation
+	// coordinator. Both are shared with in-daemon onboarding.
+	Rebuild *engine.ProjectImageRebuild
+	Memory  *engine.DaemonMemory
 	// SettleDiscovery closes Workflow's dispatch hold. The startup model
 	// discovery calls it once its pass settles; until then the engine
 	// dispatches no invocation (#3447). It is safe to call more than once.
@@ -555,7 +560,8 @@ func ComposeClaudeWorkflow(
 		return nil, fmt.Errorf("settle operator messages: %w", err)
 	}
 	return &ClaudeWorkflow{
-		ClaudeWiring: claudeWiring, Workflow: workflow, ImageUpkeeps: upkeeps, SettleDiscovery: settleDiscovery,
+		ClaudeWiring: claudeWiring, Workflow: workflow, ImageUpkeeps: upkeeps,
+		Rebuild: rebuild, Memory: memory, SettleDiscovery: settleDiscovery,
 	}, nil
 }
 

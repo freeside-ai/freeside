@@ -51,6 +51,9 @@ type pairingControl struct {
 	// adoptDeps is what auth adopt runs on through the control socket; the
 	// zero value is production's. A test replaces the volume observation.
 	adoptDeps authAdoptDeps
+	// onboardDeps holds test hooks for POST /onboard; the zero value uses
+	// production defaults.
+	onboardDeps onboardControlDeps
 }
 
 type pairingControlFile struct {

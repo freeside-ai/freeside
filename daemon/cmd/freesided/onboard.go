@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
+	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
@@ -191,6 +192,57 @@ func parseExternalReviewer(value string) (domain.ExternalReviewer, error) {
 	return reviewer, nil
 }
 
+// onboardJanitor is the janitor surface the onboarding command reads once the
+// selected installation or pending grant is ready: the minter's coverage status
+// and the awaiting checks onboarding's token source and operation use.
+type onboardJanitor interface {
+	ActiveFor(registrationID int64) bool
+	AllowsRepository(registrationID, installationID, repositoryID int64) bool
+	AwaitAllowsRepository(registrationID, installationID, repositoryID int64) bool
+	AwaitPendingReady(publish.PendingInstallationEnvelope) (int64, bool)
+}
+
+// onboardEnv holds the resources the onboarding command operates on: the store,
+// App authority, keystore, HTTP client and GitHub endpoints, durable poll
+// arming and wait hooks, image builder, and output streams. The stopped-daemon
+// CLI opens each of them under the database and App authority writer locks; an
+// executing daemon supplies its own instead.
+type onboardEnv struct {
+	store       *store.Store
+	authority   *publish.InstallationAuthorityStore
+	keystore    *publish.Keystore
+	client      *http.Client
+	apiBase     string
+	remoteBase  string
+	armPoll     func(ctx context.Context, registrationID, activeEpoch, durableIntentRevision int64, expiresAt time.Time) error
+	withTrusted func(ctx context.Context, cfg onboardConfig, installationID int64, run func(onboardJanitor) error) error
+	withPending func(ctx context.Context, cfg onboardConfig, run func(onboardJanitor) error) error
+	newBuilder  func(cfg onboardConfig, st *store.Store, tokens publish.TokenSource, stderr io.Writer) (operations.ProjectImageBuilder, error)
+	stdout      io.Writer
+	stderr      io.Writer
+}
+
+func readOnboardRecipe(ctx context.Context, cfg onboardConfig) ([]byte, error) {
+	// -no-image needs the recipe the commit holds, since a binding has no
+	// image to carry other bytes; parse refuses -recipe with it.
+	var (
+		recipe []byte
+		err    error
+	)
+	if cfg.RecipePath == "" {
+		recipe, err = detectRecipe(ctx, cfg.GitPath, cfg.SourceDir, cfg.Commit)
+	} else {
+		recipe, err = os.ReadFile(cfg.RecipePath)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err := verify.ParseRecipe(recipe); err != nil {
+		return nil, fmt.Errorf("detected recipe: %w", err)
+	}
+	return recipe, nil
+}
+
 func runOnboardCommand(
 	ctx context.Context, args []string, stdout, stderr io.Writer,
 ) (err error) {
@@ -198,26 +250,19 @@ func runOnboardCommand(
 	if err != nil {
 		return err
 	}
-	defer func() { err = withIntentRecovery(err, args) }()
-	// -no-image needs the recipe the commit holds, since a binding has no
-	// image to carry other bytes; parse refuses -recipe with it.
-	var recipe []byte
-	if cfg.RecipePath == "" {
-		recipe, err = detectRecipe(ctx, cfg.GitPath, cfg.SourceDir, cfg.Commit)
-	} else {
-		recipe, err = os.ReadFile(cfg.RecipePath)
+	lock, err := daemonlock.Acquire(cfg.DBPath)
+	if errors.Is(err, daemonlock.ErrAlreadyRunning) {
+		return runOnboardThroughDaemon(ctx, cfg, args, stdout, stderr)
 	}
-	if err != nil {
-		return err
-	}
-	if _, err := verify.ParseRecipe(recipe); err != nil {
-		return fmt.Errorf("detected recipe: %w", err)
-	}
-	lock, err := requireNoDaemon("onboard", cfg.DBPath)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, lock.Close()) }()
+	defer func() { err = withIntentRecovery(err, args) }()
+	recipe, err := readOnboardRecipe(ctx, cfg)
+	if err != nil {
+		return err
+	}
 	st, _, err := openStoreWithTopicKey(ctx, cfg.DBPath, store.Options{})
 	if err != nil {
 		return err
@@ -250,7 +295,69 @@ func runOnboardCommand(
 	if err != nil {
 		return err
 	}
-	apps, err := keystore.ListApps()
+	env := newStoppedDaemonOnboardEnv(
+		st, authority, keystore,
+		&http.Client{Timeout: 30 * time.Second},
+		daemoncompose.DefaultGitHubAPIBase,
+		daemoncompose.DefaultGitHubRemoteBase,
+		stdout, stderr,
+	)
+	return runOnboardWithEnv(ctx, cfg, args, recipe, env)
+}
+
+func newStoppedDaemonOnboardEnv(
+	st *store.Store,
+	authority *publish.InstallationAuthorityStore,
+	keystore *publish.Keystore,
+	client *http.Client,
+	apiBase, remoteBase string,
+	stdout, stderr io.Writer,
+) onboardEnv {
+	return onboardEnv{
+		store:      st,
+		authority:  authority,
+		keystore:   keystore,
+		client:     client,
+		apiBase:    apiBase,
+		remoteBase: remoteBase,
+		armPoll: func(ctx context.Context, registrationID, activeEpoch, durableIntentRevision int64, expiresAt time.Time) error {
+			pollScheduler, err := newInstallPollScheduler(st, authority, noPendingReady{})
+			if err != nil {
+				return err
+			}
+			return armInstallationPoll(ctx, pollScheduler, registrationID, activeEpoch, durableIntentRevision, expiresAt)
+		},
+		withTrusted: func(ctx context.Context, cfg onboardConfig, installationID int64, run func(onboardJanitor) error) error {
+			return withInstallationJanitor(
+				ctx, st, authority, keystore, client, apiBase,
+				cfg.RegistrationID, cfg.InstallWait, stderr,
+				func(janitor *publish.InstallationJanitor) (bool, error) {
+					return janitor.AllowsRepository(
+						cfg.RegistrationID, installationID, cfg.RepositoryID,
+					), nil
+				},
+				func(janitor *publish.InstallationJanitor) error { return run(janitor) },
+			)
+		},
+		withPending: func(ctx context.Context, cfg onboardConfig, run func(onboardJanitor) error) error {
+			return withDurableInstallationPoll(
+				ctx, st, authority, keystore, client, apiBase,
+				cfg.RegistrationID, stderr,
+				func(janitor *publish.InstallationJanitor) error { return run(janitor) },
+			)
+		},
+		newBuilder: func(cfg onboardConfig, st *store.Store, tokens publish.TokenSource, stderr io.Writer) (operations.ProjectImageBuilder, error) {
+			return newOnboardBuilder(cfg, st, tokens, stderr)
+		},
+		stdout: stdout,
+		stderr: stderr,
+	}
+}
+
+func runOnboardWithEnv(
+	ctx context.Context, cfg onboardConfig, args []string, recipe []byte, env onboardEnv,
+) error {
+	apps, err := env.keystore.ListApps()
 	if err != nil {
 		return err
 	}
@@ -259,7 +366,7 @@ func runOnboardCommand(
 		registrationIDs = append(registrationIDs, app.AppID)
 	}
 	trusted, err := trustedInstallation(
-		ctx, authority, registrationIDs, cfg.RegistrationID, cfg.RepositoryID,
+		ctx, env.authority, registrationIDs, cfg.RegistrationID, cfg.RepositoryID,
 	)
 	if err != nil {
 		return err
@@ -289,7 +396,7 @@ func runOnboardCommand(
 		if cfg.RecoverInstallationID == 0 {
 			// The gate runs before -resume starts the janitor, so a refused
 			// call leaves nothing running.
-			snapshot, err = authority.InstallationAuthority(ctx, cfg.RegistrationID)
+			snapshot, err = env.authority.InstallationAuthority(ctx, cfg.RegistrationID)
 			if err != nil {
 				return err
 			}
@@ -300,34 +407,34 @@ func runOnboardCommand(
 			// wait out the intent for an installation GitHub no longer has.
 			if cfg.Resume && snapshot.Pending != nil && snapshot.Pending.InstallationID > 0 {
 				if err := refuseRemovedInstallation(
-					ctx, authority, cfg.RegistrationID, snapshot.Pending.InstallationID, 0, time.Time{},
+					ctx, env.authority, cfg.RegistrationID, snapshot.Pending.InstallationID, 0, time.Time{},
 				); err != nil {
 					return err
 				}
 			}
 		}
 		if !cfg.Resume {
-			installURL, err := installationURLForRegistration(
-				authorityLock, cfg.CredentialsDir, cfg.RegistrationID,
+			installURL, err := installationURLForKeystore(
+				env.keystore, env.client, env.apiBase, env.remoteBase, cfg.RegistrationID,
 			)
 			if err != nil {
 				return err
 			}
 			var pending publish.PendingEnvelopeRecord
 			if cfg.RecoverInstallationID > 0 {
-				pending, err = operations.RecoverInstallation(ctx, authority, cfg.RecoverInstallationID, intent, time.Now)
+				pending, err = operations.RecoverInstallation(ctx, env.authority, cfg.RecoverInstallationID, intent, time.Now)
 			} else {
 				if slices.Contains(snapshot.QuarantinedInstallationIDs, cfg.InstallationID) {
 					return errors.New("installation is quarantined; use -recover-installation with -installation-id 0 for a fresh native installation")
 				}
 				if cfg.InstallationID > 0 {
 					if err := refuseRemovedInstallation(
-						ctx, authority, cfg.RegistrationID, cfg.InstallationID, 0, time.Time{},
+						ctx, env.authority, cfg.RegistrationID, cfg.InstallationID, 0, time.Time{},
 					); err != nil {
 						return err
 					}
 				}
-				pending, err = operations.BeginInstallation(ctx, authority, intent, time.Now)
+				pending, err = operations.BeginInstallation(ctx, env.authority, intent, time.Now)
 			}
 			if err != nil {
 				return err
@@ -335,15 +442,11 @@ func runOnboardCommand(
 			// The recorded intent gets its durable §5.16 poll schedule in the
 			// same session: --resume (or the daemon) drives it, and the
 			// envelope's expiry bounds it across sessions.
-			pollScheduler, err := newInstallPollScheduler(st, authority, noPendingReady{})
-			if err != nil {
-				return err
-			}
-			if err := armInstallationPoll(ctx, pollScheduler, intent.RegistrationID,
+			if err := env.armPoll(ctx, intent.RegistrationID,
 				pending.ActiveEpoch, pending.DurableIntentRevision, pending.ExpiresAt); err != nil {
 				return err
 			}
-			return json.NewEncoder(stdout).Encode(struct {
+			return json.NewEncoder(env.stdout).Encode(struct {
 				Status          string                        `json:"status"`
 				Pending         publish.PendingEnvelopeRecord `json:"pending"`
 				InstallationURL string                        `json:"installation_url"`
@@ -354,37 +457,33 @@ func runOnboardCommand(
 			})
 		}
 	}
-	runOnboard := func(
-		janitor *publish.InstallationJanitor,
-		keystore *publish.Keystore,
-		client *http.Client,
-	) error {
-		recorder, recorderErr := publish.NewStoreRecorder(st)
+	runOnboard := func(janitor onboardJanitor) error {
+		recorder, recorderErr := publish.NewStoreRecorder(env.store)
 		if recorderErr != nil {
 			return recorderErr
 		}
-		trust, trustErr := publish.NewStoreTrustSource(st)
+		trust, trustErr := publish.NewStoreTrustSource(env.store)
 		if trustErr != nil {
 			return trustErr
 		}
 		minter := publish.NewMinterWithJanitor(
-			keystore, client, daemoncompose.DefaultGitHubAPIBase,
+			env.keystore, env.client, env.apiBase,
 			recorder, trust, time.Now, janitor,
 		)
 		gate := onboardingJanitorGate{janitor: janitor}
 		tokens := publish.NewOnboardingTokenSource(
-			minter, authority, gate,
+			minter, env.authority, gate,
 			cfg.RegistrationID, cfg.RepositoryID, time.Now,
 		)
 		auditor, auditorErr := publish.NewGitHubWorkflowAuditor(
-			tokens, client, daemoncompose.DefaultGitHubAPIBase, time.Now,
+			tokens, env.client, env.apiBase, time.Now,
 		)
 		if auditorErr != nil {
 			return auditorErr
 		}
 		onboard := operations.Onboard{
-			Store: st, Auditor: auditor, Authority: authority,
-			Documents: authority, Gate: gate, Now: time.Now,
+			Store: env.store, Auditor: auditor, Authority: env.authority,
+			Documents: env.authority, Gate: gate, Now: time.Now,
 			Recipe: onboardRecipe(cfg, recipe),
 		}
 		request := operations.OnboardRequest{
@@ -400,7 +499,7 @@ func runOnboardCommand(
 				ProjectID: cfg.Project, CommitSHA: cfg.Commit, Recipe: recipe,
 			}
 		} else {
-			builder, builderErr := newOnboardBuilder(cfg, st, tokens, stderr)
+			builder, builderErr := env.newBuilder(cfg, env.store, tokens, env.stderr)
 			if builderErr != nil {
 				return builderErr
 			}
@@ -418,36 +517,25 @@ func runOnboardCommand(
 		result, runErr := onboard.Run(ctx, request)
 		var moved *operations.MovedTipError
 		if errors.As(runErr, &moved) {
-			printOnboardChanges(stderr, moved.Changes)
+			printOnboardChanges(env.stderr, moved.Changes)
 			return fmt.Errorf("%w; review the tip with: %s", runErr, movedTipCommand(args, moved.Tip))
 		}
 		if runErr != nil {
 			return runErr
 		}
 		if result.Status == "review_required" && result.Installation.Pending != nil {
-			_, _ = fmt.Fprintln(stderr, intentExpiryNotice(result.Installation.Pending.ExpiresAt, time.Now()))
+			_, _ = fmt.Fprintln(env.stderr, intentExpiryNotice(result.Installation.Pending.ExpiresAt, time.Now()))
 		}
-		printOnboardChanges(stderr, result.Changes)
-		if err := json.NewEncoder(stdout).Encode(result); err != nil {
+		printOnboardChanges(env.stderr, result.Changes)
+		if err := json.NewEncoder(env.stdout).Encode(result); err != nil {
 			return fmt.Errorf("write onboarding result: %w", err)
 		}
 		return nil
 	}
 	if trusted != nil {
-		return withInstallationJanitor(
-			ctx, st, authority, authorityLock, cfg.CredentialsDir,
-			cfg.RegistrationID, cfg.InstallWait, stderr,
-			func(janitor *publish.InstallationJanitor) (bool, error) {
-				return janitor.AllowsRepository(
-					cfg.RegistrationID, trusted.InstallationID, cfg.RepositoryID,
-				), nil
-			},
-			runOnboard,
-		)
+		return env.withTrusted(ctx, cfg, trusted.InstallationID, runOnboard)
 	}
-	return withDurableInstallationPoll(
-		ctx, st, authority, authorityLock, cfg.CredentialsDir, cfg.RegistrationID, stderr, runOnboard,
-	)
+	return env.withPending(ctx, cfg, runOnboard)
 }
 
 // newOnboardBuilder is the project-image builder an image onboarding builds
@@ -983,26 +1071,22 @@ func withDurableInstallationPoll(
 	ctx context.Context,
 	st *store.Store,
 	authority *publish.InstallationAuthorityStore,
-	authorityLock *publish.AuthorityWriterLock,
-	credentialsDir string,
+	keystore *publish.Keystore,
+	client *http.Client,
+	apiBase string,
 	registrationID int64,
 	stderr io.Writer,
-	run func(*publish.InstallationJanitor, *publish.Keystore, *http.Client) error,
+	run func(*publish.InstallationJanitor) error,
 ) error {
 	// Read before the janitor starts, so a removal it makes during this wait
 	// is at or after it.
 	started := time.Now().UTC()
-	keystore, err := publish.NewKeystore(authorityLock, credentialsDir)
-	if err != nil {
-		return err
-	}
-	client := &http.Client{Timeout: 30 * time.Second}
 	recorder, err := publish.NewStoreRecorder(st)
 	if err != nil {
 		return err
 	}
 	janitor, err := publish.NewInstallationJanitor(
-		keystore, client, daemoncompose.DefaultGitHubAPIBase, authority, authority, recorder, recorder,
+		keystore, client, apiBase, authority, authority, recorder, recorder,
 		time.Now, daemoncompose.DefaultJanitorRemovalBound,
 	)
 	if err != nil {
@@ -1067,7 +1151,7 @@ func withDurableInstallationPoll(
 			return fail(err)
 		}
 	}
-	runErr := run(janitor, keystore, client)
+	runErr := run(janitor)
 	cancel()
 	return errors.Join(runErr, <-done)
 }
@@ -1119,15 +1203,12 @@ func describeJanitorListing(
 	return description
 }
 
-func installationURLForRegistration(
-	authorityLock *publish.AuthorityWriterLock,
-	credentialsDir string,
+func installationURLForKeystore(
+	keystore *publish.Keystore,
+	client *http.Client,
+	apiBase, remoteBase string,
 	registrationID int64,
 ) (string, error) {
-	keystore, err := publish.NewKeystore(authorityLock, credentialsDir)
-	if err != nil {
-		return "", err
-	}
 	apps, err := keystore.ListApps()
 	if err != nil {
 		return "", err
@@ -1148,9 +1229,9 @@ func installationURLForRegistration(
 	}
 	onboarder := publish.NewCredentialOnboarder(
 		keystore,
-		&http.Client{Timeout: 30 * time.Second},
-		daemoncompose.DefaultGitHubAPIBase,
-		daemoncompose.DefaultGitHubRemoteBase,
+		client,
+		apiBase,
+		remoteBase,
 		time.Now,
 		nil,
 	)
@@ -1205,7 +1286,7 @@ func trustedInstallation(
 }
 
 type onboardingJanitorGate struct {
-	janitor *publish.InstallationJanitor
+	janitor onboardJanitor
 }
 
 func (g onboardingJanitorGate) AllowsRepository(
@@ -1226,30 +1307,26 @@ func withInstallationJanitor(
 	ctx context.Context,
 	st *store.Store,
 	authority *publish.InstallationAuthorityStore,
-	authorityLock *publish.AuthorityWriterLock,
-	credentialsDir string,
+	keystore *publish.Keystore,
+	client *http.Client,
+	apiBase string,
 	registrationID int64,
 	wait time.Duration,
 	stderr io.Writer,
 	ready func(*publish.InstallationJanitor) (bool, error),
-	run func(*publish.InstallationJanitor, *publish.Keystore, *http.Client) error,
+	run func(*publish.InstallationJanitor) error,
 ) error {
 	if wait <= 0 {
 		return errors.New("-install-wait must be positive")
-	}
-	keystore, err := publish.NewKeystore(authorityLock, credentialsDir)
-	if err != nil {
-		return err
 	}
 	recorder, err := publish.NewStoreRecorder(st)
 	if err != nil {
 		return err
 	}
-	client := &http.Client{Timeout: 30 * time.Second}
 	janitor, err := publish.NewInstallationJanitor(
 		keystore,
 		client,
-		daemoncompose.DefaultGitHubAPIBase,
+		apiBase,
 		authority,
 		authority,
 		recorder,
@@ -1270,7 +1347,7 @@ func withInstallationJanitor(
 	); err != nil {
 		return err
 	}
-	runErr := run(janitor, keystore, client)
+	runErr := run(janitor)
 	cancel()
 	return errors.Join(runErr, <-done)
 }

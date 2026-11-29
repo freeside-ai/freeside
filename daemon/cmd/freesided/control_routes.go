@@ -165,9 +165,10 @@ func (s pairingControlSocket) RegisterRoutes(in daemoncompose.ControlRouteInputs
 		in.ReleaseVerificationMemory, in.UpdateDrain, in.CancelRootImplementations, in.Running,
 		in.ProjectReadinessGate)
 	// Only prod's gated order takes the App authority writer lock, so only
-	// prod serves the pause that releases it.
+	// prod serves the pause that releases it and in-daemon onboarding under it.
 	if s.environment == environmentProd {
 		s.pairing.registerExecutionPauseRoute(s.pairing.mux, in.ExecutionPause)
+		s.pairing.registerOnboardRoute(s.pairing.mux, in.Onboard)
 	}
 }
 

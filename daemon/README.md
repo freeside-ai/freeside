@@ -572,6 +572,11 @@ address as `<db>.control.json` beside the database with mode `0600`. Commands
 that take `-db` first acquire `<db>.daemon.lock`. If the lock is free, they
 hold it while opening the store directly. If the daemon holds it, live commands
 use the socket and maintenance commands ask the operator to stop the daemon.
+`freesided onboard` is a live command on an executing `prod` (`POST /onboard`,
+streaming stderr while it runs under the daemon's held App authority writer
+lock and build gate); against a non-`prod` daemon, a `prod` without execution,
+or an older daemon with no `/onboard` route, it still asks the operator to stop
+the daemon first.
 An older daemon that holds the lock without advertising a socket is refused;
 the client never opens its live database as a fallback. Requests name the
 canonical database path, and both ends check kernel peer credentials.
@@ -3472,7 +3477,7 @@ the decision record is `devlog/2026-11-28-1037-prod-onboard-command.md`.
 
 | Stop | When | What you need |
 | --- | --- | --- |
-| `FreesideMac daemon stop` | A daemon holds the database and `auth prepare` or the onboarding review remains | Nothing |
+| `FreesideMac daemon stop` | A daemon holds the database and `auth prepare` or the onboarding review remains (`scripts/prod-onboard.sh` does not use the running-daemon path; `freesided onboard` itself needs the stop only in the refused cases under Onboard A Second Project) | Nothing |
 | A Codex login and `freesided enroll-codex` | A Codex reviewer has no store at `review.auth_snapshot` | The reviewer's Codex login (Enroll A Codex Subscription Identity) |
 | The GitHub App installation | `onboard` returned `installation_pending` | The installation URL it prints |
 | The owner's `freesided onboard ... -approve` | The onboarding review needs approval | `<dir>/onboard-review.json`; the command writes `<dir>/onboard-approved.json` |
@@ -3515,15 +3520,17 @@ run `freesided execution resume`, and rerun the script.
 
 By hand, the same steps are:
 
-1. **Enroll and onboard with `prod` stopped.** Run `FreesideMac daemon
-   stop`, then `freesided auth add -db "$DB" ...` for each identity a run
-   uses, or `freesided auth prepare` over the volumes a deputy settings file
-   names (Enroll An Agent Credential), and `freesided onboard -db "$DB" ...`
-   for the project (Onboard Freeside for this repository), then `FreesideMac
-   daemon start --timeout 30`. Both commands refuse a database a daemon
-   holds. An identity whose volume already exists goes through `freesided
-   auth adopt` instead, which works on the running daemon while it runs no
-   driver (Select Agents Through The Lineup).
+1. **Enroll credentials with `prod` stopped, then onboard.** Run `FreesideMac
+   daemon stop`, then `freesided auth add -db "$DB" ...` for each identity a
+   run uses, or `freesided auth prepare` over the volumes a deputy settings
+   file names (Enroll An Agent Credential). Both `auth` commands refuse a
+   database a daemon holds. Run `freesided onboard -db "$DB" ...` for the
+   project (Onboard Freeside for this repository), then `FreesideMac daemon
+   start --timeout 30`. Once `prod` executes, onboarding a new repository also
+   runs directly against the running daemon over its control socket (Onboard A
+   Second Project). An identity whose volume already exists goes through
+   `freesided auth adopt` instead, which works on the running daemon while it
+   runs no driver (Select Agents Through The Lineup).
 2. **Store the settings.** Run `freesided settings import -db "$DB"
    -settings <absolute settings.json>` once, from a deputy settings file, or
    `freesided settings set` for each section (Store Instance And Project
@@ -3616,10 +3623,9 @@ up to a minute, then serves on loopback at the same port with an advisory
 
 ### Onboard A Second Project
 
-To onboard a second project on a `prod` that already runs one, follow these
-five steps. Nothing runs between steps 1 and 5. Set the new project's
-sections and its `enabled` switch (steps 2 and 3 of Run The Installed Daemon
-From Its Settings) before step 5, with a daemon running or stopped.
+To onboard a second project on an executing `prod`, run onboarding while `prod`
+keeps serving its existing projects, then restart once so `prod` picks up the
+new project.
 
 Approve the review configuration for every repository first: each trust
 profile's `-review-config-digest` must be the one the daemon uses, including
@@ -3627,22 +3633,55 @@ a repository whose project isn't enabled. One profile that differs holds
 every project's unattended attempts, so check the others before onboarding
 this one.
 
+1. **Onboard while `prod` runs.** Run `freesided onboard -db "$DB" ...` for the
+   new repository (Onboard Freeside for this repository): the initial run that
+   records an intent, `-resume`, `-replace-intent`, `-recover-installation`,
+   `-approve`, and `-no-image` all run inside `prod` over its control socket
+   under the App authority writer lock `prod` already holds. At most one
+   onboarding command runs in the daemon at a time; a second command is refused
+   until the first finishes or is interrupted. Progress and
+   heartbeat notices stream to stderr while the command runs, interrupting the
+   CLI cancels the in-daemon command, and an image build shares `prod`'s build
+   gate, builder turn, memory reservation, build time limit (one hour of its
+   own work by default, paused while waiting for the builder turn), and
+   `image_build` running-work count. Other served projects keep running, and
+   `prod` holds any submission for the new project until a start serves it.
+2. **Store and enable the project's settings.** Set the new project's sections
+   and its `enabled` switch (steps 2 and 3 of Run The Installed Daemon From Its
+   Settings) while `prod` runs.
+3. **Pause and resume once.** Run `freesided execution pause -db "$DB"` to
+   finish running work and restart `prod` without execution, then run
+   `freesided execution resume -db "$DB"` to clear the pause and restart `prod`
+   serving both projects. Confirm as in step 5 of Run The Installed Daemon From
+   Its Settings, and that no `project_left_out` card is open.
+
+#### Stop-And-Start Procedure (Refused Cases)
+
+In-daemon onboarding refuses and writes nothing when: the daemon is not an
+executing `prod` (a non-`prod` daemon such as `dev`, `staging`, or a deputy, or
+a `prod` running without execution); `-repository-id` is already served by the running
+daemon (re-onboarding a served repository); `-state-dir`, `-credentials-dir`,
+`-git`, `-container`, or `-temp-dir` disagrees with what the daemon uses;
+`-recipe` names a path under `/dev` or something other than a regular file
+(such as a FIFO or process substitution); an
+execution pause or update drain is in force; or an image approval needs a build
+on a daemon configured with no image-build wiring. In those cases, follow these
+five steps (nothing runs between steps 1 and 5):
+
 1. **Pause.** `freesided execution pause -db "$DB"`. `prod` starts no new
    work, finishes what is running, releases the App authority's writer
    lock, and restarts without execution.
-2. **Stop.** `FreesideMac daemon stop`. `onboard` refuses a database a
-   daemon holds and writes nothing, so it can't run before this.
-3. **Onboard.** `freesided onboard -db "$DB" ...` for the new repository
-   (Onboard Freeside for this repository). It takes the writer lock, and
-   refuses and writes nothing when another daemon, such as an executing one
-   or a deputy, holds it. Stopping `prod` frees it too; the pause adds that
-   running work finishes first and that step 4 starts no driver. The review
-   and the approval are separate runs, as for the first project.
+2. **Stop.** `FreesideMac daemon stop`.
+3. **Onboard.** `freesided onboard -db "$DB" ...` for the repository (Onboard
+   Freeside for this repository). With no daemon holding the database, it takes
+   the writer lock directly and refuses if another holder (such as a deputy)
+   still holds it. The review and the approval are separate runs, as for the
+   first project.
 4. **Start.** `FreesideMac daemon start --timeout 30`. The pause still
    holds, so `prod` serves without execution.
 5. **Resume.** `freesided execution resume -db "$DB"` clears the pause and
-   restarts `prod`, which serves both projects. Confirm as in step 5 of
-   Run The Installed Daemon From Its Settings, and that no
+   restarts `prod`, which serves all configured projects. Confirm as in step 5
+   of Run The Installed Daemon From Its Settings, and that no
    `project_left_out` card is open.
 
 Running `execution resume` before `daemon start` isn't refused: it clears
@@ -4715,8 +4754,12 @@ describes. Pass every approved recipe the root's evidence names with
 repeatable `-approved-recipe` flags so the daemon can reconstruct that
 evidence during paired-client sync.
 
-`freesided onboard <owner/name>` packages the previously manual path. Stop the
-daemon first; onboarding refuses a database it holds. It:
+`freesided onboard <owner/name>` packages the previously manual path. Against a
+database held by an executing `prod`, it runs inside that daemon over its
+control socket (Onboard A Second Project); against a stopped database, it takes
+the App authority writer lock directly. Against any other running daemon, or in
+a refused case listed under Stop-And-Start Procedure (Refused Cases), stop the
+daemon first. It:
 
 1. resolves the repository ID through exactly one selected installation across
    every local App registration in the operator-authored authority document,
@@ -5846,9 +5889,11 @@ at the new head when nothing it covers changed there.
   the `recipe-selectors` step that the `required` check runs on every pull
   request, fails when a command's `paths` differ from its selector, so a
   selector change must change the recipe in the same pull request. The
-  rules need a daemon at or after #3408. To adopt this recipe, update the
-  daemon, approve the new recipe digest (onboarding reports it as differing
-  from the admitted image's), and rebuild the project image.
+  rules need a daemon at or after #3408. To adopt this recipe on a repository
+  `prod` already serves, update the daemon, follow the stop-and-start procedure
+  in Onboard A Second Project to approve the new recipe digest (onboarding
+  reports it as differing from the admitted image's), and rebuild the project
+  image.
 - **Toolchain:** `-go-module-dir daemon -swift-package-dir app`. The root
   has neither `go.mod` nor `Package.swift`, and the one image bakes both.
 - **Prerequisites:** the executor installed and proved on the daemon host

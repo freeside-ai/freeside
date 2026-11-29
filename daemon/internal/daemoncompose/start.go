@@ -174,6 +174,10 @@ type ControlRouteInputs struct {
 	// a project that is not ready (#3205). It checks nothing when the
 	// daemon evaluates no project's readiness.
 	ProjectReadinessGate engine.ProjectReadinessGate
+	// Onboard lends an executing Claude composition's App authority, keystore,
+	// janitor, scheduler, and image-build gate to the /onboard control route
+	// (#3219); nil when no Claude driver executes.
+	Onboard *OnboardHost
 }
 
 // Daemon is what start composes: the shell that runs the process,
@@ -447,6 +451,8 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		workflow              *engine.Engine
 		claudeWiring          *ClaudeComposition
 		upkeeps               imageUpkeeps
+		claudeRebuild         *engine.ProjectImageRebuild
+		claudeMemory          *engine.DaemonMemory
 		scenarioWiring        *ScenarioComposition
 		settleDiscovery       func()
 		doctorConvergenceLock sync.Mutex
@@ -489,6 +495,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 			return nil, composeErr(err)
 		}
 		claudeWiring, workflow, upkeeps = claude.ClaudeWiring, claude.Workflow, claude.ImageUpkeeps
+		claudeRebuild, claudeMemory = claude.Rebuild, claude.Memory
 		// The composition serves what its start checks passed, and everything
 		// below composes from that.
 		served := claudeWiring.served
@@ -572,9 +579,11 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 	// Shutdown releases open revision long-polls, so draining the server
 	// stays inside ServerShutdownBudget instead of waiting out their bound.
 	server.RegisterOnShutdown(attention.Shutdown)
-	var sessions daemonshell.SessionCloser
-	if claudeWiring != nil {
-		sessions = claudeWiring.Closer
+	onboardHost, sessions := composeOnboardSessions(
+		ctx, cfg.DBPath, st, execution, claudeWiring, claudeRebuild, claudeMemory, running, cfg.Now,
+	)
+	if sessions != nil {
+		startupSessionCloser = sessions
 	}
 	d := &Daemon{
 		Shell: daemonshell.New(daemonshell.Parts{
@@ -603,6 +612,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		IntegrityProbe: integrityProbe, Usage: d.Usage, Attention: attention,
 		UpdateDrain: updateDrain, Running: running, Execution: execution,
 		ProjectReadinessGate: late.ProjectReadinessGate, RepositoryIDs: servedIDs,
+		Onboard: onboardHost,
 		CommitWorkflowClosure: func(ctx context.Context, id domain.TaskID, commit func() error) error {
 			if workflow == nil {
 				return commit()
@@ -647,6 +657,9 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 			runDoctor, d.Usage.CollectAll, late, &doctorConvergenceLock)
 		if err != nil {
 			return nil, composeErr(err)
+		}
+		if onboardHost != nil {
+			onboardHost.SetScheduler(loops.ClaudeSched)
 		}
 	}
 	if workflow != nil {
