@@ -42,9 +42,16 @@ type TokenSource struct {
 	Secret string
 	Repo   string
 	Now    func() time.Time
+	// Before, when set, is called ahead of each mint, which is a GitHub call
+	// in production. It takes no context, so a test that blocks in it isn't
+	// released by the caller's deadline.
+	Before func(call string)
 }
 
 func (s TokenSource) Token(context.Context, string) (publish.InstallationToken, error) {
+	if s.Before != nil {
+		s.Before("Token")
+	}
 	return publish.InstallationToken{
 		Token: publish.Secret(s.Secret), ExpiresAt: s.Now().Add(time.Hour), Repo: s.Repo,
 	}, nil
@@ -55,9 +62,14 @@ func (s TokenSource) Token(context.Context, string) (publish.InstallationToken, 
 // handoff refuses an audit of another ref.
 type Auditor struct {
 	Result domain.WorkflowAudit
+	// Before is TokenSource.Before, ahead of each audit.
+	Before func(call string)
 }
 
 func (a Auditor) Audit(_ context.Context, _, baseRef string) (domain.WorkflowAudit, error) {
+	if a.Before != nil {
+		a.Before("Audit")
+	}
 	audit := a.Result
 	audit.AuditedRef = baseRef
 	return audit, nil
