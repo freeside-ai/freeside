@@ -592,6 +592,9 @@ lists only the names resolved against it. All under `daemon/`:
   end to its step's result and releases a check's place only on a proven
   end), `internal/store/cordoned_check.go` (re-checks the host's durable
   proof before an unattended check is admitted),
+  `internal/daemoncompose/cordon_desktop.go` (decides whether a conformance
+  pass may capture and type on a host's desktop, or a desktop-control run
+  may be using it),
   `internal/daemoncompose/cordon_check.go` (copies the tree a check runs
   on without following a symlink, and runs an unattended check under the
   class's proof),
