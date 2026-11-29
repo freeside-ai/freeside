@@ -200,10 +200,13 @@ type admitter struct {
 	// attempt resolved to the cordon then holds rather than run in the
 	// ward.
 	cordons map[domain.ExecutionHostID]hostCordon
-	// uncordonedConfiguration yields the configuration an uncordoned class
-	// runs under on a host, "" where it has none
-	// (WithUncordonedConfigurations); nil yields none anywhere.
-	uncordonedConfiguration UncordonedConfiguration
+	// hostConfiguration yields the configuration a class under the cordon
+	// runs under on a named host, "" where it has none
+	// (WithHostConfigurations); nil yields none anywhere.
+	hostConfiguration HostConfiguration
+	// namedHosts are the named hosts this daemon composed a gate for, in id
+	// order (WithNamedHosts).
+	namedHosts []domain.ExecutionHostID
 }
 
 // hostCordon is one host's cordoned writer backend and its configuration
@@ -214,14 +217,14 @@ type hostCordon struct {
 }
 
 // ErrCordonNotConformant holds a writer attempt resolved to the cordoned
-// class while this daemon can't admit it there: no cordon is composed, or
-// the cordon declares less than the class's floor because no current pass
-// proves it. It holds that one attempt under backend_not_conformant, as
+// class while this daemon can't admit it on any host: no cordon and no
+// named host is composed, or none of them declares the class's floor under a
+// current pass. It holds that one attempt under backend_not_conformant, as
 // ErrImageNotProved does, because the cordon's proof says nothing about the
 // ward's work behind it in the outbox. The attempt never falls back to the
-// ward (plan §5.7, Cordoned Runs). It also holds a recorded uncordoned
-// attempt that its host's proof, configuration, or probe refuses
-// (uncordonedRefusal).
+// ward (plan §5.7, Cordoned Runs). It also holds an uncordoned attempt, and a
+// cordoned one on a named host, that its host's proof, configuration, or
+// probe refuses (hostRefusal).
 var ErrCordonNotConformant = errors.New(
 	"the writer class has no current proof on its host")
 
@@ -242,7 +245,8 @@ const writerClassChangedPrefix = "writer-class-changed-"
 // class is the cordon is offered on each host and the store places it on
 // one (plan §5.7, Cordoned Runs; store.AdmissionOffers). It applies after
 // WithAdmission, whose mode decides whether each cordon's configuration
-// digest must be bound. Without it a cordoned writer attempt holds under
+// digest must be bound. Without it, and with no named host
+// (WithNamedHosts), a cordoned writer attempt holds under
 // backend_not_conformant.
 func WithCordonedWriters(cordons map[domain.ExecutionHostID]exec.ConfigurationBoundBackend) Option {
 	return func(e *Engine) error {
@@ -277,25 +281,45 @@ func WithCordonedWriters(cordons map[domain.ExecutionHostID]exec.ConfigurationBo
 	}
 }
 
-// UncordonedConfiguration returns the configuration digest an uncordoned
-// class runs under on host, "" where this daemon composes none.
-type UncordonedConfiguration func(host domain.ExecutionHostID, class domain.RunnerBackendClass) domain.Digest
+// HostConfiguration returns the configuration digest a class under the
+// cordon runs under on a named host, "" where this daemon composes none. The
+// host names it while the daemon runs, so each call reads it again.
+type HostConfiguration func(host domain.ExecutionHostID, class domain.RunnerBackendClass) domain.Digest
 
-// WithUncordonedConfigurations gives the admitter the configuration each
-// uncordoned class runs under on each host, so an unattended uncordoned
-// admission binds it and is gated by that host's proof of it (#3629). It
-// applies after WithAdmission. Without it no host yields an uncordoned
-// configuration, so under unattended every uncordoned launch holds with
-// proof_not_current.
-func WithUncordonedConfigurations(configuration UncordonedConfiguration) Option {
+// WithHostConfigurations gives the admitter the configuration each class
+// under the cordon runs under on each named host, so an unattended admission
+// there binds it and is gated by that host's proof of it (#3629, #3784). It
+// applies after WithAdmission. Without it no named host yields a
+// configuration, so under unattended none of them takes a launch.
+func WithHostConfigurations(configuration HostConfiguration) Option {
 	return func(e *Engine) error {
 		if configuration == nil {
-			return errors.New("with uncordoned configurations: nil function")
+			return errors.New("with host configurations: nil function")
 		}
 		if e.admission == nil {
-			return errors.New("with uncordoned configurations: admission is not configured")
+			return errors.New("with host configurations: admission is not configured")
 		}
-		e.admission.uncordonedConfiguration = configuration
+		e.admission.hostConfiguration = configuration
+		return nil
+	}
+}
+
+// WithNamedHosts gives the admitter the named hosts this daemon composed a
+// gate for, so a cordoned writer is offered on each of them beside the
+// daemon's own host (#3784). A named host left out is never offered a
+// cordoned launch, because nothing here could start one on it. It applies
+// after WithAdmission.
+func WithNamedHosts(hosts []domain.ExecutionHostID) Option {
+	return func(e *Engine) error {
+		if e.admission == nil {
+			return errors.New("with named hosts: admission is not configured")
+		}
+		for _, host := range hosts {
+			if host == "" || host == domain.DaemonHostID {
+				return fmt.Errorf("with named hosts: %q names no named host", host)
+			}
+		}
+		e.admission.namedHosts = slices.Sorted(slices.Values(hosts))
 		return nil
 	}
 }
@@ -305,28 +329,20 @@ func WithUncordonedConfigurations(configuration UncordonedConfiguration) Option 
 // digest admitAttemptIn reads for it. It is the function the start authority
 // checks a recorded admission against
 // (admissionauth.Authority.BackendConfigurationDigestFor). It is fixed for
-// the life of the process, except that a named host's uncordoned digest is
-// the one its launcher last named, and "" before it names one. A cordoned
-// attempt on a host with no cordon composed yields "", which matches no
-// recorded admission, and so does an uncordoned attempt on a host the
-// composition yields no configuration for, and any other class off the
-// daemon's host, the only host it runs on. An uncordoned class never falls
-// through to the ward's digest.
+// the life of the process, except that a named host's digest for a class
+// under the cordon is the one its launcher last named, and "" before it names
+// one. A cordoned or uncordoned attempt on a host the composition yields no
+// configuration for yields "", which matches no recorded admission, and so
+// does any other class off the daemon's host, the only host it runs on. A
+// class under the cordon never falls through to the ward's digest.
 func (a *admitter) runningConfigurationDigest(
 	host domain.ExecutionHostID, class string, image domain.ImageRef,
 ) domain.Digest {
-	if runner := domain.RunnerBackendClass(class); runner.Uncordoned() {
-		if a.uncordonedConfiguration == nil {
-			return ""
+	if runner := domain.RunnerBackendClass(class); runner.RunsUnderCordon() {
+		if cordon, ok := a.cordons[host]; ok && !runner.Uncordoned() {
+			return cordon.configurationDigest
 		}
-		return a.uncordonedConfiguration(host, runner)
-	}
-	if class == string(domain.BackendCordonedHostProcess) {
-		cordon, ok := a.cordons[host]
-		if !ok {
-			return ""
-		}
-		return cordon.configurationDigest
+		return a.configurationOn(host, runner)
 	}
 	if host != domain.DaemonHostID {
 		return ""
@@ -336,6 +352,91 @@ func (a *admitter) runningConfigurationDigest(
 		return digest
 	}
 	return a.backendConfigurationDigest
+}
+
+// configurationOn is hostConfiguration, "" when the composition gave none.
+func (a *admitter) configurationOn(host domain.ExecutionHostID, class domain.RunnerBackendClass) domain.Digest {
+	if a.hostConfiguration == nil {
+		return ""
+	}
+	return a.hostConfiguration(host, class)
+}
+
+// hostProof reads the configuration host runs class under now and what
+// host's newest proof of it declares. proved reports whether that proof
+// passed and covers floor. A host that names no configuration, and one whose
+// newest proof of it failed or declares less, proves nothing, whatever
+// another host or another configuration proves.
+func (a *admitter) hostProof(
+	ctx context.Context, tx *store.ReadTx, host domain.ExecutionHostID,
+	class domain.RunnerBackendClass, floor []domain.RunnerCapability,
+) (digest domain.Digest, capabilities domain.CapabilitySnapshot, proved bool, err error) {
+	digest = a.configurationOn(host, class)
+	if digest == "" {
+		return "", nil, false, nil
+	}
+	proof, found, err := tx.LatestConfigurationConformance(ctx, host, class, digest)
+	if err != nil {
+		return "", nil, false, fmt.Errorf("host %q %s proof: %w", host, class, err)
+	}
+	proved = found && proof.Outcome == domain.ConformancePassed &&
+		len(domain.MissingCapabilities(proof.Capabilities, floor)) == 0
+	return digest, proof.Capabilities, proved, nil
+}
+
+// namedCordonOffers returns what a cordoned launch under mode binds on each
+// named host that can take it (#3784), and adds each that can't to closed.
+// It re-checks, in one transaction, what an unattended cordoned launch needs
+// on a named host: the configuration its launcher last named, and a passed
+// proof of that configuration on that host which declares floor. The store
+// checks the proof again when it records the admission
+// (store.ReadTx.RequireBackendConformant), and the start authority before the
+// driver starts it. Under attended_dev the offer binds neither. A host whose
+// record was removed since this daemon started is neither offered nor closed.
+func (a *admitter) namedCordonOffers(
+	ctx context.Context, st *store.Store, mode domain.OperatingMode, floor []domain.RunnerCapability,
+	closed map[domain.ExecutionHostID][]domain.ExecutionHostCondition,
+) ([]hostAdmission, error) {
+	const class = domain.BackendCordonedHostProcess
+	if len(a.namedHosts) == 0 {
+		return nil, nil
+	}
+	var offers []hostAdmission
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		recorded, err := tx.ListExecutionHosts(ctx)
+		if err != nil {
+			return err
+		}
+		for _, host := range a.namedHosts {
+			if !slices.ContainsFunc(recorded, func(record domain.ExecutionHost) bool { return record.ID == host }) {
+				continue
+			}
+			var (
+				digest   domain.Digest
+				declared exec.CapabilitySet
+			)
+			if mode == domain.ModeUnattended {
+				configuration, capabilities, proved, err := a.hostProof(ctx, tx, host, class, floor)
+				if err != nil {
+					return err
+				}
+				if !proved {
+					closed[host] = []domain.ExecutionHostCondition{domain.ExecutionHostProofNotCurrent}
+					continue
+				}
+				digest, declared = configuration, exec.NewCapabilitySet(capabilities...)
+			}
+			snapshot, err := exec.CheckDeclaredCapabilities(string(class), declared, floor)
+			if err != nil {
+				return fmt.Errorf("host %s: %w", host, errors.Join(store.ErrBackendNotConformant, err))
+			}
+			offers = append(offers, hostAdmission{host: host, snapshot: snapshot, configurationDigest: digest})
+		}
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("offer the %s launch on named hosts: %w", class, err)
+	}
+	return offers, nil
 }
 
 // writerClass resolves the class an implementer or remediator attempt of
@@ -843,7 +944,7 @@ var errRunBaseRecorded = errors.New("run recorded another base since this admiss
 // admitAttemptIn admits one attempt under env, whose Workspace and Base are
 // already the attempt's own, and project, the run's project authority. A
 // cordoned writer is offered on every host whose cordon clears the class's
-// floor, and an uncordoned one on every host open to it; each names the
+// floor, the daemon's and each named host with a composed gate, and an uncordoned one on every host open to it; each names the
 // rest as closed, with why. Every other attempt has one offer, on the
 // daemon's host.
 func (e *Engine) admitAttemptIn(
@@ -864,9 +965,10 @@ func (e *Engine) admitAttemptIn(
 			return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
 		}
 		cordoned = class.RunsUnderCordon()
-		if class == domain.BackendCordonedHostProcess && len(e.admission.cordons) == 0 {
+		if class == domain.BackendCordonedHostProcess &&
+			len(e.admission.cordons) == 0 && len(e.admission.namedHosts) == 0 {
 			return store.AdmissionOffers{}, false, fmt.Errorf(
-				"admit invocation %q: no %s backend is composed: %w", invocationID,
+				"admit invocation %q: no host's %s backend is composed: %w", invocationID,
 				domain.BackendCordonedHostProcess, errors.Join(ErrCordonNotConformant, store.ErrBackendNotConformant))
 		}
 	}
@@ -899,9 +1001,11 @@ func (e *Engine) admitAttemptIn(
 	//
 	// A cordoned writer still records the selected image, because
 	// verification and rebuild compare the candidate's image with the writer
-	// admission's, but its proof is the cordon's one configuration: its floor
+	// admission's, but its proof is its host's cordon configuration: its floor
 	// is the class's own (domain.RequiredCapabilities), not the ward's, and a
-	// cordon that declares less holds the attempt as unproven.
+	// cordon that declares less closes its host. The daemon's own cordon
+	// declares its proof, and a named host's is read from the store
+	// (namedCordonOffers).
 	//
 	// An uncordoned writer is offered on each host open to it
 	// (placeUncordoned): its proof is that host's proof of its class, and its
@@ -955,6 +1059,11 @@ func (e *Engine) admitAttemptIn(
 			}
 			hosts = append(hosts, hostAdmission{host: host, snapshot: snapshot, configurationDigest: digest})
 		}
+		named, err := e.admission.namedCordonOffers(ctx, e.store, env.OperatingMode, floor, closed)
+		if err != nil {
+			return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
+		}
+		hosts = append(hosts, named...)
 		if len(hosts) == 0 {
 			return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID,
 				errors.Join(ErrCordonNotConformant, store.ErrBackendNotConformant, refusals))

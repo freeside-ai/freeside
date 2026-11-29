@@ -178,8 +178,8 @@ func noticeLaunchMemoryRefusal(
 
 // recordLaunchOrder keeps a launch's place in a launch order in step with
 // why it was refused. A launch refused for memory joins the memory order, and
-// one cordoned placement refused, but not an uncordoned launch
-// (errUncordonedHostsClosed, store.ErrUncordonedUnplaced), joins the cordoned
+// one cordoned placement refused, but not an uncordoned launch or one no host
+// is open to (errHostsClosed, store.ErrUncordonedUnplaced), joins the cordoned
 // launch order
 // (store.LaunchWaitResource), or refreshes its wait so the gate keeps
 // counting it (store.LaunchWaitRefresh); one refused for anything else, such
@@ -204,10 +204,10 @@ func recordLaunchOrder(
 		return nil
 	}
 	resource, join := store.LaunchWaitMemory, errors.Is(refusal, domain.ErrMachineCapacity)
-	// An uncordoned launch, whether no host can take it or the store found no
-	// room, holds under the cap's reason but takes no place in its order.
+	// An uncordoned launch the store found no room for, and any launch no host
+	// can take, hold under the cap's reason but take no place in its order.
 	if errors.Is(refusal, domain.ErrCordonedLaunchCap) &&
-		!errors.Is(refusal, errUncordonedHostsClosed) && !errors.Is(refusal, store.ErrUncordonedUnplaced) {
+		!errors.Is(refusal, errHostsClosed) && !errors.Is(refusal, store.ErrUncordonedUnplaced) {
 		resource, join = store.LaunchWaitCordonedLaunch, true
 	}
 	var (

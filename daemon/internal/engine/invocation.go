@@ -764,7 +764,7 @@ func (e *Engine) dispatchIntent(
 	stage domain.Stage, invocationID domain.InvocationID,
 ) (bool, bool, error) {
 	started, hold, err := e.dispatchAdmittedIntent(ctx, entry, binding, stage, invocationID)
-	err = e.uncordonedRefusal(ctx, invocationID, err)
+	err = e.hostRefusal(ctx, invocationID, err)
 	if orderErr := recordLaunchOrder(
 		ctx, e.store, e.signet, binding.run.ID, invocationID, err, time.Now().UTC(),
 	); orderErr != nil {
@@ -928,9 +928,10 @@ func (e *Engine) dispatchAdmittedIntent(
 			return false, false, e.refuseNotReadyReplay(ctx, entry, invocationID, err)
 		}
 		// A host's recheck can begin between the pass that read its proof as
-		// open and this write, which then stores no admission to classify by.
+		// open and this write, or the host can be removed. Either stores no
+		// admission to classify by.
 		if fresh != nil {
-			err = holdUncordoned(fresh.Admissions[0], err)
+			err = e.holdOffers(ctx, err, fresh.Admissions...)
 		}
 		return false, false, err
 	}
@@ -956,7 +957,7 @@ func (e *Engine) dispatchAdmittedIntent(
 		// finds the answer (#3224). A pending check keeps the dispatch
 		// reservation; a refused one is refused as a failed Start is. A
 		// passed check grants nothing: Start below checks again.
-		checked, err := e.startChecks.take(ctx, invocationID, func(ctx context.Context) error {
+		checked, err := e.startChecks.take(ctx, startCheckKey{invocationID, startSpec.AdmissionID}, func(ctx context.Context) error {
 			return e.startAuthority(ctx, invocationID, startSpec)
 		})
 		if !checked {

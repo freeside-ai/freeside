@@ -57,12 +57,15 @@ type ProductionEngine struct {
 	// HostVerification, when set, is the macOS verification executor the
 	// engine admits macos_host recipe commands onto.
 	HostVerification *macverify.Backend
-	// Cordon, when set, is the cordoned writer backend admission places a
-	// writer attempt on when its resolved class is the cordon.
+	// Cordon, when set, is the daemon's host's cordoned writer backend, which
+	// admission offers a writer attempt whose resolved class is the cordon.
 	Cordon *cordon.Backend
-	// UncordonedConfiguration, when set, yields the configuration each
-	// uncordoned class runs under on each host, which admission binds.
-	UncordonedConfiguration engine.UncordonedConfiguration
+	// HostConfiguration, when set, yields the configuration each class under
+	// the cordon runs under on each named host, which admission binds.
+	HostConfiguration engine.HostConfiguration
+	// NamedHosts are the named hosts a gate is composed for, which admission
+	// offers cordoned writers on beside Cordon's.
+	NamedHosts []domain.ExecutionHostID
 	// CordonChecks, when set, is the port a cordoned self-check runs its
 	// commands through, on Cordon's host. It is set only with Cordon.
 	CordonChecks engine.CordonedCheckPort
@@ -89,14 +92,15 @@ func (p ProductionEngine) Options() []engine.Option {
 		engine.WithProjectAuthority(p.ProjectAuthority),
 	}
 	if p.Cordon != nil {
-		// Only the daemon's host is offered; a named host whose gate is
-		// composed joins this map with #3784.
 		options = append(options, engine.WithCordonedWriters(
 			map[domain.ExecutionHostID]exec.ConfigurationBoundBackend{domain.DaemonHostID: p.Cordon},
 		))
 	}
-	if p.UncordonedConfiguration != nil {
-		options = append(options, engine.WithUncordonedConfigurations(p.UncordonedConfiguration))
+	if p.HostConfiguration != nil {
+		options = append(options, engine.WithHostConfigurations(p.HostConfiguration))
+	}
+	if len(p.NamedHosts) > 0 {
+		options = append(options, engine.WithNamedHosts(p.NamedHosts))
 	}
 	if p.CordonChecks != nil {
 		options = append(options, engine.WithCordonedChecks(p.CordonChecks))

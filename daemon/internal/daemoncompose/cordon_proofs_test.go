@@ -216,62 +216,83 @@ func TestCordonProofsFailedPassClosesItsHostAlone(t *testing.T) {
 }
 
 // TestCordonProofsPreJobRerunsOnADigestChange is acceptance 5's digest
-// half: a job reruns the full pass on its host when that host's
-// configuration digest changed, and nowhere else.
+// half: a job on the daemon's host reruns the full pass there when that
+// host's configuration digest changed, and nowhere else. A named host's job
+// reruns nothing (#3784).
 func TestCordonProofsPreJobRerunsOnADigestChange(t *testing.T) {
 	t.Parallel()
 	st, proofs, suites := twoHostProofs(t)
 
-	if err := proofs.PreJob(t.Context(), proofsHostB, domain.BackendCordonedHostProcess); err != nil {
-		t.Fatal(err)
-	}
-	if suites[proofsHostB].fulls.Load() != 1 || suites[proofsHostB].probes.Load() != 1 {
-		t.Fatalf("an unchanged host ran %d full passes and %d probes before a job, want 1 and 1",
-			suites[proofsHostB].fulls.Load(), suites[proofsHostB].probes.Load())
-	}
-
-	suites[proofsHostB].digest = otherDigest
-	if err := proofs.PreJob(t.Context(), proofsHostB, domain.BackendCordonedHostProcess); err != nil {
-		t.Fatal(err)
-	}
-	if suites[proofsHostB].fulls.Load() != 2 {
-		t.Fatalf("host B ran %d full passes after its digest changed, want 2", suites[proofsHostB].fulls.Load())
-	}
-	if got := latestCordoned(t, st, proofsHostB); got.ConfigurationDigest != otherDigest {
-		t.Fatalf("host B's newest record is for %s, want the new digest", got.ConfigurationDigest)
-	}
 	if err := proofs.PreJob(t.Context(), domain.DaemonHostID, domain.BackendCordonedHostProcess); err != nil {
 		t.Fatal(err)
 	}
-	if suites[domain.DaemonHostID].fulls.Load() != 1 {
-		t.Fatalf("host B's digest change reran the daemon's host: %d full passes", suites[domain.DaemonHostID].fulls.Load())
+	if suites[domain.DaemonHostID].fulls.Load() != 1 || suites[domain.DaemonHostID].probes.Load() != 1 {
+		t.Fatalf("an unchanged host ran %d full passes and %d probes before a job, want 1 and 1",
+			suites[domain.DaemonHostID].fulls.Load(), suites[domain.DaemonHostID].probes.Load())
+	}
+
+	suites[domain.DaemonHostID].digest = otherDigest
+	if err := proofs.PreJob(t.Context(), domain.DaemonHostID, domain.BackendCordonedHostProcess); err != nil {
+		t.Fatal(err)
+	}
+	if suites[domain.DaemonHostID].fulls.Load() != 2 {
+		t.Fatalf("the daemon's host ran %d full passes after its digest changed, want 2", suites[domain.DaemonHostID].fulls.Load())
+	}
+	if got := latestCordoned(t, st, domain.DaemonHostID); got.ConfigurationDigest != otherDigest {
+		t.Fatalf("the daemon's host's newest record is for %s, want the new digest", got.ConfigurationDigest)
+	}
+	if suites[proofsHostB].fulls.Load() != 1 {
+		t.Fatalf("the daemon's host's digest change reran host B: %d full passes", suites[proofsHostB].fulls.Load())
+	}
+
+	// A named host's job waits for no pass: it is refused unprobed until one
+	// has run under the new configuration.
+	suites[proofsHostB].digest = otherDigest
+	if err := proofs.PreJob(t.Context(), proofsHostB, domain.BackendCordonedHostProcess); err == nil {
+		t.Fatal("a job on host B ran under a configuration it hasn't proved")
+	}
+	if suites[proofsHostB].fulls.Load() != 1 || suites[proofsHostB].probes.Load() != 0 {
+		t.Fatalf("host B ran %d full passes and %d probes before a job, want its first pass alone",
+			suites[proofsHostB].fulls.Load(), suites[proofsHostB].probes.Load())
 	}
 }
 
 // TestCordonProofsRedProbeRefusesOnItsHost is acceptance 4: a red probe on
-// host B refuses the job, sets the proof condition there, and leaves the
-// daemon's host's records and conditions as they were.
+// one host refuses the job, sets the proof condition there, and leaves the
+// other host's records and conditions as they were.
 func TestCordonProofsRedProbeRefusesOnItsHost(t *testing.T) {
 	t.Parallel()
-	st, proofs, suites := twoHostProofs(t)
-	before := latestCordoned(t, st, domain.DaemonHostID)
+	for host, other := range map[domain.ExecutionHostID]domain.ExecutionHostID{
+		proofsHostB: domain.DaemonHostID, domain.DaemonHostID: proofsHostB,
+	} {
+		t.Run(string(host), func(t *testing.T) {
+			t.Parallel()
+			testRedProbeRefuses(t, host, other)
+		})
+	}
+}
 
-	suites[proofsHostB].probeFails = true
+func testRedProbeRefuses(t *testing.T, host, other domain.ExecutionHostID) {
+	t.Helper()
+	st, proofs, suites := twoHostProofs(t)
+	before := latestCordoned(t, st, other)
+
+	suites[host].probeFails = true
 	var failure *cordon.ConformanceFailure
-	if err := proofs.PreJob(t.Context(), proofsHostB, domain.BackendCordonedHostProcess); !errors.As(err, &failure) {
+	if err := proofs.PreJob(t.Context(), host, domain.BackendCordonedHostProcess); !errors.As(err, &failure) {
 		t.Fatalf("a red probe = %v, want its conformance failure", err)
 	}
-	if got := latestCordoned(t, st, proofsHostB); got.Outcome != domain.ConformanceFailed {
-		t.Fatalf("host B's newest record after a red probe = %s, want failed", got.Outcome)
+	if got := latestCordoned(t, st, host); got.Outcome != domain.ConformanceFailed {
+		t.Fatalf("its host's newest record after a red probe = %s, want failed", got.Outcome)
 	}
-	if !proofNotCurrent(t, st, proofsHostB) {
-		t.Fatalf("host B's red probe didn't set %s", domain.ExecutionHostProofNotCurrent)
+	if !proofNotCurrent(t, st, host) {
+		t.Fatalf("its host's red probe didn't set %s", domain.ExecutionHostProofNotCurrent)
 	}
-	if after := latestCordoned(t, st, domain.DaemonHostID); after.Generation != before.Generation {
-		t.Fatalf("host B's red probe moved the daemon's host's record from %d to %d", before.Generation, after.Generation)
+	if after := latestCordoned(t, st, other); after.Generation != before.Generation {
+		t.Fatalf("its host's red probe moved the other host's record from %d to %d", before.Generation, after.Generation)
 	}
-	if proofNotCurrent(t, st, domain.DaemonHostID) {
-		t.Fatalf("host B's red probe set %s on the daemon's host", domain.ExecutionHostProofNotCurrent)
+	if proofNotCurrent(t, st, other) {
+		t.Fatalf("its host's red probe set %s on the other host", domain.ExecutionHostProofNotCurrent)
 	}
 	if err := proofs.PreJob(t.Context(), "host-c", domain.BackendCordonedHostProcess); err == nil {
 		t.Fatal("a job on a host the runner holds no suite for was proved")
@@ -284,18 +305,18 @@ func TestCordonProofsRedProbeRefusesOnItsHost(t *testing.T) {
 func TestCordonProofsDigestChangeRerunsOnce(t *testing.T) {
 	t.Parallel()
 	_, proofs, suites := twoHostProofs(t)
-	suites[proofsHostB].digest = otherDigest
+	suites[domain.DaemonHostID].digest = otherDigest
 	var wg sync.WaitGroup
 	errs := make([]error, 4)
 	for i := range errs {
-		wg.Go(func() { errs[i] = proofs.PreJob(t.Context(), proofsHostB, domain.BackendCordonedHostProcess) })
+		wg.Go(func() { errs[i] = proofs.PreJob(t.Context(), domain.DaemonHostID, domain.BackendCordonedHostProcess) })
 	}
 	wg.Wait()
 	if err := errors.Join(errs...); err != nil {
 		t.Fatal(err)
 	}
-	if got := suites[proofsHostB].fulls.Load(); got != 2 {
-		t.Fatalf("host B ran %d full passes, want 2: one when added and one for the change", got)
+	if got := suites[domain.DaemonHostID].fulls.Load(); got != 2 {
+		t.Fatalf("the daemon's host ran %d full passes, want 2: one when added and one for the change", got)
 	}
 }
 
@@ -437,15 +458,30 @@ func TestCordonProofsKeepsClassesApart(t *testing.T) {
 	}
 }
 
-// TestUncordonedPreJobWaitsOnNoHost refuses a Simulator job while its host's
-// pass runs, and once a probe the host never answers reaches its bound: the
-// stage driver calls PreJob under the lock its other work takes.
-func TestUncordonedPreJobWaitsOnNoHost(t *testing.T) {
+// TestNamedHostPreJobWaitsOnNoHost refuses a job on a named host while its
+// host's pass runs, and once a probe the host never answers reaches its bound:
+// the stage driver calls PreJob under the lock its other work takes. An
+// unanswered probe says nothing of the host's proof, so its condition stays.
+func TestNamedHostPreJobWaitsOnNoHost(t *testing.T) {
 	t.Parallel()
+	for _, class := range []domain.RunnerBackendClass{
+		domain.BackendCordonedHostProcess, domain.BackendUncordonedSimulatorHostProcess,
+	} {
+		t.Run(string(class), func(t *testing.T) {
+			t.Parallel()
+			st, proofs, _ := twoHostProofs(t)
+			testPreJobWaitsOnNoHost(t, proofs, hostClass{proofsHostB, class})
+			if proofNotCurrent(t, st, proofsHostB) {
+				t.Fatalf("an unanswered probe set %s", domain.ExecutionHostProofNotCurrent)
+			}
+		})
+	}
+}
+
+func testPreJobWaitsOnNoHost(t *testing.T, proofs *cordonProofs, at hostClass) {
+	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
-		at := hostClass{proofsHostB, domain.BackendUncordonedSimulatorHostProcess}
 		h := &hostProof{suite: silentSuite{}, digest: func() domain.Digest { return proofsDigest }, provedUnder: proofsDigest}
-		proofs := newCordonProofs(nil, nil)
 		proofs.proofs[at] = h
 		h.pass.Lock()
 		if err := proofs.PreJob(t.Context(), at.host, at.class); err == nil || errors.Is(err, context.DeadlineExceeded) {
@@ -454,10 +490,10 @@ func TestUncordonedPreJobWaitsOnNoHost(t *testing.T) {
 		h.pass.Unlock()
 		began := time.Now()
 		if err := proofs.PreJob(t.Context(), at.host, at.class); !errors.Is(err, context.DeadlineExceeded) ||
-			time.Since(began) != uncordonedProbeTimeout {
+			time.Since(began) != namedHostProbeTimeout {
 			t.Fatalf("an unanswered probe = %v after %s, want the bound", err, time.Since(began))
 		}
-		if err := proofs.PreJob(t.Context(), at.host, at.class); err == nil || time.Since(began) != uncordonedProbeTimeout {
+		if err := proofs.PreJob(t.Context(), at.host, at.class); err == nil || time.Since(began) != namedHostProbeTimeout {
 			t.Fatalf("the job after it = %v after %s, want it refused unasked", err, time.Since(began))
 		}
 	})

@@ -273,22 +273,34 @@ func TestHostObserverRecordsTheHello(t *testing.T) {
 		}
 	}
 	named := &namedHosts{observers: map[domain.ExecutionHostID]*hostObserver{namedTestHost: o}}
-	simulator := domain.BackendUncordonedSimulatorHostProcess
-	if got := named.uncordonedConfiguration(namedTestHost, simulator); got != o.configurationDigest(simulator) {
-		t.Fatalf("the host's Simulator configuration = %q, want its hello's", got)
+	simulator, cordoned := domain.BackendUncordonedSimulatorHostProcess, domain.BackendCordonedHostProcess
+	for _, class := range []domain.RunnerBackendClass{cordoned, simulator} {
+		if got := named.hostConfiguration(namedTestHost, class); got != o.configurationDigest(class) {
+			t.Fatalf("the host's %s configuration = %q, want its hello's", class, got)
+		}
 	}
 	// What a host doesn't name places and starts nothing: the daemon's own
 	// host, a class the launcher doesn't serve, and a composition with no
 	// named host at all.
 	for name, got := range map[string]domain.Digest{
-		"the daemon's host": named.uncordonedConfiguration(domain.DaemonHostID, simulator),
-		"another class":     named.uncordonedConfiguration(namedTestHost, domain.BackendUncordonedDesktopHostProcess),
-		"a cordoned launch": named.uncordonedConfiguration(namedTestHost, domain.BackendCordonedHostProcess),
-		"no named hosts":    (*namedHosts)(nil).uncordonedConfiguration(namedTestHost, simulator),
+		"the daemon's host":               named.hostConfiguration(domain.DaemonHostID, simulator),
+		"the daemon's host's cordon":      named.hostConfiguration(domain.DaemonHostID, cordoned),
+		"another class":                   named.hostConfiguration(namedTestHost, domain.BackendUncordonedDesktopHostProcess),
+		"a warded launch":                 named.hostConfiguration(namedTestHost, domain.BackendFreshVMReadOnlyVolumeHandoff),
+		"no named hosts":                  (*namedHosts)(nil).hostConfiguration(namedTestHost, simulator),
+		"no named hosts' cordoned launch": (*namedHosts)(nil).hostConfiguration(namedTestHost, cordoned),
 	} {
 		if got != "" {
-			t.Fatalf("%s yields an uncordoned configuration %q, want none", name, got)
+			t.Fatalf("%s yields a configuration %q, want none", name, got)
 		}
+	}
+	// Only a host with a composed gate is offered a cordoned writer.
+	named.gates = map[domain.ExecutionHostID]*cordonGate{"host-b": nil, "host-a": nil}
+	if got := named.ids(); !slices.Equal(got, []domain.ExecutionHostID{"host-a", "host-b"}) {
+		t.Fatalf("composed hosts = %v, want both gates in id order", got)
+	}
+	if got := (*namedHosts)(nil).ids(); len(got) != 0 {
+		t.Fatalf("composed hosts of none = %v", got)
 	}
 
 	// A hello cut short by shutdown records nothing, whether ctx ended or

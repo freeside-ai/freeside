@@ -821,9 +821,13 @@ type ClaudeComposition struct {
 	// configured. Admission places cordoned writer attempts on it, and the
 	// driver launches them through cordonGate.
 	cordon *ComposedCordon
-	// uncordoned is the configuration each uncordoned class runs under on
-	// each host, which admission binds (namedHosts.uncordonedConfiguration).
-	uncordoned engine.UncordonedConfiguration
+	// hostConfiguration is the configuration each class under the cordon runs
+	// under on each named host, which admission binds
+	// (namedHosts.hostConfiguration).
+	hostConfiguration engine.HostConfiguration
+	// namedHosts are the named hosts a gate is composed for, which admission
+	// offers cordoned writers on.
+	namedHosts []domain.ExecutionHostID
 	// daemonCordonGate is the daemon's host's cordon gate, nil when no
 	// cordon is configured; cordoned self-checks run through it (#3627).
 	daemonCordonGate *cordonGate
@@ -1327,9 +1331,10 @@ func composeClaudeDriver(
 			// An attempt admitted under configuration A starts only while
 			// this process yields A for its image (#3211), on the backend of
 			// the class it was admitted to: the ward's per image, the
-			// cordon's one configuration (#3472), and an uncordoned class's
-			// on the admission's host (#3630).
-			BackendConfigurationDigestFor: runningConfigurationDigestFor(backend, cordonBackend, named.uncordonedConfiguration),
+			// daemon's host's cordon's one configuration (#3472), and on a
+			// named host the one its launcher last named for the class
+			// (#3630, #3784).
+			BackendConfigurationDigestFor: runningConfigurationDigestFor(backend, cordonBackend, named.hostConfiguration),
 		},
 		Artifacts: artifactStore{blobs: blobs, store: st},
 		Volumes:   adapters.Leaser,
@@ -1518,7 +1523,7 @@ func composeClaudeDriver(
 		runConformance: func(runCtx context.Context) error {
 			return errors.Join(follower.runScheduled(runCtx), proofs.RunScheduled(runCtx))
 		},
-		cordon: cordonBackend, uncordoned: named.uncordonedConfiguration,
+		cordon: cordonBackend, hostConfiguration: named.hostConfiguration, namedHosts: named.ids(),
 		daemonCordonGate: daemonGate,
 		// The cordon detaches first, so no session the driver cancels
 		// cancels a cordoned run. The follower and the base fetches stop
@@ -1540,18 +1545,16 @@ func composeClaudeDriver(
 
 // runningConfigurationDigestFor is the start authority's view of which
 // configuration this process runs each class under on each host: the ward's
-// per writer image, the cordon's one configuration when a cordon is
-// composed, an uncordoned class's on the admission's own host, and ""
-// otherwise, which matches no recorded admission. Only the daemon's host's
-// cordon is composed here: a named host's gate runs its starts, but its
-// digest joins this view only with #3784, so the ward and the cordon yield
-// "" on another host until then. It reads the same digests admission binds
-// (engine.WithAdmission, engine.WithCordonedWriters, and
-// engine.WithUncordonedConfigurations), so an admission starts only on the
-// backend of the class and host it was admitted to, and an uncordoned one
-// only under its own host's configuration for its class.
+// per writer image and the cordon's one configuration on the daemon's host,
+// when a cordon is composed there, a cordoned or uncordoned class's on the
+// admission's own named host, as its launcher last named it, and ""
+// otherwise, which matches no recorded admission. It reads the same digests
+// admission binds (engine.WithAdmission, engine.WithCordonedWriters, and
+// engine.WithHostConfigurations), so an admission starts only on the
+// backend of the class and host it was admitted to, and one on a named host
+// only under that host's own configuration for its class.
 func runningConfigurationDigestFor(
-	wardBackend *ward.Backend, cordon *ComposedCordon, uncordoned engine.UncordonedConfiguration,
+	wardBackend *ward.Backend, cordon *ComposedCordon, configuration engine.HostConfiguration,
 ) func(domain.ExecutionHostID, domain.RunnerBackendClass, string) domain.Digest {
 	return func(host domain.ExecutionHostID, class domain.RunnerBackendClass, image string) domain.Digest {
 		onDaemonHost := host == domain.DaemonHostID
@@ -1564,9 +1567,10 @@ func runningConfigurationDigestFor(
 			if onDaemonHost {
 				return cordon.ConfigurationDigest()
 			}
+			return configuration(host, class)
 		case domain.BackendUncordonedSimulatorHostProcess, domain.BackendUncordonedDesktopHostProcess,
 			domain.BackendUncordonedSimulatorDesktopHostProcess:
-			return uncordoned(host, class)
+			return configuration(host, class)
 		case domain.BackendCredentialFreeHostVerification:
 		}
 		return ""

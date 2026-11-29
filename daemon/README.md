@@ -2912,12 +2912,29 @@ The admission records its host, and that host's configuration digest and
 capabilities; the conformance gate checks that host's proof, and the start
 authority refuses an unattended start whose digest isn't the one its
 host's cordon yields now. A recorded attempt whose host's configuration
-moved before it started is admitted and placed again (#3433). For a
-cordoned launch only the daemon's own host, `daemon`, is offered today: a named host's gate runs
-its starts, but admission and the start authority learn its cordon only
-with #3784, so placement reads it as `unreachable`. The stage driver
+moved before it started is admitted and placed again (#3433).
+
+A cordoned launch is offered on the daemon's own host, `daemon`, and on each
+named host whose gate this daemon composed at start, whatever the state of
+the others (#3784). A named host's configuration is the one its launcher last
+named, read again at each admission and each start check; unattended, the
+host is offered only with a passed proof of that configuration. A named
+host with no composed gate reads as `unreachable`. The stage driver
 refuses a new cordoned start that names no host or a host with no composed
-gate, and that attempt alone holds under `backend_not_conformant`.
+gate, and that attempt alone holds under `backend_not_conformant`, as does a
+start under the cordon that a named host's proof, configuration, or pre-job
+probe refuses.
+
+An unattended launch under the cordon that the driver never started moves
+off a named host that turns `unreachable` or `other_build`: it is placed
+again on another open host, though its configuration stands. With none open
+it gives back its place, waits under `cordoned_launch_cap`, and starts on
+its own host if that one returns first. A launch the driver knows, or can't
+answer for, never moves, and neither does one on a `lost` host, or on one
+that is only full, pressured, or unproven. A started attempt whose named host
+has named no configuration since the daemon started waits for it the same
+way, with no notice. Decision record:
+`devlog/2026-11-29-1430-named-host-offers.md`.
 
 With no eligible host with room, a launch stays pending under a
 `cordoned_launch_cap` hold until a place frees. The hold's
@@ -8021,7 +8038,7 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   Placement reads that record in the transaction that admits, so the launch
   goes to another eligible host or waits under `cordoned_launch_cap`. The
   next normal reading clears it, with no operator action. A launch already
-  running or holding its place keeps it: nothing is stopped or moved, and a
+  running or holding its place keeps it: pressure stops or moves nothing, and a
   launch placed just before the level rose still starts. There is no
   threshold to set. A launch whose start was refused gave its place back,
   so starting it again waits until its recorded host is under no pressure
@@ -8201,8 +8218,8 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   after a named host's hello names another configuration digest or another
   launcher process, and before a cordoned job when the digest changed since
   its last pass, and the pre-job probe runs on the job's own host. A pass
-  the host's connection cut short runs again after its next hello. An
-  uncordoned job waits on its host for none of these: it is refused while a
+  the host's connection cut short runs again after its next hello. A
+  job on a named host waits on it for none of these: it is refused while a
   pass runs, while the digest isn't the last pass's, and when its probe
   takes over a minute. A probe that goes unanswered, or finds the launcher
   no longer declares what its last pass proved, also has the class proved
@@ -8766,9 +8783,8 @@ console. It sets `memory_pressure` when the hello's level isn't normal or
 the hello carries none, and at each daemon start until that run's first
 hello (Cordoned Launches, The Pressure Hold). The first hello adds each class it names a digest for to the
 conformance runner, which runs that class's full pass on the host; only the
-cordoned class's result sets the host's `proof_not_current`. Until placement
-lands (#2166), admission puts cordoned launches on the daemon's host alone,
-so a named host is proved for them but runs only uncordoned launches. A start
+cordoned class's result sets the host's `proof_not_current`. Admission
+offers the host cordoned and uncordoned launches (Cordoned Launches). A start
 naming a host with no composed gate is refused. A launch whose forward drops mid-run records no outcome: its run
 keeps going on the host, and recovery reaches it once the forward is back.
 

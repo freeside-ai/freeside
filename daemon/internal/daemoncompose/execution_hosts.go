@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -80,18 +81,19 @@ type namedHosts struct {
 	wg        sync.WaitGroup
 }
 
-// uncordonedConfiguration is the configuration digest class runs under on
-// host, as the host's newest hello named it. It is empty for a host that
-// isn't a composed named one, the daemon's own among them, for one that has
-// sent no hello, and for a class its launcher doesn't serve, and an empty
-// digest places and starts nothing. The cordoned class has its own reader.
+// hostConfiguration is the configuration digest class, cordoned or
+// uncordoned, runs under on host, as the host's newest hello named it. It is
+// empty for a host that isn't a composed named one, the daemon's own among
+// them, for one that has sent no hello, and for a class its launcher doesn't
+// serve, and an empty digest places and starts nothing. The daemon's host
+// reads its cordoned digest from its own backend.
 //
-// Tier A: it is the configuration admission binds an uncordoned writer to
-// and the one its start is checked against (engine.UncordonedConfiguration).
-func (n *namedHosts) uncordonedConfiguration(
+// Tier A: it is the configuration admission binds a writer on a named host to
+// and the one its start is checked against (engine.HostConfiguration).
+func (n *namedHosts) hostConfiguration(
 	host domain.ExecutionHostID, class domain.RunnerBackendClass,
 ) domain.Digest {
-	if n == nil || !class.Uncordoned() {
+	if n == nil || !class.RunsUnderCordon() {
 		return ""
 	}
 	observer, ok := n.observers[host]
@@ -99,6 +101,14 @@ func (n *namedHosts) uncordonedConfiguration(
 		return ""
 	}
 	return observer.configurationDigest(class)
+}
+
+// ids are the hosts a gate is composed for, in id order.
+func (n *namedHosts) ids() []domain.ExecutionHostID {
+	if n == nil {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(n.gates))
 }
 
 // Close detaches the gates and stops the forwards and observers.

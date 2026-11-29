@@ -213,7 +213,7 @@ func TestRunningConfigurationDigestReadsTheAdmissionsClass(t *testing.T) {
 	if got := withCordon(domain.DaemonHostID, domain.BackendCordonedHostProcess, image); got != backend.ConfigurationDigest() || got == "" {
 		t.Fatalf("cordoned digest = %q, want the cordon's %q", got, backend.ConfigurationDigest())
 	}
-	// Only the daemon's host is composed, so another host yields nothing.
+	// A named host that names no configuration yields nothing.
 	if got := withCordon("mac-studio", domain.BackendCordonedHostProcess, image); got != "" {
 		t.Fatalf("cordoned digest on a host with no cordon = %q, want none", got)
 	}
@@ -224,20 +224,27 @@ func TestRunningConfigurationDigestReadsTheAdmissionsClass(t *testing.T) {
 			t.Fatalf("%s digest = %q, want none from a composition with no ward", class, got)
 		}
 	}
-	// An uncordoned class's is the admission's own host's, and the cordon's
-	// is never asked of it.
-	perHost := runningConfigurationDigestFor(nil, composed, func(host domain.ExecutionHostID, class domain.RunnerBackendClass) domain.Digest {
-		if class == domain.BackendCordonedHostProcess {
-			t.Errorf("the cordon's configuration was read from host %s", host)
+	// A class under the cordon on a named host is that host's own, whether or
+	// not the daemon's host has a cordon, and the daemon's cordon is never
+	// asked of a host. No other class runs on a named host.
+	configuration := func(host domain.ExecutionHostID, class domain.RunnerBackendClass) domain.Digest {
+		if class == domain.BackendCordonedHostProcess && host == domain.DaemonHostID {
+			t.Errorf("the daemon's cordon's configuration was read from host %s", host)
 		}
 		return domain.Digest(string(host) + " " + string(class))
-	})
-	for _, class := range []domain.RunnerBackendClass{
-		domain.BackendUncordonedSimulatorHostProcess, domain.BackendUncordonedDesktopHostProcess,
-		domain.BackendUncordonedSimulatorDesktopHostProcess,
-	} {
-		if got, want := perHost("studio", class, image), domain.Digest("studio "+string(class)); got != want {
-			t.Fatalf("%s digest = %q, want its host's %q", class, got, want)
+	}
+	perHost := runningConfigurationDigestFor(nil, composed, configuration)
+	for _, class := range domain.AllRunnerBackendClasses {
+		want := domain.Digest("")
+		if class.RunsUnderCordon() {
+			want = domain.Digest("studio " + string(class))
+		}
+		for name, running := range map[string]func(domain.ExecutionHostID, domain.RunnerBackendClass, string) domain.Digest{
+			"with the daemon's cordon": perHost, "without": runningConfigurationDigestFor(nil, nil, configuration),
+		} {
+			if got := running("studio", class, image); got != want {
+				t.Fatalf("%s: %s digest on a named host = %q, want %q", name, class, got, want)
+			}
 		}
 	}
 	if got := perHost(domain.DaemonHostID, domain.BackendCordonedHostProcess, image); got != backend.ConfigurationDigest() {

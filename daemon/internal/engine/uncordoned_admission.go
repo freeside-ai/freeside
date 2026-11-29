@@ -11,12 +11,13 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// errUncordonedHostsClosed marks an uncordoned launch that no host can take
-// now. It joins the *domain.CordonedLaunchCapError the launch holds under,
-// so the hold names each host and what closes it, but the launch joins no
-// cordoned launch order (recordLaunchOrder): it waits on a host, not on the
+// errHostsClosed marks a launch that no host can take now: an uncordoned one
+// with no host open to it, or a recorded attempt under the cordon with no host
+// to move to. It joins the *domain.CordonedLaunchCapError the launch holds
+// under, so the hold names each host and what closes it, but the launch joins
+// no cordoned launch order (recordLaunchOrder): it waits on a host, not on the
 // cap, and holds back no cordoned launch behind it.
-var errUncordonedHostsClosed = errors.New("no execution host can take the uncordoned launch")
+var errHostsClosed = errors.New("no execution host can take the launch")
 
 // uncordonedPlacement is the host an uncordoned writer launch is admitted
 // on, and what its admission binds there: under unattended, the
@@ -47,7 +48,7 @@ type uncordonedPlacement struct {
 // (store.AdmissionOffers), and the conditions that close each other host. When
 // none is open it refuses with a *domain.CordonedLaunchCapError naming every
 // host and its conditions, with none ahead, joined with
-// errUncordonedHostsClosed. It writes nothing; the store re-checks the run
+// errHostsClosed. It writes nothing; the store re-checks the run
 // account (store.ReadTx.RequireUncordonedHost) and the proof
 // (store.ReadTx.RequireBackendConformant) when the admission is recorded, and
 // the start authority again before the driver starts it. Only the store closes a
@@ -90,7 +91,7 @@ func (e *Engine) placeUncordoned(
 		return open, closed, nil
 	}
 	return nil, nil, fmt.Errorf("place the %s launch: %w",
-		class, errors.Join(errUncordonedHostsClosed, &domain.CordonedLaunchCapError{Hold: hold}))
+		class, errors.Join(errHostsClosed, &domain.CordonedLaunchCapError{Hold: hold}))
 }
 
 // uncordonedHostConditions returns what closes host to an uncordoned launch
@@ -121,19 +122,11 @@ func (e *Engine) uncordonedHostConditions(
 	}
 	placement := uncordonedPlacement{host: host.ID}
 	if mode == domain.ModeUnattended {
-		if e.admission.uncordonedConfiguration != nil {
-			placement.digest = e.admission.uncordonedConfiguration(host.ID, class)
+		digest, capabilities, proved, err := e.admission.hostProof(ctx, tx, host.ID, class, floor)
+		if err != nil {
+			return nil, uncordonedPlacement{}, err
 		}
-		proved := false
-		if placement.digest != "" {
-			proof, found, err := tx.LatestConfigurationConformance(ctx, host.ID, class, placement.digest)
-			if err != nil {
-				return nil, uncordonedPlacement{}, fmt.Errorf("host %q %s proof: %w", host.ID, class, err)
-			}
-			proved = found && proof.Outcome == domain.ConformancePassed &&
-				len(domain.MissingCapabilities(proof.Capabilities, floor)) == 0
-			placement.capabilities = proof.Capabilities
-		}
+		placement.digest, placement.capabilities = digest, capabilities
 		closing[domain.ExecutionHostProofNotCurrent] = !proved
 	}
 	conditions := []domain.ExecutionHostCondition{}
@@ -145,13 +138,14 @@ func (e *Engine) uncordonedHostConditions(
 	return conditions, placement, nil
 }
 
-// uncordonedRefusal marks a dispatch refused of an attempt admitted to an
-// uncordoned class so that it holds only that attempt
+// hostRefusal marks a dispatch refused of an attempt admitted under the
+// cordon on a named host so that it holds only that attempt
 // (ErrCordonNotConformant). The proof, the configuration, and the pre-job
 // probe it was refused for are those of one extra host, which may be off, and
 // say nothing about the work behind it. Any other error, and one of any other
-// attempt, is returned unchanged.
-func (e *Engine) uncordonedRefusal(ctx context.Context, invocation domain.InvocationID, err error) error {
+// attempt, a cordoned one on the daemon's host among them, is returned
+// unchanged.
+func (e *Engine) hostRefusal(ctx context.Context, invocation domain.InvocationID, err error) error {
 	if !refusedForHost(err) {
 		return err
 	}
@@ -166,13 +160,43 @@ func (e *Engine) uncordonedRefusal(ctx context.Context, invocation domain.Invoca
 	}); readErr != nil {
 		return errors.Join(err, readErr)
 	}
-	return holdUncordoned(admission, err)
+	return holdForHost(err, admission)
 }
 
-// holdUncordoned is uncordonedRefusal for an attempt whose admission the
-// caller holds, stored or not.
-func holdUncordoned(admission domain.ExecutionAdmission, err error) error {
-	if !refusedForHost(err) || !domain.RunnerBackendClass(admission.Backend).Uncordoned() {
+// holdOffers is holdForHost for the write that places one of offers. It also
+// holds the attempt when an offered named host was removed between the read
+// that offered it and that write, which the store answers with no host-specific
+// refusal: the next pass leaves the host out of its offers.
+func (e *Engine) holdOffers(ctx context.Context, err error, offers ...domain.ExecutionAdmission) error {
+	if !errors.Is(err, store.ErrNotFound) && !errors.Is(err, domain.ErrUncordonedOnDaemonOwnerHost) {
+		return holdForHost(err, offers...)
+	}
+	removed := false
+	if readErr := e.store.Read(ctx, func(tx *store.ReadTx) error {
+		hosts, err := tx.ListExecutionHosts(ctx)
+		if err != nil {
+			return err
+		}
+		removed = slices.ContainsFunc(offers, func(offer domain.ExecutionAdmission) bool {
+			return !slices.ContainsFunc(hosts, func(host domain.ExecutionHost) bool { return host.ID == offer.Host() })
+		})
+		return nil
+	}); readErr != nil {
+		return errors.Join(err, readErr)
+	}
+	if removed {
+		return errors.Join(ErrCordonNotConformant, err)
+	}
+	return err
+}
+
+// holdForHost is hostRefusal for an attempt whose admission, or the offers of
+// one not stored yet, the caller holds. An attempt with any offer on a named
+// host is held, because the refusal may be that host's.
+func holdForHost(err error, offers ...domain.ExecutionAdmission) error {
+	if !refusedForHost(err) || !slices.ContainsFunc(offers, func(offer domain.ExecutionAdmission) bool {
+		return offer.Host() != domain.DaemonHostID && domain.RunnerBackendClass(offer.Backend).RunsUnderCordon()
+	}) {
 		return err
 	}
 	return errors.Join(ErrCordonNotConformant, err)

@@ -42,6 +42,10 @@ func TestProductionEngineOptionsInstallOptionalPartsOnlyWhenSet(t *testing.T) {
 		"logger":            func(p *ProductionEngine) { p.Logger = slog.New(slog.DiscardHandler) },
 		"usage sink":        func(p *ProductionEngine) { p.UsageSink = stubClaudeUsageSink{} },
 		"host verification": func(p *ProductionEngine) { p.HostVerification = &macverify.Backend{} },
+		"host configuration": func(p *ProductionEngine) {
+			p.HostConfiguration = (*namedHosts)(nil).hostConfiguration
+		},
+		"named hosts": func(p *ProductionEngine) { p.NamedHosts = []domain.ExecutionHostID{proofsHostB} },
 		"start authority": func(p *ProductionEngine) {
 			p.StartAuthority = func(context.Context, domain.InvocationID, exec.StartSpec) error { return nil }
 		},
