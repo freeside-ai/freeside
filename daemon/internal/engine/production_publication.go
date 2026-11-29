@@ -720,6 +720,12 @@ func (w *productionPublicationWorkflow) startPass(
 	tasks := make([]pendingPublicationTask, 0, len(pending))
 	for _, entry := range pending {
 		task, err := w.decodePendingTask(ctx, entry)
+		if runID, waiting := waitingReevaluationRun(entry, err); waiting {
+			// The row stays pending, and a pass after its predecessor finishes
+			// starts it. Its run is known, so nothing is unread.
+			pendingRuns[runID] = true
+			continue
+		}
 		if err != nil {
 			pendingUnread = true
 			// A reevaluation intent is returned authority, not an engine-owned

@@ -759,13 +759,26 @@ func revisePublicationTrustProfile(t *testing.T, p *productionPublicationHarness
 
 func repairPublicationTrustProfile(t *testing.T, p *productionPublicationHarness) domain.AutomationTrustProfile {
 	t.Helper()
+	return reviseTrustProfile(t, p, p.now.Add(time.Hour), func(input *domain.AutomationTrustProfileInput) {
+		input.AllowOIDC = !input.AllowOIDC
+	})
+}
+
+// reviseTrustProfile records the harness's profile with revise applied as the
+// repository's active one. A rerun is refused until the active profile is one
+// the head wasn't evaluated under, so each rerun of a head needs its own.
+func reviseTrustProfile(
+	t *testing.T, p *productionPublicationHarness, at time.Time,
+	revise func(*domain.AutomationTrustProfileInput),
+) domain.AutomationTrustProfile {
+	t.Helper()
 	current := p.profile
-	revised, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
+	input := domain.AutomationTrustProfileInput{
 		Repo: current.Repo, RepositoryID: current.RepositoryID,
 		PRExecution:                current.PRExecution,
 		CandidateAutomationChanges: current.CandidateAutomationChanges,
 		PRGitHubTokenPermissions:   current.PRGitHubTokenPermissions,
-		AllowOIDC:                  !current.AllowOIDC,
+		AllowOIDC:                  current.AllowOIDC,
 		AllowEnvironmentSecrets:    current.AllowEnvironmentSecrets,
 		AllowSecretBearingPRJobs:   current.AllowSecretBearingPRJobs,
 		AllowSelfHostedCI:          current.AllowSelfHostedCI,
@@ -778,12 +791,14 @@ func repairPublicationTrustProfile(t *testing.T, p *productionPublicationHarness
 		WorkflowAuditDigest:        current.WorkflowAuditDigest,
 		Review:                     current.Review,
 		ProtectedPaths:             current.ProtectedPaths,
-	})
+	}
+	revise(&input)
+	revised, err := domain.NewAutomationTrustProfile(input)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := p.store.WriteInternal(p.ctx, func(tx *store.InternalTx) error {
-		return tx.RecordTrustProfile(p.ctx, revised, p.now.Add(time.Hour))
+		return tx.RecordTrustProfile(p.ctx, revised, at)
 	}); err != nil {
 		t.Fatal(err)
 	}

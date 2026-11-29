@@ -143,6 +143,47 @@ func assertContinuationRefused(t *testing.T, p *productionPublicationHarness, co
 	}
 }
 
+// assertUnfinishedPredecessorRefusesContinuation: a reevaluation whose own
+// predecessor is unfinished waits, but a continuation of that reevaluation
+// must not. No daemon write order reaches this state, because the
+// reevaluation only completes after its predecessor, so the row is reopened by
+// hand.
+func assertUnfinishedPredecessorRefusesContinuation(
+	t *testing.T, p *productionPublicationHarness, rerunID, approveID string,
+) {
+	t.Helper()
+	reevaluation := signet.PublicationReevaluationKey(p.runID, rerunID)
+	request, err := signet.DecodePublicationReevaluationRequest(readOutboxPayload(t, p, reevaluation))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(request.ItemID), "production-blocked-feedback-") {
+		t.Fatalf("reevaluation answered %s, want the successor's card", request.ItemID)
+	}
+	successorRow := "production-publication-successor/" + string(p.runID) + "/returned-feedback"
+	setOutboxStatus(t, p, successorRow, "pending")
+	if _, err := p.workflow.Reconcile(p.ctx); !errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Fatalf("continuation over an unfinished predecessor: %v, want a parent-key mismatch", err)
+	}
+	key := domain.PublicationContinuationIntent{
+		Successor: domain.PublicationSuccessor{RunID: p.runID, CommandID: approveID},
+	}.Key()
+	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
+		_, err := tx.GetOutbox(p.ctx, key)
+		return err
+	}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("continuation intent over an unfinished predecessor: %v, want none", err)
+	}
+	// The predecessor's row alone decided it.
+	setOutboxStatus(t, p, successorRow, "dispatched")
+	if _, err := p.workflow.Reconcile(p.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if body := readOutboxPayload(t, p, key); len(body) == 0 {
+		t.Fatal("continuation over a finished predecessor was not queued")
+	}
+}
+
 func completePublicationContinuation(t *testing.T, p *productionPublicationHarness, run domain.Run, scenario string) {
 	completePublicationContinuationCycle(t, p, run, scenario, "rerun-feedback-trust", "approve-continuation", 2)
 }
@@ -257,6 +298,10 @@ func completePublicationContinuationCycle(t *testing.T, p *productionPublication
 			t.Fatal(err)
 		}
 		assertContinuationRefused(t, p, input.CommandID)
+		return
+	}
+	if strings.HasSuffix(scenario, "-unfinished") {
+		assertUnfinishedPredecessorRefusesContinuation(t, p, rerunID, input.CommandID)
 		return
 	}
 	if _, err := p.workflow.Reconcile(p.ctx); err != nil {
