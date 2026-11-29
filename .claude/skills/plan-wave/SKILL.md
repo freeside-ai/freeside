@@ -251,7 +251,9 @@ milestones exist is the half-scheduled state the sweep detects.
   judgment. The milestone is assigned only at Close Out.
 - **Acceptance.** Where the row targets an exit list, each criterion lands
   verbatim in the one unit responsible for it, and the complete exit
-  evaluation lives on the tracker. Otherwise the cited sections'
+  evaluation lives on the tracker. In the exit-proof unit, the verbatim
+  criterion is a clause's claim, and the clause's fields sit under it
+  (docs/coordination.md, Proof Units). Otherwise the cited sections'
   requirements, scoped to the unit.
 - **Rescoping the plan assigns.** Cores become this wave's units; remainders
   stay open, deferred to their recorded wave with a dated comment linking
@@ -287,12 +289,20 @@ return contract is one line per surface: the surface, exists or not, and
   late split of one of these delays everything behind it.
 - **Schedule the exit proof.** The integrated exit proof is a unit, with
   Dependencies on the units that supply its criteria; it runs
-  `.claude/skills/exit-run/SKILL.md`. A mid-wave exit rehearsal is a second
-  unit, `starts-after` the first front's or the first chain head's last
-  unit. It runs only the fixture pass that skill defines (Rehearse Before The
-  Operator) on the fixture repository against the midpoint build, not the
-  skill's preflight, whose resolved-exit-set check can't hold mid-wave, and
-  files what it finds against this wave. Neither unit closes through a
+  `.claude/skills/exit-run/SKILL.md`. Each of its Acceptance clauses takes
+  the shape docs/coordination.md (Proof Units) fixes. Every precondition a
+  `Host:` line names gets the premise check's evidence in the forms that
+  section lists, and one that no unit creates becomes its own unit, which
+  the proof `starts-after`. Run `scripts/check-proof-clauses.py` on the
+  unit's body, as that section shows, before Close Out; fix every refusal,
+  because no exit run starts on a unit the check refuses. A mid-wave exit
+  rehearsal is a second unit, `starts-after` the first front's or the first
+  chain head's last unit. It runs only the fixture pass that skill defines
+  (Rehearse Before The Operator) on the fixture repository against the
+  midpoint build, not the skill's preflight, whose resolved-exit-set check
+  can't hold mid-wave, and files what it finds against this wave. It is not
+  a proof unit: its Acceptance lines take no fields, and the check doesn't
+  run on it. Neither unit closes through a
   merged PR and both start by the owner's word, so both carry
   `needs-human` and no milestone and go under `### Owner-run`
   (docs/coordination.md, Tracking Issues). Without the label the
@@ -319,6 +329,7 @@ resolve it.
 | --- | --- |
 | Row drift | The tracker's Notes; a stop for owner direction when it changes units, order, or the close condition. |
 | A missing surface | Its own unit, ordered before the unit that assumed it. |
+| A proof clause's precondition that no unit creates | Its own unit, and the proof `starts-after` it. |
 | A reason to split a unit, the contract default included (docs/coordination.md, Splitting a Unit) | Split before the schedule publishes, the reason named in each part. |
 | Width over what was demonstrated | A split-or-slip proposal, and a stop. |
 | A cluster no unit or wave can place | A plan-revision request issue (AGENTS.md, Document Gating), and a stop for owner direction. |
