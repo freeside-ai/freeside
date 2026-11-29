@@ -22,7 +22,8 @@
 # confirmation), a rerun of a finished onboarding changing nothing, the stop
 # for a running daemon, a held-database refusal read as that stop, the
 # reviewer-enrollment stop, the installation-intent stop and its resume, a
-# review that carries the approval forward, the resume approval for a
+# review that carries the approval forward, the writer class set on a
+# directory onboarded before the script set it, the resume approval for a
 # driverless prod, the failure that names each blocking card, and the
 # refusals that create nothing.
 #
@@ -87,6 +88,11 @@ assert_not_exists() {
 calls() {
   [[ -e "$FAKE/calls.log" ]] || { echo 0; return; }
   grep -c -E -- "$1" "$FAKE/calls.log" || true
+}
+
+# first_call <pattern>: the line of the first logged call matching the pattern.
+first_call() {
+  grep -n -E -- "$1" "$FAKE/calls.log" | sed -n '1s/:.*//p' || true
 }
 
 # ------------------------------------------------------------ the repository
@@ -285,6 +291,9 @@ assert_lifecycle_untouched() {
   assert_eq "$(calls '^execution (pause|resume)')" 0 'execution pause or resume calls'
 }
 
+# The one call that sets the project's writer class.
+WRITER_CLASS_SET='^settings set .* -project fixture -section writer_class -value "fresh_vm_read_only_volume_handoff"$'
+
 # ------------------------------------------------------------------- cases
 begin_case 'a fresh store reaches executing across its stops'
 onboard_run
@@ -317,6 +326,16 @@ assert_eq "$(jq -r '.approved_recipe' "$FAKE/imported")" "$FAKE_RECIPE" 'importe
 assert_eq "$(calls '^settings set .* -section image_builds -value \{"max_concurrent":1\}$')" 1 'image_builds set'
 assert_eq "$(calls '^settings set .* -section execution -value \{"enabled":true\}$')" 1 'execution switch'
 assert_eq "$(calls '^settings set .* -project fixture -section enabled -value \{"enabled":true\}$')" 1 'project switch'
+assert_eq "$(calls "$WRITER_CLASS_SET")" 1 'writer class set'
+assert_eq "$(jq -r .writer_class "$DIR/prod-onboard.json")" true 'writer class state key'
+# A rendered key would move the fingerprint of a directory already prepared.
+assert_eq "$(jq '.repository | has("writer_class")' "$settings")" false 'writer class in the rendered settings'
+import_line=$(first_call '^settings import')
+class_line=$(first_call "$WRITER_CLASS_SET")
+switch_line=$(first_call '^settings set .* -section enabled ')
+if [[ -n "$class_line" && "$import_line" -lt "$class_line" && "$class_line" -lt "$switch_line" ]]; then ok; else
+  report_failure "writer class set at call '$class_line', not between the import ($import_line) and the enabled switch ($switch_line)"
+fi
 onboard_run
 assert_rc 3
 assert_contains "FreesideMac daemon start --timeout 30"
@@ -328,7 +347,7 @@ assert_contains 'next=submit work'
 onboard_run
 assert_rc 0
 assert_eq "$(calls '^settings import')" 1 'imports'
-assert_eq "$(calls '^settings set')" 3 'settings sets'
+assert_eq "$(calls '^settings set')" 4 'settings sets'
 assert_eq "$(calls '^auth prepare')" 2 'auth prepare runs'
 assert_lifecycle_untouched
 
@@ -381,6 +400,28 @@ onboard_run
 assert_rc 3
 assert_contains "FreesideMac daemon start --timeout 30"
 assert_eq "$(calls '^settings import')" 1 'imports'
+
+begin_case 'a directory finished before the script set the writer class gets it once'
+touch "$FAKE/forward"
+onboard_run
+assert_rc 3
+touch "$FAKE/running"
+echo true >"$FAKE/executes"
+jq 'del(.writer_class)' "$DIR/prod-onboard.json" >"$DIR/prod-onboard.json.tmp"
+mv "$DIR/prod-onboard.json.tmp" "$DIR/prod-onboard.json"
+cp "$DIR/settings.json" "$CASE_DIR/settings.before"
+rm "$FAKE/calls.log"
+onboard_run
+assert_rc 0
+assert_eq "$STDOUT" "$(printf '%s\n' "$STDOUT" | grep '^next=submit work')" 'stdout, with no approval'
+assert_eq "$(calls "$WRITER_CLASS_SET")" 1 'writer class set'
+assert_eq "$(calls '^settings set')" 1 'settings sets'
+assert_eq "$(calls '^(auth prepare|onboard|settings import)')" 0 'repeated onboarding steps'
+if cmp -s "$CASE_DIR/settings.before" "$DIR/settings.json"; then ok; else report_failure 'settings.json changed'; fi
+onboard_run
+assert_rc 0
+assert_eq "$(calls "$WRITER_CLASS_SET")" 1 'writer class sets after another run'
+assert_lifecycle_untouched
 
 begin_case 'a prod started before the switches gets the resume approval'
 touch "$FAKE/forward" "$FAKE/fail-set"
@@ -498,6 +539,31 @@ edit_config '.prod_onboard.instance_sections = {cordoned_launches: {max_concurre
 onboard_run
 assert_refused
 assert_contains 'execution-host-count'
+
+begin_case 'a writer class the installed daemon cannot launch is refused'
+edit_config '.settings.repository.writer_class = "cordoned_host_process"'
+onboard_run
+assert_refused
+assert_contains 'settings.repository.writer_class'
+assert_contains 'the installed daemon composes no cordon'
+
+begin_case 'a null writer class, which the settings file cannot hold, is refused'
+edit_config '.settings.repository.writer_class = null'
+onboard_run
+assert_refused
+assert_contains 'settings.repository.writer_class'
+
+begin_case 'a warded writer class is accepted'
+edit_config '.settings.repository.writer_class = "fresh_vm_read_only_volume_handoff"'
+onboard_run
+assert_rc 3
+assert_contains "-approve $APPROVAL_DIGEST"
+
+begin_case 'an empty writer class is accepted'
+edit_config '.settings.repository.writer_class = ""'
+onboard_run
+assert_rc 3
+assert_contains "-approve $APPROVAL_DIGEST"
 
 begin_case 'a container_bin not named container is refused'
 edit_config '.prod_onboard.container_bin = "/opt/tools/podman"'

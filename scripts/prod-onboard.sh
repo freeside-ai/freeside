@@ -20,8 +20,9 @@
 # one approval= line with the command to run. It never runs a command that
 # stops, starts, pauses, or resumes prod (docs/plan.md §10): it prints those.
 # In order, each skipped once the state file records it:
-#   1. Refuse a bad DIR, a config that sets a key or flag this script sets,
-#      and a missing tool, before anything is created.
+#   1. Refuse a bad DIR, a config that sets a key or flag this script sets
+#      or a writer class the installed daemon can't launch, and a missing
+#      tool, before anything is created.
 #   2. Copy prompts/phase-1a from the commit the installed app was built
 #      from (its Info.plist's FreesideBuildCommit; a -dirty or unknown
 #      commit is refused unless prod_onboard.prompt_commit names one) into
@@ -56,7 +57,9 @@
 #   8. Pin the approval's image and recipe, render the final settings, and
 #      run `freesided settings import` once.
 #   9. `freesided settings set` each prod_onboard.instance_sections entry,
-#      then the instance's execution and the project's enabled switches.
+#      then the project's writer_class, warded, then the instance's execution
+#      and the project's enabled switches. A directory onboarded before this
+#      script set writer_class gets it on its next run.
 #  10. Stop once with approval=FreesideMac daemon start --timeout 30 when
 #      prod is stopped, or `freesided execution resume` when it runs driverless.
 #  11. Every later run confirms: `freesided execution status` prints
@@ -173,6 +176,12 @@ jq -e '(.prod_onboard.onboard_args // []) | type == "array" and all(type == "str
 jq -e '.prod_onboard.instance_sections | type == "object" and
   (keys | all(. == "image_builds" or . == "agent_base"))' "$config" >/dev/null ||
   refuse 'prod_onboard.instance_sections must be an object with only image_builds or agent_base; cordoned_launches is retired (set a count per host with freesided execution-host-count)'
+# The installed daemon composes no cordon (#3850), so a writer of any other
+# class would wait at admission.
+warded_class=fresh_vm_read_only_volume_handoff
+jq -e --arg warded "$warded_class" '[.settings.repository | objects | select(has("writer_class")) | .writer_class] |
+  all(. == "" or . == $warded)' "$config" >/dev/null ||
+  refuse "settings.repository.writer_class must be unset or $warded_class: the installed daemon composes no cordon, so it launches only warded writers"
 jq -e '(.prod_onboard.dns // []) | type == "array" and all(type == "string")' "$config" >/dev/null ||
   refuse 'prod_onboard.dns must be an array of strings'
 
@@ -596,6 +605,14 @@ while IFS= read -r section; do
   settings_set "$section" -section "$section" -value "$(jq -c --arg s "$section" '.prod_onboard.instance_sections[$s]' "$config")"
   state_set sections "$(jq -c --arg s "$section" '(.sections // {}) + {($s): true}' "$state")"
 done < <(jq -r '.prod_onboard.instance_sections | keys[]' "$config")
+# Unset, the project's class is the cordoned default, which the installed
+# daemon can't launch. This is a set rather than a rendered settings key so it
+# reaches a directory already imported and moves no prepared fingerprint, and
+# it runs once so an operator's later change stands.
+if [[ "$(state_get .writer_class)" != true ]]; then
+  settings_set writer_class -project "$project" -section writer_class -value "\"$warded_class\""
+  state_set writer_class true
+fi
 if [[ "$(state_get .switches)" != true ]]; then
   settings_set execution -section execution -value '{"enabled":true}'
   settings_set enabled -project "$project" -section enabled -value '{"enabled":true}'
