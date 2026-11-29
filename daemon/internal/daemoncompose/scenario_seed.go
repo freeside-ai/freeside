@@ -120,14 +120,24 @@ func (w scenarioWorld) project(id domain.ProjectID) (scenarioProjectWorld, error
 	return scenarioProjectWorld{}, fmt.Errorf("the scenario serves no project %q", id)
 }
 
-// image is the seeded image of the repository base names.
-func (w scenarioWorld) image(base domain.BaseRevision) (domain.ImageRef, error) {
+// forgeToken is the token the project's forge accepts.
+func (p scenarioProjectWorld) forgeToken() string {
+	return scenarioForgeToken + "-" + string(p.ID)
+}
+
+func (w scenarioWorld) repository(id int64) (scenarioProjectWorld, error) {
 	for _, project := range w.Projects {
-		if project.RepositoryID == base.RepositoryID {
-			return project.Image.ImageRef, nil
+		if project.RepositoryID == id {
+			return project, nil
 		}
 	}
-	return "", fmt.Errorf("the scenario serves no repository %d", base.RepositoryID)
+	return scenarioProjectWorld{}, fmt.Errorf("the scenario serves no repository %d", id)
+}
+
+// image is the seeded image of the repository base names.
+func (w scenarioWorld) image(base domain.BaseRevision) (domain.ImageRef, error) {
+	project, err := w.repository(base.RepositoryID)
+	return project.Image.ImageRef, err
 }
 
 // recipe is the recipe image bakes.
@@ -193,7 +203,7 @@ func seedScenario(
 		return scenarioWorld{}, err
 	}
 	for _, project := range world.Projects {
-		if err := writeScenarioSubmission(project.Dir, sc.Name, project.ScenarioProject); err != nil {
+		if err := writeScenarioSubmission(project.Dir, sc, project.ScenarioProject); err != nil {
 			return scenarioWorld{}, fmt.Errorf("write scenario submission: %w", err)
 		}
 	}
@@ -297,9 +307,16 @@ func seedScenarioRecords(
 		} else if !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
+		// A scripted specifier records no execution terminal, so its slot
+		// stays counted to the end, and the research round runs two of them
+		// for each project.
+		executions := 4
+		if sc.Outbound != nil {
+			executions += 2 * len(world.Projects)
+		}
 		generations := make([]domain.EnrollmentGeneration, len(subscriptions))
 		for i, subscription := range subscriptions {
-			if generations[i], err = seedScenarioSubscription(ctx, tx, subscription, now); err != nil {
+			if generations[i], err = seedScenarioSubscription(ctx, tx, subscription, executions, now); err != nil {
 				return err
 			}
 		}
@@ -356,15 +373,16 @@ func seedScenarioRecords(
 	return nil
 }
 
-// seedScenarioSubscription records the subscription's pool, identity, and
-// enrollment, and adopts the enrollment's first generation under a lease it
+// seedScenarioSubscription records the subscription's pool, which runs
+// executions at once, its identity, and its enrollment, and adopts the enrollment's first generation under a lease it
 // releases again, as enrollment does. It returns the generation.
 func seedScenarioSubscription(
-	ctx context.Context, tx *store.WriteTx, subscription ScenarioSubscription, now time.Time,
+	ctx context.Context, tx *store.WriteTx, subscription ScenarioSubscription, executions int, now time.Time,
 ) (domain.EnrollmentGeneration, error) {
 	identity, enrollment := subscription.Identity, subscription.Enrollment
 	if err := tx.RecordUsagePool(ctx, domain.UsagePool{
-		ID: identity.EffectiveUsagePool(), Provider: identity.Provider, MaxParallelExecutions: 4, MaxCallsPerSite: 1,
+		ID: identity.EffectiveUsagePool(), Provider: identity.Provider,
+		MaxParallelExecutions: executions, MaxCallsPerSite: 1,
 	}, now); err != nil {
 		return domain.EnrollmentGeneration{}, err
 	}
@@ -468,10 +486,16 @@ func writeTree(dir string, files map[string]string) error {
 // writeScenarioSubmission writes the four inputs `freesided submit` reads
 // for the project's task, under dir: task.md, policy.json,
 // publication.json, and work-unit.json.
-func writeScenarioSubmission(dir, scenario string, project ScenarioProject) error {
+func writeScenarioSubmission(dir string, sc Scenario, project ScenarioProject) error {
 	provenance := domain.KeyProvenance{
 		Source: domain.ProvenanceOverride,
-		Digest: scenarioDigest([]byte("scenario " + scenario + " policy")),
+		Digest: scenarioDigest([]byte("scenario " + sc.Name + " policy")),
+	}
+	// The named scenarios research nothing, and their allowlist entry isn't
+	// an origin a fetch accepts.
+	allowlist := "example.com"
+	if sc.Outbound != nil {
+		allowlist = scenarioResearchOrigin
 	}
 	var policy []domain.PolicyKey
 	for _, key := range [][2]string{
@@ -480,14 +504,14 @@ func writeScenarioSubmission(dir, scenario string, project ScenarioProject) erro
 		{"specification.max_iterations", "4"},
 		{"budgets.stage_active_time", "1h"},
 		{"waiting.spec_approval_attention_after", "1h"},
-		{"research.allowlist", "example.com"},
+		{"research.allowlist", allowlist},
 		{"research.max_response_bytes", "1024"},
 	} {
 		policy = append(policy, domain.PolicyKey{Key: key[0], Value: key[1], Provenance: provenance})
 	}
 	publication := engine.ProductionPublication{
 		Title:        *project.Specification.Title,
-		Body:         "## Why\n\nThe " + scenario + " scenario's scripted change.\n",
+		Body:         "## Why\n\nThe " + sc.Name + " scenario's scripted change.\n",
 		CommitAuthor: scenarioCommitAuthor,
 	}
 	inputs := map[string]any{

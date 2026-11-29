@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -50,6 +51,42 @@ type Scenario struct {
 	// before the publication effect, so the stored state it captures holds a
 	// publication task with no forge effect.
 	PublicationTransitionHook engine.DurableTransitionHook
+	// Outbound, when set, adds outbound calls to the run and lets a test stall
+	// them. No named scenario sets it.
+	Outbound *ScenarioOutbound
+}
+
+// ScenarioOutbound sends a scenario through three production paths it
+// otherwise skips, the base fetch, the start-authority check, and the
+// research fetch, and shows a test every outbound call the composition makes
+// for a project. A test sets every field.
+type ScenarioOutbound struct {
+	// Before is called ahead of each outbound call, with its project, one of
+	// the Outbound transports, and the call's name. It takes no context, so a
+	// call it blocks doesn't end at its caller's deadline. A caller that stops
+	// waiting for a call still running can go on.
+	Before func(project domain.ProjectID, transport, call string)
+	// Research is the transport research fetches use, once Before returns.
+	Research http.RoundTripper
+	// Delivering is called as a project's implementer delivers, before the
+	// publication lane can take the run.
+	Delivering func(project domain.ProjectID)
+}
+
+// The transports ScenarioOutbound.Before names.
+const (
+	OutboundGitHub   = "github"
+	OutboundGit      = "git"
+	OutboundResearch = "research"
+)
+
+// before is Before for one project's calls on one transport, or nil with no
+// Outbound.
+func (o *ScenarioOutbound) before(project domain.ProjectID, transport string) func(call string) {
+	if o == nil {
+		return nil
+	}
+	return func(call string) { o.Before(project, transport, call) }
 }
 
 // ScenarioProject is one project a scenario serves: its repository, the
@@ -91,6 +128,16 @@ func (p ScenarioProject) Dir(scenarioDir string) string {
 		return scenarioDir
 	}
 	return filepath.Join(scenarioDir, "projects", string(p.ID))
+}
+
+// scenarioResearchOrigin is the research allowlist the seeded policy carries
+// under Scenario.Outbound.
+const scenarioResearchOrigin = "https://example.com"
+
+// ResearchURL is what the project's specifier asks for under
+// Scenario.Outbound.
+func (p ScenarioProject) ResearchURL() string {
+	return scenarioResearchOrigin + "/research/" + string(p.ID)
 }
 
 // allowedPaths is the run's path policy: exactly the files the implementer
