@@ -78,7 +78,7 @@ func TestOneSimulatorRunPerHost(t *testing.T) {
 		if !errors.Is(err, ErrSimulatorInUse) || !errors.Is(err, ErrUncordonedUnplaced) {
 			return fmt.Errorf("the write's gate = %w, want ErrSimulatorInUse outside the launch order", err)
 		}
-		return tx.RequireSimulatorFree(context.Background(), first)
+		return tx.RequireSimulatorFree(context.Background(), domain.RunnerBackendClass(first.Backend), first.Host(), first.InvocationID)
 	}); err != nil {
 		t.Fatal(err)
 	}

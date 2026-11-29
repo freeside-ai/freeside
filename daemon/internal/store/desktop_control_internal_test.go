@@ -64,7 +64,7 @@ func TestOneDesktopControlRunPerHost(t *testing.T) {
 				if !errors.Is(err, ErrDesktopControlInUse) || !errors.Is(err, ErrUncordonedUnplaced) || !errors.As(err, &refusal) {
 					return fmt.Errorf("the write's gate = %w, want ErrDesktopControlInUse outside the launch order", err)
 				}
-				return tx.RequireDesktopControlFree(context.Background(), first)
+				return tx.RequireDesktopControlFree(context.Background(), domain.RunnerBackendClass(first.Backend), first.Host(), first.InvocationID)
 			}); err != nil {
 				t.Fatal(err)
 			}

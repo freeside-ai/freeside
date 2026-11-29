@@ -44,151 +44,208 @@ SELECT invocation_id, ordinal, run_id, room, isolation_class, execution_host_id
 FROM verification_commands WHERE run_id = ? ORDER BY rowid`
 )
 
-// AdmitCordonedCheck admits a verification's checks on the host admission
+// CordonedCheckOffer is one host a verification's checks can run on: the
+// admission built for it, and the live declaration of the backend there.
+type CordonedCheckOffer struct {
+	Admission    domain.CordonedCheckAdmission
+	Capabilities domain.CapabilitySnapshot
+}
+
+// CordonedCheckOffers is what a caller hands the admitting write for a
+// verification's checks, as AdmissionOffers is for a writer: one offer for
+// each host they can run on, which differ only in the host and its
+// configuration digest, and the hosts the caller found closed.
+type CordonedCheckOffers struct {
+	Offers []CordonedCheckOffer
+	Closed map[domain.ExecutionHostID][]domain.ExecutionHostCondition
+}
+
+func (o CordonedCheckOffers) validate() error {
+	if len(o.Offers) == 0 {
+		return fmt.Errorf("no admission offered: %w", ErrInvalidAdmissionOffers)
+	}
+	hosts := make(map[domain.ExecutionHostID]bool, len(o.Offers)+len(o.Closed))
+	first := o.Offers[0].Admission
+	for _, offer := range o.Offers {
+		admission := offer.Admission
+		if err := admission.Validate(); err != nil {
+			return err
+		}
+		if admission.EndedAt != nil {
+			return fmt.Errorf("%q names an end: %w", admission.InvocationID, domain.ErrInvalidCordonedCheck)
+		}
+		if admission.InvocationID != first.InvocationID || admission.RunID != first.RunID ||
+			admission.IsolationClass != first.IsolationClass || admission.OperatingMode != first.OperatingMode || admission.Commands != first.Commands ||
+			!admission.AdmittedAt.Equal(first.AdmittedAt) || hosts[admission.ExecutionHostID] {
+			return fmt.Errorf("offer on host %q: %w", admission.ExecutionHostID, ErrInvalidAdmissionOffers)
+		}
+		hosts[admission.ExecutionHostID] = true
+	}
+	for host, conditions := range o.Closed {
+		if host == "" || hosts[host] || len(conditions) == 0 {
+			return fmt.Errorf("closed host %q empty, offered, or closed for no condition: %w",
+				host, ErrInvalidAdmissionOffers)
+		}
+	}
+	return nil
+}
+
+func (o CordonedCheckOffers) offerOn(host domain.ExecutionHostID) (CordonedCheckOffer, bool) {
+	for _, offer := range o.Offers {
+		if offer.Admission.ExecutionHostID == host {
+			return offer, true
+		}
+	}
+	return CordonedCheckOffer{}, false
+}
+
+// ErrCordonedCheckClassChanged refuses a verification whose open check
+// admission names another class than the one it now needs. The caller
+// releases that admission once its checks have proven ends, then asks again.
+var ErrCordonedCheckClassChanged = errors.New("the verification holds its place under another class")
+
+// AdmitCordonedCheck admits a verification's checks on the one host that
+// admission names. AdmitCheckOffers is the gate.
+func (tx *WriteTx) AdmitCordonedCheck(
+	ctx context.Context, admission domain.CordonedCheckAdmission, capabilities domain.CapabilitySnapshot,
+) (domain.CordonedCheckAdmission, error) {
+	return tx.AdmitCheckOffers(ctx, CordonedCheckOffers{
+		Offers: []CordonedCheckOffer{{Admission: admission, Capabilities: capabilities}},
+	})
+}
+
+// AdmitCheckOffers admits a verification's checks on one of the hosts offers
 // names, or returns the admission that already holds the verification's
-// place. Tier A: it is where a check is granted the cordoned class. What
-// it re-checks, in the admitting transaction:
+// place. Tier A: it is where a check is granted its class and host. What it
+// re-checks, in the admitting transaction, of the admission it returns:
 //
-//   - the record validates, names no end, and is the cordoned class;
+//   - each offer validates, names no end, and is of one class that runs under
+//     the cordon;
+//   - for an uncordoned class, the host's current record names a run account
+//     that isn't the daemon owner's (requireUncordonedHost);
 //   - under unattended operation, the host's current durable proof of the
-//     cordoned class passes for the admission's configuration digest and
+//     class passes for the admission's configuration digest and
 //     covers capabilities, the backend's live declaration (the mint gate a
 //     writer's admission passes);
 //   - for a new admission, or one whose earlier place has ended, the host is
 //     open, under no memory pressure, and has room in its cordoned count, and
-//     no older cordoned launch waits ahead, or it returns
-//     *domain.CordonedLaunchCapError.
+//     no older cordoned launch waits ahead (chooseLaunchHost, the writer's
+//     rule), or it returns *domain.CordonedLaunchCapError;
+//   - for a new admission of a class that needs the Simulator or the desktop,
+//     no other run holds it there (RequireSimulatorFree,
+//     RequireDesktopControlFree).
 //
 // An open admission for the verification is the restart case: it keeps its
-// place and its recorded host whatever the count and the memory pressure are
-// now, as a writer's held place does, and the stored record is returned in
-// place of admission. An ended one is reopened under the new admission's fields. A grant ends the
-// verification's cordoned_launch wait.
-func (tx *WriteTx) AdmitCordonedCheck(
-	ctx context.Context, admission domain.CordonedCheckAdmission, capabilities domain.CapabilitySnapshot,
+// place, its recorded host, and its class whatever the count and the memory
+// pressure are now, as a writer's held place does, and the stored record is
+// returned in place of an offer. One of another class than offers names is
+// refused with ErrCordonedCheckClassChanged, and one whose host isn't offered
+// waits for that host. An ended one is reopened under the new admission's
+// fields. A grant ends the verification's cordoned_launch wait.
+func (tx *WriteTx) AdmitCheckOffers(
+	ctx context.Context, offers CordonedCheckOffers,
 ) (domain.CordonedCheckAdmission, error) {
-	if err := admission.Validate(); err != nil {
+	if err := offers.validate(); err != nil {
 		return domain.CordonedCheckAdmission{}, fmt.Errorf("admit cordoned check: %w", err)
 	}
-	if admission.EndedAt != nil {
-		return domain.CordonedCheckAdmission{}, fmt.Errorf("admit cordoned check %q with an end: %w",
-			admission.InvocationID, domain.ErrInvalidCordonedCheck)
+	asked := offers.Offers[0].Admission
+	fail := func(err error) (domain.CordonedCheckAdmission, error) {
+		return domain.CordonedCheckAdmission{}, fmt.Errorf("admit cordoned check %q: %w", asked.InvocationID, err)
 	}
-	stored, found, err := tx.CordonedCheckAdmission(ctx, admission.InvocationID)
+	stored, found, err := tx.CordonedCheckAdmission(ctx, asked.InvocationID)
 	if err != nil {
-		return domain.CordonedCheckAdmission{}, err
+		return fail(err)
 	}
-	if found && stored.RunID != admission.RunID {
-		return domain.CordonedCheckAdmission{}, fmt.Errorf("cordoned check %q is run %q's, not %q: %w",
-			admission.InvocationID, stored.RunID, admission.RunID, domain.ErrParentKeyMismatch)
+	if found && stored.RunID != asked.RunID {
+		return fail(fmt.Errorf("it is run %q's, not %q: %w", stored.RunID, asked.RunID, domain.ErrParentKeyMismatch))
 	}
 	held := found && stored.EndedAt == nil
-	if held {
-		admission = stored
+	if held && stored.IsolationClass != asked.IsolationClass {
+		return fail(fmt.Errorf("held as %q, asked as %q: %w",
+			stored.IsolationClass, asked.IsolationClass, ErrCordonedCheckClassChanged))
 	}
-	if err := tx.requireCordonedCheckConformant(ctx, admission, capabilities); err != nil {
-		return domain.CordonedCheckAdmission{}, err
+	if held {
+		if _, offered := offers.offerOn(stored.ExecutionHostID); !offered {
+			closed := offers.Closed[stored.ExecutionHostID]
+			if len(closed) == 0 {
+				closed = []domain.ExecutionHostCondition{domain.ExecutionHostUnreachable}
+			}
+			return fail(errors.Join(ErrUncordonedUnplaced, &domain.CordonedLaunchCapError{
+				Hold: domain.CordonedLaunchHold{Hosts: []domain.CordonedLaunchHost{{
+					HostID: stored.ExecutionHostID, Conditions: closed,
+				}}},
+			}))
+		}
+	}
+	admission := stored
+	var refusal error
+	if !held {
+		if admission, refusal, err = tx.placeCheck(ctx, offers); err != nil {
+			return fail(err)
+		}
+	}
+	offer, _ := offers.offerOn(admission.ExecutionHostID)
+	if err := tx.requireUncordonedHost(
+		ctx, admission.InvocationID, admission.IsolationClass, admission.ExecutionHostID); err != nil {
+		return fail(err)
+	}
+	if err := tx.requireCordonedCheckConformant(ctx, admission, offer.Capabilities); err != nil {
+		return fail(err)
 	}
 	if held {
 		return stored, nil
 	}
-	if err := tx.requireCheckPlace(ctx, admission); err != nil {
-		return domain.CordonedCheckAdmission{}, err
+	if refusal != nil {
+		return fail(refusal)
+	}
+	if err := tx.RequireSimulatorFree(
+		ctx, admission.IsolationClass, admission.ExecutionHostID, admission.InvocationID); err != nil {
+		return fail(err)
+	}
+	if err := tx.RequireDesktopControlFree(
+		ctx, admission.IsolationClass, admission.ExecutionHostID, admission.InvocationID); err != nil {
+		return fail(err)
 	}
 	if _, err := tx.tx.ExecContext(ctx, deleteLaunchWaitSQL, admission.InvocationID); err != nil {
-		return domain.CordonedCheckAdmission{}, fmt.Errorf("end cordoned check %q wait: %w", admission.InvocationID, err)
+		return fail(fmt.Errorf("end its wait: %w", err))
 	}
 	if _, err := tx.tx.ExecContext(ctx, putCordonedCheckSQL,
 		admission.InvocationID, admission.RunID, admission.IsolationClass, admission.ExecutionHostID,
 		admission.BackendConfigurationDigest, admission.OperatingMode, admission.Commands,
 		formatTime(admission.AdmittedAt),
 	); err != nil {
-		return domain.CordonedCheckAdmission{}, fmt.Errorf("admit cordoned check %q: %w", admission.InvocationID, err)
+		return fail(err)
 	}
 	return admission, nil
 }
 
-// requireCheckPlace is the cordoned count's and the pressure hold's gate on a
-// new check admission: the rule placeAdmission applies to a writer offered one
-// host. The fact names every host in id order: the admission's host with what closes it,
-// and each other host as unreachable, since no check is offered there.
-func (tx *WriteTx) requireCheckPlace(ctx context.Context, admission domain.CordonedCheckAdmission) error {
-	running, err := tx.runningCordonedLaunches(ctx)
+// placeCheck chooses the host a new check admission runs on, by the writer's
+// rule (chooseLaunchHost). When no offer passes its host's proof it is the
+// first offer, which the conformance gate then refuses as not proven.
+func (tx *WriteTx) placeCheck(
+	ctx context.Context, offers CordonedCheckOffers,
+) (domain.CordonedCheckAdmission, error, error) {
+	first := offers.Offers[0].Admission
+	hosts := make([]domain.ExecutionHostID, 0, len(offers.Offers))
+	for _, offer := range offers.Offers {
+		hosts = append(hosts, offer.Admission.ExecutionHostID)
+	}
+	choice, err := tx.chooseLaunchHost(ctx, hostCandidates{
+		invocation: first.InvocationID, run: first.RunID, class: first.IsolationClass, admittedAt: first.AdmittedAt,
+		hosts: hosts, closed: offers.Closed,
+		proof: func(host domain.ExecutionHostID) error {
+			offer, _ := offers.offerOn(host)
+			return tx.requireCordonedCheckConformant(ctx, offer.Admission, offer.Capabilities)
+		},
+	})
 	if err != nil {
-		return fmt.Errorf("place cordoned check %q: %w", admission.InvocationID, err)
+		return domain.CordonedCheckAdmission{}, nil, err
 	}
-	count := 0
-	holders := make([]domain.InvocationID, 0, len(running))
-	for _, launch := range running {
-		if launch.invocation == admission.InvocationID {
-			continue
-		}
-		holders = append(holders, launch.invocation)
-		if launch.host == admission.ExecutionHostID {
-			count++
-		}
+	if choice.host == "" {
+		return first, nil, nil
 	}
-	hosts, err := tx.ListExecutionHosts(ctx)
-	if err != nil {
-		return fmt.Errorf("place cordoned check %q: %w", admission.InvocationID, err)
-	}
-	var (
-		considered = make([]domain.CordonedLaunchHost, 0, len(hosts))
-		open, seen bool
-	)
-	for _, host := range hosts {
-		closed := make(map[domain.ExecutionHostCondition]bool)
-		for _, observed := range host.Conditions {
-			if observed.Condition.ClosesEveryLaunch() {
-				closed[observed.Condition] = true
-			}
-		}
-		entry := domain.CordonedLaunchHost{HostID: host.ID, Conditions: []domain.ExecutionHostCondition{}}
-		if host.ID != admission.ExecutionHostID {
-			if len(closed) == 0 {
-				closed[domain.ExecutionHostUnreachable] = true
-			}
-		} else {
-			seen = true
-			if underMemoryPressure(host) {
-				closed[domain.ExecutionHostMemoryPressure] = true
-			}
-			if limit := host.CordonedCount(); count >= limit {
-				closed[domain.ExecutionHostCordonedCountFull] = true
-				entry.CordonedCount = &domain.CordonedLaunchCount{Running: count, Limit: limit}
-			}
-		}
-		for _, condition := range domain.AllExecutionHostConditions {
-			if closed[condition] {
-				entry.Conditions = append(entry.Conditions, condition)
-			}
-		}
-		considered = append(considered, entry)
-		if host.ID == admission.ExecutionHostID && len(entry.Conditions) == 0 {
-			open = true
-		}
-	}
-	if !seen {
-		return fmt.Errorf("place cordoned check %q on host %q: %w", admission.InvocationID, admission.ExecutionHostID, ErrNotFound)
-	}
-	createdAt, err := tx.runTaskCreatedAt(ctx, admission.RunID)
-	if err != nil {
-		return fmt.Errorf("place cordoned check %q: %w", admission.InvocationID, err)
-	}
-	self := launchWait{
-		invocation: admission.InvocationID, resource: LaunchWaitCordonedLaunch,
-		run: admission.RunID, taskCreatedAt: createdAt,
-	}
-	ahead, err := tx.launchesAhead(ctx, LaunchWaitCordonedLaunch, self, holders, admission.AdmittedAt)
-	if err != nil {
-		return fmt.Errorf("place cordoned check %q: %w", admission.InvocationID, err)
-	}
-	if ahead > 0 || !open {
-		return fmt.Errorf("cordoned check %q: host %q open %t, %d older cordoned launches wait ahead: %w",
-			admission.InvocationID, admission.ExecutionHostID, open, ahead,
-			&domain.CordonedLaunchCapError{Hold: domain.CordonedLaunchHold{Hosts: considered, Ahead: ahead}})
-	}
-	return nil
+	offer, _ := offers.offerOn(choice.host)
+	return offer.Admission, choice.refusal, nil
 }
 
 // EndCordonedCheck ends the verification's admission, so its place frees.

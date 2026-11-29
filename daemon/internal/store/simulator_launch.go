@@ -17,11 +17,13 @@ var ErrSimulatorInUse = fmt.Errorf("another simulator run holds the execution ho
 
 // SimulatorLaunches returns the Simulator runs on host: every admission of a
 // class that may use the Simulator there with no recorded export or outcome
-// (ExecutionHostLaunches). A run whose end waits on its devices is one of them, since
-// neither is recorded until the wait ends. So is an admitted launch that
-// hasn't started, whose dispatch reservation a refused start may have
-// released: it starts later under the admission it has, with no second
-// admitting write to refuse it.
+// (ExecutionHostLaunches), and every check admission of such a class there
+// that holds its place. A check's invocation has no execution admission, so a
+// caller that loads one for a returned run tells the two apart. A run whose
+// end waits on its devices is one of them, since neither is recorded until
+// the wait ends. So is an admitted launch that hasn't started, whose dispatch
+// reservation a refused start may have released: it starts later under the
+// admission it has, with no second admitting write to refuse it.
 func (tx *ReadTx) SimulatorLaunches(
 	ctx context.Context, host domain.ExecutionHostID,
 ) ([]domain.InvocationID, error) {
@@ -33,6 +35,15 @@ func (tx *ReadTx) SimulatorLaunches(
 	for _, admission := range held {
 		if domain.RunnerBackendClass(admission.Backend).NeedsSimulator() {
 			launches = append(launches, admission.InvocationID)
+		}
+	}
+	checks, err := tx.openCordonedChecks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, check := range checks {
+		if check.ExecutionHostID == host && check.IsolationClass.NeedsSimulator() {
+			launches = append(launches, check.InvocationID)
 		}
 	}
 	return launches, nil
@@ -64,25 +75,28 @@ func (tx *ReadTx) simulatorHolder(
 // Tier A: placement passes over such a host already (placeAdmission); this is
 // the gate, on the admission that is written, whatever chose its host. What
 // it re-checks: that no other admission of a
-// Simulator class on the host is without an export or an outcome. It ignores
+// Simulator class on the host is without an export or an outcome, and no
+// other check admission of one holds its place. It ignores
 // the launch's own invocation, as a supersession needs, and does nothing for
 // a class that may not use the Simulator.
-func (tx *WriteTx) RequireSimulatorFree(ctx context.Context, admission domain.ExecutionAdmission) error {
-	if !domain.RunnerBackendClass(admission.Backend).NeedsSimulator() {
+func (tx *WriteTx) RequireSimulatorFree(
+	ctx context.Context, class domain.RunnerBackendClass, host domain.ExecutionHostID, invocation domain.InvocationID,
+) error {
+	if !class.NeedsSimulator() {
 		return nil
 	}
-	holder, err := tx.simulatorHolder(ctx, admission.Host(), admission.InvocationID)
+	holder, err := tx.simulatorHolder(ctx, host, invocation)
 	if err != nil {
-		return fmt.Errorf("simulator launch %q: %w", admission.InvocationID, err)
+		return fmt.Errorf("simulator launch %q: %w", invocation, err)
 	}
 	if holder == "" {
 		return nil
 	}
 	return fmt.Errorf("simulator launch %q on host %q, which %q holds: %w",
-		admission.InvocationID, admission.Host(), holder,
+		invocation, host, holder,
 		errors.Join(ErrSimulatorInUse, &domain.CordonedLaunchCapError{Hold: domain.CordonedLaunchHold{
 			Hosts: []domain.CordonedLaunchHost{{
-				HostID:        admission.Host(),
+				HostID:        host,
 				Conditions:    []domain.ExecutionHostCondition{domain.ExecutionHostCordonedCountFull},
 				CordonedCount: simulatorInUse(),
 			}},

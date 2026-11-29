@@ -180,6 +180,175 @@ func TestMemoryPressureWithholdsNewChecks(t *testing.T) {
 	}
 }
 
+// uncordonedCheck is name's verification's check admission as class on host.
+func uncordonedCheck(
+	name string, class domain.RunnerBackendClass, host domain.ExecutionHostID,
+) domain.CordonedCheckAdmission {
+	admission := checkAdmission(name, host)
+	admission.IsolationClass = class
+	return admission
+}
+
+// offerChecks admits name's verification as class on one of hosts, with
+// closed closed.
+func offerChecks(
+	t *testing.T, st *Store, name string, class domain.RunnerBackendClass,
+	closed map[domain.ExecutionHostID][]domain.ExecutionHostCondition, hosts ...domain.ExecutionHostID,
+) (domain.CordonedCheckAdmission, error) {
+	t.Helper()
+	offers := CordonedCheckOffers{Closed: closed}
+	for _, host := range hosts {
+		offers.Offers = append(offers.Offers, CordonedCheckOffer{
+			Admission: uncordonedCheck(name, class, host), Capabilities: domain.UncordonedCapabilities(class),
+		})
+	}
+	var got domain.CordonedCheckAdmission
+	err := st.Write(t.Context(), func(tx *WriteTx) error {
+		var err error
+		got, err = tx.AdmitCheckOffers(t.Context(), offers)
+		return err
+	})
+	return got, err
+}
+
+// TestUncordonedCheckIsPlacedByTheWritersRule: a verification's uncordoned
+// checks go to the host of the task's latest launch, else to the host running
+// fewest. A place held already keeps its host and class, whatever the count
+// is, waits when its host isn't offered, and is never moved to another class.
+func TestUncordonedCheckIsPlacedByTheWritersRule(t *testing.T) {
+	t.Parallel()
+	st := cordonedCapStore(t, "1-a", "2-b", "3-c")
+	addCapHost(t, st, "attic")
+	addCapHost(t, st, "studio")
+	simulator, desktop := domain.BackendUncordonedSimulatorHostProcess, domain.BackendUncordonedDesktopHostProcess
+	if err := admitCordonedCap(t, st, cordonedCapAdmission(t, "1-a", desktop, "studio")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := offerChecks(t, st, "1-a", simulator, nil, "attic", "studio")
+	if err != nil || got.ExecutionHostID != "studio" {
+		t.Fatalf("check of a task whose worktree is on studio = %+v, %v", got, err)
+	}
+	if got, err = offerChecks(t, st, "2-b", desktop, nil, "attic", "studio"); err != nil || got.ExecutionHostID != "attic" {
+		t.Fatalf("check of a task with no worktree = %+v, %v; want the host running fewest", got, err)
+	}
+
+	setCapHostCount(t, st, "studio", 1)
+	held, err := offerChecks(t, st, "1-a", simulator, nil, "attic", "studio")
+	if err != nil || held.ExecutionHostID != "studio" {
+		t.Fatalf("the open check under a lowered count = %+v, %v; want its place", held, err)
+	}
+	_, err = offerChecks(t, st, "1-a", simulator,
+		map[domain.ExecutionHostID][]domain.ExecutionHostCondition{"studio": {domain.ExecutionHostProofNotCurrent}}, "attic")
+	wantCordonedCapRefusal(t, err, "the open check on a closed host", domain.CordonedLaunchHold{
+		Hosts: []domain.CordonedLaunchHost{closedHost("studio", domain.ExecutionHostProofNotCurrent)},
+	})
+	if _, err = offerChecks(t, st, "1-a", desktop, nil, "attic", "studio"); !errors.Is(err, ErrCordonedCheckClassChanged) {
+		t.Fatalf("the open check asked as another class = %v, want ErrCordonedCheckClassChanged", err)
+	}
+
+	// No host open: the hold names each with why it is closed, and the check
+	// takes no place in the cordoned launch order.
+	setCapHostCount(t, st, "attic", 1)
+	_, err = offerChecks(t, st, "3-c", simulator, nil, "attic", "studio")
+	if !errors.Is(err, ErrUncordonedUnplaced) {
+		t.Fatalf("a check with no open host = %v, want ErrUncordonedUnplaced", err)
+	}
+	// studio's Simulator is held, so its count shows; attic's is full.
+	wantCordonedCapRefusal(t, err, "a check with no open host", domain.CordonedLaunchHold{
+		Hosts: []domain.CordonedLaunchHost{
+			fullHost("attic", 1, 1), closedHost(domain.DaemonHostID, domain.ExecutionHostUnreachable), fullHost("studio", 2, 1),
+		},
+	})
+}
+
+// TestUncordonedCheckNeedsAHostWithAnotherRunAccount: an uncordoned check is
+// refused on the daemon's host, on a host whose record names the daemon
+// owner's account, and, under unattended operation, on one with no proof of
+// its own class.
+func TestUncordonedCheckNeedsAHostWithAnotherRunAccount(t *testing.T) {
+	t.Parallel()
+	st := cordonedCapStore(t, "1-a")
+	addCapHost(t, st, "attic")
+	simulator := domain.BackendUncordonedSimulatorHostProcess
+	for _, host := range []domain.ExecutionHostID{domain.DaemonHostID, "elsewhere"} {
+		if _, err := offerChecks(t, st, "1-a", simulator, nil, host); !errors.Is(err, domain.ErrUncordonedOnDaemonOwnerHost) {
+			t.Fatalf("uncordoned check on %q = %v, want ErrUncordonedOnDaemonOwnerHost", host, err)
+		}
+	}
+	unattended := uncordonedCheck("1-a", simulator, "attic")
+	unattended.OperatingMode = domain.ModeUnattended
+	if _, err := admitCheck(t, st, unattended); !errors.Is(err, ErrBackendNotConformant) {
+		t.Fatalf("unattended uncordoned check with no proof = %v, want ErrBackendNotConformant", err)
+	}
+	if _, err := offerChecks(t, st, "1-a", simulator, nil, "attic"); err != nil {
+		t.Fatal(err)
+	}
+	// The record changes under the open admission, which is refused then too.
+	if _, err := st.db.ExecContext(t.Context(),
+		`UPDATE execution_hosts SET run_account_daemon_owner = 1 WHERE id = 'attic'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := offerChecks(t, st, "1-a", simulator, nil, "attic"); !errors.Is(err, domain.ErrUncordonedOnDaemonOwnerHost) {
+		t.Fatalf("held check on a host that turned the owner's = %v, want ErrUncordonedOnDaemonOwnerHost", err)
+	}
+}
+
+// TestCheckAndWriterNeverShareASimulatorOrDesktop: a check and a writer that
+// need the same resource never hold one host at once, in either order, while
+// ones that need different resources do. A host with an open check can't be
+// removed.
+func TestCheckAndWriterNeverShareASimulatorOrDesktop(t *testing.T) {
+	t.Parallel()
+	simulator, desktop := domain.BackendUncordonedSimulatorHostProcess, domain.BackendUncordonedDesktopHostProcess
+	for name, tc := range map[string]struct {
+		class, other domain.RunnerBackendClass
+		inUse        error
+	}{
+		"simulator": {simulator, desktop, ErrSimulatorInUse},
+		"desktop":   {desktop, simulator, ErrDesktopControlInUse},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			st := cordonedCapStore(t, "1-a", "2-b", "3-c")
+			addCapHost(t, st, "attic")
+			if _, err := offerChecks(t, st, "1-a", tc.class, nil, "attic"); err != nil {
+				t.Fatal(err)
+			}
+			writer := cordonedCapAdmission(t, "2-b", tc.class, "attic")
+			wantSimulatorInUse(t, st, admitCordonedCap(t, st, writer), "a writer beside a check", "attic")
+			// The write's own gate refuses it too, whatever chose the host,
+			// and not the check that holds it.
+			if err := st.Write(t.Context(), func(tx *WriteTx) error {
+				gate := func(invocation domain.InvocationID) error {
+					return errors.Join(tx.RequireSimulatorFree(context.Background(), tc.class, "attic", invocation),
+						tx.RequireDesktopControlFree(context.Background(), tc.class, "attic", invocation))
+				}
+				if err := gate(writer.InvocationID); !errors.Is(err, tc.inUse) {
+					t.Errorf("the write's gate = %v, want %v", err, tc.inUse)
+				}
+				return gate("verify-1-a")
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.Write(t.Context(), func(tx *WriteTx) error {
+				return tx.RemoveExecutionHost(context.Background(), "attic")
+			}); !errors.Is(err, ErrExecutionHostHoldsLaunch) {
+				t.Fatalf("remove a host with an open check = %v, want ErrExecutionHostHoldsLaunch", err)
+			}
+			if err := admitCordonedCap(t, st, cordonedCapAdmission(t, "3-c", tc.other, "attic")); err != nil {
+				t.Fatalf("a writer that needs the other resource: %v", err)
+			}
+
+			endCheck(t, st, "1-a")
+			if err := admitCordonedCap(t, st, writer); err != nil {
+				t.Fatalf("the writer once the check ended: %v", err)
+			}
+			_, err := offerChecks(t, st, "1-a", tc.class, nil, "attic")
+			wantSimulatorInUse(t, st, err, "a check beside a writer", "attic")
+		})
+	}
+}
+
 // TestVerificationCommandsRoundTrip records a verification's commands once:
 // a replay writes nothing new, and a run's commands list in recorded order.
 func TestVerificationCommandsRoundTrip(t *testing.T) {
