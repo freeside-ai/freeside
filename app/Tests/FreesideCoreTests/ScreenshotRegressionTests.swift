@@ -3512,9 +3512,12 @@
             // draws its move menu under the callout (#869).
             // A task line whose model its enrollment doesn't serve names the
             // refused part as the task's guidance (#2992).
+            // A cordoned launch behind older ones, and one whose host has no
+            // limit set, say which wait needs the operator (#2168).
             for (name, slug) in [
                 ("Machine capacity", "machine-capacity"), ("Usage pool", "usage-pool"),
                 ("Quota window", "quota-window"), ("Model unserved", "model-unserved"),
+                ("Cordoned launch", "cordoned-launch"), ("Cordoned launch unset", "cordoned-launch-unset"),
             ] {
                 let wait = HoldPresentationFixtures.make(name)
                 var waitTask = approvalFixture.task
@@ -3737,6 +3740,28 @@
                             coordinator: revisedCoordinator,
                             snapshot: TaskHistoryFixtures.snapshot(revisedHistory), onOpenRun: { _ in }
                         ).screenshotContent(revisedHistory, disclosures: everythingOpen))))
+            // An earlier run's recorded hold in its Run Details (#2168): how
+            // many launches were ahead, then what closed each host.
+            var heldHistory = revisedHistory
+            let heldSection = heldHistory.sections.count - 1
+            let heldRunID = heldHistory.sections[heldSection].runs[0].run_id
+            heldHistory.sections[heldSection].runs[0].hold = .init(
+                value1: ExecutionHostFixtures.hold(runID: heldRunID))
+            for (width, scheme) in [
+                (CGFloat(820), ColorScheme.light), (820, .dark), (390, .light), (390, .dark),
+            ] {
+                surfaces.append(
+                    Surface(
+                        name: "task-hold-run-details-\(Int(width))-\(scheme)", width: width, colorScheme: scheme,
+                        nativeAppearance: true,
+                        view: AnyView(
+                            TaskPageView(
+                                coordinator: revisedCoordinator,
+                                snapshot: TaskHistoryFixtures.snapshot(heldHistory), onOpenRun: { _ in }
+                            )
+                            .screenshotContent(heldHistory, disclosures: everythingOpen)
+                            .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
+            }
             // A task in each stage the page names (#1923): the stage on the
             // chip, on the hold callout at Verification, and at the newest
             // start point of the rail.
@@ -4061,9 +4086,12 @@
             // reservations, and a stored identity_parallelism hold, which
             // names no pool and so states no fact.
             // An admission hold names the selection part it refused (#2992).
+            // A cordoned launch's hold says what closed each host considered,
+            // or the one host without naming it (#2168).
             for (name, slug) in [
                 ("Usage pool", "usage-pool"), ("Machine capacity", "machine-capacity"), ("Capacity", "identity"),
-                ("Model unserved", "model-unserved"),
+                ("Model unserved", "model-unserved"), ("Cordoned launch", "cordoned-launch"),
+                ("Cordoned launch unset", "cordoned-launch-one-host"),
             ] {
                 guard let hold = HoldPresentationFixtures.hold(name, runID: activeRun.run.id) else {
                     preconditionFailure("\(name) has no recorded hold fixture")
@@ -4072,6 +4100,7 @@
                 heldRun.run.hold_reason = .init(value1: hold.reason)
                 var heldTimeline = timeline
                 heldTimeline.hold = .init(value1: hold)
+                let hosts = slug.hasSuffix("one-host") ? ExecutionHostNames() : ExecutionHostsScreenshots.names
                 for width in [CGFloat(390), CGFloat(820)] {
                     for scheme in [ColorScheme.light, .dark] {
                         surfaces.append(
@@ -4080,7 +4109,8 @@
                                 colorScheme: scheme, nativeAppearance: true,
                                 view: AnyView(
                                     RunTimelineView(coordinator: coordinator, snapshot: heldRun)
-                                        .screenshotContent(heldTimeline))))
+                                        .screenshotContent(heldTimeline)
+                                        .environment(\.executionHostNames, hosts))))
                     }
                 }
             }

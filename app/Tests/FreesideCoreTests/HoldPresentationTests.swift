@@ -80,6 +80,154 @@ import Testing
         )
     }
 
+    /// With the fact recorded, the guidance says what this launch waits for:
+    /// older launches, room, or a host. It asks for a limit only where a
+    /// considered host has none, and never promises that a wait the operator
+    /// must end clears itself.
+    @Test func cordonedLaunchGuidanceFollowsTheHoldsHosts() {
+        typealias Host = Components.Schemas.CordonedLaunchHost
+        func host(
+            _ id: String, _ conditions: [Components.Schemas.ExecutionHostCondition],
+            running: Int? = nil, limit: Int = 0
+        ) -> Host {
+            ExecutionHostFixtures.waiting(id, conditions, running: running, limit: limit)
+        }
+        let full = host("daemon", [.cordoned_count_full], running: 2, limit: 2)
+        let fullAndLost = host("a", [.lost, .cordoned_count_full], running: 2, limit: 2)
+        let unset = host("b", [.cordoned_count_full], running: 0, limit: 0)
+        let pressed = host("c", [.memory_pressure])
+        let open = host("d", [])
+        let unknown = host("e", [.unknown])
+        let queued = "This work is queued; no action is needed for this wait."
+        let limit = "This work is queued; a host has no cordoned launch limit set, so set one to let it take launches."
+        let cases: [([Host], String)] = [
+            ([full], "This launch's execution host has no room for it yet. \(queued)"),
+            ([full, pressed], "No execution host has room for this launch yet. \(queued)"),
+            ([pressed, fullAndLost], "No execution host has room for this launch yet. \(queued)"),
+            ([full, open], "Older cordoned launches are ahead of this one. \(queued)"),
+            ([unset], "This launch's execution host is closed to it. \(limit)"),
+            ([unset, full], "No execution host has room for this launch yet. \(limit)"),
+            ([unset, open], "Older cordoned launches are ahead of this one. \(limit)"),
+            ([unknown], "This launch's execution host is closed to it. This work waits for it to open."),
+            (
+                [unknown, fullAndLost],
+                "Every execution host is closed to this launch. This work waits for a host to open."
+            ),
+        ]
+        for (hosts, guidance) in cases {
+            #expect(RunDisplay.cordonedLaunchGuidance(.init(hosts: hosts, ahead: 1)) == guidance)
+        }
+        // Full and lost is not a count that will clear.
+        for condition in Components.Schemas.ExecutionHostCondition.allCases
+        where condition != .cordoned_count_full && condition != .memory_pressure {
+            for closed in [host("a", [condition]), fullAndLost] {
+                #expect(
+                    RunDisplay.cordonedLaunchGuidance(.init(hosts: [closed], ahead: 0))
+                        == "This launch's execution host is closed to it. This work waits for it to open.")
+            }
+        }
+    }
+
+    /// The task's guidance reads the fact of the current run's recorded hold
+    /// alone; with another run's, or none, it keeps the sentence for a hold
+    /// recorded without it.
+    @Test func cordonedLaunchGuidanceReadsTheCurrentRunsFact() throws {
+        var held = HoldPresentationFixtures.make("Cordoned launch")
+        #expect(
+            held.position?.guidance
+                == "Older cordoned launches are ahead of this one. This work is queued; no action is needed for this wait."
+        )
+        let unset = HoldPresentationFixtures.make("Cordoned launch unset").position?.guidance
+        #expect(unset?.contains("so set one to let it take launches.") == true)
+
+        let runID = held.runs[0].run.id
+        let section = try #require(held.history?.sections.firstIndex { $0.runs.contains { $0.run_id == runID } })
+        let run = try #require(held.history?.sections[section].runs.firstIndex { $0.run_id == runID })
+        held.history?.sections[section].runs[run].hold?.value1.run_id = "other"
+        let unread = HoldPresentationFixtures.make("Cordoned launch cap").position?.guidance
+        #expect(held.position?.guidance == unread)
+    }
+
+    @Test func holdHostsNameEachHostAndWhatClosedIt() {
+        let names = ExecutionHostNames(ExecutionHostFixtures.hosts())
+        func lines(_ hold: Components.Schemas.RunHold, runID: String = "run") -> [String] {
+            RunDisplay.holdHosts(hold, runID: runID, hosts: names).map { "\($0.name): \($0.state)" }
+        }
+        let hold = ExecutionHostFixtures.hold(runID: "run")
+        #expect(
+            lines(hold) == [
+                "Daemon's host: Cordoned launch limit reached (2 of 2 running) · Memory pressure",
+                "studio: Open to this launch",
+                "mini: No desktop session · Proof failed or lapsed",
+                "attic: Can't be reached",
+            ])
+        // Counted for the whole hold, so it's said once.
+        #expect(RunDisplay.holdFact(hold, runID: "run") == "2 older launches ahead")
+        var first = hold
+        first.cordoned_launch?.value1.ahead = 1
+        #expect(RunDisplay.holdFact(first, runID: "run") == "1 older launch ahead")
+        first.cordoned_launch?.value1.ahead = 0
+        #expect(RunDisplay.holdFact(first, runID: "run") == nil)
+
+        // Every condition reads as it does in the hosts list, and a limit of
+        // 0 is one never set.
+        for condition in Components.Schemas.ExecutionHostCondition.allCases where condition != .cordoned_count_full {
+            let other = ExecutionHostFixtures.hold(
+                runID: "run",
+                fact: .init(hosts: [ExecutionHostFixtures.waiting("h-removed", [condition])], ahead: 0))
+            #expect(lines(other) == ["h-removed: \(ExecutionHostDisplay.label(condition))"])
+        }
+        let unset = ExecutionHostFixtures.hold(
+            runID: "run",
+            fact: .init(
+                hosts: [
+                    ExecutionHostFixtures.waiting(
+                        ExecutionHostFixtures.studioID, [.cordoned_count_full], running: 1, limit: 0)
+                ], ahead: 0))
+        #expect(lines(unset) == ["studio: No cordoned launch limit set"])
+
+        // Another run's hold, another reason, or no fact has none.
+        #expect(lines(hold, runID: "other").isEmpty)
+        #expect(RunDisplay.holdFact(hold, runID: "other") == nil)
+        var misplaced = hold
+        misplaced.reason = .machine_capacity
+        #expect(lines(misplaced).isEmpty)
+        #expect(RunDisplay.holdFact(misplaced, runID: "run") == nil)
+        var bare = hold
+        bare.cordoned_launch = nil
+        #expect(lines(bare).isEmpty)
+        #expect(RunDisplay.holdFact(bare, runID: "run") == nil)
+    }
+
+    /// The daemon's host alone has nothing to be told from, so the hold says
+    /// its state without naming it. With another host known it's named, since
+    /// a launch started again is considered for its recorded host alone.
+    @Test func aHoldOnTheDaemonsHostAloneNamesItOnlyBesideOthers() {
+        func hold(_ host: Components.Schemas.CordonedLaunchHost, ahead: Int) -> Components.Schemas.RunHold {
+            ExecutionHostFixtures.hold(runID: "run", fact: .init(hosts: [host], ahead: ahead))
+        }
+        let full = ExecutionHostFixtures.waiting("daemon", [.cordoned_count_full], running: 2, limit: 2)
+        for (hold, fact) in [
+            (hold(full, ahead: 0), "Cordoned launch limit reached (2 of 2 running)"),
+            (hold(full, ahead: 2), "Cordoned launch limit reached (2 of 2 running) · 2 older launches ahead"),
+            (
+                hold(ExecutionHostFixtures.waiting("daemon", []), ahead: 1),
+                "Open to this launch · 1 older launch ahead"
+            ),
+        ] {
+            #expect(RunDisplay.holdFact(hold, runID: "run") == fact)
+            for hosts in [[], [MockServer.daemonHost]] {
+                #expect(RunDisplay.holdFact(hold, runID: "run", hosts: .init(hosts)) == fact)
+                #expect(RunDisplay.holdHosts(hold, runID: "run", hosts: .init(hosts)).isEmpty)
+            }
+        }
+        let several = ExecutionHostNames(ExecutionHostFixtures.hosts())
+        #expect(RunDisplay.holdFact(hold(full, ahead: 0), runID: "run", hosts: several) == nil)
+        #expect(
+            RunDisplay.holdHosts(hold(full, ahead: 0), runID: "run", hosts: several).map { "\($0.name): \($0.state)" }
+                == ["Daemon's host: Cordoned launch limit reached (2 of 2 running)"])
+    }
+
     @Test func holdFactWordsOnlyTheFactThatBelongsToTheHold() throws {
         func fact(_ name: String) throws -> Components.Schemas.RunHold {
             try #require(HoldPresentationFixtures.hold(name, runID: "run"))
@@ -376,7 +524,7 @@ enum HoldPresentationFixtures {
         case "Unattended operation stopped": reason = .operation_stopped
         case "Missing cause": reason = nil
         case "Machine capacity": reason = .machine_capacity
-        case "Cordoned launch cap": reason = .cordoned_launch_cap
+        case "Cordoned launch cap", "Cordoned launch", "Cordoned launch unset": reason = .cordoned_launch_cap
         case "Usage pool", "Usage pool without facts": reason = .usage_pool_exhausted
         case "Quota window": reason = .quota_window_exhausted
         default: reason = .identity_parallelism
@@ -445,9 +593,18 @@ enum HoldPresentationFixtures {
                     value1: .init(reservation_mib: 2560, reserved_mib: 7168, budget_mib: 8192, ahead: 1)),
                 first_observed_at: observed, last_observed_at: observed)
         case "Cordoned launch cap":
-            // The hold names the cap but carries no numbers (#3471).
+            // The hold names the cap but carries no numbers (#3471), as the
+            // daemon recorded one before #2166.
             return .init(
                 run_id: runID, reason: .cordoned_launch_cap, first_observed_at: observed, last_observed_at: observed)
+        case "Cordoned launch":
+            return ExecutionHostFixtures.hold(runID: runID)
+        case "Cordoned launch unset":
+            return ExecutionHostFixtures.hold(
+                runID: runID,
+                fact: .init(
+                    hosts: [ExecutionHostFixtures.waiting("daemon", [.cordoned_count_full], running: 0, limit: 0)],
+                    ahead: 0))
         default:
             return nil
         }

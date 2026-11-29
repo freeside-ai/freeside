@@ -433,8 +433,12 @@ struct RunTimelineView: View {
             }
             Text(RunTimelineView.holdSentence(hold, run: snapshot.run))
                 .font(FreesideFont.statement)
-            if let fact = RunDisplay.holdFact(hold, runID: snapshot.run.id) {
+            if let fact = RunDisplay.holdFact(hold, runID: snapshot.run.id, hosts: hosts) {
                 Text(fact)
+                    .font(FreesideFont.cardBody)
+            }
+            ForEach(RunDisplay.holdHosts(hold, runID: snapshot.run.id, hosts: hosts)) { host in
+                Text("\(host.name): \(host.state)")
                     .font(FreesideFont.cardBody)
             }
             Text(

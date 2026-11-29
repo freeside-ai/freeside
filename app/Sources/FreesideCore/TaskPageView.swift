@@ -1785,8 +1785,11 @@ struct TaskPageView: View {
             }
             if let hold = run.hold?.value1 {
                 FactRow(label: "Recorded Hold", value: RunDisplay.label(hold.reason))
-                if let fact = RunDisplay.holdFact(hold, runID: run.run_id) {
+                if let fact = RunDisplay.holdFact(hold, runID: run.run_id, hosts: hosts) {
                     FactRow(label: "Hold Detail", value: fact)
+                }
+                ForEach(RunDisplay.holdHosts(hold, runID: run.run_id, hosts: hosts)) { host in
+                    FactRow(label: host.name, value: host.state)
                 }
                 FactRow(label: "Hold Code", value: hold.reason.rawValue, valueColor: .inkDim)
             }

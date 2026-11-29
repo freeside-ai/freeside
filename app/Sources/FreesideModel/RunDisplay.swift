@@ -654,8 +654,12 @@ package enum RunDisplay {
     /// `identity_parallelism` hold names no pool, and most admission holds
     /// name no part) has none. The words carry no tense, because a finished
     /// run's hold is a past observation. The memory figures are the
-    /// reservations the hold recorded, not live use.
-    package static func holdFact(_ hold: Components.Schemas.RunHold, runID: String) -> String? {
+    /// reservations the hold recorded, not live use. A cordoned launch's
+    /// hosts are `holdHosts`; its fact is how many older launches are ahead,
+    /// after the host's own state when the daemon's is the only one known.
+    package static func holdFact(
+        _ hold: Components.Schemas.RunHold, runID: String, hosts: ExecutionHostNames = .init()
+    ) -> String? {
         guard hold.run_id == runID else { return nil }
         switch hold.reason {
         case .admission_policy_refused:
@@ -672,9 +676,106 @@ package enum RunDisplay {
             case 1: return reserved + " · 1 launch ahead"
             default: return reserved + " · \(memory.ahead) launches ahead"
             }
+        case .cordoned_launch_cap:
+            guard let launch = cordonedLaunch(hold, runID: runID) else { return nil }
+            let parts = [
+                onlyDaemonsHost(launch, in: hosts).map(hostState),
+                launch.ahead > 0
+                    ? "\(launch.ahead) older \(launch.ahead == 1 ? "launch" : "launches") ahead" : nil,
+            ].compactMap(\.self)
+            return parts.isEmpty ? nil : parts.joined(separator: " · ")
         default:
             return nil
         }
+    }
+
+    /// One host a held cordoned launch was considered for, and what closed
+    /// it to the launch.
+    package struct HoldHost: Equatable, Identifiable {
+        package let id: String
+        package let name: String
+        package let state: String
+    }
+
+    /// The hosts a `cordoned_launch_cap` hold considered, under the same run
+    /// and reason checks as `holdFact`. None on a deployment with only the
+    /// daemon's own host: `holdFact` says its state, with no host to tell it
+    /// from. With others known it's named even alone, since a launch started
+    /// again is considered for its recorded host only.
+    package static func holdHosts(
+        _ hold: Components.Schemas.RunHold, runID: String, hosts: ExecutionHostNames
+    ) -> [HoldHost] {
+        guard let launch = cordonedLaunch(hold, runID: runID), onlyDaemonsHost(launch, in: hosts) == nil else {
+            return []
+        }
+        return launch.hosts.map {
+            .init(
+                id: $0.host_id, name: ExecutionHostDisplay.name($0.host_id, in: hosts), state: hostState($0))
+        }
+    }
+
+    private static func cordonedLaunch(
+        _ hold: Components.Schemas.RunHold, runID: String
+    ) -> Components.Schemas.CordonedLaunchHold? {
+        guard hold.run_id == runID, hold.reason == .cordoned_launch_cap else { return nil }
+        return hold.cordoned_launch?.value1
+    }
+
+    private static func onlyDaemonsHost(
+        _ launch: Components.Schemas.CordonedLaunchHold, in hosts: ExecutionHostNames
+    ) -> Components.Schemas.CordonedLaunchHost? {
+        guard !hosts.includesOtherHosts, launch.hosts.count == 1, let host = launch.hosts.first,
+            host.host_id == ExecutionHostDisplay.daemonHostID
+        else { return nil }
+        return host
+    }
+
+    /// What closed the host to the launch, each condition under its own
+    /// words and a full count with its figures.
+    private static func hostState(_ host: Components.Schemas.CordonedLaunchHost) -> String {
+        guard !host.conditions.isEmpty else { return "Open to this launch" }
+        return host.conditions.map { condition in
+            guard condition == .cordoned_count_full, let count = host.cordoned_count?.value1 else {
+                return ExecutionHostDisplay.label(condition)
+            }
+            return count.limit == 0
+                ? "No cordoned launch limit set"
+                : "\(ExecutionHostDisplay.label(condition)) (\(count.running) of \(count.limit) running)"
+        }
+        .joined(separator: " · ")
+    }
+
+    /// What a task held with this fact waits for. It promises that the wait
+    /// clears itself only while some host is open, or closed by nothing but
+    /// launches that will end, and asks for a limit only where a host has
+    /// none set. A hold that considered one host speaks of that host: others
+    /// may be open, but the launch can't run on them.
+    package static func cordonedLaunchGuidance(_ launch: Components.Schemas.CordonedLaunchHold) -> String {
+        func lacksLimit(_ host: Components.Schemas.CordonedLaunchHost) -> Bool {
+            host.cordoned_count?.value1.limit == 0
+        }
+        let clearsItself = launch.hosts.contains { host in
+            !lacksLimit(host) && host.conditions.allSatisfy { $0 == .cordoned_count_full || $0 == .memory_pressure }
+        }
+        let wait =
+            if launch.hosts.contains(where: \.conditions.isEmpty) {
+                "Older cordoned launches are ahead of this one."
+            } else if clearsItself {
+                launch.hosts.count == 1
+                    ? "This launch's execution host has no room for it yet."
+                    : "No execution host has room for this launch yet."
+            } else {
+                launch.hosts.count == 1
+                    ? "This launch's execution host is closed to it."
+                    : "Every execution host is closed to this launch."
+            }
+        if launch.hosts.contains(where: lacksLimit) {
+            return "\(wait) This work is queued; a host has no cordoned launch limit set, "
+                + "so set one to let it take launches."
+        }
+        return clearsItself
+            ? "\(wait) This work is queued; no action is needed for this wait."
+            : "\(wait) This work waits for \(launch.hosts.count == 1 ? "it" : "a host") to open."
     }
 
     /// The part of a refused selection the daemon doesn't serve, naming the
