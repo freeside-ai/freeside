@@ -5058,7 +5058,10 @@ The installed daemon serves the project when it is the only servable one,
 and verifies its candidates as cordoned checks (Verify A Cordoned
 Candidate). With another project enabled it leaves this one out with a
 `project_left_out` card under the `project_image` host check; disable the
-others or give it an image (#3825).
+others or give it an image (#3825). Its writers can run only on the cordon,
+which the installed daemon doesn't compose, so they wait under
+`backend_not_conformant` until #3850. A deputy can't serve such a project:
+its settings file requires a project image.
 
 **Watch an onboarding build on stderr; read its whole output on disk.** The
 build can take most of an hour. As each step starts (source
@@ -6314,7 +6317,9 @@ the `fixture` its settings table fixes
 stored `writer_class` section holds it (Store Instance And Project
 Settings): `cordoned_host_process`, the default when it is absent, or
 `fresh_vm_read_only_volume_handoff`. The deputy refuses any other value and
-`settings import` stores it; no writer admission reads it until #3472.
+`settings import` stores it. Set it to `fresh_vm_read_only_volume_handoff`
+for a run with writers: a deputy composes no cordon (#3850), so a writer of
+the default class waits under `backend_not_conformant`.
 
 `repository.hand_back_label` is the label the landing batch puts on a pull
 request it hands back for rework (`needs-rework` for a repository whose
@@ -8363,7 +8368,10 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   attended one whose only host is so closed waits under
   `cordoned_launch_cap` until the proof passes, though attended needs no
   proof. So a daemon with no `-cordon-agent-cli` holds every writer until a
-  project sets `writer_class` to warded.
+  project sets `writer_class` to warded. The installed daemon and a deputy
+  are both such daemons: no stored setting or settings key configures their
+  cordon (#3850). `scripts/prod-onboard.sh` sets the class on `prod`, and
+  `repository.writer_class` sets it for a deputy.
 - **Attachments refuse a cordoned writer.** The cordoned driver can't
   deliver attached files yet (#3593), so an attempt whose stage inputs
   carry any stops before it starts, as any undeliverable writer input does, with a
