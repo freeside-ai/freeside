@@ -774,6 +774,8 @@ type ClaudeComposition struct {
 	driver                          *claude.Driver
 	Backend                         *ward.Backend
 	authority                       *publish.InstallationAuthorityStore
+	keystore                        *publish.Keystore
+	rawJanitor                      *publish.InstallationJanitor
 	publicationTransport            engine.PublicationTransport
 	publisher                       *publish.Publisher
 	FollowUpFiler                   *publish.FollowUpFiler
@@ -1029,7 +1031,7 @@ func composeClaudeDriver(
 	if err != nil {
 		return nil, err
 	}
-	transport, publisher, commitAuthors, posters, janitor, reconciler, reviewReplier, sweepers, issueReadTokens, err := claudeTransport(ctx, st, cfg, authority)
+	transport, publisher, commitAuthors, posters, janitor, onboardAuth, reconciler, reviewReplier, sweepers, issueReadTokens, err := claudeTransport(ctx, st, cfg, authority)
 	if err != nil {
 		return nil, err
 	}
@@ -1445,6 +1447,7 @@ func composeClaudeDriver(
 		served: cfg, leftOut: started.leftOut,
 		work:   work,
 		driver: driver, Backend: backend, authority: authority,
+		keystore: onboardAuth.keystore, rawJanitor: onboardAuth.janitor,
 		hostVerification:       hostVerification,
 		selectionGate:          selectionGate,
 		FollowUpFiler:          posters.filer,
@@ -2333,36 +2336,47 @@ func GitCredentialDir(publicationCredentialsDir string) string {
 	return filepath.Join(publicationCredentialsDir, "git-credentials")
 }
 
+// claudeOnboardAuthority bundles the live keystore and concrete janitor that
+// claudeTransport creates on the daemon's writer lock so in-daemon onboarding
+// borrows them without widening janitorRunner.
+type claudeOnboardAuthority struct {
+	keystore *publish.Keystore
+	janitor  *publish.InstallationJanitor
+}
+
 // claudeTransport builds the authenticated exact-base transport the driver
 // seeds workspaces and import checkouts from. It reuses the publication
-// lane's App-authority chain and janitor. Filing shares that authority but
-// mints a separate, narrower token for its issue and identity calls, and so
-// does the returned issue-read source the research fetcher authenticates with.
+// lane's App-authority chain and janitor, and also returns the live keystore
+// and concrete janitor as claudeOnboardAuthority so in-daemon onboarding
+// borrows them without widening janitorRunner. Filing shares that authority
+// but mints a separate, narrower token for its issue and identity calls, and
+// so does the returned issue-read source the research fetcher authenticates
+// with.
 func claudeTransport(
 	ctx context.Context,
 	st *store.Store,
 	cfg ClaudeDriverConfig,
 	authority *publish.InstallationAuthorityStore,
-) (*publish.Transport, *publish.Publisher, *publish.GitHubAppBotIdentityResolver, followUpPosters, *janitorSession, *publish.Reconciler, *publish.ExternalReviewReplier, forgeSweepers, publish.TokenSource, error) {
+) (*publish.Transport, *publish.Publisher, *publish.GitHubAppBotIdentityResolver, followUpPosters, *janitorSession, claudeOnboardAuthority, *publish.Reconciler, *publish.ExternalReviewReplier, forgeSweepers, publish.TokenSource, error) {
 	client := &http.Client{Timeout: 30 * time.Second}
 	keystore, err := publish.NewKeystore(cfg.AuthorityLock, cfg.CredentialsDir)
 	if err != nil {
-		return nil, nil, nil, followUpPosters{}, nil, nil, nil, forgeSweepers{}, nil, err
+		return nil, nil, nil, followUpPosters{}, nil, claudeOnboardAuthority{}, nil, nil, forgeSweepers{}, nil, err
 	}
 	recorder, err := publish.NewStoreRecorder(st)
 	if err != nil {
-		return nil, nil, nil, followUpPosters{}, nil, nil, nil, forgeSweepers{}, nil, err
+		return nil, nil, nil, followUpPosters{}, nil, claudeOnboardAuthority{}, nil, nil, forgeSweepers{}, nil, err
 	}
 	janitor, err := publish.NewInstallationJanitor(
 		keystore, client, DefaultGitHubAPIBase, authority, authority, recorder, recorder, time.Now,
 		DefaultJanitorRemovalBound,
 	)
 	if err != nil {
-		return nil, nil, nil, followUpPosters{}, nil, nil, nil, forgeSweepers{}, nil, err
+		return nil, nil, nil, followUpPosters{}, nil, claudeOnboardAuthority{}, nil, nil, forgeSweepers{}, nil, err
 	}
 	trust, err := publish.NewStoreTrustSource(st)
 	if err != nil {
-		return nil, nil, nil, followUpPosters{}, nil, nil, nil, forgeSweepers{}, nil, err
+		return nil, nil, nil, followUpPosters{}, nil, claudeOnboardAuthority{}, nil, nil, forgeSweepers{}, nil, err
 	}
 	minter := publish.NewMinterWithJanitor(
 		keystore, client, DefaultGitHubAPIBase, recorder, trust, time.Now, janitor,
@@ -2372,11 +2386,11 @@ func claudeTransport(
 		tokens, keystore, client, DefaultGitHubAPIBase, time.Now,
 	)
 	if err != nil {
-		return nil, nil, nil, followUpPosters{}, nil, nil, nil, forgeSweepers{}, nil, err
+		return nil, nil, nil, followUpPosters{}, nil, claudeOnboardAuthority{}, nil, nil, forgeSweepers{}, nil, err
 	}
 	reviewReplier, err := publish.NewExternalReviewReplier(st, tokens, client, DefaultGitHubAPIBase, commitAuthors, time.Now)
 	if err != nil {
-		return nil, nil, nil, followUpPosters{}, nil, nil, nil, forgeSweepers{}, nil, err
+		return nil, nil, nil, followUpPosters{}, nil, claudeOnboardAuthority{}, nil, nil, forgeSweepers{}, nil, err
 	}
 	var sweepers forgeSweepers
 	// The remover's own token source mints only the label grant, so the
@@ -2386,52 +2400,52 @@ func claudeTransport(
 	sweepers.handBackLabels, err = publish.NewHandBackLabelRemover(st, publish.NewHandBackLabelTokenSource(minter, time.Now),
 		client, DefaultGitHubAPIBase, handBackLabelLookup(projectAuthoritySource(cfg)))
 	if err != nil {
-		return nil, nil, nil, followUpPosters{}, nil, nil, nil, forgeSweepers{}, nil, err
+		return nil, nil, nil, followUpPosters{}, nil, claudeOnboardAuthority{}, nil, nil, forgeSweepers{}, nil, err
 	}
 	// The rerunner's token holds only actions:write, which publication
 	// never gets (#3598).
 	sweepers.checkReruns, err = publish.NewCheckRerunner(st, publish.NewCheckRerunTokenSource(minter, time.Now),
 		client, DefaultGitHubAPIBase)
 	if err != nil {
-		return nil, nil, nil, followUpPosters{}, nil, nil, nil, forgeSweepers{}, nil, err
+		return nil, nil, nil, followUpPosters{}, nil, claudeOnboardAuthority{}, nil, nil, forgeSweepers{}, nil, err
 	}
 	transport, err := publish.NewTransport(
 		tokens,
 		publish.TransportOptions{RemoteBase: DefaultGitHubRemoteBase, CredentialDir: GitCredentialDir(cfg.CredentialsDir)},
 	)
 	if err != nil {
-		return nil, nil, nil, followUpPosters{}, nil, nil, nil, forgeSweepers{}, nil, err
+		return nil, nil, nil, followUpPosters{}, nil, claudeOnboardAuthority{}, nil, nil, forgeSweepers{}, nil, err
 	}
 	auditor, err := publish.NewGitHubWorkflowAuditor(
 		tokens, client, DefaultGitHubAPIBase, time.Now,
 	)
 	if err != nil {
-		return nil, nil, nil, followUpPosters{}, nil, nil, nil, forgeSweepers{}, nil, err
+		return nil, nil, nil, followUpPosters{}, nil, claudeOnboardAuthority{}, nil, nil, forgeSweepers{}, nil, err
 	}
 	posters, err := composeFollowUpFiler(st, minter, keystore, client, DefaultGitHubAPIBase, auditor)
 	if err != nil {
-		return nil, nil, nil, followUpPosters{}, nil, nil, nil, forgeSweepers{}, nil, err
+		return nil, nil, nil, followUpPosters{}, nil, claudeOnboardAuthority{}, nil, nil, forgeSweepers{}, nil, err
 	}
 	ledger, err := publish.NewStoreLedger(st)
 	if err != nil {
-		return nil, nil, nil, followUpPosters{}, nil, nil, nil, forgeSweepers{}, nil, err
+		return nil, nil, nil, followUpPosters{}, nil, claudeOnboardAuthority{}, nil, nil, forgeSweepers{}, nil, err
 	}
 	authorizations, err := publish.NewStoreAuthorizationSource(st)
 	if err != nil {
-		return nil, nil, nil, followUpPosters{}, nil, nil, nil, forgeSweepers{}, nil, err
+		return nil, nil, nil, followUpPosters{}, nil, claudeOnboardAuthority{}, nil, nil, forgeSweepers{}, nil, err
 	}
 	publisher := publish.NewPublisher(
 		tokens, client, DefaultGitHubAPIBase, auditor, ledger, trust, authorizations,
 	)
 	if err := transport.AuthorizePublisher(publisher); err != nil {
-		return nil, nil, nil, followUpPosters{}, nil, nil, nil, forgeSweepers{}, nil, err
+		return nil, nil, nil, followUpPosters{}, nil, claudeOnboardAuthority{}, nil, nil, forgeSweepers{}, nil, err
 	}
 	apps, err := keystore.ListApps()
 	if err != nil {
-		return nil, nil, nil, followUpPosters{}, nil, nil, nil, forgeSweepers{}, nil, err
+		return nil, nil, nil, followUpPosters{}, nil, claudeOnboardAuthority{}, nil, nil, forgeSweepers{}, nil, err
 	}
 	if len(apps) == 0 {
-		return nil, nil, nil, followUpPosters{}, nil, nil, nil, forgeSweepers{}, nil, publish.ErrNoAppCredentials
+		return nil, nil, nil, followUpPosters{}, nil, claudeOnboardAuthority{}, nil, nil, forgeSweepers{}, nil, publish.ErrNoAppCredentials
 	}
 	registrationIDs := make([]int64, 0, len(apps))
 	for _, app := range apps {
@@ -2439,12 +2453,13 @@ func claudeTransport(
 	}
 	session, err := startJanitorSession(ctx, janitor, registrationIDs)
 	if err != nil {
-		return nil, nil, nil, followUpPosters{}, nil, nil, nil, forgeSweepers{}, nil, fmt.Errorf("start installation janitor: %w", err)
+		return nil, nil, nil, followUpPosters{}, nil, claudeOnboardAuthority{}, nil, nil, forgeSweepers{}, nil, fmt.Errorf("start installation janitor: %w", err)
 	}
 	// Research reads the managed repository's issues on its own read-only
 	// grant, never on the publication token.
 	issueReadTokens := publish.NewIssueReadTokenSource(minter, time.Now)
 	return transport, publisher, commitAuthors, posters, session,
+		claudeOnboardAuthority{keystore: keystore, janitor: janitor},
 		publish.NewReconciler(tokens, client, DefaultGitHubAPIBase), reviewReplier, sweepers, issueReadTokens, nil
 }
 

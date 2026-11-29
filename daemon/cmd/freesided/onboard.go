@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
+	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
@@ -249,16 +250,19 @@ func runOnboardCommand(
 	if err != nil {
 		return err
 	}
+	lock, err := daemonlock.Acquire(cfg.DBPath)
+	if errors.Is(err, daemonlock.ErrAlreadyRunning) {
+		return runOnboardThroughDaemon(ctx, cfg, args, stdout, stderr)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, lock.Close()) }()
 	defer func() { err = withIntentRecovery(err, args) }()
 	recipe, err := readOnboardRecipe(ctx, cfg)
 	if err != nil {
 		return err
 	}
-	lock, err := requireNoDaemon("onboard", cfg.DBPath)
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, lock.Close()) }()
 	st, _, err := openStoreWithTopicKey(ctx, cfg.DBPath, store.Options{})
 	if err != nil {
 		return err
