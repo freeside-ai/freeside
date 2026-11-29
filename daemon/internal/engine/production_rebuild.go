@@ -65,6 +65,10 @@ type ProjectImageRebuild struct {
 	RecoverBuild func(context.Context, domain.InvocationID) error
 
 	gate projectImageBuildGate
+	// wrapTurnBusy wraps a bounded build context with its TurnBusy pause
+	// callback. Nil uses projectimage.WithTurnBusy; tests override it to drive
+	// bound.pause inside a synctest bubble without touching host lease files.
+	wrapTurnBusy func(context.Context, projectimage.TurnBusy) context.Context
 	// laneUnproven names the verification reservations a lane build kept
 	// because it could not prove a container it started gone. Ward's
 	// verification proof covers neither the builder VM nor the build's
@@ -199,21 +203,19 @@ func (b *buildBound) resume() {
 
 func (b *buildBound) stop() { b.timer.Stop() }
 
-// build runs one build under the rebuild's time bound. The builder's proofs
-// run the candidate's own verification commands with no bound of their own,
-// and a build holds a build slot and its task's run, so an unbounded build
-// would let one candidate stop every other rebuild and image upkeep for good.
-//
-// The bound ends the build's work. The builder then cleans up under a context
-// it detaches from this one, so a container runtime that stalls there is not
-// bounded here (#1806). A wait for the builder VM's turn is not the build's
-// work: busy answers a turn another build holds (projectimage.TurnBusy),
-// and nil waits with the bound paused.
+// runBounded runs fn under the rebuild's time bound: r.Timeout, or
+// defaultProjectImageRebuildTimeout when zero. A wait for the builder VM's
+// turn is not the build's work: busy answers a turn another build holds
+// (projectimage.TurnBusy), and nil waits with the bound paused.
 //
 // timedOut reports that the bound ended the build. A build the caller's own
-// context ended is not one: err is then that context's error.
-func (r *ProjectImageRebuild) build(
-	ctx context.Context, request projectimage.Request, busy projectimage.TurnBusy,
+// context ended is not one: err is then that context's error. Either way the
+// error keeps an unproven cleanup's mark, so the reservation the build ran
+// under stays held.
+func (r *ProjectImageRebuild) runBounded(
+	ctx context.Context,
+	busy projectimage.TurnBusy,
+	fn func(context.Context) (domain.ProjectImage, error),
 ) (image domain.ProjectImage, timedOut bool, err error) {
 	timeout := r.Timeout
 	if timeout == 0 {
@@ -226,7 +228,11 @@ func (r *ProjectImageRebuild) build(
 	if busy == nil {
 		busy = bound.pause
 	}
-	image, err = r.Builder.Build(projectimage.WithTurnBusy(bounded, busy), request)
+	wrap := r.wrapTurnBusy
+	if wrap == nil {
+		wrap = projectimage.WithTurnBusy
+	}
+	image, err = fn(wrap(bounded, busy))
 	if err == nil {
 		return image, false, nil
 	}
@@ -242,6 +248,22 @@ func (r *ProjectImageRebuild) build(
 			"the build and its proofs did not finish within %s", timeout), containersUnproven(err))
 	}
 	return domain.ProjectImage{}, false, err
+}
+
+// build runs one build under the rebuild's time bound. The builder's proofs
+// run the candidate's own verification commands with no bound of their own,
+// and a build holds a build slot and its task's run, so an unbounded build
+// would let one candidate stop every other rebuild and image upkeep for good.
+//
+// The bound ends the build's work. The builder then cleans up under a context
+// it detaches from this one, so a container runtime that stalls there is not
+// bounded here (#1806).
+func (r *ProjectImageRebuild) build(
+	ctx context.Context, request projectimage.Request, busy projectimage.TurnBusy,
+) (image domain.ProjectImage, timedOut bool, err error) {
+	return r.runBounded(ctx, busy, func(buildCtx context.Context) (domain.ProjectImage, error) {
+		return r.Builder.Build(buildCtx, request)
+	})
 }
 
 // inputsFor returns the build inputs for an image FROM base: the
@@ -343,6 +365,63 @@ func (r *ProjectImageRebuild) RecoverLeftBuilds(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// RunBuild runs build under the daemon's shared image-build gate, memory
+// reservation, image_build running-work count, and build time bound, in the
+// same order image upkeep uses: take a build slot to recover left build
+// reservations, reserve memory without holding a slot, retake a build slot,
+// re-check that new work is open (BeginUnlessDraining), and then invoke build
+// with the reservation and build bound on its context. The bound starts only
+// once the slot and reservation are held, uses r.Timeout (defaulting to
+// defaultProjectImageRebuildTimeout), and pauses while waiting for the builder
+// VM's turn (projectimage.WithTurnBusy). Any refusal fails closed before build
+// runs, and an unproven-container error from build (including after a timeout
+// or cancellation) keeps its memory reservation held for a later
+// RecoverLeftBuilds.
+func (r *ProjectImageRebuild) RunBuild(
+	ctx context.Context,
+	st *store.Store,
+	running *RunningWork,
+	build func(context.Context) (domain.ProjectImage, error),
+) (_ domain.ProjectImage, err error) {
+	if r == nil {
+		return domain.ProjectImage{}, errors.New("project-image build is not configured on this daemon")
+	}
+	if st == nil || build == nil {
+		return domain.ProjectImage{}, errors.New("project-image build: nil store or build function")
+	}
+	if err := r.gate.acquire(ctx, r.BuildLimit); err != nil {
+		return domain.ProjectImage{}, err
+	}
+	err = r.RecoverLeftBuilds(ctx)
+	r.gate.release()
+	if err != nil {
+		return domain.ProjectImage{}, err
+	}
+	// Reserve holding no gate: the proof that releases a lane build's kept
+	// verification reservation takes the gate, so waiting under it could wait
+	// on memory only that proof frees.
+	reservation, err := r.reserveBuild(ctx, nil)
+	if err != nil {
+		return domain.ProjectImage{}, err
+	}
+	var absence error
+	defer func() {
+		err = errors.Join(err, reservation.Release(ctx, absence))
+	}()
+	if err := r.gate.acquire(ctx, r.BuildLimit); err != nil {
+		return domain.ProjectImage{}, err
+	}
+	defer r.gate.release()
+	end, err := running.BeginUnlessDraining(ctx, st, domain.RestartBlockerImageBuild)
+	if err != nil {
+		return domain.ProjectImage{}, err
+	}
+	defer end()
+	image, _, buildErr := r.runBounded(reservation.Context(ctx), nil, build)
+	absence = containersUnproven(buildErr)
+	return image, buildErr
 }
 
 type productionRebuildIntent struct {
