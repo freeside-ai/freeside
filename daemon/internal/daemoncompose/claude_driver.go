@@ -23,6 +23,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
@@ -1278,11 +1279,17 @@ func composeClaudeDriver(
 	var (
 		gates      []*cordonGate
 		daemonGate *cordonGate
+		pressure   *hostPressureWatcher
 	)
 	if cordonBackend != nil {
 		daemonGate = newCordonGate(cordonBackend.Backend, domain.DaemonHostID, proofs, gateConfig)
 		cordons[domain.DaemonHostID] = daemonGate
 		gates = append(gates, daemonGate)
+		// The first reading is taken before the composition returns, so no
+		// launch is placed on the daemon's host by an earlier run's.
+		if pressure, err = startHostPressureWatcher(ctx, st, cordon.ReadMemoryPressure, logger); err != nil {
+			return nil, errors.Join(err, named.Close(ctx))
+		}
 	}
 	if named != nil {
 		for id, gate := range named.gates {
@@ -1290,7 +1297,7 @@ func composeClaudeDriver(
 			gates = append(gates, gate)
 		}
 	}
-	cordonCloser := cordonGates{gates: gates, named: named}
+	cordonCloser := cordonGates{gates: gates, named: named, pressure: pressure}
 	if len(gates) > 0 {
 		driverLifetime = cordonDriverLifetime(ctx, cordonCloser.detach)
 	}
@@ -1355,8 +1362,9 @@ func composeClaudeDriver(
 		CordonRunsRoot: cordonRuns,
 	})
 	if driverErr != nil {
-		// The named hosts' forwards and observers already run; stop them.
-		return nil, errors.Join(fmt.Errorf("compose claude driver: %w", driverErr), named.Close(ctx))
+		// The named hosts' forwards and observers and the pressure watcher
+		// already run; stop them.
+		return nil, errors.Join(fmt.Errorf("compose claude driver: %w", driverErr), cordonCloser.Close(ctx))
 	}
 
 	// Selection activates only when every writer role passes admission for the

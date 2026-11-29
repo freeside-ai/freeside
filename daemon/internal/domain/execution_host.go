@@ -127,8 +127,9 @@ type ExecutionHost struct {
 // override (plan §5.4 Machine Capacity; owner, 2026-11-28). Writers are
 // CPU-bound: four writers' builds saturated the reference host's CPU, while
 // eight held normal memory pressure and four checks beside four writers ran
-// slower with no failure. Until the pressure hold (#3423) exists, the count is
-// the only guard on a host's load.
+// slower with no failure. The count can't see what each run's builds use; the
+// pressure hold, which reads the host itself, withholds new launches while its
+// memory pressure isn't normal.
 const DefaultCordonedCount = 4
 
 // CordonedCount is how many cordoned launches the host runs at once: the

@@ -55,13 +55,14 @@ FROM verification_commands WHERE run_id = ? ORDER BY rowid`
 //     covers capabilities, the backend's live declaration (the mint gate a
 //     writer's admission passes);
 //   - for a new admission, or one whose earlier place has ended, the host is
-//     open and has room in its cordoned count, and no older cordoned launch
-//     waits ahead, or it returns *domain.CordonedLaunchCapError.
+//     open, under no memory pressure, and has room in its cordoned count, and
+//     no older cordoned launch waits ahead, or it returns
+//     *domain.CordonedLaunchCapError.
 //
 // An open admission for the verification is the restart case: it keeps its
-// place and its recorded host whatever the count is now, as a writer's held
-// place does, and the stored record is returned in place of admission. An
-// ended one is reopened under the new admission's fields. A grant ends the
+// place and its recorded host whatever the count and the memory pressure are
+// now, as a writer's held place does, and the stored record is returned in
+// place of admission. An ended one is reopened under the new admission's fields. A grant ends the
 // verification's cordoned_launch wait.
 func (tx *WriteTx) AdmitCordonedCheck(
 	ctx context.Context, admission domain.CordonedCheckAdmission, capabilities domain.CapabilitySnapshot,
@@ -107,9 +108,9 @@ func (tx *WriteTx) AdmitCordonedCheck(
 	return admission, nil
 }
 
-// requireCheckPlace is the cordoned count's gate on a new check admission:
-// the rule placeAdmission applies to a writer offered one host. The fact
-// names every host in id order: the admission's host with what closes it,
+// requireCheckPlace is the cordoned count's and the pressure hold's gate on a
+// new check admission: the rule placeAdmission applies to a writer offered one
+// host. The fact names every host in id order: the admission's host with what closes it,
 // and each other host as unreachable, since no check is offered there.
 func (tx *WriteTx) requireCheckPlace(ctx context.Context, admission domain.CordonedCheckAdmission) error {
 	running, err := tx.runningCordonedLaunches(ctx)
@@ -149,6 +150,9 @@ func (tx *WriteTx) requireCheckPlace(ctx context.Context, admission domain.Cordo
 			}
 		} else {
 			seen = true
+			if underMemoryPressure(host) {
+				closed[domain.ExecutionHostMemoryPressure] = true
+			}
 			if limit := host.CordonedCount(); count >= limit {
 				closed[domain.ExecutionHostCordonedCountFull] = true
 				entry.CordonedCount = &domain.CordonedLaunchCount{Running: count, Limit: limit}

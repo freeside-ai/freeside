@@ -386,8 +386,8 @@ func TestCordonedPlacementPrefersTheWorktreeHost(t *testing.T) {
 // TestCordonedPlacementSkipsIneligibleHosts is acceptance 2: a host in a
 // condition that closes every launch, a host with no cordon, and a host whose
 // cordon falls below the floor get no launch, and the fact names each with
-// what closes it. A condition that closes only some work, such as memory
-// pressure, closes nothing here.
+// what closes it. A condition that closes only some work, such as no_simulator,
+// closes nothing here.
 func TestCordonedPlacementSkipsIneligibleHosts(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-a", "2-b")
@@ -396,7 +396,7 @@ func TestCordonedPlacementSkipsIneligibleHosts(t *testing.T) {
 	}
 	setCapHostCondition(t, st, "a-studio", domain.ExecutionHostLost)
 	setCapHostCondition(t, st, "a-studio", domain.ExecutionHostOtherBuild)
-	setCapHostCondition(t, st, domain.DaemonHostID, domain.ExecutionHostMemoryPressure)
+	setCapHostCondition(t, st, domain.DaemonHostID, domain.ExecutionHostNoSimulator)
 	setCapHostCount(t, st, domain.DaemonHostID, 1)
 	offered := []domain.ExecutionHostID{"a-studio", domain.DaemonHostID}
 	wantPlaced(t, st, cordonedOffers(t, "1-a", offered, "c-studio"), domain.DaemonHostID)
@@ -518,8 +518,8 @@ func TestCordonedLaunchCapCountsOnlyItsOwnClassAndWaits(t *testing.T) {
 
 // TestCordonedPlacementKeepsARunningLaunchsHost: a launch that already
 // holds a place, as a supersession of one whose dispatch stands does, keeps
-// its recorded host without a new choice, under a count lowered since and
-// with an emptier host offered. Once its host closes it is placed again,
+// its recorded host without a new choice, under a count lowered since, under
+// memory pressure, and with an emptier host offered. Once its host closes it is placed again,
 // with its own place left out of the counts, and moves.
 func TestCordonedPlacementKeepsARunningLaunchsHost(t *testing.T) {
 	t.Parallel()
@@ -547,6 +547,10 @@ func TestCordonedPlacementKeepsARunningLaunchsHost(t *testing.T) {
 	}
 	if got := placeAgain(); got != domain.DaemonHostID {
 		t.Fatalf("a running launch placed again on %q, want its own daemon host", got)
+	}
+	setCapHostCondition(t, st, domain.DaemonHostID, domain.ExecutionHostMemoryPressure)
+	if got := placeAgain(); got != domain.DaemonHostID {
+		t.Fatalf("a running launch on a pressured host placed again on %q, want its own daemon host", got)
 	}
 	setCapHostCondition(t, st, domain.DaemonHostID, domain.ExecutionHostOtherBuild)
 	if got := placeAgain(); got != "a-studio" {
@@ -646,4 +650,149 @@ func TestUncordonedLaunchIsPlacedAmongItsOpenHosts(t *testing.T) {
 	// A host with room again takes the next launch, whichever class left it.
 	exportCordonedLaunch(t, st, "1-cordoned")
 	wantPlaced(t, st, offers("4-sim"), "a-studio")
+}
+
+func clearCapHostPressure(t *testing.T, st *Store, host domain.ExecutionHostID) {
+	t.Helper()
+	if err := st.Write(t.Context(), func(tx *WriteTx) error {
+		_, err := tx.ClearExecutionHostCondition(t.Context(), host, domain.ExecutionHostMemoryPressure)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestMemoryPressureWithholdsNewLaunches is #3423's placement: a pressured
+// host takes no new launch, so one goes to another host or waits under a fact
+// naming each host's pressure, beside its count when it is full too. Normal
+// pressure never places above the count, and clearing it is enough to place
+// the waiting launch.
+func TestMemoryPressureWithholdsNewLaunches(t *testing.T) {
+	t.Parallel()
+	st := cordonedCapStore(t, "1-a", "2-b", "3-c")
+	addCapHost(t, st, "a-studio")
+	setCapHostCount(t, st, "a-studio", 1)
+	setCapHostCount(t, st, domain.DaemonHostID, 1)
+	both := []domain.ExecutionHostID{"a-studio", domain.DaemonHostID}
+
+	// With both hosts empty the lower id would win.
+	setCapHostCondition(t, st, "a-studio", domain.ExecutionHostMemoryPressure)
+	wantPlaced(t, st, cordonedOffers(t, "1-a", both), domain.DaemonHostID)
+
+	setCapHostCondition(t, st, domain.DaemonHostID, domain.ExecutionHostMemoryPressure)
+	_, err := placeCordoned(t, st, cordonedOffers(t, "2-b", both))
+	wantCordonedCapRefusal(t, err, "every host pressured, one full", domain.CordonedLaunchHold{
+		Hosts: []domain.CordonedLaunchHost{
+			closedHost("a-studio", domain.ExecutionHostMemoryPressure),
+			{
+				HostID: domain.DaemonHostID,
+				Conditions: []domain.ExecutionHostCondition{
+					domain.ExecutionHostCordonedCountFull, domain.ExecutionHostMemoryPressure,
+				},
+				CordonedCount: &domain.CordonedLaunchCount{Running: 1, Limit: 1},
+			},
+		},
+	})
+
+	clearCapHostPressure(t, st, "a-studio")
+	wantPlaced(t, st, cordonedOffers(t, "2-b", both), "a-studio")
+	clearCapHostPressure(t, st, domain.DaemonHostID)
+	_, err = placeCordoned(t, st, cordonedOffers(t, "3-c", both))
+	wantCordonedCapRefusal(t, err, "every host full at normal pressure", domain.CordonedLaunchHold{
+		Hosts: []domain.CordonedLaunchHost{fullHost("a-studio", 1, 1), fullHost(domain.DaemonHostID, 1, 1)},
+	})
+}
+
+// TestMemoryPressureWithholdsAnUncordonedLaunch holds an uncordoned launch on
+// a pressured host as it holds a cordoned one.
+func TestMemoryPressureWithholdsAnUncordonedLaunch(t *testing.T) {
+	t.Parallel()
+	st := cordonedCapStore(t, "1-sim")
+	addCapHost(t, st, "a-studio")
+	setCapHostCondition(t, st, "a-studio", domain.ExecutionHostMemoryPressure)
+	offers := AdmissionOffers{
+		Admissions: []domain.ExecutionAdmission{
+			cordonedCapAdmission(t, "1-sim", domain.BackendUncordonedSimulatorHostProcess, "a-studio"),
+		},
+		Closed: map[domain.ExecutionHostID][]domain.ExecutionHostCondition{
+			domain.DaemonHostID: {domain.ExecutionHostNoSimulator},
+		},
+	}
+	_, err := placeCordoned(t, st, offers)
+	if !errors.Is(err, ErrUncordonedUnplaced) {
+		t.Fatalf("refusal = %v, want ErrUncordonedUnplaced", err)
+	}
+	wantCordonedCapRefusal(t, err, "its one host pressured", domain.CordonedLaunchHold{
+		Hosts: []domain.CordonedLaunchHost{
+			closedHost("a-studio", domain.ExecutionHostMemoryPressure),
+			closedHost(domain.DaemonHostID, domain.ExecutionHostNoSimulator),
+		},
+	})
+	clearCapHostPressure(t, st, "a-studio")
+	wantPlaced(t, st, offers, "a-studio")
+}
+
+// TestMemoryPressureWithholdsAReplayThatHoldsNoPlace: a recorded launch under
+// the cordon passes on a full and pressured host while it holds its place
+// there, as a restart's replay does. Once a refused start gave the place back,
+// it is held for the pressure, and for the count when another launch took the
+// place meanwhile. A warded launch takes no place, so it passes.
+func TestMemoryPressureWithholdsAReplayThatHoldsNoPlace(t *testing.T) {
+	t.Parallel()
+	for _, class := range []domain.RunnerBackendClass{
+		domain.BackendCordonedHostProcess, domain.BackendUncordonedSimulatorHostProcess,
+	} {
+		t.Run(string(class), func(t *testing.T) {
+			t.Parallel()
+			st := cordonedCapStore(t, "1-a", "2-b")
+			addCapHost(t, st, "a-studio")
+			setCapHostCount(t, st, "a-studio", 1)
+			admission := cordonedCapAdmission(t, "1-a", class, "a-studio")
+			wantPlaced(t, st, OfferAdmission(admission), "a-studio")
+			setCapHostCondition(t, st, "a-studio", domain.ExecutionHostMemoryPressure)
+			replay := func(admission domain.ExecutionAdmission) error {
+				return st.Write(t.Context(), func(tx *WriteTx) error {
+					return tx.RequireReplayPlace(t.Context(), admission)
+				})
+			}
+			if err := replay(admission); err != nil {
+				t.Fatalf("a launch that holds its place: %v", err)
+			}
+			if err := st.WriteInternal(t.Context(), func(tx *InternalTx) error {
+				return tx.ReleaseOutboxDispatch(t.Context(), string(admission.InvocationID))
+			}); err != nil {
+				t.Fatal(err)
+			}
+			err := replay(admission)
+			if !errors.Is(err, ErrUncordonedUnplaced) {
+				t.Fatalf("refusal = %v, want ErrUncordonedUnplaced", err)
+			}
+			wantCordonedCapRefusal(t, err, "a released launch on a pressured host", domain.CordonedLaunchHold{
+				Hosts: []domain.CordonedLaunchHost{closedHost("a-studio", domain.ExecutionHostMemoryPressure)},
+			})
+			warded := cordonedCapAdmission(t, "1-a", domain.BackendFreshVMReadOnlyVolumeHandoff)
+			if err := replay(warded); err != nil {
+				t.Fatalf("a warded launch: %v", err)
+			}
+			clearCapHostPressure(t, st, "a-studio")
+			if err := replay(admission); err != nil {
+				t.Fatalf("a released launch at normal pressure: %v", err)
+			}
+			wantPlaced(t, st, cordonedOffers(t, "2-b", []domain.ExecutionHostID{"a-studio"}), "a-studio")
+			wantCordonedCapRefusal(t, replay(admission), "its place taken", domain.CordonedLaunchHold{
+				Hosts: []domain.CordonedLaunchHost{fullHost("a-studio", 1, 1)},
+			})
+			setCapHostCondition(t, st, "a-studio", domain.ExecutionHostMemoryPressure)
+			both := fullHost("a-studio", 1, 1)
+			both.Conditions = append(both.Conditions, domain.ExecutionHostMemoryPressure)
+			wantCordonedCapRefusal(t, replay(admission), "its place taken on a pressured host", domain.CordonedLaunchHold{
+				Hosts: []domain.CordonedLaunchHost{both},
+			})
+			// Its driver ran it after all: an ended launch needs no place.
+			exportCordonedLaunch(t, st, "1-a")
+			if err := replay(admission); err != nil {
+				t.Fatalf("an ended launch: %v", err)
+			}
+		})
+	}
 }

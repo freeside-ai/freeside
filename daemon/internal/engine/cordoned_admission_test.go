@@ -665,3 +665,97 @@ func TestNonCordonedAdmissionsAreOfferedOnTheDaemonsHostAlone(t *testing.T) {
 		})
 	}
 }
+
+// A cordoned writer whose only host is under memory pressure waits under
+// cordoned_launch_cap with the pressure in the hold's fact, and the next pass
+// after the pressure clears admits it with no operator action (#3423).
+func TestCordonedWriterWaitsOutMemoryPressure(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	c := newCordonedImplementer(t)
+	setDaemonHostCondition(t, c.store, domain.ExecutionHostMemoryPressure, *c.now)
+	if _, err := c.engine.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := domain.CordonedLaunchHold{Hosts: []domain.CordonedLaunchHost{{
+		HostID:     domain.DaemonHostID,
+		Conditions: []domain.ExecutionHostCondition{domain.ExecutionHostMemoryPressure},
+	}}}
+	hold := storedRunHold(t, c.store, c.runID)
+	if hold == nil || hold.Reason != domain.HoldCordonedLaunchCap || hold.CordonedLaunch == nil ||
+		!reflect.DeepEqual(*hold.CordonedLaunch, want) {
+		t.Fatalf("hold = %+v, want cordoned_launch_cap naming %+v", hold, want)
+	}
+	if _, started := c.driver.StartSpec(c.id); started {
+		t.Fatal("a cordoned writer started on a pressured host")
+	}
+	if err := c.store.Write(ctx, func(tx *store.WriteTx) error {
+		_, err := tx.ClearExecutionHostCondition(ctx, domain.DaemonHostID, domain.ExecutionHostMemoryPressure)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.engine.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	spec, started := c.driver.StartSpec(c.id)
+	if !started || spec.ExecutionHostID != domain.DaemonHostID {
+		t.Fatalf("started = %t on %q, want the daemon's host once the pressure cleared", started, spec.ExecutionHostID)
+	}
+	if hold := storedRunHold(t, c.store, c.runID); hold != nil {
+		t.Fatalf("hold after the start = %+v", hold)
+	}
+}
+
+// A recorded cordoned writer whose start was refused gave its place back, so
+// starting it again takes a new one: while its host is under memory pressure
+// it waits under cordoned_launch_cap, outside the cordoned launch order, and
+// starts under its stored admission once the pressure clears (#3423).
+func TestReleasedCordonedWriterWaitsOutMemoryPressure(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	c := newCordonedImplementer(t)
+	c.engine.driver = &failFirstStart{StageDriver: c.engine.driver}
+	if _, err := c.engine.Reconcile(ctx); err == nil {
+		t.Fatal("the injected start failure did not surface")
+	}
+	setDaemonHostCondition(t, c.store, domain.ExecutionHostMemoryPressure, *c.now)
+	if _, err := c.engine.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, started := c.driver.StartSpec(c.id); started {
+		t.Fatal("a released cordoned writer started on a pressured host")
+	}
+	want := domain.CordonedLaunchHold{Hosts: []domain.CordonedLaunchHost{{
+		HostID:     domain.DaemonHostID,
+		Conditions: []domain.ExecutionHostCondition{domain.ExecutionHostMemoryPressure},
+	}}}
+	hold := storedRunHold(t, c.store, c.runID)
+	if hold == nil || hold.Reason != domain.HoldCordonedLaunchCap || hold.CordonedLaunch == nil ||
+		!reflect.DeepEqual(*hold.CordonedLaunch, want) {
+		t.Fatalf("hold = %+v, want cordoned_launch_cap naming %+v", hold, want)
+	}
+	var waiting bool
+	if err := c.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		_, _, waiting, err = tx.LaunchWait(ctx, c.id)
+		return err
+	}); err != nil || waiting {
+		t.Fatalf("waiting in the cordoned launch order = %t, %v; want outside it", waiting, err)
+	}
+	if err := c.store.Write(ctx, func(tx *store.WriteTx) error {
+		_, err := tx.ClearExecutionHostCondition(ctx, domain.DaemonHostID, domain.ExecutionHostMemoryPressure)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.engine.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, started := c.driver.StartSpec(c.id); !started {
+		t.Fatal("the released cordoned writer didn't start once the pressure cleared")
+	}
+	if hold := storedRunHold(t, c.store, c.runID); hold != nil {
+		t.Fatalf("hold after the start = %+v", hold)
+	}
+}

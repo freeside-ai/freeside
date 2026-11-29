@@ -95,6 +95,9 @@ type Server struct {
 	seedRoot string
 	logger   *slog.Logger
 	awake    *awakeHolder
+	// readPressure reads the host's memory pressure level for the hello.
+	// Only this package's tests replace it.
+	readPressure func() (cordon.MemoryPressure, error)
 	// exporting holds each run whose export or recovery is under way, so
 	// a client that reconnects after a dropped connection waits for the
 	// operation the drop left running rather than racing it: a recovery
@@ -157,7 +160,7 @@ func newServer(build string, backends []served, account Account, seedRoot string
 	}
 	return &Server{
 		build: build, launcher: rand.Text(), backends: backends, backend: backends[0], account: account, seedRoot: seedRoot, logger: logger,
-		awake: &awakeHolder{logger: logger}, exporting: runLocks{held: map[string]chan struct{}{}},
+		awake: &awakeHolder{logger: logger}, readPressure: cordon.ReadMemoryPressure, exporting: runLocks{held: map[string]chan struct{}{}},
 		conns: map[net.Conn]struct{}{},
 	}, nil
 }
@@ -364,6 +367,12 @@ func (s *Server) hello() *helloBody {
 	h := &helloBody{Build: s.build, Launcher: s.launcher, Account: &s.account}
 	for _, b := range s.backends {
 		h.Configurations = append(h.Configurations, configurationBody{RunnerClass: b.Class(), Digest: b.ConfigurationDigest()})
+	}
+	if level, err := s.readPressure(); err != nil {
+		s.logger.Warn("cordon host: read the host's memory pressure", "error", err)
+	} else {
+		reported := int(level)
+		h.MemoryPressure = &reported
 	}
 	facts, err := s.backend.HostFacts()
 	if err != nil {

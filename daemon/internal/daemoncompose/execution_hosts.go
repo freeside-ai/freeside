@@ -119,7 +119,9 @@ func (n *namedHosts) Close(context.Context) error {
 // socket, a launcher client over that socket, and a gate over the client
 // whose proofs are the host's. Each host's forward and observer start on
 // ctx; the observer joins the host's suite to proofs after its first good
-// hello, so startup never waits on the network.
+// hello, so startup never waits on the network. Each host is set under
+// memory_pressure before its observer starts, so it takes no new launch until
+// this run's first hello carries a normal level.
 //
 // A host that can't be composed (no launcher socket configured, a path too
 // long, a key the daemon can't make) is logged, set unreachable, since an
@@ -182,6 +184,11 @@ func composeNamedHosts(
 		h, err := composeNamedHost(cfg, host, proofs, seeder, gates, exportRoot, logger)
 		if err != nil {
 			refuse(host, err)
+			continue
+		}
+		if _, err := applyHostConditions(ctx, gates.store, host.ID, time.Now().UTC(),
+			[]hostConditionWant{{domain.ExecutionHostMemoryPressure, true}}); err != nil {
+			refuse(host, fmt.Errorf("close the host until its first memory pressure reading: %w", err))
 			continue
 		}
 		n.gates[host.ID], n.observers[host.ID] = h.gate, h.observer
@@ -257,11 +264,12 @@ func composeNamedHost(
 }
 
 // cordonGates are every composed host's gate. Close detaches them all and
-// then stops the named hosts' forwards, so no session the driver cancels
-// afterwards reaches a launch.
+// then stops the named hosts' forwards and the daemon host's pressure watcher,
+// so no session the driver cancels afterwards reaches a launch.
 type cordonGates struct {
-	gates []*cordonGate
-	named *namedHosts
+	gates    []*cordonGate
+	named    *namedHosts
+	pressure *hostPressureWatcher
 }
 
 func (c cordonGates) detach() {
@@ -270,10 +278,13 @@ func (c cordonGates) detach() {
 	}
 }
 
-// Close detaches every gate and stops the named hosts.
+// Close detaches every gate and stops the named hosts and the pressure
+// watcher.
 func (c cordonGates) Close(ctx context.Context) error {
 	c.detach()
-	return c.named.Close(ctx)
+	err := c.named.Close(ctx)
+	c.pressure.Close()
+	return err
 }
 
 // hostConditionStore is the part of the store a host observer uses.
@@ -282,16 +293,19 @@ type hostConditionStore interface {
 	Write(context.Context, func(*store.WriteTx) error) error
 }
 
-// hostObserver keeps a named host's reach conditions in line with its
-// launcher's hello, read after each forward state change and every
+// hostObserver keeps a named host's reach and pressure conditions in line
+// with its launcher's hello, read after each forward state change and every
 // hostObserveInterval:
 //
-//   - A hello with host facts clears unreachable, and sets or clears
-//     no_desktop_session from the facts.
+//   - A hello with host facts clears unreachable, sets or clears
+//     no_desktop_session from the facts, and sets or clears memory_pressure
+//     from the level: one that isn't normal, or none, sets it.
 //   - A hello that fails, the forward being down, the launcher being on
 //     another build (until #3112 gives that its own state), or its facts
 //     unreadable (which refuses every launch), sets unreachable and leaves
-//     no_desktop_session as it was.
+//     no_desktop_session and memory_pressure as they were. unreachable
+//     closes the host meanwhile, and the hello that clears it records the
+//     pressure in the same write.
 //
 // It reads the host before it writes and opens a Write only on a change,
 // because every Write moves the server revision. After the first good
@@ -410,13 +424,16 @@ func (o *hostObserver) observe(ctx context.Context) (bool, error) {
 	}
 	want := []hostConditionWant{{domain.ExecutionHostUnreachable, !reached}}
 	if reached {
-		want = append(want, hostConditionWant{domain.ExecutionHostNoDesktopSession, !hello.Facts.DesktopSession})
+		want = append(want,
+			hostConditionWant{domain.ExecutionHostNoDesktopSession, !hello.Facts.DesktopSession},
+			hostConditionWant{domain.ExecutionHostMemoryPressure, withholdsLaunches(hello.MemoryPressure)})
 	}
 	changed, writeErr := applyHostConditions(ctx, o.store, o.host, o.now(), want)
 	if changed {
 		switch {
 		case reached:
-			o.logger.Info("execution host reached", "host", string(o.host), "desktop_session", hello.Facts.DesktopSession)
+			o.logger.Info("execution host reached", "host", string(o.host),
+				"desktop_session", hello.Facts.DesktopSession, "memory_pressure", pressureLevel(hello.MemoryPressure))
 		case err == nil:
 			o.logger.Warn("execution host unreachable: its launcher can't read its host facts", "host", string(o.host))
 		default:

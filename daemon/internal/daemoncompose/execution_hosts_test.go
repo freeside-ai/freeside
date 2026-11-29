@@ -64,10 +64,15 @@ func (c *countingStore) Write(ctx context.Context, fn func(*store.WriteTx) error
 
 func hostConditions(t *testing.T, st *store.Store) []domain.ExecutionHostCondition {
 	t.Helper()
+	return conditionsOf(t, st, namedTestHost)
+}
+
+func conditionsOf(t *testing.T, st *store.Store, id domain.ExecutionHostID) []domain.ExecutionHostCondition {
+	t.Helper()
 	var host domain.ExecutionHost
 	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
 		var err error
-		host, err = tx.ExecutionHost(t.Context(), namedTestHost)
+		host, err = tx.ExecutionHost(t.Context(), id)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -92,10 +97,21 @@ func testConfigurations(seed string) []cordonhost.ClassConfiguration {
 	}
 }
 
+// testPressureHello is testHello(true) with the host at level, or with no
+// level when it is nil.
+func testPressureHello(level *cordon.MemoryPressure) cordonhost.Hello {
+	hello := testHello(true)
+	hello.MemoryPressure = level
+	return hello
+}
+
+// testHello is a hello from a host under normal memory pressure.
 func testHello(desktop bool) cordonhost.Hello {
+	normal := cordon.MemoryPressureNormal
 	return cordonhost.Hello{
 		Build: "build", Configurations: testConfigurations("config"),
 		Account: cordonhost.Account{Name: "agent", UID: 501}, Facts: &cordon.HostFacts{DesktopSession: desktop},
+		MemoryPressure: &normal,
 	}
 }
 
@@ -113,6 +129,11 @@ func TestHostObserverRecordsTheHello(t *testing.T) {
 		st, slog.New(slog.DiscardHandler), nil)
 	noFacts := testHello(true)
 	noFacts.Facts = nil
+	zero, warning := cordon.MemoryPressure(0), cordon.MemoryPressure(2)
+	pressured := []domain.ExecutionHostCondition{domain.ExecutionHostMemoryPressure}
+	pressuredAndUnreachable := []domain.ExecutionHostCondition{
+		domain.ExecutionHostMemoryPressure, domain.ExecutionHostUnreachable,
+	}
 	for _, step := range []struct {
 		name    string
 		hello   cordonhost.Hello
@@ -144,6 +165,15 @@ func TestHostObserverRecordsTheHello(t *testing.T) {
 			0,
 		},
 		{"back with a desktop session", testHello(true), nil, true, nil, 1},
+		{"under memory pressure", testPressureHello(&warning), nil, true, pressured, 1},
+		{"a level the kernel doesn't define", testPressureHello(&zero), nil, true, pressured, 0},
+		{"pressure, then the forward is down", cordonhost.Hello{}, errors.New("no such file"), false, pressuredAndUnreachable, 1},
+		{"back at a normal level", testHello(true), nil, true, nil, 1},
+		{"no level", testPressureHello(nil), nil, true, pressured, 1},
+		{"a normal level again", testHello(true), nil, true, nil, 1},
+		{"a normal level, then the forward is down", cordonhost.Hello{}, errors.New("no such file"), false, []domain.ExecutionHostCondition{domain.ExecutionHostUnreachable}, 1},
+		{"back under pressure", testPressureHello(&warning), nil, true, pressured, 1},
+		{"normal at the end", testHello(true), nil, true, nil, 1},
 	} {
 		hello, err = step.hello, step.err
 		before := st.writes.Load()
@@ -336,6 +366,49 @@ func TestComposeNamedHostsWithoutALauncherSocketComposesNone(t *testing.T) {
 	}
 	if got := hostConditions(t, st); !slices.Equal(got, []domain.ExecutionHostCondition{domain.ExecutionHostUnreachable}) {
 		t.Fatalf("conditions = %v, want unreachable", got)
+	}
+}
+
+// TestComposeNamedHostsClosesEachHostUntilItsFirstReading: a composed host
+// whose record an earlier start left open is under memory_pressure before any
+// hello, and a failed hello leaves it so. The host's address refuses every
+// connection.
+func TestComposeNamedHostsClosesEachHostUntilItsFirstReading(t *testing.T) {
+	t.Parallel()
+	if _, err := os.Stat(cordonhost.SSHKeygen); err != nil {
+		t.Skipf("no %s: %v", cordonhost.SSHKeygen, err)
+	}
+	st := namedHostStore(t)
+	account := "agent"
+	const id = domain.ExecutionHostID("hfedcba9876543210")
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+		if err := tx.RemoveExecutionHost(t.Context(), namedTestHost); err != nil {
+			return err
+		}
+		return tx.AddExecutionHost(t.Context(), domain.ExecutionHost{
+			ID: id, Name: "local", RunAccount: domain.HostRunAccount{Name: &account},
+			Reach:      &domain.HostReach{Address: "127.0.0.1:1", HostKey: testHostKey},
+			Conditions: []domain.HostObservedCondition{},
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state := shortTempDir(t)
+	cfg := ClaudeDriverConfig{StateDir: state, ExecutionHosts: ExecutionHostsConfig{
+		LauncherSocket: "/tmp/launcher.sock", Build: "build",
+	}}
+	gates := cordonGateConfig{store: st, logger: slog.New(slog.DiscardHandler), scanRoot: filepath.Join(state, "scan")}
+	named, err := composeNamedHosts(t.Context(), cfg, newCordonProofs(st, nil), refusingSeeder{}, gates,
+		filepath.Join(state, "runs"), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = named.Close(context.Background()) })
+	if named.gates[id] == nil {
+		t.Fatal("the host was not composed")
+	}
+	if !slices.Contains(conditionsOf(t, st, id), domain.ExecutionHostMemoryPressure) {
+		t.Fatalf("conditions = %v, want memory_pressure before the first hello", conditionsOf(t, st, id))
 	}
 }
 
