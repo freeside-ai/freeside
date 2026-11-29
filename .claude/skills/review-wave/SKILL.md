@@ -1,6 +1,17 @@
 ---
 name: review-wave
-description: Generate the fresh-context adversarial review prompt for a merged wave of the docs/plan.md §11 coordination table, or for an ad hoc tracker's merged units. Derive the tracker's merged units, their PRs, and the documents that state their guarantees, then emit one self-contained, vendor-neutral prompt for the human to hand to an external reviewing agent (typically Codex). Use when the user asks to "review wave N", "generate the wave N review prompt", "run the wave exit review", "review tracker #N", or "run another review round on wave N". Not for executing the review itself, not for reviewing an individual PR, and not for the §7 production review stage (that is daemon runtime, not development process).
+description: >-
+  Generate the fresh-context adversarial review prompt for a merged wave
+  of the docs/plan.md §11 coordination table, or for an ad hoc tracker's
+  merged units. Derive the tracker's merged units, their PRs, and the
+  documents that state their guarantees, then emit one self-contained,
+  vendor-neutral prompt for the human to hand to an external reviewing
+  agent (typically Codex). Use when the user asks to "review wave N",
+  "generate the wave N review prompt", "run the wave exit review",
+  "review tracker #N", or "run another review round on wave N". Not for
+  executing the review itself, not for reviewing an individual PR, and
+  not for the §7 production review stage (that is daemon runtime, not
+  development process).
 ---
 
 # Exit Review Prompt
