@@ -523,7 +523,11 @@ lists only the names resolved against it. All under `daemon/`:
   `internal/ward/`, `internal/wardstore/`, `internal/buildproxy/`,
   `internal/projectimage/apple.go` (the host-side image provenance and
   allowlist gates), `internal/projectimage/oci_evidence.go` (decodes
-  and verifies the untrusted image archive), and
+  and verifies the untrusted image archive),
+  `internal/projectimage/registry_retire.go` (decides whether a retained
+  registry may be deleted, and deletes it),
+  `internal/projectimage/registry_builds.go` (the record of who built on a
+  port, which that decision reads), and
   `internal/projectimage/builder_vm.go` (stops the image builder and
   force-deletes the containers a build's reservation label marks),
   `internal/cordon/` (the cordoned writer's rule file, its launch, the
@@ -558,9 +562,11 @@ lists only the names resolved against it. All under `daemon/`:
 - **Rig cleanup namespace:** `internal/wardname/` (the one definition of
   the runtime names rig cleanup and stale recovery may act on),
   `internal/daemonlock/rig.go` (admits a bound name only through those
-  patterns), and `cmd/freesided/rig.go` (deletes the recorded containers
+  patterns), `cmd/freesided/rig.go` (deletes the recorded containers
   and lineup probe networks a stale or held rig left, and decides which
-  remaining names reach a review journal).
+  remaining names reach a review journal), and
+  `cmd/freesided/project_image_registry.go` (reads each listed database for
+  references and runs the retirement).
 - **Image scratch cleanup:**
   `internal/daemoncompose/image_scratch_sweep.go` (deletes leftover per-pass
   project-image rebuild and image-upkeep scratch directories under the seed

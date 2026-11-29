@@ -264,6 +264,9 @@ func main() {
 		case "go-cache":
 			runGoCacheMain(os.Args[2:])
 			return
+		case "project-image-registry":
+			runProjectImageRegistryMain(os.Args[2:])
+			return
 		}
 	}
 	flags := flag.NewFlagSet("freesided", flag.ContinueOnError)

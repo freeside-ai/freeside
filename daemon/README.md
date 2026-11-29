@@ -7129,6 +7129,102 @@ repositories may differ.
 A failed scheduled pass logs and waits for the next one; it does not stop
 the daemon.
 
+### Retire A Project-Image Registry
+
+Each successful project-image or agent-base build on `-local-registry-port`
+retains a detached `registry:2` container on that loopback port because
+pinned `127.0.0.1:PORT/name@sha256:...` references stay registry-resolvable
+only while the registry exists. To remove a retained registry that no
+Freeside instance still relies on:
+
+```sh
+freesided project-image-registry retire -port 5216
+freesided project-image-registry retire -port 5216 -dry-run
+```
+
+Pass `-container-bin <path>` if `container` is not on `PATH`. With no
+Freeside-labelled registry on the port, the command reports that there is
+nothing to retire and exits 0. `-dry-run` runs the full proof, reports the
+container that would be removed and any listed databases found gone, deletes
+nothing, and exits 0.
+
+**How the proof works.** Starting a loopback registry on `PORT` writes the
+builder's canonical database path and the container's
+`ai.freeside.project-image.owner` label into
+`<user cache dir>/freeside/project-image-registry-locks/<port>.builds.json`
+beside `<port>.lock`. A later build that reuses the registry appends its
+database path only when that file already exists with the same owner; reusing
+a registry with no matching record writes nothing, and a Freeside binary from
+before this change never writes the file. Retirement holds `<port>.lock` from
+before inspection until after deletion, verifies ownership of the single
+Freeside-labelled registry on the port without starting a stopped container
+or reserving memory, matches the build record's owner label, and checks
+every listed database that still exists. A database keeps the registry if it
+holds any `project_images` row on `127.0.0.1:PORT`, any
+`admitted_agent_bases` row on `127.0.0.1:PORT`, a current instance `images`
+setting (`images.exporter`, `images.review`, or `images.agent_base`) on any
+loopback host (`localhost`, any `127.0.0.0/8` address, or `[::1]`) at
+`PORT`, or any project's current `agent_image` setting on any loopback host
+at `PORT` (whether the project is enabled or not). Once every listed
+database is gone or holds no reference on the port, retirement deletes the
+container through the owner-label re-check and removes `<port>.builds.json`.
+
+**Refusals.** Retirement fails closed toward keeping the registry, deletes
+nothing, prints the reason to stderr, and exits non-zero when any of the
+following holds:
+
+- **Lease held by a build:** retirement tries `<port>.lock` once without
+  waiting and runs no container command. Wait for the active build to finish
+  and rerun.
+- **No matching build record:** the port has no `<port>.builds.json`, the
+  file cannot be read or decoded, or its owner label disagrees with the
+  container. An unreadable `<port>.builds.json` also makes every reuse build
+  on that port fail until you fix or remove the file. Verify nothing relies
+  on the registry and hand-clear it as below.
+- **Database cannot be checked:** a listed database cannot be inspected (a
+  stat error other than absence, a symlink or non-regular file at that path,
+  an interrupted `freesided undo-update` that left `.update-failed` or
+  `.update-restore` beside the path whether or not a file exists there, a
+  live daemon holding `<db>.daemon.lock`, an open or read error, or a schema
+  version this binary does not read). Stop the daemon on that database,
+  finish or inspect the interrupted undo, or fix the path or permissions.
+  One binary cannot read listed databases at different schema versions, so
+  bring them to one schema or remove the ones you no longer need.
+- **Database still references the port:** the refusal names the database and
+  every recorded image or stored setting on the port. Keep the registry
+  until that database is removed or its image settings move off the port.
+
+**Limits.** Know these limits before retiring a port:
+
+- **Older binaries are not tracked.** A Freeside binary from before this
+  change reuses a retained registry without listing its database in
+  `<port>.builds.json`. Retire a port only when no older binary has built on
+  it since the registry started.
+- **Only databases that built at their recorded path are covered.** A listed
+  database absent from its recorded path counts as gone, except when an
+  interrupted `freesided undo-update` left `.update-failed` or
+  `.update-restore` beside the path (those files refuse whether or not a file
+  exists at the path). A database on a volume that is not mounted, or under a
+  directory that is missing or was moved, counts as gone too, so mount every
+  volume and restore any moved directory before retiring. Run `-dry-run`
+  first: it lists every database it found gone. A database moved to a new
+  path, or deleted and later restored from a backup, is uncovered until its
+  next successful build on that port. Only instances that built on the port
+  are listed, so a database whose settings name an image another instance
+  built there is not covered.
+- **A registry with no build record stays hand-cleared.** Registries started
+  before build records existed, or whose cache directory was cleared, are
+  never given a record retroactively; a reuse build leaves them untracked
+  and retirement refuses them. Once you have confirmed no database relies on
+  one, inspect its `ai.freeside.project-image.registry-port` label and
+  delete it by container ID:
+
+```sh
+container list --all
+container inspect <id>
+container delete --force <id>
+```
+
 ### Install the macOS Verification Executor
 
 The credential-free macOS verification executor (`internal/macverify`) runs
