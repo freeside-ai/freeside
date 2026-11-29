@@ -57,7 +57,7 @@ func holdAppAuthority(t *testing.T, stateDir string) {
 
 func TestSetupRefusesWhileAnotherHolderHasTheAppAuthority(t *testing.T) {
 	t.Parallel()
-	root := filepath.Join(t.TempDir(), "freeside")
+	root := filepath.Join(resolvedTempDir(t), "freeside")
 	layout, err := operations.Setup(t.Context(), root)
 	if err != nil {
 		t.Fatal(err)
