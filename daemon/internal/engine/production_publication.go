@@ -2666,6 +2666,42 @@ func (w *productionPublicationWorkflow) hasCompatibleReadyItem(
 		expectedReady.ID, domain.ErrParentKeyMismatch)
 }
 
+// heldCardWaits decides what a hold does with the card current already stored
+// under its identity, where item is the card the hold would write. False with
+// no error means the card is open and the hold updates it. True means the
+// card is a concluded definitive block, which the hold leaves alone.
+//
+// It is a Tier A gate. It re-checks the stored card's project, subject, run,
+// type, and head against the task's own, at any status, and it waits only on
+// the decision lists and reasons recoverDefinitiveBlockedTask accepts, so
+// every wait ends in that recovery or in its mismatch. Any other concluded
+// card, a concluded hold included, is a mismatch.
+func heldCardWaits(current, item domain.AttentionItem) (bool, error) {
+	if current.ProjectID == item.ProjectID && current.Subject.Type == item.Subject.Type &&
+		current.Subject.ID == item.Subject.ID && current.Subject.RunID != nil &&
+		item.Subject.RunID != nil && *current.Subject.RunID == *item.Subject.RunID &&
+		current.Type == item.Type && current.PRHeadSHA == item.PRHeadSHA {
+		if current.Status == domain.StatusOpen {
+			return false, nil
+		}
+		if definitiveBlockDecisions(current.RequestedDecision) && recoverableBlockReason(current.Reason) {
+			return true, nil
+		}
+	}
+	return false, fmt.Errorf("production publication hold %q disagrees with task: %w",
+		item.ID, domain.ErrParentKeyMismatch)
+}
+
+// holdBlockedTask pauses a task on a cause that may clear, with the run's
+// typed hold and an open card, and retries it after the retry window.
+//
+// A card that already exists is re-checked by heldCardWaits. When it is a
+// concluded definitive block, the daemon stopped between opening that card
+// and finishing the task, and the card was answered since. The hold then
+// keeps the run's cause and the retry window and writes no card. It can't
+// finish the task: only recoverDefinitiveBlockedTask compares the whole card,
+// with one rebuilt from the import, and the import needs the base this hold
+// may be waiting for.
 func (w *productionPublicationWorkflow) holdBlockedTask(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -2703,15 +2739,13 @@ func (w *productionPublicationWorkflow) holdBlockedTask(
 	}
 	outcome := productionTaskOutcome{blocked: !currentFound}
 	if currentFound {
-		if current.ProjectID != item.ProjectID || current.Subject.Type != item.Subject.Type ||
-			current.Subject.ID != item.Subject.ID || current.Subject.RunID == nil ||
-			item.Subject.RunID == nil || *current.Subject.RunID != *item.Subject.RunID ||
-			current.Type != item.Type || current.PRHeadSHA != item.PRHeadSHA ||
-			current.Status != domain.StatusOpen {
-			return productionTaskOutcome{}, fmt.Errorf(
-				"production publication hold %q disagrees with task: %w",
-				item.ID, domain.ErrParentKeyMismatch,
-			)
+		waits, err := heldCardWaits(current, item)
+		if err != nil {
+			return productionTaskOutcome{}, err
+		}
+		if waits {
+			w.deferHeldTask(task)
+			return productionTaskOutcome{}, nil
 		}
 		// The reference is part of the comparison so a hold that opened before
 		// its run published gains the pull request on its next version.
@@ -3414,6 +3448,31 @@ func (w *productionPublicationWorkflow) newBlockedItem(
 	}, approvedRecipes)
 }
 
+// definitiveBlockDecisions reports whether a card offers one of the two
+// decision lists a definitive block opens with. A hold's lists differ
+// (signet.PublicationHoldDecision).
+func definitiveBlockDecisions(decisions []domain.Action) bool {
+	return slices.Equal(decisions, productionRerunnableBlockActions) ||
+		slices.Equal(decisions, productionShadowStopBlockActions)
+}
+
+// recoverableBlockReason reports whether recoverDefinitiveBlockedTask can
+// rebuild a card with this reason.
+func recoverableBlockReason(reason string) bool {
+	return slices.Contains([]string{
+		productionBlockRecipeRevoked,
+		productionBlockVerification,
+		productionBlockTrust,
+		productionBlockBaseAdvanced,
+		productionBlockHandoffConflict,
+		productionBlockHandoffVerification,
+		productionBlockReentryConflict,
+		productionBlockReentryVerification,
+		productionBlockReentryRoundLimit,
+		productionBlockMemoryLimit,
+	}, reason)
+}
+
 func (w *productionPublicationWorkflow) recoverDefinitiveBlockedTask(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -3436,8 +3495,7 @@ func (w *productionPublicationWorkflow) recoverDefinitiveBlockedTask(
 	if signet.PublicationHoldDecision(current) {
 		return nil, nil
 	}
-	if !slices.Equal(current.RequestedDecision, productionRerunnableBlockActions) &&
-		!slices.Equal(current.RequestedDecision, productionShadowStopBlockActions) {
+	if !definitiveBlockDecisions(current.RequestedDecision) {
 		return nil, fmt.Errorf("production blocked item %q has unexpected decisions: %w",
 			current.ID, domain.ErrParentKeyMismatch)
 	}
@@ -3445,18 +3503,7 @@ func (w *productionPublicationWorkflow) recoverDefinitiveBlockedTask(
 		return nil, fmt.Errorf("run %q has both ready and definitive blocked items: %w",
 			task.RunID, domain.ErrParentKeyMismatch)
 	}
-	if !slices.Contains([]string{
-		productionBlockRecipeRevoked,
-		productionBlockVerification,
-		productionBlockTrust,
-		productionBlockBaseAdvanced,
-		productionBlockHandoffConflict,
-		productionBlockHandoffVerification,
-		productionBlockReentryConflict,
-		productionBlockReentryVerification,
-		productionBlockReentryRoundLimit,
-		productionBlockMemoryLimit,
-	}, current.Reason) {
+	if !recoverableBlockReason(current.Reason) {
 		return nil, fmt.Errorf("production blocked item %q has unexpected reason: %w",
 			current.ID, domain.ErrParentKeyMismatch)
 	}
@@ -3539,7 +3586,15 @@ func (w *productionPublicationWorkflow) recoverDefinitiveBlockedTask(
 	if err != nil {
 		return nil, err
 	}
-	if err := w.finishTask(ctx, task); err != nil {
+	// A hold recorded while this task waited ends with it. The milestones
+	// above clear a hold only when this pass first records them, and a pass
+	// that stopped later than its card, or a rerun's, already has.
+	if err := w.store.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.ClearRunHold(ctx, task.RunID); err != nil {
+			return err
+		}
+		return tx.MarkOutboxDispatched(ctx, task.intentKey())
+	}); err != nil {
 		return nil, err
 	}
 	return &productionTaskOutcome{completed: true, accepted: accepted, blocked: true}, nil
