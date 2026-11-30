@@ -9,12 +9,13 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
 // admissionConfigurationChangedPrefix names the notice of an attempt the
-// driver started under a backend configuration this daemon no longer yields
-// (readmitStaleAdmission).
+// driver started under a backend configuration this daemon no longer yields,
+// and can't recover under the one it does (refuseHeldReplay).
 const admissionConfigurationChangedPrefix = "admission-configuration-changed-"
 
 // readmitStaleAdmission gives a recorded, never-started unattended attempt a
@@ -51,12 +52,15 @@ const admissionConfigurationChangedPrefix = "admission-configuration-changed-"
 //
 // An invocation the driver knows did start, and its writer may have run, so
 // it is never admitted again: its stored admission still binds it, and the
-// stage driver's own recovery owns it. It keeps the backend_not_conformant
-// hold its start refusal would record, and raises one execution_failure
-// notice on the run so the operator learns why it waits; later passes
-// converge on the open notice. Starting the invocation releases it, and
-// closing the task's workflow expires it. An attempt under the cordon whose
-// named host hasn't named its configuration is held without that notice
+// stage driver's own recovery owns it. held reports such an attempt, whose
+// configuration moved, for the caller to replay. The driver answers the replay
+// from its intent: exec.ErrDuplicateStart for one it still owns, which settles
+// the dispatch, and a refusal otherwise (refuseHeldReplay). Inspect can't
+// decide between the two (#3893). It answers running both for an attempt the
+// driver is collecting and for one it has quarantined, and for one the driver
+// refuses it answers running and the refusal in turn. So its refusal for the
+// moved configuration is replayed too. An attempt under the cordon whose named
+// host hasn't named its configuration is held here instead
 // (hostConfigurationUnknown). One whose configuration stands, and whose host is
 // only closed, stays the driver's with nothing recorded. Any other Inspect
 // error fails closed: nothing is superseded, and the dispatch reservation stays
@@ -66,9 +70,9 @@ const admissionConfigurationChangedPrefix = "admission-configuration-changed-"
 // dispatch reservation for the caller to release (Engine.refuseStart).
 func (e *Engine) readmitStaleAdmission(
 	ctx context.Context, binding invocationBinding, stage domain.Stage, invocationID domain.InvocationID,
-) (reserved bool, err error) {
+) (reserved, held bool, err error) {
 	if e.admission == nil || e.admission.environment.OperatingMode != domain.ModeUnattended {
-		return false, nil
+		return false, false, nil
 	}
 	var (
 		stale domain.ExecutionAdmission
@@ -92,44 +96,32 @@ func (e *Engine) readmitStaleAdmission(
 		away, lost, err = awayConditions(ctx, tx, stale)
 		return err
 	}); err != nil {
-		return false, fmt.Errorf("read admission of invocation %q: %w", invocationID, err)
+		return false, false, fmt.Errorf("read admission of invocation %q: %w", invocationID, err)
 	}
 	// An attempt with no admission is recordAttempt's to refuse.
 	if !found || stale.OperatingMode != domain.ModeUnattended {
-		return false, nil
+		return false, false, nil
 	}
 	running := e.admission.runningConfigurationDigest(stale.Host(), stale.Backend, stale.ImageRef)
 	moved := running != stale.BackendConfigurationDigest
 	if !moved && len(away) == 0 {
-		return false, nil
+		return false, false, nil
 	}
 	reserved = stale.AuthIdentityID != nil
-	if _, err := e.driver.Inspect(ctx, invocationID); err == nil {
+	if _, err := e.driver.Inspect(ctx, invocationID); err == nil ||
+		moved && errors.Is(err, domain.ErrAdmissionConfigurationMismatch) {
 		if !moved {
-			return false, nil
+			return false, false, nil
 		}
 		if err := hostConfigurationUnknown(stale, running); err != nil {
-			return false, fmt.Errorf("invocation %q started: %w", invocationID, err)
+			return false, false, fmt.Errorf("invocation %q started: %w", invocationID, err)
 		}
-		if err := recordProductionQuarantine(ctx, e.store, e.signet, admissionConfigurationChangedPrefix,
-			binding.run.ID, binding.run.ProjectID, admissionConfigurationChangedReason(invocationID),
-		); err != nil {
-			return reserved, err
-		}
-		return reserved, fmt.Errorf("invocation %q started under backend configuration %s, this daemon yields %s for image %s: %w",
-			invocationID, stale.BackendConfigurationDigest, running, stale.ImageRef,
-			domain.ErrAdmissionConfigurationMismatch)
+		return false, true, nil
 	} else if !errors.Is(err, exec.ErrUnknownInvocation) {
-		// The driver's own re-check of a started attempt answers with the same
-		// mismatch while its host names no configuration.
-		unknown := hostConfigurationUnknown(stale, running)
-		if unknown != nil && errors.Is(err, domain.ErrAdmissionConfigurationMismatch) {
-			return false, fmt.Errorf("invocation %q started: %w", invocationID, unknown)
-		}
-		return false, fmt.Errorf("inspect invocation %q before re-admission: %w", invocationID, err)
+		return false, false, fmt.Errorf("inspect invocation %q before re-admission: %w", invocationID, err)
 	}
 	if lost {
-		return reserved, fmt.Errorf("invocation %q keeps its lost host: %w", invocationID,
+		return reserved, false, fmt.Errorf("invocation %q keeps its lost host: %w", invocationID,
 			closedHosts(stale.Host(), domain.ExecutionHostLost))
 	}
 	// A project that is not ready holds the re-admission before it is
@@ -138,15 +130,15 @@ func (e *Engine) readmitStaleAdmission(
 	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
 		return requireProjectReady(ctx, e.readinessGate, tx, binding.run.ProjectID)
 	}); err != nil {
-		return reserved, err
+		return reserved, false, err
 	}
 	fresh, _, _, err := e.admitAttemptOffers(ctx, binding, stage, invocationID)
 	if err != nil {
-		return reserved, err
+		return reserved, false, err
 	}
 	if len(away) > 0 {
 		if fresh, err = leaveHost(fresh, stale.Host(), away); err != nil {
-			return reserved, fmt.Errorf("re-admit invocation %q: %w", invocationID, err)
+			return reserved, false, fmt.Errorf("re-admit invocation %q: %w", invocationID, err)
 		}
 	}
 	// A host names its configuration while the daemon runs, so it
@@ -155,11 +147,11 @@ func (e *Engine) readmitStaleAdmission(
 	if slices.ContainsFunc(fresh.Admissions, func(offer domain.ExecutionAdmission) bool {
 		return offer.Host() == stale.Host() && offer.BackendConfigurationDigest == stale.BackendConfigurationDigest
 	}) {
-		return false, nil
+		return false, false, nil
 	}
 	// A host's recheck can begin between the read that offered it and this
 	// write, and the stored admission may name another host to classify by.
-	return reserved, e.holdOffers(ctx, e.store.Write(ctx, func(tx *store.WriteTx) error {
+	return reserved, false, e.holdOffers(ctx, e.store.Write(ctx, func(tx *store.WriteTx) error {
 		if err := requireTaskExecutionOpen(ctx, &tx.ReadTx, binding.run.ID); err != nil {
 			return err
 		}
@@ -270,6 +262,35 @@ func closedHosts(host domain.ExecutionHostID, condition domain.ExecutionHostCond
 	return errors.Join(errHostsClosed, &domain.CordonedLaunchCapError{Hold: domain.CordonedLaunchHold{
 		Hosts: []domain.CordonedLaunchHost{{HostID: host, Conditions: []domain.ExecutionHostCondition{condition}}},
 	}})
+}
+
+// refuseHeldReplay answers a refused replay of an attempt the driver holds
+// whose configuration moved (readmitStaleAdmission). It keeps the dispatch
+// reservation, because the attempt may be running.
+//
+// A driver that refuses for the moved configuration can't recover the attempt
+// under the one this daemon yields. The run keeps the backend_not_conformant
+// hold the refusal records, and one execution_failure notice tells the
+// operator why it waits. Later passes converge on the open notice, starting
+// the invocation releases it, and closing the task's workflow expires it. A
+// retryable check, such as one that couldn't reach its authority, waits as a
+// pending one does, because the restart that replaced the build emptied the
+// authority's cache. Any other refusal stands as it is.
+func (e *Engine) refuseHeldReplay(
+	ctx context.Context, entry store.QueueEntry, binding invocationBinding,
+	invocationID domain.InvocationID, refusal error,
+) error {
+	if errors.Is(refusal, domain.ErrAdmissionConfigurationMismatch) {
+		if err := recordProductionQuarantine(ctx, e.store, e.signet, admissionConfigurationChangedPrefix,
+			binding.run.ID, binding.run.ProjectID, admissionConfigurationChangedReason(invocationID),
+		); err != nil {
+			// Without the refusal, whose hold would hide this failure.
+			return fmt.Errorf("intent %q: notice of a refused replay: %w", entry.IdempotencyKey, err)
+		}
+	} else if errors.Is(refusal, stage.ErrRecoveryRetryable) {
+		refusal = errors.Join(errStartAuthorityPending, refusal)
+	}
+	return e.refuseStart(ctx, entry, invocationID, false, refusal)
 }
 
 // admissionConfigurationChangedReason is the notice's operator-facing reason.

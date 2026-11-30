@@ -6954,11 +6954,17 @@ passes the same gates a new one does and replaces the stored one, which
 moves to `superseded_execution_admissions`. A refused fresh admission
 holds as a new one would, keeps the stored admission, and is retried on a
 later pass. An attempt the driver did start may have run its writer, so
-it is never admitted again. It keeps its `backend_not_conformant` hold and
-raises one `execution_failure` attention item on its run naming the
-invocation; restarting the daemon on the configuration it started under,
-or stopping the task, ends the wait. The item is released when the
-attempt starts and expires when the task's workflow closes.
+it is never admitted again: the pass replays its start, and the driver
+answers from its intent. An attempt the driver still holds, running or
+ended, has its outbox entry marked dispatched and nothing launches. One
+the driver can't recover under the running configuration keeps its
+`backend_not_conformant` hold and its dispatch reservation, and raises one
+`execution_failure` attention item on its run naming the invocation;
+restarting the daemon on the configuration it started under, or stopping
+the task, ends the wait. The item is released when the attempt's entry is
+marked dispatched and expires when the task's workflow closes. A replay
+refused because no passed proof of the running configuration covers the
+attempt holds until one does and raises no item.
 
 The scheduled pass bounds the proofs ward holds. It keeps the images
 attempts selected or started on since the previous scheduled pass, and
