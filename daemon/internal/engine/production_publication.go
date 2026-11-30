@@ -208,15 +208,11 @@ type ProductionPublicationConfig struct {
 	// digest, which a project image reused at another commit must have been
 	// built with. Empty selects projectimage.PreparationDigest(); a test sets
 	// another value to stand for a daemon whose builder sources changed.
-	PreparationDigest domain.Digest
-	AfterVerification func() error
-	AfterPublication  func() error
-	AfterReady        func() error
-	AfterBlocked      func() error
-	// BeforeHeldCardWrite runs after a hold has read and checked its existing
-	// card and before it writes that card's next version. Production leaves it
-	// nil.
-	BeforeHeldCardWrite  func() error
+	PreparationDigest    domain.Digest
+	AfterVerification    func() error
+	AfterPublication     func() error
+	AfterReady           func() error
+	AfterBlocked         func() error
 	AfterTerminal        func() error
 	AfterTaskLockRelease func() error
 	TransitionHook       DurableTransitionHook
@@ -405,7 +401,6 @@ type productionPublicationWorkflow struct {
 	afterPublication     func() error
 	afterReady           func() error
 	afterBlocked         func() error
-	beforeHeldCardWrite  func() error
 	afterTerminal        func() error
 	afterTaskLockRelease func() error
 	transitionHook       DurableTransitionHook
@@ -573,8 +568,7 @@ func newProductionPublicationWorkflow(
 		preparationDigest:           cmp.Or(cfg.PreparationDigest, projectimage.PreparationDigest()),
 		afterVerification:           cfg.AfterVerification,
 		afterPublication:            cfg.AfterPublication, afterReady: cfg.AfterReady,
-		afterBlocked: cfg.AfterBlocked, beforeHeldCardWrite: cfg.BeforeHeldCardWrite,
-		afterTerminal:        cfg.AfterTerminal,
+		afterBlocked: cfg.AfterBlocked, afterTerminal: cfg.AfterTerminal,
 		afterTaskLockRelease: cfg.AfterTaskLockRelease,
 		transitionHook:       cfg.TransitionHook,
 	}, nil
@@ -1627,6 +1621,11 @@ func admittedProfileUnreadable(err error) (deferred, readErr error) {
 // request. Any other task completes with the definitive trust block, whose
 // rerun_trust_evaluation rebinds the run to the repository's current profile;
 // that rerun re-gates its whole binding under the new profile.
+//
+// A task that already opened another definitive block, and stopped before it
+// finished, holds too. Its card can't become the trust block, because the
+// run's milestone names it, and this route can't rebuild it to finish the
+// task: that needs the import. Failing on it instead would stop the daemon.
 func (w *productionPublicationWorkflow) endUnreadableAdmittedProfile(
 	ctx context.Context, task productionPublicationTask, cause error,
 ) (productionTaskOutcome, error) {
@@ -1652,14 +1651,50 @@ func (w *productionPublicationWorkflow) endUnreadableAdmittedProfile(
 	}); err != nil {
 		return productionTaskOutcome{}, errors.Join(cause, err)
 	}
+	facts := publishBlockFacts(domain.HoldTrustBlocked, cause)
+	other, err := w.otherBlockStands(ctx, task, held, facts)
+	if err != nil {
+		return productionTaskOutcome{}, errors.Join(cause, err)
+	}
+	if other {
+		return w.holdBlockedTask(ctx, task, held, unreadableAdmittedProfileHoldReason, domain.HoldTrustBlocked)
+	}
 	outcome, err := w.completeBlockedTask(
-		ctx, task, run, held, nil, productionBlockTrust, productionRerunnableBlockActions,
-		publishBlockFacts(domain.HoldTrustBlocked, cause),
+		ctx, task, run, held, nil, productionBlockTrust, productionRerunnableBlockActions, facts,
 	)
 	if err != nil {
 		return productionTaskOutcome{}, errors.Join(cause, err)
 	}
 	return outcome, nil
+}
+
+// otherBlockStands reports whether the task's card is a definitive block other
+// than the trust block an unreadable admitted profile ends it with.
+func (w *productionPublicationWorkflow) otherBlockStands(
+	ctx context.Context, task productionPublicationTask, held importer.Result, facts *domain.PublishBlockFacts,
+) (bool, error) {
+	recipes, err := w.recipes(ctx, task.RunID)
+	if err != nil {
+		return false, err
+	}
+	trustBlock, err := w.newBlockedItem(
+		ctx, task, held, nil, productionBlockTrust, productionRerunnableBlockActions, recipes, facts, nil)
+	if err != nil {
+		return false, err
+	}
+	var current domain.AttentionItem
+	err = w.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		current, err = tx.GetAttentionItemRecord(ctx, task.blockedItemID())
+		return err
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return recoverableBlock(current) && !compatibleTerminalItem(trustBlock, current), nil
 }
 
 const (
@@ -2673,71 +2708,46 @@ func (w *productionPublicationWorkflow) hasCompatibleReadyItem(
 }
 
 // heldCardWaits decides what a hold does with the card current already stored
-// under its identity, where item is the card the hold would write. False with
-// no error means the card is open and the hold updates it. True means the
-// card is a concluded definitive block, which the hold leaves alone.
+// under its identity, where item is the card the hold would write. True means
+// the card is a definitive block, answered or not, which the hold leaves
+// alone. False with no error means the card is any other open card, and the
+// hold updates it. An open block is left alone because the run's
+// publication_blocked milestone may already name it: a hold written over it
+// would leave that milestone without its card, and the run would not read.
 //
 // It is a Tier A gate. It re-checks the stored card's project, subject, run,
 // type, and head against the task's own, at any status, and it waits only on
 // the decision lists and reasons recoverDefinitiveBlockedTask accepts, so
-// every wait ends in that recovery or in its mismatch. Any other concluded
-// card, a concluded hold included, is a mismatch.
+// every wait ends in that recovery or in its mismatch once a pass reaches it.
+// No pass does while the task's admitted profile is unreadable
+// (endUnreadableAdmittedProfile). Any other concluded card, a concluded hold
+// included, is a mismatch.
 func heldCardWaits(current, item domain.AttentionItem) (bool, error) {
 	if current.ProjectID == item.ProjectID && current.Subject.Type == item.Subject.Type &&
 		current.Subject.ID == item.Subject.ID && current.Subject.RunID != nil &&
 		item.Subject.RunID != nil && *current.Subject.RunID == *item.Subject.RunID &&
 		current.Type == item.Type && current.PRHeadSHA == item.PRHeadSHA {
+		if recoverableBlock(current) {
+			return true, nil
+		}
 		if current.Status == domain.StatusOpen {
 			return false, nil
-		}
-		if definitiveBlockDecisions(current.RequestedDecision) && recoverableBlockReason(current.Reason) {
-			return true, nil
 		}
 	}
 	return false, fmt.Errorf("production publication hold %q disagrees with task: %w",
 		item.ID, domain.ErrParentKeyMismatch)
 }
 
-// heldCardAfterFailedUpdate decides what a hold does when its update of the
-// existing card item failed with updateErr. No error means the card was
-// answered after the hold read it, and the hold waits on that answer.
-//
-// It is part of the heldCardWaits Tier A gate. Only a stale update reads the
-// card again, and the gate then re-checks that card's identity, decisions, and
-// reason as it does on the hold's first read, so a card it refuses is a
-// mismatch here too. A card that is still open returns the stale update.
-func heldCardAfterFailedUpdate(
-	item domain.AttentionItem, updateErr error, reread func() (domain.AttentionItem, error),
-) error {
-	if !errors.Is(updateErr, store.ErrStaleWrite) {
-		return updateErr
-	}
-	current, err := reread()
-	if err != nil {
-		return errors.Join(updateErr, err)
-	}
-	waits, err := heldCardWaits(current, item)
-	if err != nil {
-		return errors.Join(updateErr, err)
-	}
-	if !waits {
-		return updateErr
-	}
-	return nil
-}
-
 // holdBlockedTask pauses a task on a cause that may clear, with the run's
 // typed hold and an open card, and retries it after the retry window.
 //
 // A card that already exists is re-checked by heldCardWaits. When it is a
-// concluded definitive block, the daemon stopped between opening that card
-// and finishing the task, and the card was answered since. The hold then
-// keeps the run's cause and the retry window and writes no card. It can't
+// definitive block, the daemon stopped between opening that card and
+// finishing the task, whether or not the card was answered since. The hold
+// then keeps the run's cause and the retry window and writes no card. It can't
 // finish the task: only recoverDefinitiveBlockedTask compares the whole card,
 // with one rebuilt from the import, and the import needs the base this hold
-// may be waiting for. The answer can also land between the card's read and its
-// update. The update is then stale, and the hold decides the same way on the
-// card it reads again.
+// may be waiting for.
 func (w *productionPublicationWorkflow) holdBlockedTask(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -2745,15 +2755,12 @@ func (w *productionPublicationWorkflow) holdBlockedTask(
 	reason string,
 	cause domain.RunHoldReason,
 ) (productionTaskOutcome, error) {
-	readCard := func() (card domain.AttentionItem, err error) {
-		err = w.store.Read(ctx, func(tx *store.ReadTx) error {
-			var err error
-			card, err = tx.GetAttentionItemRecord(ctx, task.blockedItemID())
-			return err
-		})
-		return card, err
-	}
-	current, currentErr := readCard()
+	var current domain.AttentionItem
+	currentErr := w.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		current, err = tx.GetAttentionItemRecord(ctx, task.blockedItemID())
+		return err
+	})
 	if currentErr != nil && !errors.Is(currentErr, store.ErrNotFound) {
 		return productionTaskOutcome{}, currentErr
 	}
@@ -2799,18 +2806,8 @@ func (w *productionPublicationWorkflow) holdBlockedTask(
 			item.ConversationID = current.ConversationID
 			item.CreatedAt = current.CreatedAt
 			item.ExpiresWhen = current.ExpiresWhen
-			if w.beforeHeldCardWrite != nil {
-				if err := w.beforeHeldCardWrite(); err != nil {
-					return productionTaskOutcome{}, fmt.Errorf("before production held item write: %w",
-						errors.Join(err, errProductionCrashSeam))
-				}
-			}
 			if err := w.attention.PutItem(ctx, item); err != nil {
-				if err := heldCardAfterFailedUpdate(item, err, readCard); err != nil {
-					return productionTaskOutcome{}, err
-				}
-				w.deferHeldTask(task)
-				return productionTaskOutcome{}, nil
+				return productionTaskOutcome{}, err
 			}
 		}
 	} else if err := w.attention.PutItem(ctx, item); err != nil {
@@ -3522,6 +3519,13 @@ func recoverableBlockReason(reason string) bool {
 	}, reason)
 }
 
+// recoverableBlock reports whether a card has the decisions and reason of a
+// definitive block recoverDefinitiveBlockedTask accepts. It checks nothing
+// that binds the card to a task.
+func recoverableBlock(card domain.AttentionItem) bool {
+	return definitiveBlockDecisions(card.RequestedDecision) && recoverableBlockReason(card.Reason)
+}
+
 func (w *productionPublicationWorkflow) recoverDefinitiveBlockedTask(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -3637,10 +3641,20 @@ func (w *productionPublicationWorkflow) recoverDefinitiveBlockedTask(
 	}
 	// A hold recorded while this task waited ends with it. The milestones
 	// above clear a hold only when this pass first records them, and a pass
-	// that stopped later than its card, or a rerun's, already has.
+	// that stopped later than its card, or a rerun's, already has. A run has
+	// one hold, and other unfinished work may have recorded it, so only a hold
+	// that names one of this task's own invocations is cleared here.
 	if err := w.store.Write(ctx, func(tx *store.WriteTx) error {
-		if err := tx.ClearRunHold(ctx, task.RunID); err != nil {
+		hold, held, err := tx.GetRunHold(ctx, task.RunID)
+		if err != nil {
 			return err
+		}
+		if held && hold.InvocationID != nil &&
+			(*hold.InvocationID == task.PublicationID ||
+				*hold.InvocationID == task.verificationInvocationID()) {
+			if err := tx.ClearRunHold(ctx, task.RunID); err != nil {
+				return err
+			}
 		}
 		return tx.MarkOutboxDispatched(ctx, task.intentKey())
 	}); err != nil {

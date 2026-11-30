@@ -3,7 +3,8 @@ package integration_test
 import (
 	"database/sql"
 	"errors"
-	"reflect"
+	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -450,6 +451,27 @@ func stopAfterTerminal(lost error) productionCrashSeams {
 	}}
 }
 
+// stopBlockedTask blocks a run on its verification and stops the daemon at
+// seams, before the blocked task finishes. It returns the open block card.
+func stopBlockedTask(
+	t *testing.T, seams func(error) productionCrashSeams,
+) (*productionPublicationHarness, signet.AttentionItemSnapshot) {
+	t.Helper()
+	p := newProductionPublicationHarness(t, "")
+	p.startAndRecordExport(t)
+	p.room.fail = true
+	lost := errors.New("stop before the blocked task finishes")
+	p.workflow = p.newEngine(t, seams(lost), true)
+	if _, err := p.reconcileLanes(); !errors.Is(err, lost) {
+		t.Fatalf("interrupted pass: %v, want the seam's error", err)
+	}
+	blocked, err := p.attention.GetAttentionItem(p.ctx, domain.ProductionBlockedItemID(p.runID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p, blocked
+}
+
 // TestHoldOverADecidedBlockWaits: the daemon dies after a block's card opens
 // and before its task finishes, the owner answers with a rerun, and the
 // restarted lane can't reach the recovery because an earlier step is refused.
@@ -469,19 +491,8 @@ func TestHoldOverADecidedBlockWaits(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			p := newProductionPublicationHarness(t, "")
-			p.startAndRecordExport(t)
-			p.room.fail = true
-			lost := errors.New("stop before the blocked task finishes")
-			p.workflow = p.newEngine(t, tc.seams(lost), true)
-			if _, err := p.reconcileLanes(); !errors.Is(err, lost) {
-				t.Fatalf("interrupted pass: %v, want the seam's error", err)
-			}
-			blockedID := domain.ProductionBlockedItemID(p.runID)
-			blocked, err := p.attention.GetAttentionItem(p.ctx, blockedID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			p, blocked := stopBlockedTask(t, tc.seams)
+			blockedID := blocked.Item.ID
 			repairPublicationTrustProfile(t, p)
 			const commandID = "rerun-over-refusal"
 			submitPublicationRerun(t, p, blocked, commandID)
@@ -489,7 +500,7 @@ func TestHoldOverADecidedBlockWaits(t *testing.T) {
 			p.restartDurableState(t)
 			p.workflow = p.newEngine(t, productionCrashSeams{}, true)
 			tc.step.refuse(p, true)
-			assertDecidedBlockWaits(t, p, blockedID, tc.step.cause,
+			assertBlockWaits(t, p, blockedID, domain.StatusResolved, tc.step.cause,
 				"production-publication/"+string(p.runID),
 				signet.PublicationReevaluationKey(p.runID, commandID))
 			if _, err := p.attention.GetRun(p.ctx, p.runID); err != nil {
@@ -508,6 +519,142 @@ func TestHoldOverADecidedBlockWaits(t *testing.T) {
 
 			assertWaitingBlockFinishes(t, p, tc.step)
 			publishThroughRerun(t, p)
+		})
+	}
+}
+
+// TestHoldOverAnOpenBlockWaits: the same restart with the card unanswered. The
+// hold leaves the card alone, so the run still reads beside its recorded
+// block, and the task finishes without a hold (#3889). The daemon stops before
+// or after the terminal record, because only a newly recorded milestone clears
+// a hold by itself.
+func TestHoldOverAnOpenBlockWaits(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		seams func(error) productionCrashSeams
+	}{
+		{"milestone recorded", stopAfterBlocked},
+		{"terminal recorded", stopAfterTerminal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p, blocked := stopBlockedTask(t, tc.seams)
+			before, err := p.attention.GetRun(p.ctx, p.runID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.restartDurableState(t)
+			p.workflow = p.newEngine(t, productionCrashSeams{}, true)
+			missingBase.refuse(p, true)
+			assertBlockWaits(t, p, blocked.Item.ID, domain.StatusOpen, missingBase.cause,
+				"production-publication/"+string(p.runID))
+			assertRunReadable(t, p, before.Run.Outcome, before.Run.Lifecycle)
+
+			assertWaitingBlockFinishes(t, p, missingBase)
+		})
+	}
+}
+
+// TestUnreadableProfileOverAWaitingBlockHolds: while a block waits, a new build
+// can stop reading the profile its run was admitted under. The task can't end
+// in that route's trust block, because the run already records another, so it
+// keeps waiting with no lane error, which would stop the daemon.
+func TestUnreadableProfileOverAWaitingBlockHolds(t *testing.T) {
+	t.Parallel()
+	for _, decided := range []bool{false, true} {
+		t.Run(fmt.Sprintf("decided %t", decided), func(t *testing.T) {
+			t.Parallel()
+			p, blocked := stopBlockedTask(t, stopAfterTerminal)
+			status := domain.StatusOpen
+			if decided {
+				status = domain.StatusResolved
+				repairPublicationTrustProfile(t, p)
+				submitPublicationRerun(t, p, blocked, "rerun-before-unreadable-profile")
+			}
+			p.restartDurableState(t)
+			p.workflow = p.newEngine(t, productionCrashSeams{}, true)
+			missingBase.refuse(p, true)
+			row := "production-publication/" + string(p.runID)
+			assertBlockWaits(t, p, blocked.Item.ID, status, missingBase.cause, row)
+			missingBase.refuse(p, false)
+			staleAdmittedTrustProfile(t, p)
+			assertBlockWaits(t, p, blocked.Item.ID, status, domain.HoldTrustBlocked, row)
+			if _, err := p.attention.GetRun(p.ctx, p.runID); err != nil {
+				t.Fatalf("waiting run doesn't read: %v", err)
+			}
+			if refs, prs := p.forge.Counts(); refs != 0 || prs != 0 {
+				t.Fatalf("unreadable profile reached the forge: %d refs, %d PRs", refs, prs)
+			}
+		})
+	}
+}
+
+// TestUnreadableProfileEndsAHeldTask: a hold's card is no block, so the same
+// build still ends its run in the trust block.
+func TestUnreadableProfileEndsAHeldTask(t *testing.T) {
+	t.Parallel()
+	p := newProductionPublicationHarness(t, "")
+	p.startAndRecordExport(t)
+	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
+	missingBase.refuse(p, true)
+	if result, err := p.reconcileLanes(); err != nil || result.BlockedItemsCreated != 1 {
+		t.Fatalf("pass over a refused step = %#v, %v, want a hold", result, err)
+	}
+	staleAdmittedTrustProfile(t, p)
+	p.now = p.now.Add(time.Minute)
+	if result, err := p.reconcileLanes(); err != nil || result.PublicationTasksCompleted != 1 {
+		t.Fatalf("pass under an unreadable profile = %#v, %v, want the task ended", result, err)
+	}
+	card, err := p.attention.GetAttentionItem(p.ctx, domain.ProductionBlockedItemID(p.runID))
+	if err != nil || card.Item.Reason != domain.PublicationBlockTrust || signet.PublicationHoldDecision(card.Item) {
+		t.Fatalf("ended task's card = %#v, %v, want the trust block", card.Item, err)
+	}
+}
+
+// TestWaitingBlockClearsOnlyItsOwnHold: a run has one hold, so other
+// unfinished work can replace the waiting task's. The finishing task clears a
+// hold that names its publication or its verification and leaves any other.
+// Both milestones are already recorded, so nothing else clears one.
+func TestWaitingBlockClearsOnlyItsOwnHold(t *testing.T) {
+	t.Parallel()
+	other := domain.InvocationID("inv-other-unfinished-work")
+	for _, tc := range []struct {
+		name       string
+		invocation func(*productionPublicationHarness) *domain.InvocationID
+		cleared    bool
+	}{
+		{"publication", func(p *productionPublicationHarness) *domain.InvocationID {
+			id := domain.ProductionPublicationInvocationID(p.runID)
+			return &id
+		}, true},
+		{"verification", func(p *productionPublicationHarness) *domain.InvocationID {
+			id := domain.InvocationID("verify-production-" + string(p.runID))
+			return &id
+		}, true},
+		{"other work", func(*productionPublicationHarness) *domain.InvocationID { return &other }, false},
+		{"no invocation", func(*productionPublicationHarness) *domain.InvocationID { return nil }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p, blocked := stopBlockedTask(t, stopAfterTerminal)
+			p.restartDurableState(t)
+			p.workflow = p.newEngine(t, productionCrashSeams{}, true)
+			missingBase.refuse(p, true)
+			assertBlockWaits(t, p, blocked.Item.ID, domain.StatusOpen, missingBase.cause,
+				"production-publication/"+string(p.runID))
+			if err := p.store.Write(p.ctx, func(tx *store.WriteTx) error {
+				return tx.RecordRunHold(p.ctx, domain.RunHoldObservation{
+					RunID: p.runID, InvocationID: tc.invocation(p), Reason: domain.HoldInputUnavailable,
+					FirstObservedAt: p.now, LastObservedAt: p.now,
+				})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			finishWaitingBlock(t, p, missingBase)
+			if hold := runHold(t, p); (hold == nil) != tc.cleared {
+				t.Fatalf("finished task left hold %#v, want it cleared: %v", hold, tc.cleared)
+			}
 		})
 	}
 }
@@ -548,101 +695,24 @@ func TestHoldOverADecidedRerunBlockWaits(t *testing.T) {
 	p.restartDurableState(t)
 	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
 	missingBase.refuse(p, true)
-	assertDecidedBlockWaits(t, p, blockedID, missingBase.cause,
+	assertBlockWaits(t, p, blockedID, domain.StatusResolved, missingBase.cause,
 		signet.PublicationReevaluationKey(p.runID, first),
 		signet.PublicationReevaluationKey(p.runID, second))
 	assertWaitingBlockFinishes(t, p, missingBase)
 	publishThroughRerun(t, p)
 }
 
-// TestAnswerDuringAHoldsCardWriteWaits: a hold meets its run's open definitive
-// block, and the owner answers it after the hold reads the card and before it
-// writes the card's next version. The pass waits on the answered card as if
-// the answer had come before the read (#3888).
-func TestAnswerDuringAHoldsCardWriteWaits(t *testing.T) {
-	t.Parallel()
-	p := newProductionPublicationHarness(t, "")
-	p.startAndRecordExport(t)
-	p.room.fail = true
-	lost := errors.New("stop before the blocked task finishes")
-	p.workflow = p.newEngine(t, stopAfterBlocked(lost), true)
-	if _, err := p.reconcileLanes(); !errors.Is(err, lost) {
-		t.Fatalf("interrupted pass: %v, want the seam's error", err)
-	}
-	blockedID := domain.ProductionBlockedItemID(p.runID)
-	blocked, err := p.attention.GetAttentionItem(p.ctx, blockedID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p.room.fail = false
-	p.restartDurableState(t)
-	opened, release := make(chan struct{}), make(chan struct{})
-	var openOnce, releaseOnce sync.Once
-	p.workflow = p.newEngine(t, productionCrashSeams{beforeHeldCardWrite: func() error {
-		openOnce.Do(func() { close(opened) })
-		<-release
-		return nil
-	}}, true)
-	missingBase.refuse(p, true)
-	type passResult struct {
-		result engine.ReconcileResult
-		err    error
-	}
-	finished := make(chan passResult, 1)
-	var pass sync.WaitGroup
-	pass.Go(func() {
-		result, err := p.reconcileLanes()
-		finished <- passResult{result, err}
-	})
-	// A failed assertion must not leave the pass holding the store.
-	t.Cleanup(func() {
-		releaseOnce.Do(func() { close(release) })
-		pass.Wait()
-	})
-	select {
-	case <-opened:
-	case pass := <-finished:
-		t.Fatalf("pass ended before the hold's card write: %#v, %v", pass.result, pass.err)
-	}
-
-	repairPublicationTrustProfile(t, p)
-	const commandID = "rerun-during-hold-write"
-	submitPublicationRerun(t, p, blocked, commandID)
-	answered, err := p.attention.GetAttentionItem(p.ctx, blockedID)
-	if err != nil || answered.Item.Status != domain.StatusResolved ||
-		answered.Item.ItemVersion <= blocked.Item.ItemVersion {
-		t.Fatalf("answered block = %#v, %v, want it resolved at a later version", answered, err)
-	}
-	releaseOnce.Do(func() { close(release) })
-	if pass := <-finished; pass.err != nil || pass.result != (engine.ReconcileResult{}) {
-		t.Fatalf("pass over an answered card = %#v, %v, want no work and no error", pass.result, pass.err)
-	}
-	if card, err := p.attention.GetAttentionItem(p.ctx, blockedID); err != nil ||
-		!reflect.DeepEqual(card.Item, answered.Item) {
-		t.Fatalf("waiting changed the answered block to %#v, %v", card, err)
-	}
-	assertRowPending(t, p, "production-publication/"+string(p.runID))
-	assertRowPending(t, p, signet.PublicationReevaluationKey(p.runID, commandID))
-	if hold := runHold(t, p); hold == nil || hold.Reason != missingBase.cause {
-		t.Fatalf("waiting run's hold = %#v, want %s", hold, missingBase.cause)
-	}
-
-	// The next pass is inside the retry window the wait set.
-	assertWaitingBlockFinishes(t, p, missingBase)
-	publishThroughRerun(t, p)
-}
-
-// assertDecidedBlockWaits runs two due passes over a refused step and checks
-// that both leave the decided card and the rows alone, keep the run's cause,
-// and return no error.
-func assertDecidedBlockWaits(
+// assertBlockWaits runs two due passes over a refused step and checks that
+// both leave the block card and the rows alone, keep the run's cause, and
+// return no error.
+func assertBlockWaits(
 	t *testing.T, p *productionPublicationHarness, blockedID domain.ItemID,
-	cause domain.RunHoldReason, rows ...string,
+	status domain.ItemStatus, cause domain.RunHoldReason, rows ...string,
 ) {
 	t.Helper()
-	decided, err := p.attention.GetAttentionItem(p.ctx, blockedID)
-	if err != nil || decided.Item.Status != domain.StatusResolved {
-		t.Fatalf("decided block = %#v, %v", decided, err)
+	block, err := p.attention.GetAttentionItem(p.ctx, blockedID)
+	if err != nil || block.Item.Status != status {
+		t.Fatalf("block = %#v, %v, want it %s", block, err, status)
 	}
 	for range 2 {
 		p.now = p.now.Add(time.Minute)
@@ -650,9 +720,11 @@ func assertDecidedBlockWaits(
 		if err != nil || waited != (engine.ReconcileResult{}) {
 			t.Fatalf("pass over a refused step = %#v, %v, want no work and no error", waited, err)
 		}
-		if card, err := p.attention.GetAttentionItem(p.ctx, blockedID); err != nil ||
-			card.Item.Status != domain.StatusResolved || card.Item.ItemVersion != decided.Item.ItemVersion {
-			t.Fatalf("waiting changed the decided block to %#v, %v", card, err)
+		card, err := p.attention.GetAttentionItem(p.ctx, blockedID)
+		if err != nil || card.Item.Status != status || card.Item.ItemVersion != block.Item.ItemVersion ||
+			card.Item.Reason != block.Item.Reason ||
+			!slices.Equal(card.Item.RequestedDecision, block.Item.RequestedDecision) {
+			t.Fatalf("waiting changed the block to %#v, %v", card, err)
 		}
 		for _, row := range rows {
 			assertRowPending(t, p, row)
@@ -663,9 +735,9 @@ func assertDecidedBlockWaits(
 	}
 }
 
-// assertWaitingBlockFinishes ends the refusal and checks that the next due
-// pass finishes the blocked task and leaves its run without a hold.
-func assertWaitingBlockFinishes(t *testing.T, p *productionPublicationHarness, step refusedStep) {
+// finishWaitingBlock ends the refusal and checks that the next due pass
+// finishes the blocked task.
+func finishWaitingBlock(t *testing.T, p *productionPublicationHarness, step refusedStep) {
 	t.Helper()
 	step.refuse(p, false)
 	if early, err := p.reconcileLanes(); err != nil || early.PublicationTasksCompleted != 0 {
@@ -676,6 +748,13 @@ func assertWaitingBlockFinishes(t *testing.T, p *productionPublicationHarness, s
 	if err != nil || recovered.PublicationTasksCompleted != 1 || recovered.BlockedItemsCreated != 1 {
 		t.Fatalf("pass after the refusal cleared = %#v, %v, want the blocked task finished", recovered, err)
 	}
+}
+
+// assertWaitingBlockFinishes is finishWaitingBlock for a run whose hold is the
+// task's own, and checks that the hold ends with the task.
+func assertWaitingBlockFinishes(t *testing.T, p *productionPublicationHarness, step refusedStep) {
+	t.Helper()
+	finishWaitingBlock(t, p, step)
 	if hold := runHold(t, p); hold != nil {
 		t.Fatalf("finished task left its run's hold %#v", hold)
 	}
