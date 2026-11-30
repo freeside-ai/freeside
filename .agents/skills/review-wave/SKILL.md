@@ -1,6 +1,17 @@
 ---
 name: review-wave
-description: Generate the fresh-context adversarial review prompt for a merged wave of the docs/plan.md §11 coordination table, or for an ad hoc tracker's merged units. Derive the tracker's merged units, their PRs, and the documents that state their guarantees, then emit one self-contained, vendor-neutral prompt for the human to hand to an external reviewing agent (typically Codex). Use when the user asks to "review wave N", "generate the wave N review prompt", "run the wave exit review", "review tracker #N", or "run another review round on wave N". Not for executing the review itself, not for reviewing an individual PR, and not for the §7 production review stage (that is daemon runtime, not development process).
+description: >-
+  Generate the fresh-context adversarial review prompt for a merged wave
+  of the docs/plan.md §11 coordination table, or for an ad hoc tracker's
+  merged units. Derive the tracker's merged units, their PRs, and the
+  documents that state their guarantees, then emit one self-contained,
+  vendor-neutral prompt for the human to hand to an external reviewing
+  agent (typically Codex). Use when the user asks to "review wave N",
+  "generate the wave N review prompt", "run the wave exit review",
+  "review tracker #N", or "run another review round on wave N". Not for
+  executing the review itself, not for reviewing an individual PR, and
+  not for the §7 production review stage (that is daemon runtime, not
+  development process).
 ---
 
 # Exit Review Prompt
@@ -92,7 +103,10 @@ in order:
    is still merged code in scope. Sweep merged PRs over the tracker's
    date range for closing references to its units and to any issue a
    unit PR pulled in. In a later round, also map the merged PRs that
-   closed earlier rounds' findings; steps 6 and 7 cover them too.
+   closed earlier rounds' findings; steps 6 and 7 cover them too. A
+   preparation unit closed as completed has no PR and changed no code,
+   so it adds nothing to review: leave it out of the units that the
+   round, the steps below, and the prompt cover.
 3. Each unit issue end to end. The issue is the work contract, so its
    Acceptance fixture/test list and Non-goals are spec the hunt targets
    must carry even where docs/plan.md never repeats them. Then read
@@ -144,10 +158,13 @@ in order:
 
 ## Preconditions (Stop on Failure)
 
-- Every unit in the tracker's Units list is closed by a merged PR.
-  Stragglers mean the work isn't ready for review; list them and stop.
-  Entries under `### Owner-run` aren't units: report an open one as an
-  unresolved maintainer item and continue.
+- Every unit in the tracker's Units list is closed by a merged PR. A
+  preparation unit (`docs/coordination.md`, Tracking Issues, Proofs)
+  counts as merged once it closes as completed; one that is open, or
+  closed for any other reason, is a straggler. Stragglers mean the work
+  isn't ready for review; list them and stop. Entries under
+  `### Owner-run` aren't units: report an open one as an unresolved
+  maintainer item and continue.
 
 A wave's declared close condition need not be fully satisfied (a close
 condition can depend on post-review events, e.g. a first production
