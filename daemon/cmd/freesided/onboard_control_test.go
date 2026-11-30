@@ -297,6 +297,7 @@ type daemonOnboardOptions struct {
 	extraRepos    []onboardGitHubRepo
 	readinessGate engine.ProjectReadinessGate
 	onboardDeps   onboardControlDeps
+	wrapControl   func(http.Handler) http.Handler // wraps every control-socket request
 	sourceDir     string
 	commitSHA     string
 	recipePath    string
@@ -532,6 +533,9 @@ func newDaemonOnboardFixture(t *testing.T, opts daemonOnboardOptions) *daemonOnb
 		ProjectReadinessGate: opts.readinessGate,
 		Onboard:              host,
 	})
+	if opts.wrapControl != nil {
+		pairing.server.Handler = opts.wrapControl(pairing.server.Handler)
+	}
 	if err := pairing.publish(); err != nil {
 		t.Fatal(err)
 	}
@@ -1991,6 +1995,7 @@ func TestOnboardInDaemonRefusesConcurrentCommand(t *testing.T) {
 	sawCancel := make(chan struct{})
 	releaseUnwind := make(chan struct{})
 	var calls atomic.Int32
+	var controlRequests sync.WaitGroup
 	f := newDaemonOnboardFixture(t, daemonOnboardOptions{
 		builderHook: func(ctx context.Context, _ io.Writer) error {
 			if calls.Add(1) > 1 {
@@ -2001,6 +2006,13 @@ func TestOnboardInDaemonRefusesConcurrentCommand(t *testing.T) {
 			close(sawCancel)
 			<-releaseUnwind
 			return ctx.Err()
+		},
+		wrapControl: func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				controlRequests.Add(1)
+				defer controlRequests.Done()
+				next.ServeHTTP(w, r)
+			})
 		},
 	})
 	f.github.setGranted(onboardTestServedRepoID, onboardTestNewRepoID)
@@ -2052,6 +2064,9 @@ func TestOnboardInDaemonRefusesConcurrentCommand(t *testing.T) {
 	if err := <-cmd1Done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled command 1 = %v, want context.Canceled", err)
 	}
+	// A canceled client returns without waiting for the daemon, which frees the
+	// onboarding slot only as command 1's handler returns.
+	controlRequests.Wait()
 	var outAfter bytes.Buffer
 	if err := runOnboardCommand(t.Context(), secondArgs, &outAfter, io.Discard); err != nil {
 		t.Fatalf("onboard after first unwound: %v", err)
