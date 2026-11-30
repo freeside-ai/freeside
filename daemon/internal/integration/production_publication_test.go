@@ -102,14 +102,15 @@ func (r *productionRoom) Run(
 }
 
 type productionCrashSeams struct {
-	reviewRecovery    func(context.Context) error
-	transitionHook    engine.DurableTransitionHook
-	afterVerification func() error
-	afterPublication  func() error
-	afterReady        func() error
-	afterBlocked      func() error
-	afterTerminal     func() error
-	afterLockRelease  func() error
+	reviewRecovery      func(context.Context) error
+	transitionHook      engine.DurableTransitionHook
+	afterVerification   func() error
+	afterPublication    func() error
+	afterReady          func() error
+	afterBlocked        func() error
+	beforeHeldCardWrite func() error
+	afterTerminal       func() error
+	afterLockRelease    func() error
 }
 
 type faultReviewSource struct {
@@ -1044,6 +1045,7 @@ func (p *productionPublicationHarness) newEngineForMode(
 			AfterVerification:   seams.afterVerification,
 			AfterPublication:    seams.afterPublication,
 			AfterReady:          seams.afterReady, AfterBlocked: seams.afterBlocked,
+			BeforeHeldCardWrite:  seams.beforeHeldCardWrite,
 			AfterTerminal:        seams.afterTerminal,
 			AfterTaskLockRelease: seams.afterLockRelease,
 			TransitionHook:       seams.transitionHook,
