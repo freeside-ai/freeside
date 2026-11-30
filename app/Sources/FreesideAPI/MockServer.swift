@@ -2110,13 +2110,15 @@ public actor MockServer {
             _ = try chosenSelection(choice, commandID: command.command_id)
         }
         // signet applyDeclareHostLost: the bound host must be listed,
-        // unreachable, and not already lost. The daemon also compares the
-        // binding with the launches the host holds; the mock keeps no launch
-        // records, so a binding over a still-unreachable host is accepted.
+        // unreachable or on another build, and not already lost. The daemon
+        // also compares the binding with the launches the host holds; the
+        // mock keeps no launch records, so it accepts any binding over a host
+        // that passes those checks.
         if payload.action == .declare_host_lost {
             guard let hostID = current.item.host_loss_binding?.value1.host_id,
                 let conditions = executionHosts.first(where: { $0.id == hostID })?.conditions.map(\.condition),
-                conditions.contains(.unreachable), !conditions.contains(.lost)
+                conditions.contains(.unreachable) || conditions.contains(.other_build),
+                !conditions.contains(.lost)
             else {
                 throw MalformedCommandError(
                     commandID: command.command_id,

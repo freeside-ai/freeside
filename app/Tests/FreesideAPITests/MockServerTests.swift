@@ -131,10 +131,21 @@ import Testing
 
     /// Declaring a host lost (signet applyDeclareHostLost) adds the condition
     /// to the bound host under the next revision and concludes the notice,
-    /// which keeps its binding.
-    @Test func declaringAHostLostMarksTheHostAndConcludesTheNotice() async throws {
+    /// which keeps its binding. Either state that puts a host out of reach is
+    /// enough, whichever one the notice was raised for.
+    @Test(arguments: [.unreachable, .other_build] as [Components.Schemas.ExecutionHostCondition])
+    func declaringAHostLostMarksTheHostAndConcludesTheNotice(
+        _ condition: Components.Schemas.ExecutionHostCondition
+    ) async throws {
         let server = await MockServer.severalHosts()
         let client = APIClientFactory.mock(server: server)
+        await server.setExecutionHosts(
+            ExecutionHostFixtures.hosts().map { host in
+                guard host.id == ExecutionHostFixtures.atticID else { return host }
+                var host = host
+                host.conditions = [.init(condition: condition, since: RunFixtures.screenshotInstant)]
+                return host
+            })
         let notice = ExecutionHostFixtures.unreachableNotice()
         let before = try await client.getSyncRevision().ok.body.json.revision
 
@@ -144,7 +155,7 @@ import Testing
 
         let hosts = try await client.listExecutionHosts().ok.body.json
         let lost = try #require(hosts.first { $0.id == ExecutionHostFixtures.atticID })
-        #expect(lost.conditions.map(\.condition) == [.unreachable, .lost])
+        #expect(lost.conditions.map(\.condition) == [condition, .lost])
         #expect(try await client.getSyncRevision().ok.body.json.revision == before + 1)
         let item = try await client.getAttentionItem(path: .init(item_id: notice.item.id)).ok.body.json.item
         #expect(item.status == .resolved)
@@ -159,6 +170,7 @@ import Testing
             ("a host that answers", []),
             ("a host in another condition", [.no_desktop_session]),
             ("a host already lost", [.unreachable, .lost]),
+            ("a host on another build already lost", [.other_build, .lost]),
         ] as [(String, [Components.Schemas.ExecutionHostCondition]?)])
     func declaringAHostLostRefuses(
         _ name: String, _ conditions: [Components.Schemas.ExecutionHostCondition]?
