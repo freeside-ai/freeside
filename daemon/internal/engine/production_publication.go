@@ -208,11 +208,15 @@ type ProductionPublicationConfig struct {
 	// digest, which a project image reused at another commit must have been
 	// built with. Empty selects projectimage.PreparationDigest(); a test sets
 	// another value to stand for a daemon whose builder sources changed.
-	PreparationDigest    domain.Digest
-	AfterVerification    func() error
-	AfterPublication     func() error
-	AfterReady           func() error
-	AfterBlocked         func() error
+	PreparationDigest domain.Digest
+	AfterVerification func() error
+	AfterPublication  func() error
+	AfterReady        func() error
+	AfterBlocked      func() error
+	// BeforeHeldCardWrite runs after a hold has read and checked its existing
+	// card and before it writes that card's next version. Production leaves it
+	// nil.
+	BeforeHeldCardWrite  func() error
 	AfterTerminal        func() error
 	AfterTaskLockRelease func() error
 	TransitionHook       DurableTransitionHook
@@ -401,6 +405,7 @@ type productionPublicationWorkflow struct {
 	afterPublication     func() error
 	afterReady           func() error
 	afterBlocked         func() error
+	beforeHeldCardWrite  func() error
 	afterTerminal        func() error
 	afterTaskLockRelease func() error
 	transitionHook       DurableTransitionHook
@@ -568,7 +573,8 @@ func newProductionPublicationWorkflow(
 		preparationDigest:           cmp.Or(cfg.PreparationDigest, projectimage.PreparationDigest()),
 		afterVerification:           cfg.AfterVerification,
 		afterPublication:            cfg.AfterPublication, afterReady: cfg.AfterReady,
-		afterBlocked: cfg.AfterBlocked, afterTerminal: cfg.AfterTerminal,
+		afterBlocked: cfg.AfterBlocked, beforeHeldCardWrite: cfg.BeforeHeldCardWrite,
+		afterTerminal:        cfg.AfterTerminal,
 		afterTaskLockRelease: cfg.AfterTaskLockRelease,
 		transitionHook:       cfg.TransitionHook,
 	}, nil
@@ -2692,6 +2698,34 @@ func heldCardWaits(current, item domain.AttentionItem) (bool, error) {
 		item.ID, domain.ErrParentKeyMismatch)
 }
 
+// heldCardAfterFailedUpdate decides what a hold does when its update of the
+// existing card item failed with updateErr. No error means the card was
+// answered after the hold read it, and the hold waits on that answer.
+//
+// It is part of the heldCardWaits Tier A gate. Only a stale update reads the
+// card again, and the gate then re-checks that card's identity, decisions, and
+// reason as it does on the hold's first read, so a card it refuses is a
+// mismatch here too. A card that is still open returns the stale update.
+func heldCardAfterFailedUpdate(
+	item domain.AttentionItem, updateErr error, reread func() (domain.AttentionItem, error),
+) error {
+	if !errors.Is(updateErr, store.ErrStaleWrite) {
+		return updateErr
+	}
+	current, err := reread()
+	if err != nil {
+		return errors.Join(updateErr, err)
+	}
+	waits, err := heldCardWaits(current, item)
+	if err != nil {
+		return errors.Join(updateErr, err)
+	}
+	if !waits {
+		return updateErr
+	}
+	return nil
+}
+
 // holdBlockedTask pauses a task on a cause that may clear, with the run's
 // typed hold and an open card, and retries it after the retry window.
 //
@@ -2701,7 +2735,9 @@ func heldCardWaits(current, item domain.AttentionItem) (bool, error) {
 // keeps the run's cause and the retry window and writes no card. It can't
 // finish the task: only recoverDefinitiveBlockedTask compares the whole card,
 // with one rebuilt from the import, and the import needs the base this hold
-// may be waiting for.
+// may be waiting for. The answer can also land between the card's read and its
+// update. The update is then stale, and the hold decides the same way on the
+// card it reads again.
 func (w *productionPublicationWorkflow) holdBlockedTask(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -2709,12 +2745,15 @@ func (w *productionPublicationWorkflow) holdBlockedTask(
 	reason string,
 	cause domain.RunHoldReason,
 ) (productionTaskOutcome, error) {
-	var current domain.AttentionItem
-	currentErr := w.store.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		current, err = tx.GetAttentionItemRecord(ctx, task.blockedItemID())
-		return err
-	})
+	readCard := func() (card domain.AttentionItem, err error) {
+		err = w.store.Read(ctx, func(tx *store.ReadTx) error {
+			var err error
+			card, err = tx.GetAttentionItemRecord(ctx, task.blockedItemID())
+			return err
+		})
+		return card, err
+	}
+	current, currentErr := readCard()
 	if currentErr != nil && !errors.Is(currentErr, store.ErrNotFound) {
 		return productionTaskOutcome{}, currentErr
 	}
@@ -2760,8 +2799,18 @@ func (w *productionPublicationWorkflow) holdBlockedTask(
 			item.ConversationID = current.ConversationID
 			item.CreatedAt = current.CreatedAt
 			item.ExpiresWhen = current.ExpiresWhen
+			if w.beforeHeldCardWrite != nil {
+				if err := w.beforeHeldCardWrite(); err != nil {
+					return productionTaskOutcome{}, fmt.Errorf("before production held item write: %w",
+						errors.Join(err, errProductionCrashSeam))
+				}
+			}
 			if err := w.attention.PutItem(ctx, item); err != nil {
-				return productionTaskOutcome{}, err
+				if err := heldCardAfterFailedUpdate(item, err, readCard); err != nil {
+					return productionTaskOutcome{}, err
+				}
+				w.deferHeldTask(task)
+				return productionTaskOutcome{}, nil
 			}
 		}
 	} else if err := w.attention.PutItem(ctx, item); err != nil {

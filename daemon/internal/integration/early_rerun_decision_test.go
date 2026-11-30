@@ -3,6 +3,7 @@ package integration_test
 import (
 	"database/sql"
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -550,6 +551,83 @@ func TestHoldOverADecidedRerunBlockWaits(t *testing.T) {
 	assertDecidedBlockWaits(t, p, blockedID, missingBase.cause,
 		signet.PublicationReevaluationKey(p.runID, first),
 		signet.PublicationReevaluationKey(p.runID, second))
+	assertWaitingBlockFinishes(t, p, missingBase)
+	publishThroughRerun(t, p)
+}
+
+// TestAnswerDuringAHoldsCardWriteWaits: a hold meets its run's open definitive
+// block, and the owner answers it after the hold reads the card and before it
+// writes the card's next version. The pass waits on the answered card as if
+// the answer had come before the read (#3888).
+func TestAnswerDuringAHoldsCardWriteWaits(t *testing.T) {
+	t.Parallel()
+	p := newProductionPublicationHarness(t, "")
+	p.startAndRecordExport(t)
+	p.room.fail = true
+	lost := errors.New("stop before the blocked task finishes")
+	p.workflow = p.newEngine(t, stopAfterBlocked(lost), true)
+	if _, err := p.reconcileLanes(); !errors.Is(err, lost) {
+		t.Fatalf("interrupted pass: %v, want the seam's error", err)
+	}
+	blockedID := domain.ProductionBlockedItemID(p.runID)
+	blocked, err := p.attention.GetAttentionItem(p.ctx, blockedID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.room.fail = false
+	p.restartDurableState(t)
+	opened, release := make(chan struct{}), make(chan struct{})
+	var openOnce, releaseOnce sync.Once
+	p.workflow = p.newEngine(t, productionCrashSeams{beforeHeldCardWrite: func() error {
+		openOnce.Do(func() { close(opened) })
+		<-release
+		return nil
+	}}, true)
+	missingBase.refuse(p, true)
+	type passResult struct {
+		result engine.ReconcileResult
+		err    error
+	}
+	finished := make(chan passResult, 1)
+	var pass sync.WaitGroup
+	pass.Go(func() {
+		result, err := p.reconcileLanes()
+		finished <- passResult{result, err}
+	})
+	// A failed assertion must not leave the pass holding the store.
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		pass.Wait()
+	})
+	select {
+	case <-opened:
+	case pass := <-finished:
+		t.Fatalf("pass ended before the hold's card write: %#v, %v", pass.result, pass.err)
+	}
+
+	repairPublicationTrustProfile(t, p)
+	const commandID = "rerun-during-hold-write"
+	submitPublicationRerun(t, p, blocked, commandID)
+	answered, err := p.attention.GetAttentionItem(p.ctx, blockedID)
+	if err != nil || answered.Item.Status != domain.StatusResolved ||
+		answered.Item.ItemVersion <= blocked.Item.ItemVersion {
+		t.Fatalf("answered block = %#v, %v, want it resolved at a later version", answered, err)
+	}
+	releaseOnce.Do(func() { close(release) })
+	if pass := <-finished; pass.err != nil || pass.result != (engine.ReconcileResult{}) {
+		t.Fatalf("pass over an answered card = %#v, %v, want no work and no error", pass.result, pass.err)
+	}
+	if card, err := p.attention.GetAttentionItem(p.ctx, blockedID); err != nil ||
+		!reflect.DeepEqual(card.Item, answered.Item) {
+		t.Fatalf("waiting changed the answered block to %#v, %v", card, err)
+	}
+	assertRowPending(t, p, "production-publication/"+string(p.runID))
+	assertRowPending(t, p, signet.PublicationReevaluationKey(p.runID, commandID))
+	if hold := runHold(t, p); hold == nil || hold.Reason != missingBase.cause {
+		t.Fatalf("waiting run's hold = %#v, want %s", hold, missingBase.cause)
+	}
+
+	// The next pass is inside the retry window the wait set.
 	assertWaitingBlockFinishes(t, p, missingBase)
 	publishThroughRerun(t, p)
 }
