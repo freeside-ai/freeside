@@ -19,6 +19,13 @@ var ErrConformance = errors.New("cordon: denial unproven")
 // written leaves the durable state unknown.
 var ErrConformanceRecord = errors.New("cordon: conformance record not written")
 
+// ErrBinaryReplaced is a pass or probe refused because the executable on
+// disk isn't the one this process started as, which its configuration digest
+// names. It tested nothing, so it records no failure: the configuration it
+// would have proved stays as it was. The same process is refused again until
+// it restarts.
+var ErrBinaryReplaced = errors.New("cordon: the executable was replaced since this process started")
+
 // ConformanceFailure is the typed failure of one check: a probe check that
 // failed, a report that didn't prove its checks, a positive control that
 // failed outside the launch, a precondition, or an effect the suite looked

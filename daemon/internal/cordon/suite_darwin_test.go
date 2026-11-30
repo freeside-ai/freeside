@@ -33,6 +33,8 @@ type fakeOutside struct {
 	deviceType string
 	deleted    []string
 	deleteErr  error
+	// onStart, when set, runs as the stand-in job is started.
+	onStart func()
 }
 
 func (*fakeOutside) guiDomain() string { return "gui/501" }
@@ -41,6 +43,9 @@ func (o *fakeOutside) startJob(_ context.Context, plist string) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.started = append(o.started, strings.TrimSuffix(filepath.Base(plist), ".plist"))
+	if o.onStart != nil {
+		o.onStart()
+	}
 	return nil
 }
 
@@ -330,6 +335,129 @@ func TestPreJobProbeRefusesWhenAnotherPassRanMeanwhile(t *testing.T) {
 			t.Fatalf("recorded %v, want nothing: the probe found nothing broken", got)
 		}
 	})
+}
+
+// TestPreJobProbeOfAReplacedBinaryRecordsNothing shows a pre-job probe whose
+// binary was replaced refuses the job every time, records nothing, and
+// leaves the declaration.
+func TestPreJobProbeOfAReplacedBinaryRecordsNothing(t *testing.T) {
+	t.Parallel()
+	if denied, _ := sandboxDeniesOperation("job-creation"); denied {
+		t.Skip("this process's own sandbox denies what the suite's controls need")
+	}
+	cfg := testConfig(t)
+	pinnedCLI(t, &cfg)
+	if err := os.MkdirAll(cfg.ProtectedRoots[0], 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg.ReservedPorts = []int{freePort(t)}
+	l := &fakeLauncher{host: newFakeHost(), script: passingProbe}
+	b := fakeBackend(t, cfg, l)
+	rec := &fakeRecorder{}
+	s := testSuite(t, b, WithConformanceRecorder(rec))
+	declared(t, b)
+	replaceExecutable(t, startedAs(t, b), "the build installed since")
+	for range 2 {
+		if err := s.ProbeBeforeJob(t.Context()); !errors.Is(err, ErrBinaryReplaced) {
+			t.Fatalf("ProbeBeforeJob = %v, want ErrBinaryReplaced", err)
+		}
+	}
+	if err := os.Remove(b.daemonPath); err != nil {
+		t.Fatal(err)
+	}
+	// Gone, it is also the file a host launcher's write check names.
+	launcher := &Launcher{Socket: serveSocket(t, suiteFixture(t)), Binary: b.daemonPath, Plist: "/etc/hosts"}
+	for _, s.launcher = range []*Launcher{nil, launcher} {
+		if err := s.ProbeBeforeJob(t.Context()); !errors.Is(err, ErrBinaryReplaced) {
+			t.Fatalf("ProbeBeforeJob = %v, want ErrBinaryReplaced", err)
+		}
+	}
+	if err := s.launcherTargets(&targets{}); !errors.Is(err, ErrBinaryReplaced) {
+		t.Fatalf("launcherTargets = %v, want ErrBinaryReplaced", err)
+	}
+	s.windows = systemWindow{}
+	if _, err := s.desktopTargets(&targets{}, layoutFor(cfg.RunsRoot, "p")); !errors.Is(err, ErrBinaryReplaced) {
+		t.Fatalf("desktopTargets = %v, want ErrBinaryReplaced", err)
+	}
+	if got := rec.recorded(); len(got) != 0 {
+		t.Fatalf("recorded %v, want nothing", got)
+	}
+	if len(l.specs) != 0 {
+		t.Fatalf("the refused probe started %d processes", len(l.specs))
+	}
+	if !declares(b) {
+		t.Fatal("the refused probe withdrew the declaration")
+	}
+}
+
+// fakedFull is a suite whose full pass runs on fakes, over a real fixture
+// host: l starts what the pass starts, and no job reaches the real launchd.
+func fakedFull(t *testing.T, l *fakeLauncher) (*Backend, *Suite, *fakeRecorder, *fakeOutside) {
+	t.Helper()
+	b := fakeBackend(t, suiteFixture(t), l)
+	rec, outside := &fakeRecorder{}, &fakeOutside{}
+	s := testSuite(t, b, WithConformanceRecorder(rec))
+	s.outside = outside
+	return b, s, rec, outside
+}
+
+// TestFullReplacedMidPassRecordsNoFailure shows a pass whose binary is
+// replaced once its marker is written leaves the marker newest and declares
+// nothing, and starts no supervisor from the new binary. The unreplaced case
+// is the control that the fakes carry a pass to its end.
+func TestFullReplacedMidPassRecordsNoFailure(t *testing.T) {
+	t.Parallel()
+	superseded := []domain.ConformanceOutcome{domain.ConformanceSuperseded}
+	for name, c := range map[string]struct {
+		at   func(s *Suite, o *fakeOutside, replace func())
+		want []domain.ConformanceOutcome
+	}{
+		"never": {
+			at:   func(*Suite, *fakeOutside, func()) {},
+			want: append(superseded, domain.ConformancePassed),
+		},
+		"before the probe's copy": {
+			at:   func(s *Suite, _ *fakeOutside, replace func()) { s.environ = func() []string { replace(); return nil } },
+			want: superseded,
+		},
+		"after the probe's copy": {
+			at:   func(_ *Suite, o *fakeOutside, replace func()) { o.onStart = replace },
+			want: superseded,
+		},
+		"as the supervisor starts": {
+			at: func(s *Suite, _ *fakeOutside, replace func()) {
+				s.b.startSupervisor = func(spec supervisorSpec) (supervisorProcess, error) {
+					_ = spec.stderr.Close()
+					replace()
+					return nil, errors.New("fork/exec: no such file or directory")
+				}
+			},
+			want: superseded,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := &fakeLauncher{host: newFakeHost(), script: passingProbe}
+			b, s, rec, outside := fakedFull(t, l)
+			declared(t, b)
+			path := startedAs(t, b)
+			c.at(s, outside, func() { replaceExecutable(t, path, "the build installed since") })
+			err := s.Full(t.Context())
+			passes := len(c.want) == 2
+			if (err == nil) != passes || (!passes && !errors.Is(err, ErrBinaryReplaced)) {
+				t.Fatalf("Full = %v", err)
+			}
+			if got := rec.recorded(); !slices.Equal(got, c.want) {
+				t.Fatalf("recorded %v, want %v", got, c.want)
+			}
+			if declares(b) != passes {
+				t.Fatalf("declares = %v, want %v", declares(b), passes)
+			}
+			if !passes && len(l.specs) != 0 {
+				t.Fatalf("the pass started %d processes under the replaced binary", len(l.specs))
+			}
+		})
+	}
 }
 
 // TestEffectsFailOnEveryTrace shows each trace a probe command that got

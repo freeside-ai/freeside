@@ -165,6 +165,10 @@ type desktopPass struct {
 func (s *Suite) desktopTargets(t *targets, l layout) (*desktopPass, error) {
 	stand, err := s.windows.start(s.b.daemonPath, filepath.Join(l.ctl, "stand-in.log"))
 	if err != nil {
+		// The stand-in runs the program's own binary.
+		if replaced := s.b.binaryReplaced(); replaced != nil {
+			return nil, replaced
+		}
 		return nil, failure("stand-in window", "control: %v", err)
 	}
 	t.cleanup = append(t.cleanup, stand.stop)

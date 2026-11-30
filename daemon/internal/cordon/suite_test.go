@@ -213,6 +213,77 @@ func TestFullRecordsAFailedPassAndDeclaresNothing(t *testing.T) {
 	}
 }
 
+// declared gives b the declaration a recorded pass leaves, as a pass does.
+func declared(t *testing.T, b *Backend) {
+	t.Helper()
+	generation, _ := b.beginConformanceProof(nil)
+	if _, err := b.concludeConformanceProof(generation, true, nil); err != nil || !declares(b) {
+		t.Fatalf("declare: %v", err)
+	}
+}
+
+// startedAs has b's process be one that started as a stand-in executable,
+// and returns the executable's path, for a test to replace.
+func startedAs(t *testing.T, b *Backend) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "freesided")
+	replaceExecutable(t, path, "the build that started")
+	digest, err := fileSHA256(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.daemonPath, b.daemonDigest = path, digest
+	return path
+}
+
+func replaceExecutable(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestFullRefusesAReplacedBinaryBeforeItBegins shows a pass whose binary was
+// replaced before it records nothing, not even a superseding marker, starts
+// nothing, and leaves the declaration it would have superseded.
+func TestFullRefusesAReplacedBinaryBeforeItBegins(t *testing.T) {
+	t.Parallel()
+	for name, replace := range map[string]func(*testing.T, string){
+		"another build": func(t *testing.T, path string) { replaceExecutable(t, path, "the build installed since") },
+		"gone": func(t *testing.T, path string) {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := testConfig(t)
+			pinnedCLI(t, &cfg)
+			l := &fakeLauncher{host: newFakeHost(), script: passingProbe}
+			b := fakeBackend(t, cfg, l)
+			rec := &fakeRecorder{}
+			s := testSuite(t, b, WithConformanceRecorder(rec))
+			declared(t, b)
+			replace(t, startedAs(t, b))
+			for range 2 {
+				if err := s.Full(t.Context()); !errors.Is(err, ErrBinaryReplaced) {
+					t.Fatalf("Full = %v, want ErrBinaryReplaced", err)
+				}
+			}
+			if got := rec.recorded(); len(got) != 0 {
+				t.Fatalf("recorded %v, want nothing", got)
+			}
+			if len(l.specs) != 0 {
+				t.Fatalf("the refused pass started %d processes", len(l.specs))
+			}
+			if !declares(b) {
+				t.Fatal("the refused pass cleared the standing declaration")
+			}
+		})
+	}
+}
+
 func TestFullWrapsARecordFailure(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)

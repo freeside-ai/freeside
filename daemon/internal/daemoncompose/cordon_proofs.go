@@ -409,13 +409,20 @@ func (p *cordonProofs) passLocked(ctx context.Context, at hostClass, h *hostProo
 		return ctx.Err()
 	}
 	// The pass completed under digest, whatever its outcome, so a job
-	// reruns it only when the configuration changes again.
+	// reruns it only when the configuration changes again. One refused for a
+	// replaced binary counts: it's refused the same way until its program
+	// restarts, which changes the digest or the launcher process.
 	h.provedUnder, h.passed = digest, err == nil
 	if desktopWithheld(at.class, err) {
 		h.provedUnder = ""
 	}
 	if settleErr != nil {
 		return settleErr
+	}
+	if errors.Is(err, cordon.ErrBinaryReplaced) {
+		p.log(slog.LevelWarn, "the host-process class's pass didn't run, or didn't finish: the host's binary was "+
+			"replaced; it runs again once the program restarts", "host", at.host, "class", at.class, "reason", err.Error())
+		return nil
 	}
 	if err == nil {
 		// The digest is what `freesided doctor -cordon-configuration-digest`
@@ -441,7 +448,9 @@ func (p *cordonProofs) passLocked(ctx context.Context, at hostClass, h *hostProo
 // began records nothing, which leaves the marker newest. Every pass
 // settles at its end, a canceled one included, since it runs without ctx's
 // cancel, as the suite records its own steps; a canceled pass's marker
-// stays newest and sets the condition until the next pass.
+// stays newest and sets the condition until the next pass. A pass refused
+// before it began, for a replaced binary, writes no marker, so settle reads
+// the record before it.
 func (p *cordonProofs) settle(ctx context.Context, at hostClass, h *hostProof, endOfPass bool) error {
 	if at.class != domain.BackendCordonedHostProcess {
 		return nil

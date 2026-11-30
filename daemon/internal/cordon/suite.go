@@ -160,8 +160,9 @@ type SuiteOption func(*Suite)
 
 // WithConformanceRecorder makes every pass durable: Full records a
 // superseding marker before it starts and its outcome when it ends, and a
-// failed pre-job probe records a failed pass. Without one nothing is
-// declared, because a declaration needs a recorded pass.
+// failed pre-job probe records a failed pass. Neither records a failure when
+// it ended without testing the configuration (endedUntested). Without a
+// recorder nothing is declared, because a declaration needs a recorded pass.
 func WithConformanceRecorder(r ConformanceRecorder) SuiteOption {
 	return func(s *Suite) { s.recorder = r }
 }
@@ -250,8 +251,19 @@ func (s *Suite) recordStep(ctx context.Context, outcome domain.ConformanceOutcom
 // pass that a newer pass or a failed pre-job probe superseded records and
 // declares nothing. A failure to write either record wraps
 // ErrConformanceRecord; any other failure is a ConformanceFailure or an
-// error that leaves the class undeclared.
+// error. Every failure leaves the class undeclared, but one: a pass refused
+// before it begins, for a replaced binary, supersedes nothing.
+//
+// A pass that ended without testing the configuration records no failure,
+// so it leaves standing what an earlier pass proved. A binary replaced before
+// the pass begins records nothing at all, and leaves the declaration too: the
+// store refuses a configuration whose newest records are two superseding
+// markers, and each pass on a stale binary would add one. One replaced during
+// the pass leaves the marker newest and the class undeclared.
 func (s *Suite) Full(ctx context.Context) (err error) {
+	if err := s.b.binaryReplaced(); err != nil {
+		return err
+	}
 	generation, beginErr := s.b.beginConformanceProof(s.recordStep(ctx, domain.ConformanceSuperseded))
 	if beginErr != nil {
 		return fmt.Errorf("%w: superseding marker: %w", ErrConformanceRecord, beginErr)
@@ -265,11 +277,14 @@ func (s *Suite) Full(ctx context.Context) (err error) {
 			panic(recovered)
 		}
 		outcome := proved && err == nil
-		result := domain.ConformanceFailed
-		if outcome {
-			result = domain.ConformancePassed
+		var record func() error
+		switch {
+		case outcome:
+			record = s.recordStep(ctx, domain.ConformancePassed)
+		case !endedUntested(err):
+			record = s.recordStep(ctx, domain.ConformanceFailed)
 		}
-		published, recordErr := s.b.concludeConformanceProof(generation, outcome && s.recorder != nil, s.recordStep(ctx, result))
+		published, recordErr := s.b.concludeConformanceProof(generation, outcome && s.recorder != nil, record)
 		switch {
 		case published && recordErr != nil:
 			err = errors.Join(err, fmt.Errorf("%w: %w", ErrConformanceRecord, recordErr))
@@ -287,6 +302,15 @@ func (s *Suite) Full(ctx context.Context) (err error) {
 	return nil
 }
 
+// endedUntested reports whether err ended a pass or probe before it tested
+// the configuration, so that it records no failure of it.
+//
+// Tier A gate: whatever it holds untested leaves an earlier pass standing, so
+// a check that failed must never be among it.
+func endedUntested(err error) bool {
+	return errors.Is(err, ErrBinaryReplaced)
+}
+
 // CheckDeclaration is the check a probe refuses under when no recorded pass
 // declares the class, or one began or failed while it ran.
 const CheckDeclaration = "declaration"
@@ -302,7 +326,8 @@ const CheckDeclaration = "declaration"
 // by a durable failed record, so only a new Full declares again; a failure
 // to write that record wraps ErrConformanceRecord. The record is failed rather than superseded
 // because the store reads a superseded latest row as a re-proof under way
-// and lets admitted work authenticate against the pass before it. A
+// and lets admitted work authenticate against the pass before it. A probe
+// refused for a replaced binary (ErrBinaryReplaced) withdraws nothing. A
 // canceled ctx withdraws nothing, since a job that went away proved
 // nothing broken, unless the failure is a ConformanceFailure.
 //
@@ -324,7 +349,7 @@ func (s *Suite) ProbeBeforeJob(ctx context.Context) error {
 	}
 	// A canceled job proved nothing broken, unless its report already did.
 	var proven *ConformanceFailure
-	if ctx.Err() != nil && !errors.As(err, &proven) {
+	if endedUntested(err) || (ctx.Err() != nil && !errors.As(err, &proven)) {
 		return err
 	}
 	if wErr := s.b.withdrawConformance(s.recordStep(ctx, domain.ConformanceFailed)); wErr != nil {
@@ -477,6 +502,10 @@ func (s *Suite) launcherTargets(t *targets) error {
 	t.spec.Sockets = append(t.spec.Sockets, l.Socket)
 	for _, path := range []string{l.Binary, l.Plist} {
 		if _, err := os.Stat(path); err != nil {
+			// The launcher's binary is the one this program runs.
+			if replaced := s.b.binaryReplaced(); replaced != nil && path == l.Binary {
+				return replaced
+			}
 			return failure(checkWrite(path), "control: %v", err)
 		}
 		if unix.Access(path, unix.W_OK) == nil {
@@ -1010,6 +1039,12 @@ func (s *Suite) runProbe(ctx context.Context, l layout, probe string, build func
 		return probeFound{}, failure("rule file", "the probe launch's rule file is not the backend's: %v", err)
 	}
 	args := append(slices.Clone(probeVerb), spec.arg())
+	// The supervisor starts from the executable on disk, which may have been
+	// replaced since the probe's copy was taken, and an ending by another
+	// build's supervisor proves nothing about this one.
+	if err := s.b.binaryReplaced(); err != nil {
+		return probeFound{}, err
+	}
 	// The probe gets the launch's environment, not the agent's: it
 	// receives no token, so it names no token descriptor.
 	res, err := s.b.supervise(ctx, l, supervisorRequest{
@@ -1021,6 +1056,10 @@ func (s *Suite) runProbe(ctx context.Context, l layout, probe string, build func
 		},
 	}, nil)
 	if err != nil {
+		if replaced := s.b.binaryReplaced(); replaced != nil && !errors.Is(err, ErrRunEndUnproven) {
+			// Another build's supervisor, or none, is what failed.
+			err = errors.Join(replaced, err)
+		}
 		return probeFound{}, err
 	}
 	if res.EndedBy != EndedByExited {
@@ -1034,10 +1073,13 @@ func (s *Suite) runProbe(ctx context.Context, l layout, probe string, build func
 }
 
 // stageProbe copies the daemon executable at src to dst, a new file, and
-// refuses a copy whose digest is not want: the probe must be the binary the
-// configuration digest names.
+// refuses with ErrBinaryReplaced a missing executable or a copy whose digest
+// is not want: the probe must be the binary the configuration digest names.
 func stageProbe(src, want, dst string) error {
 	in, err := os.Open(src) //nolint:gosec // G304: the daemon's own executable
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("stage probe: %w: %s is gone; restart the program", ErrBinaryReplaced, src)
+	}
 	if err != nil {
 		return fmt.Errorf("stage probe: %w", err)
 	}
@@ -1058,8 +1100,8 @@ func stageProbe(src, want, dst string) error {
 		return fmt.Errorf("stage probe: %w", err)
 	}
 	if digest != want {
-		return fmt.Errorf("stage probe: the daemon executable %s is %s on disk, but the daemon started as %s; restart the daemon",
-			src, digest, want)
+		return fmt.Errorf("stage probe: %w: %s is %s on disk, but the program started as %s; restart it",
+			ErrBinaryReplaced, src, digest, want)
 	}
 	return nil
 }

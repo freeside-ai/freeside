@@ -1,11 +1,15 @@
 package daemoncompose
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -349,6 +353,42 @@ func TestCordonProofsCanceledJobSettlesItsRedProbe(t *testing.T) {
 	}
 	if !proofNotCurrent(t, st, proofsHostB) {
 		t.Fatalf("a red probe under a canceled job didn't set %s", domain.ExecutionHostProofNotCurrent)
+	}
+}
+
+// TestCordonProofsReplacedBinaryLeavesTheHostsProof shows a pass refused for a
+// replaced binary records nothing, leaves the host's newest record and proof
+// condition, isn't run again by the next job or hello, and is logged as a pass
+// that didn't run.
+func TestCordonProofsReplacedBinaryLeavesTheHostsProof(t *testing.T) {
+	t.Parallel()
+	st, proofs, _ := twoHostProofs(t)
+	var logged bytes.Buffer
+	proofs.logger = slog.New(slog.NewTextHandler(&logged, nil))
+	replaced := fmt.Errorf("%w: /x is gone", cordon.ErrBinaryReplaced)
+	suite := &scriptedSuite{full: replaced, probes: []error{replaced, replaced}}
+	digest := func() domain.Digest { return proofsDigest }
+	before := latestCordoned(t, st, proofsHostB)
+	proofs.proofs[hostClass{proofsHostB, domain.BackendCordonedHostProcess}].suite = suite
+	for range 2 {
+		if err := proofs.Join(t.Context(), proofsHostB, domain.BackendCordonedHostProcess, suite, digest, "launcher"); err != nil {
+			t.Fatal(err)
+		}
+		if err := proofs.PreJob(t.Context(), proofsHostB, domain.BackendCordonedHostProcess); !errors.Is(err, cordon.ErrBinaryReplaced) {
+			t.Fatalf("PreJob = %v, want ErrBinaryReplaced", err)
+		}
+	}
+	if suite.fulls != 1 {
+		t.Fatalf("%d full passes on one launcher process, want 1", suite.fulls)
+	}
+	if proofNotCurrent(t, st, proofsHostB) {
+		t.Fatalf("a pass that didn't run set %s", domain.ExecutionHostProofNotCurrent)
+	}
+	if got := latestCordoned(t, st, proofsHostB); !reflect.DeepEqual(got, before) {
+		t.Fatalf("the newest record is %+v, want the one before the refused pass", got)
+	}
+	if log := logged.String(); !strings.Contains(log, "pass didn't run") || strings.Contains(log, "declares nothing") {
+		t.Fatalf("logged %q, want a pass that didn't run", log)
 	}
 }
 

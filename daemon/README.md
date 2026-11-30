@@ -8994,9 +8994,10 @@ no new launch, so the runs it holds end and it drains:
   holds under `backend_not_conformant`, with its lease and place (#3855). It
   holds too if the configuration it was admitted under no longer has a standing
   proof of its own: a later pass or pre-job probe of it recorded a failure, or
-  more than one pass was killed before it recorded an end. A binary replaced
-  before its program restarts, or a pass canceled by a shutdown, can record
-  such a failure (#3898). The new build's proof only reads the run's end. A run
+  more than one pass was killed before it recorded an end. A pass or probe
+  refused because the binary was replaced before its program restarted records
+  no failure. A pass canceled by a shutdown can record one (#3898). The new
+  build's proof only reads the run's end. A run
   handed over but never started isn't launched under it, and holds the same way
   until you stop the task or put the old build back on both sides.
 - **A build that writes another version of a run's records can't read the old
