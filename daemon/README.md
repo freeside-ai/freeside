@@ -8646,8 +8646,9 @@ uncordoned class on a named host (#3628). The verdict proves that the
 commands passed there for that commit, and no more; the independent check is
 the project's CI and the owner's review (plan §5.7, Cordoned Verification).
 Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md`,
-`devlog/2026-11-29-1107-uncordoned-candidate-check.md`, and
-`devlog/2026-11-29-1716-cordoned-check-named-hosts.md`.
+`devlog/2026-11-29-1107-uncordoned-candidate-check.md`,
+`devlog/2026-11-29-1716-cordoned-check-named-hosts.md`, and
+`devlog/2026-11-29-2346-release-check-place-lost-proof.md`.
 
 - **Which room runs which command.** The engine picks from its own record
   of the runs that wrote the candidate, the run's execution admissions and
@@ -8701,7 +8702,14 @@ Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md`,
   admitted under `attended_dev` needs the host's passed proof once the daemon
   runs `unattended`; until then the place stays held and the verification
   holds, under `cordoned_launch_cap` on a daemon that composes named hosts and
-  under `backend_not_conformant` on one that composes none.
+  under `backend_not_conformant` on one that composes none. A place admitted
+  under `unattended` answers for the configuration it was admitted on, not
+  the one its host runs now. When its host is offered but that
+  configuration's own proof no longer passes, the verification holds under
+  `backend_not_conformant`, and each pass asks the place's host how its
+  checks ended. Once every end is proven the place frees, and the next pass
+  admits the verification afresh under the ordinary rules, on a host's
+  current proof.
 - **What closes a host to a cordoned check.** Each host is judged alone, so
   one that is closed never holds a check another can take, and the task's
   worktree host, then the least loaded, takes it.
@@ -8734,11 +8742,14 @@ Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md`,
   admission covers has an end the cordon proves, the admission ends and
   its place frees. A check whose end can't be proven keeps the place, the
   safe direction, since it may still run. The verification's next pass
-  settles every check an earlier pass left before it runs one. Once the
-  verification has stored its report or its task has ended, each later
-  pass of the daemon retries the proof. No command releases such a place
-  yet; while a host can't prove an end, raise its count (Set A Host's
-  Cordoned Count) so other launches still run.
+  settles every check an earlier pass left before it runs one. A release is
+  tried when the verification ends, when it moves to another class, when an
+  uncordoned verification is refused, and when an unattended place's admitted
+  configuration has lost its proof. The last three are retried on each pass
+  of the verification. Once the verification has stored its report or its
+  task has ended, each later pass of the daemon retries the proof. No
+  command releases such a place yet; while a host can't prove an end, raise
+  its count (Set A Host's Cordoned Count) so other launches still run.
 - **A project with no project image.** Its recipe is read from the
   repository at the recipe binding's commit and must match the binding's
   digest; a recipe missing there fails verification, and a commit the

@@ -155,10 +155,81 @@ func TestCordonedCheckAdmissionGates(t *testing.T) {
 	}
 }
 
+// recordCheckProof records outcome as the newest proof of the cordoned class
+// on host under digest. A pass declares the class's whole set.
+func recordCheckProof(
+	t *testing.T, st *Store, host domain.ExecutionHostID, digest domain.Digest, outcome domain.ConformanceOutcome,
+) {
+	t.Helper()
+	input := domain.BackendConformanceInput{
+		Backend: domain.BackendCordonedHostProcess, Outcome: outcome,
+		ConfigurationDigest: digest, ProvedAt: cordonedCapAt,
+	}
+	if outcome == domain.ConformancePassed {
+		input.Capabilities = domain.CordonedCapabilities()
+	}
+	proof, err := domain.NewBackendConformance(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteInternal(t.Context(), func(tx *InternalTx) error {
+		_, err := tx.RecordBackendConformance(t.Context(), host, proof)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestAHeldPlaceWhoseConfigurationLostItsProof: an unattended place whose own
+// configuration fails its newest proof is refused as one that lost it, though
+// the configuration its host is offered on has a passed one, and the place
+// stays open and unchanged. A host that isn't offered, and a new admission
+// refused on its proof, are refused without it.
+func TestAHeldPlaceWhoseConfigurationLostItsProof(t *testing.T) {
+	t.Parallel()
+	st := cordonedCapStore(t, "1-a", "2-b")
+	addCapHost(t, st, "mini")
+	place := checkAdmission("1-a", "mini")
+	place.OperatingMode = domain.ModeUnattended
+	recordCheckProof(t, st, "mini", place.BackendConfigurationDigest, domain.ConformancePassed)
+	if _, err := admitCheck(t, st, place); err != nil {
+		t.Fatal(err)
+	}
+	recordCheckProof(t, st, "mini", place.BackendConfigurationDigest, domain.ConformanceFailed)
+	current := place
+	current.BackendConfigurationDigest = domain.Digest("sha256:ce" + strings.Repeat("0", 62))
+	recordCheckProof(t, st, "mini", current.BackendConfigurationDigest, domain.ConformancePassed)
+
+	if _, err := admitCheck(t, st, current); !errors.Is(err, ErrCordonedCheckProofLost) || !ConformanceRefusal(err) {
+		t.Fatalf("the held place = %v, want ErrCordonedCheckProofLost and the proof's refusal", err)
+	}
+	elsewhere := current
+	elsewhere.ExecutionHostID = domain.DaemonHostID
+	if _, err := admitCheck(t, st, elsewhere); !errors.Is(err, domain.ErrCordonedLaunchCap) ||
+		errors.Is(err, ErrCordonedCheckProofLost) {
+		t.Fatalf("a host that isn't offered = %v, want the cap refusal alone", err)
+	}
+	another := checkAdmission("2-b", "mini")
+	another.OperatingMode = domain.ModeUnattended
+	if _, err := admitCheck(t, st, another); !ConformanceRefusal(err) || errors.Is(err, ErrCordonedCheckProofLost) {
+		t.Fatalf("a new admission on the failed configuration = %v, want the proof's refusal alone", err)
+	}
+	if err := st.Read(t.Context(), func(tx *ReadTx) error {
+		stored, found, err := tx.CordonedCheckAdmission(t.Context(), place.InvocationID)
+		if err != nil || !found || !reflect.DeepEqual(stored, place) {
+			t.Fatalf("stored %+v, %t, %v; want the open row unchanged", stored, found, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestPlaceHeldSinceAttendedNeedsTheProofUnattended: a place admitted under
 // attended_dev is returned to an unattended caller only once the
 // configuration that caller offers has a passed proof on the place's host. A
-// refusal leaves the place open, and neither answer changes its row.
+// refusal leaves the place open, isn't the one that says the place's own
+// configuration lost its proof, and neither answer changes its row.
 func TestPlaceHeldSinceAttendedNeedsTheProofUnattended(t *testing.T) {
 	t.Parallel()
 	st := cordonedCapStore(t, "1-a")
@@ -184,28 +255,12 @@ func TestPlaceHeldSinceAttendedNeedsTheProofUnattended(t *testing.T) {
 	unattended.OperatingMode = domain.ModeUnattended
 	prove := func(host domain.ExecutionHostID, digest domain.Digest, outcome domain.ConformanceOutcome) {
 		t.Helper()
-		input := domain.BackendConformanceInput{
-			Backend: domain.BackendCordonedHostProcess, Outcome: outcome,
-			ConfigurationDigest: digest, ProvedAt: cordonedCapAt,
-		}
-		if outcome == domain.ConformancePassed {
-			input.Capabilities = domain.CordonedCapabilities()
-		}
-		proof, err := domain.NewBackendConformance(input)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := st.WriteInternal(t.Context(), func(tx *InternalTx) error {
-			_, err := tx.RecordBackendConformance(t.Context(), host, proof)
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
+		recordCheckProof(t, st, host, digest, outcome)
 	}
 	refused := func(when string) {
 		t.Helper()
-		if _, err := admitCheck(t, st, unattended); !ConformanceRefusal(err) {
-			t.Fatalf("%s: %v, want a conformance refusal", when, err)
+		if _, err := admitCheck(t, st, unattended); !ConformanceRefusal(err) || errors.Is(err, ErrCordonedCheckProofLost) {
+			t.Fatalf("%s: %v, want a conformance refusal that isn't the place's own", when, err)
 		}
 		requireHeld(when)
 	}

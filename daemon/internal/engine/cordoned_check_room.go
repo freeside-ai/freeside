@@ -172,12 +172,15 @@ func checkStepResult(ctx context.Context, runID string, end CordonedCheckEnd) (v
 
 // releaseCordonedChecks ends a verification's check admission once every
 // check run it can have started has a proven end: none left under its name,
-// or one RecoverCheck returns an end for, which is then released. It asks the
+// or one RecoverCheck returns an end for, which is then released. Its callers
+// are the verification's end (releaseRoomChecks, releaseEndedCordonedChecks),
+// a move to another class (settleOtherChecks), and a refused uncordoned check
+// or a place whose configuration lost its proof (admitChecks). It asks the
 // admission's own host alone, since no other host knows the run. A host with
 // no port, one that doesn't answer, a run whose end isn't proven, or a store
 // failure keeps the admission and its place, the safe direction: an unproven
-// check may still run. The next pass's release of ended admissions tries again
-// (releaseEndedCordonedChecks). It runs detached from the pass and bounded
+// check may still run. The next pass tries again: the verification's own, or
+// the release of ended admissions. It runs detached from the pass and bounded
 // like a room's cleanup, so a pass canceled at shutdown doesn't turn a
 // provable end into a held place.
 func (w *productionPublicationWorkflow) releaseCordonedChecks(
@@ -312,7 +315,8 @@ func verificationCommands(
 // or an end that stayed unproven). Nothing else would release it, so its
 // place would stay held for good. An admission whose verification hasn't
 // stored a report keeps its place for that verification's next pass, which
-// settles what an earlier pass left. Each such admission's release runs in a
+// settles what an earlier pass left or, refused, may release it
+// (admitChecks). Each such admission's release runs in a
 // goroutine that holds its run, so it never races a verification under the
 // same invocation, and runs again on a later pass while its end stays
 // unproven. It returns the channels of the goroutines it started.

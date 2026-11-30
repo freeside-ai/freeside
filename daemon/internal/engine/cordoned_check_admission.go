@@ -120,9 +120,10 @@ func WithCordonedChecks(ports CordonedCheckPorts) Option {
 // errCordonedCheckUnavailable holds a verification the selection rule sends
 // to check launches while this daemon can't admit its checks: it composes no
 // named host and no check port or no cordon on its own, or that cordon
-// declares less than the class's floor; the host's proof isn't current; an
-// offered host was removed before the write that places the check; the
-// project's settings don't allow an uncordoned candidate's class
+// declares less than the class's floor; the host's proof isn't current, or
+// the configuration a held place was admitted on lost its own; an offered
+// host was removed before the write that places the check; the project's
+// settings don't allow an uncordoned candidate's class
 // (uncordonedCheckRefused); or the checks an earlier pass admitted under
 // another class have no proven end. It also holds one whose candidate a
 // writer of a class the rule names no room for wrote
@@ -153,7 +154,9 @@ var errCordonedCheckUnavailable = errors.New("the verification's checks can't be
 //   - in one write transaction: the task's execution is open, and
 //     store.AdmitCheckOffers re-checks the chosen host's durable proof under
 //     unattended operation and its count and launch order for a new place,
-//     or keeps the place an open admission already holds on its own host.
+//     or keeps the place an open admission already holds on its own host,
+//     refusing one whose own configuration lost its proof. admitChecks gives
+//     that place back on a proven end.
 //
 // A host that fails one of the per-host checks is closed by itself, so it
 // never refuses a check another host can take. A full host or an older launch
@@ -348,7 +351,8 @@ func (e *Engine) checkJob(task productionPublicationTask) (domain.OperatingMode,
 // cordoned_launch_cap or backend_not_conformant hold recorded under the
 // invocation. A refused proof or run account, a place held under another
 // class, and an offered host removed since the caller read it unwrap to
-// errCordonedCheckUnavailable.
+// errCordonedCheckUnavailable. A refused proof keeps the store's error in the
+// chain, so admitChecks can tell a place whose configuration lost its proof.
 func (e *Engine) admitCheckOffers(
 	ctx context.Context, task productionPublicationTask, offers store.CordonedCheckOffers,
 ) (domain.CordonedCheckAdmission, error) {

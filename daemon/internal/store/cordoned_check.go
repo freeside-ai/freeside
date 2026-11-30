@@ -104,6 +104,13 @@ func (o CordonedCheckOffers) offerOn(host domain.ExecutionHostID) (CordonedCheck
 // releases that admission once its checks have proven ends, then asks again.
 var ErrCordonedCheckClassChanged = errors.New("the verification holds its place under another class")
 
+// ErrCordonedCheckProofLost refuses a verification whose open check admission
+// names a configuration that no longer passes its host's proof, joined to the
+// proof's own refusal. That configuration may never be proven again, so
+// waiting may not help. The caller releases that admission once its checks
+// have proven ends, then asks again.
+var ErrCordonedCheckProofLost = errors.New("the configuration the verification holds its place under lost its proof")
+
 // AdmitCordonedCheck admits a verification's checks on the one host that
 // admission names. AdmitCheckOffers is the gate.
 func (tx *WriteTx) AdmitCordonedCheck(
@@ -143,8 +150,11 @@ func (tx *WriteTx) AdmitCordonedCheck(
 // pressure are now, as a writer's held place does, and the stored record is
 // returned in place of an offer. One of another class than offers names is
 // refused with ErrCordonedCheckClassChanged, and one whose host isn't offered
-// waits for that host. An ended one is reopened under the new admission's
-// fields. A grant ends the verification's cordoned_launch wait.
+// waits for that host. One whose own configuration the proof refuses is
+// refused with ErrCordonedCheckProofLost too, and no offer's proof stands in
+// for it. A refusal never changes an open admission. An ended one is reopened
+// under the new admission's fields. A grant ends the verification's
+// cordoned_launch wait.
 func (tx *WriteTx) AdmitCheckOffers(
 	ctx context.Context, offers CordonedCheckOffers,
 ) (domain.CordonedCheckAdmission, error) {
@@ -193,6 +203,9 @@ func (tx *WriteTx) AdmitCheckOffers(
 		return fail(err)
 	}
 	if err := tx.requireCordonedCheckConformant(ctx, admission, offer.Capabilities); err != nil {
+		if held && ConformanceRefusal(err) {
+			err = errors.Join(ErrCordonedCheckProofLost, err)
+		}
 		return fail(err)
 	}
 	if held {
