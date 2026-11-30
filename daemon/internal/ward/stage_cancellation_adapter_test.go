@@ -32,6 +32,10 @@ func (cancellationAuthority) AuthenticateStart(context.Context, domain.Invocatio
 	return nil
 }
 
+func (cancellationAuthority) AuthenticateCollect(context.Context, domain.InvocationID, exec.StartSpec) error {
+	return nil
+}
+
 func (cancellationAuthority) AuthenticateImport(context.Context, domain.InvocationID, exec.StartSpec) error {
 	return errors.New("canceled handoff reached import")
 }

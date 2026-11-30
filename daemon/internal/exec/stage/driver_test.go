@@ -425,6 +425,12 @@ func (a stubAuthority) AuthenticateStart(
 	return a.err
 }
 
+func (a stubAuthority) AuthenticateCollect(
+	ctx context.Context, id domain.InvocationID, spec exec.StartSpec,
+) error {
+	return a.AuthenticateStart(ctx, id, spec)
+}
+
 func (a stubAuthority) ImportOptions(
 	_ context.Context, _ domain.InvocationID, _ exec.StartSpec, opts importer.Options,
 ) (importer.Options, error) {

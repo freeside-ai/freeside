@@ -1,8 +1,8 @@
 ---
 title: Freeside Project Plan
-revision: 143
+revision: 144
 status: active
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
 # Freeside
@@ -3790,7 +3790,13 @@ revision 116's rule that a host needs only the runner protocol version: a host
 on any other build takes no new launch until the fleet updates it, and the
 fleet updates a host only once it holds no launch, so its runs drain first. A
 run whose end the daemon can't read from a host on another build is recovered
-as a returning host's runs are (A host lost mid-run, below).
+as a returning host's runs are (A host lost mid-run, below). The configuration
+a run was admitted under authorizes its launch, and nothing else launches it.
+Once an unattended cordoned run has started, the passed proof of the
+configuration its host runs now authorizes reading its end: exporting it, or
+ending it as its records say or as lost. The admitted configuration's own
+proof must still stand, and a run whose host has no current proof waits,
+unless it is stopped or its host declared lost (revision 144, #3855).
 
 **What import trusts.** Nothing new. What a host returns, an export and a
 check's artifacts, is untrusted input to import and the verifier on the
@@ -8757,26 +8763,20 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 143 ("Paired Clients Learn Configured Projects Without a Seed Task"):
+Revision 144 ("The New Build's Proof Reads an Old Build's Run"):
 
-1. **A paired client learns configured projects before any task exists**
-   (Section [5.11](#511-github-integration-reconciliation-plus-intake)): a
-   paired client learns the projects the client-task policy file configures,
-   even when a project has no tasks yet, so a project's first task can come
-   from the client composer rather than `freesided submit` on the host.
-2. **Only client-submission projects are offered, additively** (same section):
-   the offered set is the projects the client-task policy file configures
-   rather than every onboarded project, and the contract extension stays
-   additive so newer clients keep syncing with older daemons.
+1. **A started cordoned run's end is read on its host's current proof**
+   (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes),
+   Execution Hosts): once such a run has started, the passed proof of the
+   configuration its host runs now authorizes reading its end. Its admitted
+   configuration still authorizes its launch, and nothing else does.
 
-Rejected: listing every onboarded project, which would offer projects client
-submission refuses; bumping the sync revision on every daemon restart, which
-would force a full resync on unrelated restarts; and carrying only a digest on
-the heartbeat, which adds a second representation for a small list already in
-memory.
+Rejected: leaving the launcher's hash out of the configuration digest,
+superseding a started run's admission, ending the run lost without asking its
+host, and dropping the configuration check with no check before a relaunch.
 
-(Proposed in #1332; the owner accepts it by merging its pull request;
-[decision note](../devlog/2026-11-28-2050-bootstrap-project-list.md).)
+(Proposed in #3855; the owner accepts it by merging its pull request;
+[decision note](../devlog/2026-11-29-1719-collect-after-build-replaced.md).)
 
 ## 14. Risks
 

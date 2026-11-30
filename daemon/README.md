@@ -8961,7 +8961,7 @@ no new launch, so the runs it holds end and it drains:
 
 | Exit | Says | Do |
 | --- | --- | --- |
-| 0 | `holds no launch` | Replace the build and restart the launcher, if the daemon's other-build notice for this host names no launch. If it names one, read the last point below first: replacing the build can strand that run. |
+| 0 | `holds no launch` | Replace the build and restart the launcher. If the daemon's other-build notice for this host names a launch, read the last three points below first. |
 | 1 | `holds <run>`, one line for each run alive, not yet started, or whose record or seed is unreadable or partial | Wait, then check again. A run that never clears has a record the launcher can't read, or a seed whose launch never came: read the launcher's log, and restart the launcher to drop a partial seed. |
 | 2 | Why it can't tell: no launcher answers, it runs another build than this binary, its answer isn't valid, or it couldn't read everything on the host, its devices among them | Replace nothing. Fix the cause and check again. |
 
@@ -8977,14 +8977,29 @@ no new launch, so the runs it holds end and it drains:
   end and the export stay in the control root. So exit 0 doesn't mean the
   daemon has the run's work. Simulator devices and the suite's probes don't
   count.
-- **An attended run is recovered once the builds match. An unattended one
-  isn't, if its host's build is what changed** (#3855): its admission binds the
-  launcher binary's hash, so a new binary holds the attempt under
-  `backend_not_conformant`, with its lease and place, until you stop the task,
-  and raises the held-work notice after 15 minutes. Drain the daemon before
-  updating it, so that no host holds a run, or declare the host lost while
-  it's still on the other build. Putting the old build back on both sides also
-  recovers the run.
+- **A cordoned run is recovered once the builds match.** An unattended one
+  also waits for the new build's proof: until the host's current configuration
+  has a passed one that covers what the run was admitted with, the attempt
+  holds under `backend_not_conformant`, with its lease and place (#3855). It
+  holds too if the configuration it was admitted under no longer has a standing
+  proof of its own: a later pass or pre-job probe of it recorded a failure, or
+  more than one pass was killed before it recorded an end. A binary replaced
+  before its program restarts, or a pass canceled by a shutdown, can record
+  such a failure (#3898). The new build's proof only reads the run's end. A run
+  handed over but never started isn't launched under it, and holds the same way
+  until you stop the task or put the old build back on both sides.
+- **A build that writes another version of a run's records can't read the old
+  ones.** A run that exited cleanly and whose request version is unknown ends
+  failed: it isn't exported, and its directory is removed. A started run whose
+  end, claim, cancel, or export record has an unknown version stays running
+  until a build that reads it is back, and an export already handed over whose
+  record has one is quarantined at startup. Drain the daemon before an update
+  that changes one of those versions.
+- **An unattended uncordoned run isn't recovered, if its host's build is what
+  changed** (#3807): its admission binds the launcher binary's hash, so a new
+  binary holds the attempt as above. Drain the daemon before updating it, so
+  that no host holds such a run, or declare the host lost while it's still on
+  the other build. Putting the old build back on both sides also recovers it.
 
 ### Declare a Host Lost
 
