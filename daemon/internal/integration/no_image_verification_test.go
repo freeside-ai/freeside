@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -20,16 +21,21 @@ import (
 )
 
 // checkPort stands in for the cordon's check launches: every check exits
-// with exitCode and is recorded.
+// with exitCode and is recorded. With refuse set, Check starts and records
+// nothing and returns it.
 type checkPort struct {
 	mu       sync.Mutex
 	checks   []engine.CordonedCheck
 	exitCode int
+	refuse   error
 }
 
 func (p *checkPort) Check(_ context.Context, check engine.CordonedCheck) (engine.CordonedCheckEnd, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.refuse != nil {
+		return engine.CordonedCheckEnd{}, p.refuse
+	}
 	p.checks = append(p.checks, check)
 	return engine.CordonedCheckEnd{EndedBy: stage.CordonEndedByExited, ExitCode: p.exitCode}, nil
 }
@@ -53,6 +59,16 @@ func (p *checkPort) count() int {
 // may read: its room counts every read and run.
 func newNoImageHarness(t *testing.T, recipe []byte) (*productionPublicationHarness, *checkPort) {
 	t.Helper()
+	return newNoImageHarnessOn(t, recipe, domain.DaemonHostID)
+}
+
+// newNoImageHarnessOn is newNoImageHarness with the writer and the checks on
+// host. With a named one the daemon composes no cordon of its own, and the
+// host is recorded, proven, and the daemon's only one.
+func newNoImageHarnessOn(
+	t *testing.T, recipe []byte, host domain.ExecutionHostID,
+) (*productionPublicationHarness, *checkPort) {
+	t.Helper()
 	files := productionBaseManifests()
 	files[verify.DefaultRecipePath] = string(recipe)
 	p := newProductionPublicationHarnessFromBase(t, newPublicationHarnessWithBaseFiles(t, recipe, files), "", nil, nil, nil)
@@ -68,16 +84,42 @@ func newNoImageHarness(t *testing.T, recipe []byte) (*productionPublicationHarne
 	if err != nil {
 		t.Fatal(err)
 	}
+	cordoned := []engine.Option{
+		engine.WithCordonedWriters(map[domain.ExecutionHostID]exec.ConfigurationBoundBackend{domain.DaemonHostID: cordon}),
+	}
+	if host != domain.DaemonHostID {
+		account := "runner"
+		if err := p.store.Write(p.ctx, func(tx *store.WriteTx) error {
+			return tx.AddExecutionHost(p.ctx, domain.ExecutionHost{
+				ID: host, Name: string(host), RunAccount: domain.HostRunAccount{Name: &account},
+				Reach:      &domain.HostReach{Address: string(host) + ".local", HostKey: "ssh-ed25519 AAAA"},
+				Conditions: []domain.HostObservedCondition{},
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		cordoned = []engine.Option{
+			engine.WithHostConfigurations(func(
+				on domain.ExecutionHostID, class domain.RunnerBackendClass,
+			) domain.Digest {
+				if on != host || class != domain.BackendCordonedHostProcess {
+					return ""
+				}
+				return cordon.ConfigurationDigest()
+			}),
+			engine.WithNamedHosts([]domain.ExecutionHostID{host}),
+		}
+	}
 	if err := p.store.WriteInternal(p.ctx, func(tx *store.InternalTx) error {
-		_, err := tx.RecordBackendConformance(p.ctx, domain.DaemonHostID, proof)
+		_, err := tx.RecordBackendConformance(p.ctx, host, proof)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
 	port := &checkPort{}
 	p.checks = port
+	p.engineOptions = append(p.engineOptions, cordoned...)
 	p.engineOptions = append(p.engineOptions,
-		engine.WithCordonedWriters(map[domain.ExecutionHostID]exec.ConfigurationBoundBackend{domain.DaemonHostID: cordon}),
 		engine.WithProjectAuthority(engine.FixedProjectAuthority(engine.ProjectAuthority{
 			Repo: fakePublicationRepo, RepositoryID: p.profile.RepositoryID, BaseRef: "main",
 			RecipeBinding: &domain.RecipeBinding{
@@ -85,7 +127,7 @@ func newNoImageHarness(t *testing.T, recipe []byte) (*productionPublicationHarne
 				CommitSHA: p.baseSHA, RecipeDigest: p.recipeD,
 			},
 		})),
-		engine.WithCordonedChecks(engine.CordonedCheckPorts{domain.DaemonHostID: port}),
+		engine.WithCordonedChecks(engine.CordonedCheckPorts{host: port}),
 	)
 	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
 	return p, port
@@ -129,6 +171,40 @@ func TestNoImageRunVerifiesEveryCommandAsACheck(t *testing.T) {
 	for i, step := range report.Steps {
 		if step.IsolationClass != domain.BackendCordonedHostProcess || step.ExecutionHostID != domain.DaemonHostID {
 			t.Fatalf("step %d placed at %s on %s, want the daemon host's cordon", i, step.IsolationClass, step.ExecutionHostID)
+		}
+	}
+}
+
+// TestNoImageRunVerifiesOnANamedHost: a daemon with a named host and no cordon
+// of its own runs a no-image project's checks on that host, and the report
+// names it. A probe the host refuses before a check starts fails nothing: the
+// pass keeps going, the candidate gets no verdict, and the next attempt
+// verifies it.
+func TestNoImageRunVerifiesOnANamedHost(t *testing.T) {
+	t.Parallel()
+	const host = domain.ExecutionHostID("studio")
+	p, port := newNoImageHarnessOn(t, mixedRecipe, host)
+	p.startAndRecordExport(t)
+	port.refuse = fmt.Errorf("prove the host before the check: %w",
+		errors.Join(engine.ErrCordonNotConformant, store.ErrBackendNotConformant))
+	result, err := p.reconcileLanes()
+	if err != nil || result.ReadyItemsCreated != 0 || result.BlockedItemsCreated != 0 {
+		t.Fatalf("a refused check's cycle = %#v, %v; want no verdict and no error", result, err)
+	}
+	port.refuse = nil
+	// The next attempt, past the retry window, which a new engine forgets.
+	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
+	if result, err = p.reconcileLanes(); err != nil || result.ReadyItemsCreated != 1 {
+		t.Fatalf("the next attempt's cycle = %#v, %v", result, err)
+	}
+	assertNoImageRoom(t, p)
+	report := readyReport(t, p)
+	if len(report.Steps) != 2 {
+		t.Fatalf("report steps = %+v, want two", report.Steps)
+	}
+	for i, step := range report.Steps {
+		if step.IsolationClass != domain.BackendCordonedHostProcess || step.ExecutionHostID != host {
+			t.Fatalf("step %d placed at %s on %s, want the cordon on %s", i, step.IsolationClass, step.ExecutionHostID, host)
 		}
 	}
 }

@@ -350,7 +350,10 @@ func (tx *ReadTx) RequireHostVerificationConformant(
 // newest durable proof of the admission's class on the admission's host for
 // its configuration digest must be a pass, bound to that digest, covering
 // capabilities. It is the mint gate a cordoned writer's admission passes;
-// the class and host come from the admission, never from a caller.
+// the class and host come from the admission, never from a caller. It judges
+// the one admission it is given by that admission's own mode: for a place
+// already held, AdmitCheckOffers passes the stored admission and, when that
+// one was admitted attended, also the current offer for its host.
 func (tx *ReadTx) requireCordonedCheckConformant(
 	ctx context.Context, admission domain.CordonedCheckAdmission, capabilities domain.CapabilitySnapshot,
 ) error {

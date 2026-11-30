@@ -41,8 +41,9 @@
 //   - lost_host.go    the dispatch of attempts recorded on a host the operator
 //     declared lost, which the driver ends without a launch (#2167)
 //   - cordoned_check_admission.go the port that runs a verification's
-//     commands as cordoned check launches on the daemon's host, and the
-//     admission that holds their place in its cordoned count (#3627)
+//     commands as cordoned check launches on the daemon's host or a named
+//     one, and the admission that holds their place in its cordoned count
+//     (#3627, #3863)
 //   - uncordoned_check_admission.go the host an uncordoned candidate's checks
 //     are admitted on, and the notice when its settings are off (#3628)
 //   - candidate_writers.go which room verifies a candidate's commands,

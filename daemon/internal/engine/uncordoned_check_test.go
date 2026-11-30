@@ -14,13 +14,37 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
+// checkCandidate is a recorded candidate whose verification runs its
+// macos_host command as a check.
+type checkCandidate struct {
+	inputFilesFixture
+	w    *productionPublicationWorkflow
+	task productionPublicationTask
+}
+
+// newCheckCandidate is the candidate writer wrote for f's run, with ports for
+// its checks.
+func newCheckCandidate(f inputFilesFixture, writer domain.ExecutionAdmission, ports CordonedCheckPorts) checkCandidate {
+	c := checkCandidate{inputFilesFixture: f, task: verificationTask(f.run.ID, writer.InvocationID)}
+	c.task.ProjectID = f.run.ProjectID
+	f.engine.cordonedChecks = ports
+	c.w = &productionPublicationWorkflow{
+		store: f.store, attention: f.engine.signet, now: func() time.Time { return agentTestAt }, cordonedChecks: ports,
+		admitCordonedCheck: f.engine.admitCordonedCheck, admitUncordonedCheck: f.engine.admitUncordonedCheck,
+	}
+	return c
+}
+
+// exitedPort is a check port whose every check exits 0.
+func exitedPort() *fakeCheckPort {
+	return &fakeCheckPort{end: CordonedCheckEnd{EndedBy: stage.CordonEndedByExited}}
+}
+
 // uncordonedCandidate is a candidate an uncordoned Simulator run wrote on
 // attic, which is off now; studio is open, and both hosts and the daemon's
 // have a check port.
 type uncordonedCandidate struct {
-	inputFilesFixture
-	w                     *productionPublicationWorkflow
-	task                  productionPublicationTask
+	checkCandidate
 	daemon, attic, studio *fakeCheckPort
 }
 
@@ -42,30 +66,19 @@ func newUncordonedCandidate(t *testing.T) uncordonedCandidate {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	exited := func() *fakeCheckPort {
-		return &fakeCheckPort{end: CordonedCheckEnd{EndedBy: stage.CordonEndedByExited}}
-	}
-	c := uncordonedCandidate{
-		inputFilesFixture: f, task: verificationTask(f.run.ID, writer.InvocationID),
-		daemon: exited(), attic: exited(), studio: exited(),
-	}
-	c.task.ProjectID = f.run.ProjectID
-	ports := CordonedCheckPorts{domain.DaemonHostID: c.daemon, "attic": c.attic, "studio": c.studio}
-	f.engine.cordonedChecks = ports
-	c.w = &productionPublicationWorkflow{
-		store: f.store, attention: f.engine.signet, now: func() time.Time { return agentTestAt }, cordonedChecks: ports,
-		admitCordonedCheck: f.engine.admitCordonedCheck, admitUncordonedCheck: f.engine.admitUncordonedCheck,
-	}
+	c := uncordonedCandidate{daemon: exitedPort(), attic: exitedPort(), studio: exitedPort()}
+	c.checkCandidate = newCheckCandidate(f, writer,
+		CordonedCheckPorts{domain.DaemonHostID: c.daemon, "attic": c.attic, "studio": c.studio})
 	return c
 }
 
-func (c uncordonedCandidate) rooms(t *testing.T) (verificationRoomSet, error) {
+func (c checkCandidate) rooms(t *testing.T) (verificationRoomSet, error) {
 	t.Helper()
 	return c.w.verificationRooms(t.Context(), c.task, productionBinding{}, hostRoomForTest{}, selfCheckRecipe, nil, "candidate-sha")
 }
 
 // held is the verification's open check admission, if any.
-func (c uncordonedCandidate) held(t *testing.T) *domain.CordonedCheckAdmission {
+func (c checkCandidate) held(t *testing.T) *domain.CordonedCheckAdmission {
 	t.Helper()
 	var (
 		admission domain.CordonedCheckAdmission
@@ -86,7 +99,7 @@ func (c uncordonedCandidate) held(t *testing.T) *domain.CordonedCheckAdmission {
 
 // requireHold checks err is retryable and records reason under the
 // verification's invocation, and returns the recorded hold.
-func (c uncordonedCandidate) requireHold(t *testing.T, err error, reason domain.RunHoldReason) domain.RunHoldObservation {
+func (c checkCandidate) requireHold(t *testing.T, err error, reason domain.RunHoldReason) domain.RunHoldObservation {
 	t.Helper()
 	if !productionPublicationRetryableFailure(err) {
 		t.Fatalf("verificationRooms = %v, want a retryable refusal", err)
