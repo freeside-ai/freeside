@@ -397,10 +397,16 @@ func (w *productionPublicationWorkflow) openChecks(
 // (admitCordonedCheck, or admitUncordonedCheck for an uncordoned one)
 // and keeps its place in the cordoned launch order. A full host and every
 // other refusal are retryable under the verification invocation, so the
-// task stays pending under the hold recordRetryableHold raises. A refused
-// uncordoned verification also gives back the place an earlier pass holds,
-// once its checks are proven ended: the refusal can last until the operator
-// acts, and the place may keep a host's Simulator or desktop from others.
+// task stays pending under the hold recordRetryableHold raises. Two refusals
+// also give back the place an earlier pass holds, once its checks are proven
+// ended (releaseCordonedChecks). One is any refusal of an uncordoned
+// verification: it can last until the operator acts, and the place may keep a
+// host's Simulator or desktop from others. The other is a place whose own
+// configuration lost its proof (store.ErrCordonedCheckProofLost): that
+// configuration may never be proven again, so the place would keep the
+// verification from its host's current one. Every other cordoned refusal
+// leaves the place held. This pass is refused either way, and the next one
+// admits afresh under the ordinary gate.
 func (w *productionPublicationWorkflow) admitChecks(
 	ctx context.Context, task productionPublicationTask, class domain.RunnerBackendClass, commands int,
 ) (domain.CordonedCheckAdmission, error) {
@@ -443,7 +449,7 @@ func (w *productionPublicationWorkflow) admitChecks(
 	if orderErr := recordLaunchOrder(ctx, w.store, w.attention, task.RunID, invocation, err, w.now().UTC()); orderErr != nil {
 		return domain.CordonedCheckAdmission{}, errors.Join(refused, orderErr)
 	}
-	if class.Uncordoned() {
+	if class.Uncordoned() || errors.Is(err, store.ErrCordonedCheckProofLost) {
 		held, open, err := w.openChecks(ctx, invocation)
 		if err == nil && open {
 			err = w.releaseCordonedChecks(ctx, held)

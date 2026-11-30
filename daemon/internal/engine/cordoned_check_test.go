@@ -651,19 +651,7 @@ func TestUnattendedCheckIsOfferedOnEachProvenNamedHost(t *testing.T) {
 		"another configuration": prove(moved, floor),
 		"failed": func(t *testing.T, st *store.Store) {
 			proveHost(t, st, "attic", class, named, floor)
-			failed, err := domain.NewBackendConformance(domain.BackendConformanceInput{
-				Backend: class, Outcome: domain.ConformanceFailed, ConfigurationDigest: named,
-				ProvedAt: unattendedExportEpoch,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
-				_, err := tx.RecordBackendConformance(t.Context(), "attic", failed)
-				return err
-			}); err != nil {
-				t.Fatal(err)
-			}
+			failHostProof(t, st, "attic", class, named)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -923,6 +911,158 @@ func TestAHeldCordonedPlaceWaitsForItsHost(t *testing.T) {
 				t.Fatalf("another host was asked: %v", asked)
 			}
 		})
+	}
+}
+
+// failHostProof records on host a failed conformance pass of class for
+// digest, newer than the ones recorded before it.
+func failHostProof(
+	t *testing.T, st *store.Store, host domain.ExecutionHostID, class domain.RunnerBackendClass, digest domain.Digest,
+) {
+	t.Helper()
+	failed, err := domain.NewBackendConformance(domain.BackendConformanceInput{
+		Backend: class, Outcome: domain.ConformanceFailed, ConfigurationDigest: digest, ProvedAt: unattendedExportEpoch,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+		_, err := tx.RecordBackendConformance(t.Context(), host, failed)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestAPlaceWhoseProofIsLostIsReleasedOnAProvenEnd: an unattended place whose
+// admitted configuration failed its newest proof, on a host proven on another
+// configuration since, ends once its own host proves how every check ended,
+// and the pass after admits the verification afresh there. Until then it is
+// kept, and no check runs.
+func TestAPlaceWhoseProofIsLostIsReleasedOnAProvenEnd(t *testing.T) {
+	t.Parallel()
+	const class = domain.BackendCordonedHostProcess
+	admitted, moved := agentTestDigest("5"), agentTestDigest("6")
+	floor := domain.CordonedCapabilities()
+	exited := CordonedCheckEnd{EndedBy: stage.CordonEndedByExited}
+	for name, tc := range map[string]struct {
+		seed func(port *fakeCheckPort, runIDs []string)
+		free bool
+	}{
+		"every check ended": {func(port *fakeCheckPort, runIDs []string) {
+			port.ends = map[string]CordonedCheckEnd{}
+			for _, runID := range runIDs {
+				port.ends[runID] = exited
+			}
+		}, true},
+		"one ended, the rest never started": {func(port *fakeCheckPort, runIDs []string) {
+			port.ends = map[string]CordonedCheckEnd{runIDs[0]: exited}
+		}, true},
+		"an end is not proven": {func(port *fakeCheckPort, runIDs []string) {
+			port.ends = map[string]CordonedCheckEnd{runIDs[0]: exited}
+			port.unproven = map[string]bool{runIDs[len(runIDs)-1]: true}
+		}, false},
+		"the host does not answer": {func(port *fakeCheckPort, _ []string) {
+			port.err = errors.New("the forward is down")
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newCordonedCandidate(t, "attic", "studio")
+			configuration := admitted
+			c.engine.admission.environment.OperatingMode = domain.ModeUnattended
+			c.engine.admission.hostConfiguration = func(
+				_ domain.ExecutionHostID, got domain.RunnerBackendClass,
+			) domain.Digest {
+				if got != class {
+					return ""
+				}
+				return configuration
+			}
+			proveHost(t, c.store, "attic", class, admitted, floor)
+			if _, err := c.rooms(t); err != nil {
+				t.Fatal(err)
+			}
+			before := c.held(t)
+			if before == nil || before.ExecutionHostID != "attic" || before.BackendConfigurationDigest != admitted {
+				t.Fatalf("held = %+v, want attic on %s", before, admitted)
+			}
+			runIDs := CordonedCheckRunIDs(before.InvocationID, before.Commands)
+			if len(runIDs) < 2 {
+				t.Fatalf("the place covers %d checks, want several", len(runIDs))
+			}
+
+			failHostProof(t, c.store, "attic", class, admitted)
+			configuration = moved
+			proveHost(t, c.store, "attic", class, moved, floor)
+			proveHost(t, c.store, "studio", class, moved, floor)
+			attic := c.ports["attic"]
+			tc.seed(attic, runIDs)
+			_, err := c.rooms(t)
+			c.requireHold(t, err, domain.HoldBackendNotConformant)
+			checks, _, released := attic.snapshot()
+			if after := c.held(t); tc.free {
+				if after != nil {
+					t.Fatalf("held = %+v, want the place released", after)
+				}
+				var ended []string
+				for _, runID := range runIDs {
+					if _, ok := attic.ends[runID]; ok {
+						ended = append(ended, runID)
+					}
+				}
+				if !slices.Equal(released, ended) {
+					t.Fatalf("released %v, want the ended runs %v", released, ended)
+				}
+			} else if !reflect.DeepEqual(after, before) || len(released) != 0 {
+				t.Fatalf("held = %+v, released %v; want %+v unchanged and no run released", after, released, before)
+			}
+			if asked := c.ports["studio"].events; len(checks) != 0 || len(asked) != 0 {
+				t.Fatalf("checks ran %v, another host was asked %v", checks, asked)
+			}
+			if !tc.free {
+				return
+			}
+
+			if _, err := c.rooms(t); err != nil {
+				t.Fatalf("the pass after the release = %v", err)
+			}
+			held := c.held(t)
+			if held == nil || held.ExecutionHostID != "attic" || held.BackendConfigurationDigest != moved {
+				t.Fatalf("held = %+v, want a new place on attic under %s", held, moved)
+			}
+			if hold := storedRunHold(t, c.store, c.run.ID); hold != nil {
+				t.Fatalf("hold after the grant = %+v", hold)
+			}
+		})
+	}
+}
+
+// TestAPlaceHeldSinceAttendedIsNeverReleasedForItsProof: on a daemon that
+// composes no named host, a place admitted under attended_dev is refused
+// while the daemon runs unattended with no passed proof. The place never had
+// a proof to lose, so it is kept and its host isn't asked.
+func TestAPlaceHeldSinceAttendedIsNeverReleasedForItsProof(t *testing.T) {
+	t.Parallel()
+	c := newCordonedCandidate(t, "attic")
+	c.engine.admission.namedHosts = nil
+	c.engine.admission.cordons = daemonCordon(execfake.RunnerBackend{
+		BackendName: string(domain.BackendCordonedHostProcess), Caps: exec.NewCapabilitySet(domain.CordonedCapabilities()...),
+	})
+	port := exitedPort()
+	c.engine.cordonedChecks[domain.DaemonHostID] = port
+	if _, err := c.rooms(t); err != nil {
+		t.Fatal(err)
+	}
+	before := c.held(t)
+	if before == nil || before.ExecutionHostID != domain.DaemonHostID || before.OperatingMode != domain.ModeAttendedDev {
+		t.Fatalf("held = %+v, want an attended place on the daemon's host", before)
+	}
+	c.engine.admission.environment.OperatingMode = domain.ModeUnattended
+	_, err := c.rooms(t)
+	c.requireHold(t, err, domain.HoldBackendNotConformant)
+	if after := c.held(t); !reflect.DeepEqual(after, before) || len(port.events) != 0 {
+		t.Fatalf("held = %+v, the host was asked %v; want %+v unchanged and nothing asked", after, port.events, before)
 	}
 }
 
