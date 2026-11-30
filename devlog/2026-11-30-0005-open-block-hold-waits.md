@@ -45,6 +45,10 @@ after a stop past the terminal record the finished run kept the hold.
   and `TestHoldOverADecidedBlockWaits`, where an answered card waits and
   publishes through its rerun). Removing these Tier A gate tests is the
   owner's call, made after #3906's hand-back.
+- **The recovery clears only the task's own hold.** A run has one hold, and
+  #3867's finishing write cleared whichever it found. It now clears a hold
+  only if it names the task's publication or verification invocation. A hold
+  that names no invocation, or other work, stays.
 - **An unreadable admitted profile holds over another block.** This is an
   addition to the plan, described next.
 
@@ -76,6 +80,8 @@ decision. Follow-up: #3904.
   real disagreement. Relaxing it would hide other ones.
 - **Reordering the card, milestone, and finished-row writes.** A database that
   already holds the gap would still reach the hold.
+- **Clearing any hold at the recovery's finish.** It can drop the one cause
+  shown for other unfinished work on the run.
 - **Repairing cards a hold already overwrote.** The plan leaves them: the task
   still ends in `completeBlockedTask` once its refusal clears.
 
@@ -85,9 +91,11 @@ Each production check was mutated alone and the engine and integration tests
 run against it. Dropping the wait, its decision check, its reason check, the
 open check, or the gate's order; waiting only on open cards or before the
 identity checks; updating a concluded card; dropping the retry window; the
-unreadable-profile hold and each of its conditions; and dropping the finished
-row all fail a test. The decision and reason check of the unreadable-profile
-hold survived at first, and `TestUnreadableProfileEndsAHeldTask` was added for it.
+unreadable-profile hold and each of its conditions; clearing no hold, any
+hold, any named hold, an unnamed hold, or only one of the two invocations; and
+dropping the finished row all fail a test. The decision and reason check of
+the unreadable-profile hold survived at first, and
+`TestUnreadableProfileEndsAHeldTask` was added for it.
 
 - **Confirmed and fixed: a wait can end without the recovery.** See above.
 - **Confirmed and deferred: the unreadable-profile route's own finish leaves a
@@ -108,6 +116,16 @@ hold survived at first, and `TestUnreadableProfileEndsAHeldTask` was added for i
   identity, and its stop card offers other actions.
 - **Disproved: a continuation can wait.** Its source rerun is authenticated as
   finished and escalated to review, so no definitive card has its identity.
+- **Disproved: a hold this task records before the recovery names a third
+  invocation.** Holds before it name the publication or the verification
+  invocation. The handoff-verification and review holds are recorded only past
+  the recovery, so the milestone a later block first records clears them.
+- **Allowed: a newly recorded milestone clears any hold.** It did before, and
+  the contract scopes only the finishing write.
+- **Declined (reviewer): a hold row this build can't decode now fails the
+  finishing pass.** Deleting it unread didn't. It needs a rollback, at one
+  schema, to a build without the stored reason, and other engine passes
+  already fail on such a row. A bad Tier B row fails loudly.
 
 One fresh-context reviewer read both commits to refute them, with scratch
 tests on this code and the base's. It found nothing that blocks the change;

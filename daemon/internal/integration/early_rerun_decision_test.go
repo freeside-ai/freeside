@@ -612,6 +612,53 @@ func TestUnreadableProfileEndsAHeldTask(t *testing.T) {
 	}
 }
 
+// TestWaitingBlockClearsOnlyItsOwnHold: a run has one hold, so other
+// unfinished work can replace the waiting task's. The finishing task clears a
+// hold that names its publication or its verification and leaves any other.
+// Both milestones are already recorded, so nothing else clears one.
+func TestWaitingBlockClearsOnlyItsOwnHold(t *testing.T) {
+	t.Parallel()
+	other := domain.InvocationID("inv-other-unfinished-work")
+	for _, tc := range []struct {
+		name       string
+		invocation func(*productionPublicationHarness) *domain.InvocationID
+		cleared    bool
+	}{
+		{"publication", func(p *productionPublicationHarness) *domain.InvocationID {
+			id := domain.ProductionPublicationInvocationID(p.runID)
+			return &id
+		}, true},
+		{"verification", func(p *productionPublicationHarness) *domain.InvocationID {
+			id := domain.InvocationID("verify-production-" + string(p.runID))
+			return &id
+		}, true},
+		{"other work", func(*productionPublicationHarness) *domain.InvocationID { return &other }, false},
+		{"no invocation", func(*productionPublicationHarness) *domain.InvocationID { return nil }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p, blocked := stopBlockedTask(t, stopAfterTerminal)
+			p.restartDurableState(t)
+			p.workflow = p.newEngine(t, productionCrashSeams{}, true)
+			missingBase.refuse(p, true)
+			assertBlockWaits(t, p, blocked.Item.ID, domain.StatusOpen, missingBase.cause,
+				"production-publication/"+string(p.runID))
+			if err := p.store.Write(p.ctx, func(tx *store.WriteTx) error {
+				return tx.RecordRunHold(p.ctx, domain.RunHoldObservation{
+					RunID: p.runID, InvocationID: tc.invocation(p), Reason: domain.HoldInputUnavailable,
+					FirstObservedAt: p.now, LastObservedAt: p.now,
+				})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			finishWaitingBlock(t, p, missingBase)
+			if hold := runHold(t, p); (hold == nil) != tc.cleared {
+				t.Fatalf("finished task left hold %#v, want it cleared: %v", hold, tc.cleared)
+			}
+		})
+	}
+}
+
 // TestHoldOverADecidedRerunBlockWaits: a rerun's own block waits the same way.
 // Its milestone and its run's terminal were recorded before the hold, so
 // neither clears it.
@@ -688,9 +735,9 @@ func assertBlockWaits(
 	}
 }
 
-// assertWaitingBlockFinishes ends the refusal and checks that the next due
-// pass finishes the blocked task and leaves its run without a hold.
-func assertWaitingBlockFinishes(t *testing.T, p *productionPublicationHarness, step refusedStep) {
+// finishWaitingBlock ends the refusal and checks that the next due pass
+// finishes the blocked task.
+func finishWaitingBlock(t *testing.T, p *productionPublicationHarness, step refusedStep) {
 	t.Helper()
 	step.refuse(p, false)
 	if early, err := p.reconcileLanes(); err != nil || early.PublicationTasksCompleted != 0 {
@@ -701,6 +748,13 @@ func assertWaitingBlockFinishes(t *testing.T, p *productionPublicationHarness, s
 	if err != nil || recovered.PublicationTasksCompleted != 1 || recovered.BlockedItemsCreated != 1 {
 		t.Fatalf("pass after the refusal cleared = %#v, %v, want the blocked task finished", recovered, err)
 	}
+}
+
+// assertWaitingBlockFinishes is finishWaitingBlock for a run whose hold is the
+// task's own, and checks that the hold ends with the task.
+func assertWaitingBlockFinishes(t *testing.T, p *productionPublicationHarness, step refusedStep) {
+	t.Helper()
+	finishWaitingBlock(t, p, step)
 	if hold := runHold(t, p); hold != nil {
 		t.Fatalf("finished task left its run's hold %#v", hold)
 	}

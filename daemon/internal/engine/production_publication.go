@@ -3641,10 +3641,20 @@ func (w *productionPublicationWorkflow) recoverDefinitiveBlockedTask(
 	}
 	// A hold recorded while this task waited ends with it. The milestones
 	// above clear a hold only when this pass first records them, and a pass
-	// that stopped later than its card, or a rerun's, already has.
+	// that stopped later than its card, or a rerun's, already has. A run has
+	// one hold, and other unfinished work may have recorded it, so only a hold
+	// that names one of this task's own invocations is cleared here.
 	if err := w.store.Write(ctx, func(tx *store.WriteTx) error {
-		if err := tx.ClearRunHold(ctx, task.RunID); err != nil {
+		hold, held, err := tx.GetRunHold(ctx, task.RunID)
+		if err != nil {
 			return err
+		}
+		if held && hold.InvocationID != nil &&
+			(*hold.InvocationID == task.PublicationID ||
+				*hold.InvocationID == task.verificationInvocationID()) {
+			if err := tx.ClearRunHold(ctx, task.RunID); err != nil {
+				return err
+			}
 		}
 		return tx.MarkOutboxDispatched(ctx, task.intentKey())
 	}); err != nil {
