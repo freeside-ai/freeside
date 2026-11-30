@@ -74,8 +74,10 @@ var errExportAuthorityConflict = errors.New("released export conflicts with dura
 // errRelaunchRefused marks the start authority's refusal of a running
 // cordoned intent whose host shows no start, so recovery would launch it
 // again. The intent keeps its running phase, where a failed result commits
-// nothing (commitResultLocked), so the refusal is returned instead and the
-// next Inspect reports it to the engine, which holds the attempt.
+// nothing (commitResultLocked), so the refusal is returned instead. Inspect
+// reports it to the engine, which holds the attempt, and keeps reporting it
+// in place of running until the relaunch is allowed, the host shows the run
+// started, or the intent ends (relaunchRefusals).
 var errRelaunchRefused = errors.New("relaunch of a handed-over run that never started is refused")
 
 // runPipeline drives one invocation from seeded workspace to committed
@@ -2537,6 +2539,7 @@ func (d *Driver) recoverIntent(ctx context.Context, in intent) error {
 					return fmt.Errorf("%w: %w", errRelaunchRefused, currentAuthorityFailure(
 						fmt.Errorf("authenticate relaunch of intent %s: %w", in.InvocationID, err)))
 				}
+				d.dropRelaunchRefusal(in.InvocationID)
 				in.HandedOver = true
 			}
 			if err := d.advance(&in, phaseSeeding, nil); err != nil {
@@ -2545,6 +2548,8 @@ func (d *Driver) recoverIntent(ctx context.Context, in intent) error {
 			}
 			return d.resume(ctx, in)
 		}
+		// The run started, so nothing is left to relaunch.
+		d.dropRelaunchRefusal(in.InvocationID)
 	case phaseCommitted, phaseLost:
 		return nil
 	}

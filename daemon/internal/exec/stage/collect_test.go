@@ -16,8 +16,8 @@ import (
 var errNotConformant = errors.New("backend not conformant")
 
 // replacedBuildAuthority is the authority once a host runs another build than
-// the attempt was admitted under: the start check refuses, and reading a
-// started run's end is refused only while collect is set (#3855). passes is
+// the attempt was admitted under: the start check refuses while start is set,
+// and reading a started run's end only while collect is (#3855). passes is
 // how many start checks pass before that. admitted, when set, is the one
 // admission a spec may cite.
 type replacedBuildAuthority struct {
@@ -35,7 +35,7 @@ func (a *replacedBuildAuthority) AuthenticateAdmission(
 	if a.admitted != "" && spec.AdmissionID != a.admitted {
 		return fmt.Errorf("%s cites %s: %w", id, spec.AdmissionID, domain.ErrParentKeyMismatch)
 	}
-	return nil
+	return a.err
 }
 
 func (a *replacedBuildAuthority) AuthenticateStart(
@@ -44,6 +44,9 @@ func (a *replacedBuildAuthority) AuthenticateStart(
 	a.asked = append(a.asked, "start")
 	if a.passes > 0 {
 		a.passes--
+		return nil
+	}
+	if a.start == nil {
 		return nil
 	}
 	return fmt.Errorf("start %s: %w", id, a.start)
