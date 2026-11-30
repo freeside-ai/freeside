@@ -91,7 +91,8 @@
 // against stand-in targets the suite creates, each with a positive control
 // outside the launch, so every refusal is the sandbox's own. A launch with
 // RequireProof first runs the lighter pre-job probe, whose failure
-// withdraws the declaration. Rationale:
+// withdraws the declaration unless it ended without testing the
+// configuration (endedUntested). Rationale:
 // devlog/2026-11-22-2144-cordon-conformance-proof.md.
 //
 // macOS grants the screen-recording and accessibility approvals to the

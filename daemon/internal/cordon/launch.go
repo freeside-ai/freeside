@@ -92,8 +92,8 @@ type LaunchRequest struct {
 	Token ward.SetupToken
 	// RequireProof runs the attached suite's pre-job probe before anything
 	// else and refuses the launch when no recorded pass declares the class
-	// or the probe fails, which also withdraws the declaration. Every
-	// unattended launch must set it.
+	// or the probe doesn't pass. A failed check also withdraws the
+	// declaration. Every unattended launch must set it.
 	RequireProof bool
 	// Seeder, when set, seeds this launch in place of the backend's own. A
 	// host launcher sets it to the tree the daemon sent over its

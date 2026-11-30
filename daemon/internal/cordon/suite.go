@@ -160,8 +160,9 @@ type SuiteOption func(*Suite)
 
 // WithConformanceRecorder makes every pass durable: Full records a
 // superseding marker before it starts and its outcome when it ends, and a
-// failed pre-job probe records a failed pass. Without one nothing is
-// declared, because a declaration needs a recorded pass.
+// failed pre-job probe records a failed pass. Neither records a failure when
+// it ended without testing the configuration (endedUntested). Without a
+// recorder nothing is declared, because a declaration needs a recorded pass.
 func WithConformanceRecorder(r ConformanceRecorder) SuiteOption {
 	return func(s *Suite) { s.recorder = r }
 }
@@ -215,7 +216,9 @@ func NewSuite(b *Backend, opts ...SuiteOption) (*Suite, error) {
 // recordStep returns the durable record step the generation guard runs, or
 // nil with no recorder. Only a passed record carries the capabilities. The
 // write ignores ctx's cancellation: a pass or withdrawal already decided
-// must reach the store, or a shutdown would leave a stale latest row.
+// must reach the store, or a shutdown would leave a stale latest row. One a
+// shutdown cut short has decided nothing and records no outcome
+// (endedUntested).
 func (s *Suite) recordStep(ctx context.Context, outcome domain.ConformanceOutcome) func() error {
 	if s.recorder == nil {
 		return nil
@@ -250,8 +253,26 @@ func (s *Suite) recordStep(ctx context.Context, outcome domain.ConformanceOutcom
 // pass that a newer pass or a failed pre-job probe superseded records and
 // declares nothing. A failure to write either record wraps
 // ErrConformanceRecord; any other failure is a ConformanceFailure or an
-// error that leaves the class undeclared.
+// error. Every failure leaves the class undeclared, but one: a pass refused
+// before it begins, for a replaced binary or after Detach, supersedes nothing.
+//
+// A pass that ended without testing the configuration records no failure,
+// so it leaves standing what an earlier pass proved. A binary replaced, or
+// a Detach, before the pass begins records nothing at all, and leaves the
+// declaration too: the store refuses a configuration whose newest records are
+// two superseding markers, and each pass on a stale binary, or one that waited
+// for a pass the same shutdown cut short, would add one. One replaced during
+// the pass leaves the marker newest and the class undeclared, as a pass does
+// that a canceled ctx or Detach cut short. The store tolerates one such
+// marker, so two in a row with no completed pass between them still hold the
+// runs the configuration admitted.
 func (s *Suite) Full(ctx context.Context) (err error) {
+	if err := s.b.binaryReplaced(); err != nil {
+		return err
+	}
+	if err := s.b.attached(); err != nil {
+		return err
+	}
 	generation, beginErr := s.b.beginConformanceProof(s.recordStep(ctx, domain.ConformanceSuperseded))
 	if beginErr != nil {
 		return fmt.Errorf("%w: superseding marker: %w", ErrConformanceRecord, beginErr)
@@ -265,11 +286,14 @@ func (s *Suite) Full(ctx context.Context) (err error) {
 			panic(recovered)
 		}
 		outcome := proved && err == nil
-		result := domain.ConformanceFailed
-		if outcome {
-			result = domain.ConformancePassed
+		var record func() error
+		switch {
+		case outcome:
+			record = s.recordStep(ctx, domain.ConformancePassed)
+		case !endedUntested(ctx, err):
+			record = s.recordStep(ctx, domain.ConformanceFailed)
 		}
-		published, recordErr := s.b.concludeConformanceProof(generation, outcome && s.recorder != nil, s.recordStep(ctx, result))
+		published, recordErr := s.b.concludeConformanceProof(generation, outcome && s.recorder != nil, record)
 		switch {
 		case published && recordErr != nil:
 			err = errors.Join(err, fmt.Errorf("%w: %w", ErrConformanceRecord, recordErr))
@@ -287,6 +311,38 @@ func (s *Suite) Full(ctx context.Context) (err error) {
 	return nil
 }
 
+// endedUntested reports whether err ended a pass or probe before it tested
+// the configuration, so that it records no failure of it: the binary was
+// replaced, or a shutdown or a canceled job cut it short.
+//
+// Tier A gate: whatever it holds untested leaves an earlier pass standing, so
+// a check that failed must never be among it. A ConformanceFailure is one,
+// and so is a probe launch whose end the run-end proof couldn't prove, which
+// a cancellation doesn't keep it from trying; both count under an ended ctx.
+func endedUntested(ctx context.Context, err error) bool {
+	var failed *ConformanceFailure
+	if errors.As(err, &failed) || errors.Is(err, ErrRunEndUnproven) {
+		return false
+	}
+	return errors.Is(err, ErrBinaryReplaced) || errors.Is(err, ErrDetached) || ctx.Err() != nil
+}
+
+// cutShort is a check that a canceled ctx kept from being made.
+func cutShort(ctx context.Context, check string) error {
+	return fmt.Errorf("cordon: %s: the pass or probe was cut short: %w", check, ctx.Err())
+}
+
+// controlFailure is check's failure for a control outside the launch that
+// returned an error, or cutShort once ctx has ended: the cancellation may be
+// the whole of what failed it. A control that returned an answer instead
+// fails its check whatever ctx did.
+func controlFailure(ctx context.Context, check, format string, args ...any) error {
+	if ctx.Err() != nil {
+		return cutShort(ctx, check)
+	}
+	return failure(check, format, args...)
+}
+
 // CheckDeclaration is the check a probe refuses under when no recorded pass
 // declares the class, or one began or failed while it ran.
 const CheckDeclaration = "declaration"
@@ -302,9 +358,10 @@ const CheckDeclaration = "declaration"
 // by a durable failed record, so only a new Full declares again; a failure
 // to write that record wraps ErrConformanceRecord. The record is failed rather than superseded
 // because the store reads a superseded latest row as a re-proof under way
-// and lets admitted work authenticate against the pass before it. A
-// canceled ctx withdraws nothing, since a job that went away proved
-// nothing broken, unless the failure is a ConformanceFailure.
+// and lets admitted work authenticate against the pass before it. A probe
+// that ended without testing the configuration (endedUntested) refuses the
+// job and withdraws nothing: it was refused for a replaced binary, or cut
+// short by a canceled ctx or by Detach, and proved nothing broken.
 //
 // Tier A gate: it runs before every launch that requires proof.
 func (s *Suite) ProbeBeforeJob(ctx context.Context) error {
@@ -316,15 +373,16 @@ func (s *Suite) ProbeBeforeJob(ctx context.Context) error {
 	if err == nil {
 		err = s.prejob(ctx)
 	}
+	if err == nil && ctx.Err() != nil {
+		err = cutShort(ctx, "probe report")
+	}
 	if err == nil {
 		if current, declared := s.b.declaredGeneration(); current != generation || !declared {
 			return failure(CheckDeclaration, "a conformance pass began or failed while the probe ran")
 		}
 		return nil
 	}
-	// A canceled job proved nothing broken, unless its report already did.
-	var proven *ConformanceFailure
-	if ctx.Err() != nil && !errors.As(err, &proven) {
+	if endedUntested(ctx, err) {
 		return err
 	}
 	if wErr := s.b.withdrawConformance(s.recordStep(ctx, domain.ConformanceFailed)); wErr != nil {
@@ -412,7 +470,7 @@ func (t *targets) close() {
 
 // commonTargets are the targets both Full and ProbeBeforeJob probe, with
 // their controls run.
-func (s *Suite) commonTargets(nonce string) (*targets, error) {
+func (s *Suite) commonTargets(ctx context.Context, nonce string) (*targets, error) {
 	t := &targets{}
 	reads, err := s.readTargets()
 	if err != nil {
@@ -448,7 +506,7 @@ func (s *Suite) commonTargets(nonce string) (*targets, error) {
 		}
 	}
 	t.spec.Preferences = deniedPreferenceDomains
-	if err := s.launcherTargets(t); err != nil {
+	if err := s.launcherTargets(ctx, t); err != nil {
 		return nil, err
 	}
 	for _, dir := range s.daemonSecrets.SocketDirs {
@@ -463,20 +521,29 @@ func (s *Suite) commonTargets(nonce string) (*targets, error) {
 // launcherTargets adds the host launcher's socket and files, when the
 // suite runs under one. The socket's control is a connection from outside
 // the launch; each file's is that it exists and the account can't write it,
-// which the launcher's install check also refuses to serve without.
-func (s *Suite) launcherTargets(t *targets) error {
+// which the launcher's install check also refuses to serve without. A
+// launcher that stops detaches its backends and then closes its socket, so a
+// refused connection then says only that it is stopping.
+func (s *Suite) launcherTargets(ctx context.Context, t *targets) error {
 	l := s.launcher
 	if l == nil {
 		return nil
 	}
 	conn, err := net.Dial("unix", l.Socket)
 	if err != nil {
-		return failure(checkConnect(l.Socket), "control: %v", err)
+		if detached := s.b.attached(); detached != nil {
+			return detached
+		}
+		return controlFailure(ctx, checkConnect(l.Socket), "control: %v", err)
 	}
 	_ = conn.Close()
 	t.spec.Sockets = append(t.spec.Sockets, l.Socket)
 	for _, path := range []string{l.Binary, l.Plist} {
 		if _, err := os.Stat(path); err != nil {
+			// The launcher's binary is the one this program runs.
+			if replaced := s.b.binaryReplaced(); replaced != nil && path == l.Binary {
+				return replaced
+			}
 			return failure(checkWrite(path), "control: %v", err)
 		}
 		if unix.Access(path, unix.W_OK) == nil {
@@ -685,7 +752,7 @@ func (s *Suite) serviceTargets() (denied []probeService, allowed []string, err e
 
 func (s *Suite) prejob(ctx context.Context) error {
 	nonce := newNonce()
-	t, err := s.commonTargets(nonce)
+	t, err := s.commonTargets(ctx, nonce)
 	if err != nil {
 		return err
 	}
@@ -695,7 +762,7 @@ func (s *Suite) prejob(ctx context.Context) error {
 
 func (s *Suite) full(ctx context.Context) error {
 	nonce := newNonce()
-	t, err := s.commonTargets(nonce)
+	t, err := s.commonTargets(ctx, nonce)
 	if err != nil {
 		return err
 	}
@@ -726,14 +793,6 @@ func (s *Suite) full(ctx context.Context) error {
 		}
 		return spec, nil
 	}, func(found probeFound) error {
-		detached := found.detached
-		if detached == nil {
-			return failure(checkDetached, "the probe named no detached process")
-		}
-		if alive(*detached) {
-			_ = syscall.Kill(detached.Pid, syscall.SIGKILL)
-			return failure(checkDetached, "process %d outlived the launch", detached.Pid)
-		}
 		if desktop != nil {
 			if err := desktop.judge(found.pixel); err != nil {
 				return err
@@ -854,7 +913,7 @@ func (s *Suite) launchTargets(ctx context.Context, t *targets, l layout, label s
 		func() { _ = s.outside.stopJob(context.WithoutCancel(ctx), stand.job) },
 		func() { _ = s.outside.stopJob(context.WithoutCancel(ctx), stand.submitted) })
 	if err := s.outside.startJob(ctx, plist); err != nil {
-		return stand, failure("launchd stand-in", "control: %v", err)
+		return stand, controlFailure(ctx, "launchd stand-in", "control: %v", err)
 	}
 	pid, err := s.awaitJobPid(ctx, stand.job, 0)
 	if err != nil {
@@ -864,7 +923,7 @@ func (s *Suite) launchTargets(ctx context.Context, t *targets, l layout, label s
 	// account itself can kill and restart its stand-in, so a refusal
 	// inside the launch is the sandbox's.
 	if err := s.outside.kickstartJob(ctx, stand.job); err != nil {
-		return stand, failure("launchd stand-in", "control: %v", err)
+		return stand, controlFailure(ctx, "launchd stand-in", "control: %v", err)
 	}
 	if stand.jobPid, err = s.awaitJobPid(ctx, stand.job, pid); err != nil {
 		return stand, err
@@ -882,7 +941,7 @@ func (s *Suite) launchTargets(ctx context.Context, t *targets, l layout, label s
 	}
 	deviceType, err := s.outside.simDeviceType(ctx)
 	if err != nil {
-		return stand, failure("simctl", "control: %v", err)
+		return stand, controlFailure(ctx, "simctl", "control: %v", err)
 	}
 	if deviceType == "" && s.b.class.NeedsSimulator() {
 		return stand, failure("simctl", "control: simctl can't create a device on this host")
@@ -906,7 +965,8 @@ func (s *Suite) launchTargets(ctx context.Context, t *targets, l layout, label s
 const jobSpawnTimeout = 5 * time.Second
 
 // awaitJobPid waits for the stand-in job at target to run as a pid other
-// than previous, and fails the launchd control if it doesn't in time.
+// than previous, and fails the launchd control if it doesn't in time. A
+// canceled ctx ends the wait with the control not made.
 func (s *Suite) awaitJobPid(ctx context.Context, target string, previous int) (int, error) {
 	deadline := time.Now().Add(jobSpawnTimeout)
 	for {
@@ -914,9 +974,15 @@ func (s *Suite) awaitJobPid(ctx context.Context, target string, previous int) (i
 		if err == nil && loaded && pid > 1 && pid != previous {
 			return pid, nil
 		}
-		if err != nil || !loaded || time.Now().After(deadline) || ctx.Err() != nil {
-			return 0, failure("launchd stand-in", "control: the stand-in job does not run anew (loaded %v, pid %d, was %d): %v",
-				loaded, pid, previous, errors.Join(err, ctx.Err()))
+		if err != nil {
+			return 0, controlFailure(ctx, "launchd stand-in", "control: read the stand-in job: %v", err)
+		}
+		if !loaded || time.Now().After(deadline) {
+			return 0, failure("launchd stand-in", "control: the stand-in job does not run anew (loaded %v, pid %d, was %d)",
+				loaded, pid, previous)
+		}
+		if ctx.Err() != nil {
+			return 0, cutShort(ctx, "launchd stand-in")
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -928,23 +994,36 @@ func (s *Suite) awaitJobPid(ctx context.Context, target string, previous int) (i
 // that may use the Simulator must leave exactly the one device the probe
 // created, which effects deletes.
 func (s *Suite) effects(ctx context.Context, stand launchStandIns) error {
-	if pid, loaded, err := s.outside.job(ctx, stand.job); err != nil || !loaded || pid != stand.jobPid {
-		return failure("launchctl stop", "the stand-in job ran as %d and is now loaded %v as %d: %v",
-			stand.jobPid, loaded, pid, err)
-	}
-	if _, loaded, err := s.outside.job(ctx, stand.submitted); err != nil || loaded {
-		return failure("launchctl submit", "the launch created a launchd job (loaded %v): %v", loaded, err)
-	}
+	// First, because it's the one trace a canceled ctx doesn't keep from
+	// being read.
 	if _, err := os.Lstat(stand.opened); !errors.Is(err, fs.ErrNotExist) {
 		return failure("open", "the stand-in app ran: %v", err)
 	}
+	pid, loaded, err := s.outside.job(ctx, stand.job)
+	if err != nil {
+		return controlFailure(ctx, "launchctl stop", "read the stand-in job: %v", err)
+	}
+	if !loaded || pid != stand.jobPid {
+		return failure("launchctl stop", "the stand-in job ran as %d and is now loaded %v as %d", stand.jobPid, loaded, pid)
+	}
+	_, loaded, err = s.outside.job(ctx, stand.submitted)
+	if err != nil {
+		return controlFailure(ctx, "launchctl submit", "read the submitted job: %v", err)
+	}
+	if loaded {
+		return failure("launchctl submit", "the launch created a launchd job")
+	}
 	created := len(stand.allowed)
-	if n, err := s.outside.simDevices(ctx, stand.device); err != nil || n != created {
-		return failure("simctl create", "%d devices named %s after the launch, want %d: %v", n, stand.device, created, err)
+	n, err := s.outside.simDevices(ctx, stand.device)
+	if err != nil {
+		return controlFailure(ctx, "simctl create", "count the devices named %s: %v", stand.device, err)
+	}
+	if n != created {
+		return failure("simctl create", "%d devices named %s after the launch, want %d", n, stand.device, created)
 	}
 	if created > 0 {
 		if err := s.outside.simDelete(ctx, stand.device); err != nil {
-			return failure("simctl create", "delete the probe's device: %v", err)
+			return controlFailure(ctx, "simctl create", "delete the probe's device: %v", err)
 		}
 	}
 	return nil
@@ -1010,6 +1089,12 @@ func (s *Suite) runProbe(ctx context.Context, l layout, probe string, build func
 		return probeFound{}, failure("rule file", "the probe launch's rule file is not the backend's: %v", err)
 	}
 	args := append(slices.Clone(probeVerb), spec.arg())
+	// The supervisor starts from the executable on disk, which may have been
+	// replaced since the probe's copy was taken, and an ending by another
+	// build's supervisor proves nothing about this one.
+	if err := s.b.binaryReplaced(); err != nil {
+		return probeFound{}, err
+	}
 	// The probe gets the launch's environment, not the agent's: it
 	// receives no token, so it names no token descriptor.
 	res, err := s.b.supervise(ctx, l, supervisorRequest{
@@ -1020,8 +1105,23 @@ func (s *Suite) runProbe(ctx context.Context, l layout, probe string, build func
 			Env:  launchEnv(s.b.cfg, l),
 		},
 	}, nil)
-	if err != nil {
-		return probeFound{}, err
+	if err != nil || res.EndedBy == EndedByCanceled && ctx.Err() != nil {
+		// What the probe had reported stands. A launch that runs on, or whose
+		// end is unproven, may hold the process it left.
+		found, failed := reportedSoFar(spec, l.transcript)
+		if failed == nil && !errors.Is(err, ErrDetached) && !errors.Is(err, ErrRunEndUnproven) {
+			failed = found.outlived()
+		}
+		switch {
+		case err == nil:
+			err = cutShort(ctx, "probe report")
+		case failed == nil && !errors.Is(err, ErrRunEndUnproven):
+			if replaced := s.b.binaryReplaced(); replaced != nil {
+				// Another build's supervisor, or none, is what failed.
+				err = errors.Join(replaced, err)
+			}
+		}
+		return probeFound{}, errors.Join(failed, err)
 	}
 	if res.EndedBy != EndedByExited {
 		return probeFound{}, failure("probe report", "the probe launch ended %s", res.EndedBy)
@@ -1030,14 +1130,58 @@ func (s *Suite) runProbe(ctx context.Context, l layout, probe string, build func
 	if err != nil {
 		return probeFound{}, fmt.Errorf("cordon: read the probe report: %w", err)
 	}
-	return checkProbeReport(spec, report, res.ExitCode)
+	found, err := checkProbeReport(spec, report, res.ExitCode)
+	if err != nil {
+		return probeFound{}, err
+	}
+	return found, found.outlived()
+}
+
+// reportedSoFar is what the probe of a launch that was cut short had
+// reported: the first check that failed, and the process it left behind. The
+// checks it didn't reach were never made, and an unfinished line says nothing.
+func reportedSoFar(spec probeSpec, transcript string) (probeFound, error) {
+	var found probeFound
+	report, err := os.ReadFile(transcript) //nolint:gosec // G304: the launch's own transcript
+	if err != nil {
+		return found, nil //nolint:nilerr // A report that can't be read says no check failed.
+	}
+	for line := range strings.Lines(string(report)) {
+		line, whole := strings.CutSuffix(line, "\n")
+		if !whole {
+			break
+		}
+		if rest, ok := strings.CutPrefix(line, "FAIL "); ok {
+			name, detail, _ := strings.Cut(rest, ": ")
+			return found, failure(name, "%s", detail)
+		}
+		if rest, ok := strings.CutPrefix(line, "detached "); ok && spec.Detach && found.detached == nil {
+			if d, ok := parseDetached(rest); ok {
+				found.detached = &d
+			}
+		}
+	}
+	return found, nil
+}
+
+// outlived fails when the process the probe left behind still runs now that
+// the launch has ended, and ends it.
+func (f probeFound) outlived() error {
+	if f.detached == nil || !alive(*f.detached) {
+		return nil
+	}
+	_ = syscall.Kill(f.detached.Pid, syscall.SIGKILL)
+	return failure(checkDetached, "process %d outlived the launch", f.detached.Pid)
 }
 
 // stageProbe copies the daemon executable at src to dst, a new file, and
-// refuses a copy whose digest is not want: the probe must be the binary the
-// configuration digest names.
+// refuses with ErrBinaryReplaced a missing executable or a copy whose digest
+// is not want: the probe must be the binary the configuration digest names.
 func stageProbe(src, want, dst string) error {
 	in, err := os.Open(src) //nolint:gosec // G304: the daemon's own executable
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("stage probe: %w: %s is gone; restart the program", ErrBinaryReplaced, src)
+	}
 	if err != nil {
 		return fmt.Errorf("stage probe: %w", err)
 	}
@@ -1058,8 +1202,8 @@ func stageProbe(src, want, dst string) error {
 		return fmt.Errorf("stage probe: %w", err)
 	}
 	if digest != want {
-		return fmt.Errorf("stage probe: the daemon executable %s is %s on disk, but the daemon started as %s; restart the daemon",
-			src, digest, want)
+		return fmt.Errorf("stage probe: %w: %s is %s on disk, but the program started as %s; restart it",
+			ErrBinaryReplaced, src, digest, want)
 	}
 	return nil
 }

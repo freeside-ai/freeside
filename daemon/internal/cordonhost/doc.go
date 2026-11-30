@@ -54,12 +54,12 @@
 //   - A refusal crosses as a code, and the client rebuilds the backend's
 //     error from it: ErrDetached, ErrRunEndUnproven, ErrNoRun, ErrCanceled,
 //     ErrWorktreeReplaced, export.ErrLinkedFile, ErrNotExportable,
-//     ErrNoEndRecord, a *ScanRefusalError with a reason of the client's
-//     own (the host's names an item of the export), a *BlockedError for
-//     the run requested, and a *ConformanceFailure with its check and
-//     reason, joined with ErrConformanceRecord when its record was not
-//     written. So the daemon's gate classes a host's refusal as it
-//     classes a local one.
+//     ErrNoEndRecord, ErrBinaryReplaced, a *ScanRefusalError with a
+//     reason of the client's own (the host's names an item of the export),
+//     a *BlockedError for the run requested, and a *ConformanceFailure
+//     with its check and reason, joined with ErrConformanceRecord when its
+//     record was not written. So the daemon's gate classes a host's refusal
+//     as it classes a local one.
 //   - An end report crosses checked: the client refuses an end no backend
 //     reports, and a failed end carries the transcript and stderr, each
 //     bounded at ward.MaxFailureTranscriptBytes, which the client keeps

@@ -8283,7 +8283,10 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   probe, which passes only while the declaration it began under still
   stands. Its failure withdraws the declaration and records `failed`, not
   `superseded`, which the store would read as a re-proof under way, so only
-  a new full pass declares again.
+  a new full pass declares again. A pass or probe that ended without testing
+  the configuration, because the binary was replaced or a shutdown or a
+  canceled job cut it short, records no failure, unless a check had already
+  failed. Such a probe still refuses its job.
 - **Each host is proved on its own.** Every record names the execution host
   whose suite wrote it: the daemon binds the host through the recorder it
   hands the suite, never the suite itself, and the store refuses a record
@@ -8994,9 +8997,11 @@ no new launch, so the runs it holds end and it drains:
   holds under `backend_not_conformant`, with its lease and place (#3855). It
   holds too if the configuration it was admitted under no longer has a standing
   proof of its own: a later pass or pre-job probe of it recorded a failure, or
-  more than one pass was killed before it recorded an end. A binary replaced
-  before its program restarts, or a pass canceled by a shutdown, can record
-  such a failure (#3898). The new build's proof only reads the run's end. A run
+  more than one pass was killed before it recorded an end. A pass or probe
+  refused because the binary was replaced before its program restarted records
+  no failure, and neither does one a shutdown cut short. One pass cut short is
+  tolerated; two in a row with no completed pass between them still hold the
+  run. The new build's proof only reads the run's end. A run
   handed over but never started isn't launched under it, and holds the same way
   until you stop the task or put the old build back on both sides.
 - **A build that writes another version of a run's records can't read the old

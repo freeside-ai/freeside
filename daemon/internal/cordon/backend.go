@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -258,6 +259,22 @@ func (b *Backend) withdrawConformance(record func() error) error {
 		return nil
 	}
 	return record()
+}
+
+// binaryReplaced returns ErrBinaryReplaced when the executable on disk is
+// gone or isn't the one this process started as. A read that fails otherwise
+// says neither, and returns nil: what runs the executable reports it.
+func (b *Backend) binaryReplaced() error {
+	digest, err := fileSHA256(b.daemonPath)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("%w: %s is gone; restart the program", ErrBinaryReplaced, b.daemonPath)
+	case err != nil || digest == b.daemonDigest:
+		return nil
+	default:
+		return fmt.Errorf("%w: %s is %s on disk, but the program started as %s; restart it",
+			ErrBinaryReplaced, b.daemonPath, digest, b.daemonDigest)
+	}
 }
 
 // fileSHA256 is the SHA-256 of the file at path, in lowercase hex.

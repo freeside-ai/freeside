@@ -464,6 +464,7 @@ const (
 	codeScanRefused      errorCode = "scan_refused"
 	codeBuildMismatch    errorCode = "build_mismatch"
 	codeDesktopBusy      errorCode = "desktop_busy"
+	codeBinaryReplaced   errorCode = "binary_replaced"
 	codeInternal         errorCode = "internal"
 )
 
@@ -471,14 +472,14 @@ const (
 var allErrorCodes = []errorCode{
 	codeDetached, codeBlocked, codeRunEndUnproven, codeNoRun, codeConformance, codeCanceled,
 	codeWorktreeReplaced, codeLinkedFile, codeNotExportable, codeNoEndRecord, codeScanRefused,
-	codeBuildMismatch, codeDesktopBusy, codeInternal,
+	codeBuildMismatch, codeDesktopBusy, codeBinaryReplaced, codeInternal,
 }
 
 func (c errorCode) valid() bool {
 	switch c {
 	case codeDetached, codeBlocked, codeRunEndUnproven, codeNoRun, codeConformance, codeCanceled,
 		codeWorktreeReplaced, codeLinkedFile, codeNotExportable, codeNoEndRecord, codeScanRefused,
-		codeBuildMismatch, codeDesktopBusy, codeInternal:
+		codeBuildMismatch, codeDesktopBusy, codeBinaryReplaced, codeInternal:
 		return true
 	default:
 		return false
@@ -535,6 +536,8 @@ func encodeError(err error) *wireError {
 		w.Code = codeBuildMismatch
 	case errors.Is(err, ErrDesktopBusy):
 		w.Code = codeDesktopBusy
+	case errors.Is(err, cordon.ErrBinaryReplaced):
+		w.Code = codeBinaryReplaced
 	}
 	w.RecordNotWritten = errors.Is(err, cordon.ErrConformanceRecord)
 	return w
@@ -587,6 +590,8 @@ func decodeError(w *wireError, runID string) error {
 		err = fmt.Errorf("%w: %w", ErrBuildMismatch, host)
 	case codeDesktopBusy:
 		err = fmt.Errorf("%w: %w", ErrDesktopBusy, host)
+	case codeBinaryReplaced:
+		err = fmt.Errorf("%w: %w", cordon.ErrBinaryReplaced, host)
 	case codeInternal:
 		err = host
 	}

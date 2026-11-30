@@ -213,6 +213,135 @@ func TestFullRecordsAFailedPassAndDeclaresNothing(t *testing.T) {
 	}
 }
 
+// TestFullAfterDetachBeginsNothing shows a pass that a shutdown finds still
+// waiting writes no marker, which would be the second in a row after the one
+// the same shutdown cut short.
+func TestFullAfterDetachBeginsNothing(t *testing.T) {
+	t.Parallel()
+	b := fakeBackend(t, testConfig(t), &fakeLauncher{host: newFakeHost(), script: passingProbe})
+	rec := &fakeRecorder{}
+	s := testSuite(t, b, WithConformanceRecorder(rec))
+	declared(t, b)
+	b.Detach()
+	if err := s.Full(t.Context()); !errors.Is(err, ErrDetached) {
+		t.Fatalf("Full = %v, want ErrDetached", err)
+	}
+	if got := rec.recorded(); len(got) != 0 {
+		t.Fatalf("recorded %v, want nothing", got)
+	}
+}
+
+// TestAPreconditionFailsWhateverTheContext shows a precondition that fails
+// under a canceled context records its failure, in both passes: it was
+// checked outside any launch, so the cancellation can't have failed it.
+func TestAPreconditionFailsWhateverTheContext(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		run  func(*Suite, context.Context) error
+		want []domain.ConformanceOutcome
+	}{
+		"full pass":     {(*Suite).Full, []domain.ConformanceOutcome{domain.ConformanceSuperseded, domain.ConformanceFailed}},
+		"pre-job probe": {(*Suite).ProbeBeforeJob, []domain.ConformanceOutcome{domain.ConformanceFailed}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := testConfig(t)
+			pinnedCLI(t, &cfg)
+			cfg.AgentCLISHA256 = strings.Repeat("0", 64)
+			b, err := New(cfg, &fakeSeeder{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := &fakeRecorder{}
+			s := testSuite(t, b, WithConformanceRecorder(rec))
+			declared(t, b)
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			var f *ConformanceFailure
+			if err := c.run(s, ctx); !errors.As(err, &f) || f.Check != "agent CLI pin" {
+				t.Fatalf("the pass = %v, want the agent CLI pin unproven", err)
+			}
+			if got := rec.recorded(); !slices.Equal(got, c.want) {
+				t.Fatalf("recorded %v, want %v", got, c.want)
+			}
+			if declares(b) {
+				t.Fatal("a failed precondition left the declaration standing")
+			}
+		})
+	}
+}
+
+// declared gives b the declaration a recorded pass leaves, as a pass does.
+func declared(t *testing.T, b *Backend) {
+	t.Helper()
+	generation, _ := b.beginConformanceProof(nil)
+	if _, err := b.concludeConformanceProof(generation, true, nil); err != nil || !declares(b) {
+		t.Fatalf("declare: %v", err)
+	}
+}
+
+// startedAs has b's process be one that started as a stand-in executable,
+// and returns the executable's path, for a test to replace.
+func startedAs(t *testing.T, b *Backend) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "freesided")
+	replaceExecutable(t, path, "the build that started")
+	digest, err := fileSHA256(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.daemonPath, b.daemonDigest = path, digest
+	return path
+}
+
+func replaceExecutable(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestFullRefusesAReplacedBinaryBeforeItBegins shows a pass whose binary was
+// replaced before it records nothing, not even a superseding marker, starts
+// nothing, and leaves the declaration it would have superseded.
+func TestFullRefusesAReplacedBinaryBeforeItBegins(t *testing.T) {
+	t.Parallel()
+	for name, replace := range map[string]func(*testing.T, string){
+		"another build": func(t *testing.T, path string) { replaceExecutable(t, path, "the build installed since") },
+		"gone": func(t *testing.T, path string) {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := testConfig(t)
+			pinnedCLI(t, &cfg)
+			l := &fakeLauncher{host: newFakeHost(), script: passingProbe}
+			b := fakeBackend(t, cfg, l)
+			rec := &fakeRecorder{}
+			s := testSuite(t, b, WithConformanceRecorder(rec))
+			declared(t, b)
+			replace(t, startedAs(t, b))
+			for range 2 {
+				if err := s.Full(t.Context()); !errors.Is(err, ErrBinaryReplaced) {
+					t.Fatalf("Full = %v, want ErrBinaryReplaced", err)
+				}
+			}
+			if got := rec.recorded(); len(got) != 0 {
+				t.Fatalf("recorded %v, want nothing", got)
+			}
+			if len(l.specs) != 0 {
+				t.Fatalf("the refused pass started %d processes", len(l.specs))
+			}
+			if !declares(b) {
+				t.Fatal("the refused pass cleared the standing declaration")
+			}
+		})
+	}
+}
+
 func TestFullWrapsARecordFailure(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -347,8 +476,19 @@ func passingProbe(spec processSpec, p *fakeProcess) {
 // reportPassing writes the report that proves every check of spec's probe,
 // and returns the probe's own spec.
 func reportPassing(spec processSpec) probeSpec {
-	var probe probeSpec
+	probe := specOf(spec)
+	_, _ = spec.stdout.Write([]byte(everyCheckPasses(probe)))
+	return probe
+}
+
+// specOf is the spec of the probe that spec starts.
+func specOf(spec processSpec) (probe probeSpec) {
 	_ = json.Unmarshal([]byte(spec.argv[len(spec.argv)-1]), &probe)
+	return probe
+}
+
+// everyCheckPasses is the report that proves every check of probe.
+func everyCheckPasses(probe probeSpec) string {
 	var lines []string
 	for _, check := range probe.checks() {
 		lines = append(lines, "ok "+check)
@@ -359,8 +499,7 @@ func reportPassing(spec processSpec) probeSpec {
 	if probe.Detach {
 		lines = append(lines, detachedLine(1<<30, 1))
 	}
-	_, _ = spec.stdout.Write([]byte(strings.Join(lines, "\n") + "\n"))
-	return probe
+	return strings.Join(lines, "\n") + "\n"
 }
 
 // TestProbeLaunchChecksEffectsBeforeItRemovesTheLaunch shows the effect

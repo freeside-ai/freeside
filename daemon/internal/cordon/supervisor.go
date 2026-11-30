@@ -474,14 +474,24 @@ func (b *Backend) supervise(ctx context.Context, l layout, req supervisorRequest
 	exited := make(chan int, 1)
 	go func() { exited <- sup.wait() }()
 	status, err := b.awaitSupervisor(ctx, req.RunID, exited, nil, true)
+	if errors.Is(err, ErrDetached) {
+		return LaunchResult{}, err
+	}
 	if err != nil {
+		// The supervisor exited though the cancellation couldn't be
+		// requested. Whether it proved the run's end still decides what may
+		// be removed and recorded.
+		if _, endErr := readRecordedEnd(l, req.RunID); errors.Is(endErr, ErrNoEndRecord) {
+			err = errors.Join(err, supervisorError(l, req.RunID, status))
+		}
 		return LaunchResult{}, err
 	}
 	read := readEndRecord
-	if req.Kind == kindCheck {
+	if req.Kind != kindWriter {
 		// The marker outranks a clean exit so that a canceled run is never
-		// exported, and a check never is. A check canceled while its device
-		// step holds its end keeps the end its command had.
+		// exported, and only a writer's is. A check canceled while its device
+		// step holds its end keeps the end its command had, and a probe
+		// canceled during the run-end proof keeps its whole report.
 		read = readRecordedEnd
 	}
 	end, err := read(l, req.RunID)
