@@ -1278,6 +1278,16 @@ or `prompts/` can replay a pass recorded before that file changed. Under
 finds repository files from its working directory, which `go test` sets to
 the package directory.
 
+Packages with cgo files are the exception to that sharing in `vet` and `lint`.
+Even under `-trimpath`, the source Go generates and caches for such a package
+names its files by the absolute path of the checkout that compiled it, and
+those two steps open that path: they would check another checkout's file, or
+fail after that checkout is removed. So `check.sh` appends a macro naming the
+checkout to `CGO_CPPFLAGS` for them, which gives packages with cgo files, and
+no others, a cache key per checkout. `build` and `test` still share them. Set
+extra preprocessor flags in the environment: the variable shadows a
+`CGO_CPPFLAGS` set only with `go env -w`.
+
 Go deletes build cache entries only after 5 unused days and has no size
 limit, so many checkouts at different commits can fill the disk inside that
 window. Every `check.sh daemon` run therefore caps the cache `go env GOCACHE`
