@@ -1,6 +1,16 @@
 ---
 name: plan-wave
-description: Run the wave-planning session for a numbered wave of the docs/plan.md §11 coordination table. Verify the prior wave closed, reconcile the §11 row against the repository, create the wave tracker (`Wave N: <Name>`, per docs/tracker-format.md), sweep the deferral queue incrementally, and decompose the wave into code-grounded unit issues that include the exit proof. Use when the user asks to "plan wave N", "run wave planning", "schedule wave N", or "create the Wave N tracking issue". Not for executing a scheduled unit (ordinary work-unit flow) and not for editing docs/plan.md (a plan revision is its own gated work).
+description: >-
+  Run the wave-planning session for a numbered wave of the docs/plan.md
+  §11 coordination table. Verify the prior wave closed, reconcile the
+  §11 row against the repository, create the wave tracker
+  (`Wave N: <Name>`, per docs/tracker-format.md), sweep the deferral
+  queue incrementally, and decompose the wave into code-grounded unit
+  issues that include the exit proof. Use when the user asks to
+  "plan wave N", "run wave planning", "schedule wave N", or
+  "create the Wave N tracking issue". Not for executing a scheduled unit
+  (ordinary work-unit flow) and not for editing docs/plan.md (a plan
+  revision is its own gated work).
 ---
 
 # Wave Planning
