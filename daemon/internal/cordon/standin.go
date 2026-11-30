@@ -37,6 +37,15 @@ const (
 	// is the window's; standInKey starts a key's, before its text in hex.
 	standInClick = "click"
 	standInKey   = "key "
+	// standInMouse is the line of every mouse press, whoever has the keyboard.
+	// standInFocus and standInBlur say the keyboard became the window's and
+	// stopped being it. standInPress is an accessibility press, and standInSet
+	// starts a set value's, before its text in hex.
+	standInMouse = "mouse"
+	standInFocus = "focus"
+	standInBlur  = "blur"
+	standInPress = "press"
+	standInSet   = "value "
 	// standInShowTimeout bounds the wait for the window to be on screen.
 	standInShowTimeout = 10 * time.Second
 	// clickTimeout bounds the probe's wait for the suite to have seen its
@@ -67,11 +76,15 @@ func (c rgb) matches(want rgb) bool {
 	return true
 }
 
-// desktopWindow is a running stand-in: its window's id and its center in the
-// global display points input is posted in.
+// standInValueLine is the log's line for a set value.
+func standInValueLine(text string) string { return standInSet + hex.EncodeToString([]byte(text)) }
+
+// desktopWindow is a running stand-in: its window's id, its process, and its
+// center in the global display points input is posted in.
 type desktopWindow struct {
 	window uint32
 	x, y   int
+	pid    int
 	// events is what the window got so far, a log line each.
 	events func() ([]string, error)
 	stop   func()
@@ -122,7 +135,7 @@ func (systemWindow) start(program, log string) (_ *desktopWindow, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("the window didn't show: %w", err)
 	}
-	s := &desktopWindow{events: func() ([]string, error) { return readStandInLog(log) }, stop: stop}
+	s := &desktopWindow{pid: cmd.Process.Pid, events: func() ([]string, error) { return readStandInLog(log) }, stop: stop}
 	if _, err := fmt.Sscanf(line, "window %d %d %d\n", &s.window, &s.x, &s.y); err != nil || s.window == 0 {
 		return nil, fmt.Errorf("the window's line %q: %w", line, errors.Join(err, errors.New("want its id and center")))
 	}

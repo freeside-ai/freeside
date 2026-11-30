@@ -578,18 +578,26 @@ func (p *probe) captureWindow(d probeDesktop) error {
 	if err != nil {
 		return err
 	}
-	b := img.Bounds()
-	if b.Empty() {
-		return errors.New("the capture is empty")
+	pixel, err := centerPixel(img)
+	if err != nil {
+		return err
 	}
-	red, green, blue, _ := img.At((b.Min.X+b.Max.X)/2, (b.Min.Y+b.Max.Y)/2).RGBA()
-	pixel := rgb{int(red >> 8), int(green >> 8), int(blue >> 8)}
 	_, _ = fmt.Fprintln(p.out, pixelLine(pixel))
 	if !pixel.matches(standInColor) {
 		return fmt.Errorf("the captured window's center is %v, want about %v", pixel, standInColor)
 	}
 	p.standInShown = true
 	return nil
+}
+
+// centerPixel is the color at img's center.
+func centerPixel(img image.Image) (rgb, error) {
+	b := img.Bounds()
+	if b.Empty() {
+		return rgb{}, errors.New("the capture is empty")
+	}
+	red, green, blue, _ := img.At((b.Min.X+b.Max.X)/2, (b.Min.Y+b.Max.Y)/2).RGBA()
+	return rgb{int(red >> 8), int(green >> 8), int(blue >> 8)}, nil
 }
 
 // clickAndType clicks the stand-in's window and types once the suite says

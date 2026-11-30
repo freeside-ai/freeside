@@ -8622,6 +8622,63 @@ cd daemon && FREESIDE_CORDON_DESKTOP_LIVE_TEST=1 \
   go test ./internal/cordon -run LiveDesktop -v
 ```
 
+`TestLiveApprovalReach` measures what an approved launcher's approvals
+reach, under each way of keeping them from a run (#3602). It shares the
+desktop test's opt-in and captures, clicks, and types at its own stand-in.
+For every route and every case, the installed launcher itself first reaches
+the stand-in, so a refusal can't come from a broken test. It prints one
+table per case. A route counts as refused only where the launcher and a
+confined run with the setting both get through; where a disclaimed start is
+involved, the launcher's own binary must also get through disclaimed with no
+rules. Anything else is unknown. An option's tables for winning the approvals
+back follow only when the option lets nothing through and breaks none of the
+standard work that works today.
+
+Run it on an extra host from a checkout, as the run account, from a Terminal
+in the desktop session that holds the console. First:
+
+1. Install the launcher from that checkout under the fleet's signing
+   identity (Serve Cordoned Launches From A Host).
+2. Approve it for both permissions (Approve A Host For Desktop Control).
+   Terminal needs neither.
+3. Install Google Chrome, which the headless-browser check runs.
+4. Stop serving work on the host, so no run has the desktop.
+
+The test opens by raising every prompt that names the launcher: answer Allow
+to each, and to the one that asks about the private window picker. It goes on
+by itself once they're gone. From then on touch nothing, except to answer
+Don't Allow to a prompt, dragging it clear of the test's window if that
+covers it: the test prints a WAITING line and waits up to five minutes for it
+to be gone. The prompt can be behind another window. The table names each app
+that opened a window. The whole measurement takes about 45 minutes, with
+prompts throughout. Answer an Automation prompt within 90 seconds. Afterward,
+turn the launcher off under Screen Recording, Accessibility, and Automation,
+and turn off any program those lists name for the test.
+`tccutil reset AppleEvents` takes Automation away when its switch won't turn
+off, for every app of the account's:
+
+```sh
+cd daemon && FREESIDE_CORDON_DESKTOP_LIVE_TEST=1 \
+  FREESIDE_CORDON_DESKTOP_LAUNCHER=/path/to/freesided \
+  go test ./internal/cordon -run LiveApprovalReach -v -timeout 3h \
+  2>&1 | tee ~/reach.log
+```
+
+Measure only the controls and option 2 with the launcher denied, into a log of
+its own. This leaves out what a copy or a link wins back with no rules:
+
+```sh
+cd daemon && FREESIDE_CORDON_DESKTOP_LIVE_TEST=1 \
+  FREESIDE_CORDON_DESKTOP_LAUNCHER=/path/to/freesided \
+  go test ./internal/cordon -v -timeout 3h \
+  -run '^TestLiveApprovalReach$/^(launcher|desktop_setting|rules_now|no_rules,_regain_through_the_launcher|option_2,_disclaimed)$/with_the_launcher_denied$' \
+  2>&1 | tee ~/reach-option-2.log
+```
+
+The test boots out every launchd job it starts. A killed test leaves at most
+one, labeled `com.freeside.cordon-probe.reach.` and two numbers; remove it
+with `launchctl bootout gui/$(id -u)/<label>`.
+
 The credential live suite, `TestLiveCredentialLaunchAuthenticates`, has its
 own opt-in, because it reads a real token and spends one short turn of its
 identity's quota. It reads the token from an enrolled identity's credential
