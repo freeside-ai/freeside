@@ -64,8 +64,8 @@
 //     kept reservations (#3227)
 //   - quota_park.go   the refused window's hold on a parked attempt
 //   - readmission.go  the fresh admission of a never-started attempt after
-//     the backend configuration changed, and the notice for a started one
-//     (#3433)
+//     the backend configuration changed, and the answer to a refused replay
+//     of a started one (#3433, #3893)
 //   - uncordoned_admission.go the host an uncordoned writer is admitted on,
 //     and the hold when no host can take it (#3629)
 //   - daemon_rerun.go the next attempt of a root implementation invocation

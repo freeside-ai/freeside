@@ -11,6 +11,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -46,14 +47,22 @@ func (b reconfigurableBackend) ConformanceFor(image string) (domain.Digest, exec
 // startAuthorityDriver refuses to start an invocation whose stored admission
 // binds another configuration than the backend now yields for its image, as
 // the production start authority does before the driver commits an intent
-// (admissionauth.Authority.requireRunnableConfiguration).
+// (admissionauth.Authority.requireRunnableConfiguration). It answers a replay
+// of an invocation it knows from its own record first, as the stage driver
+// answers one whose intent it can recover, unless cantRecover.
 type startAuthorityDriver struct {
 	exec.StageDriver
-	store   *store.Store
-	backend reconfigurableBackend
+	store       *store.Store
+	backend     reconfigurableBackend
+	cantRecover *bool
 }
 
 func (d startAuthorityDriver) Start(ctx context.Context, id domain.InvocationID, spec exec.StartSpec) error {
+	if !*d.cantRecover {
+		if _, err := d.Inspect(ctx, id); !errors.Is(err, exec.ErrUnknownInvocation) {
+			return d.StageDriver.Start(ctx, id, spec)
+		}
+	}
 	var admission domain.ExecutionAdmission
 	if err := d.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
@@ -96,6 +105,7 @@ type readmissionFixture struct {
 	backend       reconfigurableBackend
 	configuration string
 	proved        []string
+	cantRecover   bool
 }
 
 func newReadmissionFixture(t *testing.T, wrap func(exec.StageDriver) exec.StageDriver) *readmissionFixture {
@@ -109,6 +119,7 @@ func newReadmissionFixture(t *testing.T, wrap func(exec.StageDriver) exec.StageD
 	h.engine.admission.environment.ReviewConfigurationDigest = "sha256:review-config"
 	h.engine.driver = startAuthorityDriver{
 		StageDriver: wrap(h.engine.driver), store: h.fixture.store, backend: h.backend,
+		cantRecover: &h.cantRecover,
 	}
 	h.selected = selectionTestImage
 	seedUnattendedAdmissionTrust(t, h.fixture.store, h.engine.admission.environment.Base)
@@ -290,20 +301,134 @@ func TestReadmissionKeepsAnAdmissionThatIsCurrentAgain(t *testing.T) {
 	}
 }
 
-// A recorded attempt the driver already started may have run its writer,
-// so it is never admitted again: it keeps its backend_not_conformant hold
-// and raises one notice, which later passes converge on and the start
-// releases.
+// requireNotReadmitted checks the attempt keeps the admission it started
+// under, with none superseded, and the state its dispatch intent is in.
+func (h *readmissionFixture) requireNotReadmitted(t *testing.T, stale domain.ExecutionAdmission, intent string) {
+	t.Helper()
+	if got := h.storedAdmission(t); got.ID != stale.ID {
+		t.Fatalf("a started attempt was re-admitted as %s", got.ID)
+	}
+	if got := h.superseded(t); len(got) != 0 {
+		t.Fatalf("a started attempt superseded %d admissions", len(got))
+	}
+	if err := h.fixture.store.Read(t.Context(), func(tx *store.ReadTx) error {
+		entry, err := tx.GetOutbox(t.Context(), string(h.invocationID))
+		if err == nil && entry.Status != intent {
+			t.Errorf("the attempt's intent is %q, want %q", entry.Status, intent)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A recorded attempt the driver already started may have run its writer, so
+// it is never admitted again. The driver answers its replay, and one it still
+// holds settles on that pass with nothing started and no notice, whether its
+// run is under way or has ended (#3893).
+func TestReadmissionSettlesAStartedAttemptTheDriverHolds(t *testing.T) {
+	t.Parallel()
+	for status, live := range map[exec.Status]bool{exec.StatusRunning: true, exec.StatusCompleted: false} {
+		t.Run(string(status), func(t *testing.T) {
+			t.Parallel()
+			h := newReadmissionFixture(t, func(driver exec.StageDriver) exec.StageDriver {
+				return inspectedAs{&startedThenFailed{StageDriver: driver}, exec.Inspection{Status: status, Live: live}}
+			})
+			stale := h.storedAdmission(t)
+			h.configuration = "B"
+			h.prove(t)
+			for pass := 1; pass <= 2; pass++ {
+				if started := h.dispatch(t); started != 0 {
+					t.Fatalf("pass %d started %d", pass, started)
+				}
+				h.requireNotReadmitted(t, stale, "dispatched")
+				if _, found := h.notice(t, 1); found {
+					t.Fatalf("pass %d raised a notice", pass)
+				}
+				if _, found := h.hold(t); found {
+					t.Fatalf("pass %d left a hold", pass)
+				}
+			}
+			var started int
+			if err := h.fixture.store.Read(t.Context(), func(tx *store.ReadTx) error {
+				milestones, err := tx.ListRunMilestones(t.Context(), "specification-run")
+				for _, milestone := range milestones {
+					if milestone.Kind == domain.MilestoneInvocationStarted && *milestone.InvocationID == h.invocationID {
+						started++
+					}
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if started != 1 {
+				t.Fatalf("%d started milestones, want one", started)
+			}
+		})
+	}
+}
+
+// inspectedAs answers inspection for every invocation its driver knows.
+type inspectedAs struct {
+	exec.StageDriver
+	inspection exec.Inspection
+}
+
+func (d inspectedAs) Inspect(ctx context.Context, id domain.InvocationID) (exec.Inspection, error) {
+	if _, err := d.StageDriver.Inspect(ctx, id); err != nil {
+		return exec.Inspection{}, err
+	}
+	return d.inspection, nil
+}
+
+// A started attempt the driver can't recover under the moved configuration
+// keeps its backend_not_conformant hold and its dispatch reservation, and
+// raises one notice, which later passes converge on and the start releases.
+// The check made outside the pass and the start itself refuse it alike, and
+// Inspect's own refusal doesn't keep the replay from being made.
 func TestReadmissionLeavesAStartedAttemptHeldWithANotice(t *testing.T) {
 	t.Parallel()
+	for _, refuser := range []string{"start", "check", "inspect"} {
+		t.Run(refuser, func(t *testing.T) {
+			t.Parallel()
+			testStartedAttemptHeldWithANotice(t, refuser)
+		})
+	}
+}
+
+func testStartedAttemptHeldWithANotice(t *testing.T, refuser string) {
 	h := newReadmissionFixture(t, func(driver exec.StageDriver) exec.StageDriver {
 		return &startedThenFailed{StageDriver: driver}
 	})
+	lock, err := daemonlock.Acquire(h.fixture.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Close() })
+	h.engine.databaseLock = lock
+	dispatch := func() int {
+		t.Helper()
+		started := h.dispatch(t)
+		if h.engine.startAuthority != nil {
+			h.engine.startChecks.runs.Wait()
+			started += h.dispatch(t)
+		}
+		return started
+	}
 	stale := h.storedAdmission(t)
 	h.configuration = "B"
 	h.prove(t)
+	h.cantRecover = true
+	driver := h.engine.driver
+	switch refuser {
+	case "check":
+		h.engine.startAuthority = driver.Start
+		h.engine.driver = refusingDriver{driver, errors.New("a refused check reached the driver")}
+	case "inspect":
+		h.engine.driver = inspectDriver{driver, fmt.Errorf("authenticate current intent: %w", domain.ErrAdmissionConfigurationMismatch)}
+	}
 	for pass := 1; pass <= 2; pass++ {
-		if started := h.dispatch(t); started != 0 {
+		if started := dispatch(); started != 0 {
 			t.Fatalf("pass %d started %d", pass, started)
 		}
 		h.requireHold(t, domain.HoldBackendNotConformant)
@@ -315,23 +440,20 @@ func TestReadmissionLeavesAStartedAttemptHeldWithANotice(t *testing.T) {
 		if _, found := h.notice(t, 2); found {
 			t.Fatalf("pass %d raised a second notice", pass)
 		}
+		h.requireNotReadmitted(t, stale, "dispatching")
 	}
-	if got := h.storedAdmission(t); got.ID != stale.ID {
-		t.Fatalf("a started attempt was re-admitted as %s", got.ID)
-	}
-	if got := h.superseded(t); len(got) != 0 {
-		t.Fatalf("a started attempt superseded %d admissions", len(got))
-	}
+	h.engine.driver, h.engine.startAuthority = driver, nil
 
 	// Back on the configuration it started under, the attempt starts and
 	// the notice is released.
 	h.configuration = "A"
-	if started := h.dispatch(t); started != 0 {
+	if started := dispatch(); started != 0 {
 		t.Fatalf("started %d; the driver had already started the attempt", started)
 	}
 	if item, _ := h.notice(t, 1); item.Status == domain.StatusOpen {
 		t.Fatal("the notice outlived the start")
 	}
+	h.requireNotReadmitted(t, stale, "dispatched")
 	if _, found := h.hold(t); found {
 		t.Fatal("the hold outlived the start")
 	}
@@ -658,8 +780,8 @@ func TestReadmissionNeverMovesAnAttemptThatMayBeRunning(t *testing.T) {
 
 // A started cordoned attempt whose named host has named no configuration
 // since this daemon started holds only itself, under its host and with no
-// notice. Once the host names another configuration the notice is raised, as
-// for any started attempt the daemon reconfigured under (#3784).
+// notice (#3784). Once the host names another configuration the driver answers
+// the replay, and the attempt it holds settles (#3893).
 func TestStartedCordonedAttemptWaitsForItsHostToNameAConfiguration(t *testing.T) {
 	t.Parallel()
 	h := newNamedHostAttempt(t, domain.BackendCordonedHostProcess, func(driver exec.StageDriver) exec.StageDriver {
@@ -686,14 +808,62 @@ func TestStartedCordonedAttemptWaitsForItsHostToNameAConfiguration(t *testing.T)
 
 	h.digests["studio"] = agentTestDigest("7")
 	if _, err := h.engine.dispatchPendingInvocations(t.Context()); err != nil {
-		t.Fatalf("dispatch = %v, want the attempt held", err)
+		t.Fatalf("dispatch = %v, want the attempt settled", err)
 	}
-	if _, found, err := readProductionQuarantineItem(t.Context(), h.store,
-		productionQuarantineOccurrenceID(admissionConfigurationChangedPrefix, h.runID, 1)); err != nil || !found {
-		t.Fatalf("a changed configuration raised no notice (found %t, %v)", found, err)
-	}
-	if got := h.admission(t); got.ID != h.stale.ID {
-		t.Fatalf("a started attempt was re-admitted as %s", got.ID)
+	h.requireStays(t, "dispatched")
+}
+
+// A replay of a started attempt that the driver refuses for another cause than
+// the moved configuration raises no configuration notice and keeps its dispatch
+// reservation, because the writer may be running. One with no hold for it
+// surfaces, as any start's does.
+func TestRefusedReplayOfAStartedAttempt(t *testing.T) {
+	t.Parallel()
+	// What the stage driver answers while the running configuration has no
+	// passed proof, and while the authority can't be reached.
+	unproved := fmt.Errorf("authenticate current intent: %w", store.ErrBackendNotConformant)
+	unreadable := errors.New("the intent can't be authenticated")
+	unreachable := fmt.Errorf("authenticate current intent: %w", stage.ErrRecoveryRetryable)
+	for _, test := range []struct {
+		name   string
+		driver func(exec.StageDriver) exec.StageDriver
+		hold   domain.RunHoldReason
+		err    error
+	}{
+		{"unproved start", func(driver exec.StageDriver) exec.StageDriver {
+			return refusingDriver{driver, unproved}
+		}, domain.HoldBackendNotConformant, nil},
+		{"unproved inspect", func(driver exec.StageDriver) exec.StageDriver {
+			return inspectDriver{driver, unproved}
+		}, domain.HoldBackendNotConformant, nil},
+		{"authority unreachable", func(driver exec.StageDriver) exec.StageDriver {
+			return refusingDriver{driver, unreachable}
+		}, "", nil},
+		{"unclassified", func(driver exec.StageDriver) exec.StageDriver {
+			return refusingDriver{driver, unreadable}
+		}, "", unreadable},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			h := newNamedHostAttempt(t, domain.BackendCordonedHostProcess, func(driver exec.StageDriver) exec.StageDriver {
+				return &startedThenFailed{StageDriver: driver}
+			})
+			h.digests["studio"] = agentTestDigest("7")
+			h.engine.driver = test.driver(h.engine.driver)
+			for pass := 1; pass <= 2; pass++ {
+				if started, err := h.engine.dispatchPendingInvocations(t.Context()); started != 0 || !errors.Is(err, test.err) {
+					t.Fatalf("pass %d dispatch = %d, %v; want 0, %v", pass, started, err, test.err)
+				}
+				var reason domain.RunHoldReason
+				if hold := storedRunHold(t, h.store, h.runID); hold != nil {
+					reason = hold.Reason
+				}
+				if reason != test.hold {
+					t.Fatalf("pass %d hold = %q, want %q", pass, reason, test.hold)
+				}
+				h.requireStays(t, "dispatching")
+			}
+		})
 	}
 }
 
@@ -740,9 +910,9 @@ func TestReadmissionKeepsASilentLostHostsAttempt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		reserved, err := h.engine.readmitStaleAdmission(t.Context(), binding, domain.Stage{}, h.id)
+		reserved, held, err := h.engine.readmitStaleAdmission(t.Context(), binding, domain.Stage{}, h.id)
 		var capped *domain.CordonedLaunchCapError
-		if !reserved || !errors.Is(err, errHostsClosed) || !errors.As(err, &capped) ||
+		if !reserved || held || !errors.Is(err, errHostsClosed) || !errors.As(err, &capped) ||
 			!slices.EqualFunc(capped.Hold.Hosts, []domain.CordonedLaunchHost{
 				closedHost("studio", domain.ExecutionHostLost),
 			}, func(a, b domain.CordonedLaunchHost) bool {

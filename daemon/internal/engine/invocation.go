@@ -841,6 +841,8 @@ func (e *Engine) dispatchAdmittedIntent(
 	var (
 		fresh        *store.AdmissionOffers
 		admittedBase domain.BaseRevision
+		// held is an attempt the driver started whose configuration moved.
+		held bool
 	)
 	if !attemptRecorded(binding.run, invocationID) {
 		if err := e.requireQuotaWindowReset(ctx, binding.run, invocationID); err != nil {
@@ -884,8 +886,10 @@ func (e *Engine) dispatchAdmittedIntent(
 		// and commits its failed outcome, which grants nothing, so nothing
 		// that decides whether it may run applies. Admitting it again would
 		// move it to another host instead (#2167).
-		return e.startRecorded(ctx, entry, binding, invocationID, exec.StartSpecFromAdmission(*lost), false)
-	} else if reserved, err := e.readmitStaleAdmission(ctx, binding, stage, invocationID); err != nil {
+		return e.startRecorded(ctx, entry, binding, invocationID, exec.StartSpecFromAdmission(*lost), func(err error) error {
+			return e.refuseStart(ctx, entry, invocationID, false, err)
+		})
+	} else if reserved, started, err := e.readmitStaleAdmission(ctx, binding, stage, invocationID); err != nil {
 		// A recorded attempt that never started and was admitted under a
 		// configuration this daemon no longer yields is admitted again here,
 		// so the replay below starts under the fresh admission (#3433). A
@@ -901,6 +905,8 @@ func (e *Engine) dispatchAdmittedIntent(
 			return false, true, nil
 		}
 		return false, false, e.refuseStart(ctx, entry, invocationID, reserved, err)
+	} else {
+		held = started
 	}
 	// recordAttempt reports the admission that is actually durable: on a
 	// replay it is the stored one, not a freshly built value whose
@@ -940,7 +946,8 @@ func (e *Engine) dispatchAdmittedIntent(
 	// first: Start can have succeeded before the outbox dispatch bit committed,
 	// and a known invocation's eventual result outranks a replay-time delivery
 	// refusal. Only a driver-proven unknown invocation is still safe to refuse.
-	if bound && fresh == nil {
+	// Re-admission's Inspect already proved the driver knows a held one.
+	if bound && fresh == nil && !held {
 		if err := e.validateProductionReplayDelivery(ctx, invocationID, effective); err != nil {
 			return false, false, fmt.Errorf(
 				"intent %q production delivery: %w", entry.IdempotencyKey, err)
@@ -950,7 +957,14 @@ func (e *Engine) dispatchAdmittedIntent(
 	if bound {
 		startSpec = exec.StartSpecFromAdmission(effective)
 	}
-	reserved := bound && effective.AuthIdentityID != nil
+	refuse := func(err error) error {
+		return e.refuseStart(ctx, entry, invocationID, bound && effective.AuthIdentityID != nil, err)
+	}
+	if held {
+		refuse = func(err error) error {
+			return e.refuseHeldReplay(ctx, entry, binding, invocationID, err)
+		}
+	}
 	if e.startAuthority != nil {
 		// The driver's first start-authority check can wait on GitHub, so it
 		// runs outside the pass and this invocation holds until a later pass
@@ -964,24 +978,24 @@ func (e *Engine) dispatchAdmittedIntent(
 			return false, false, fmt.Errorf("intent %q: %w", entry.IdempotencyKey, errStartAuthorityPending)
 		}
 		if err != nil {
-			return false, false, e.refuseStart(ctx, entry, invocationID, reserved, err)
+			return false, false, refuse(err)
 		}
 	}
-	return e.startRecorded(ctx, entry, binding, invocationID, startSpec, reserved)
+	return e.startRecorded(ctx, entry, binding, invocationID, startSpec, refuse)
 }
 
 // startRecorded hands a recorded attempt to the driver and marks its intent
-// dispatched.
+// dispatched. refuse answers a start the driver refused.
 func (e *Engine) startRecorded(
 	ctx context.Context, entry store.QueueEntry, binding invocationBinding,
-	invocationID domain.InvocationID, startSpec exec.StartSpec, reserved bool,
+	invocationID domain.InvocationID, startSpec exec.StartSpec, refuse func(error) error,
 ) (bool, bool, error) {
 	startedNow := false
 	if err := e.launchTaskInvocation(ctx, binding.run, func(launchCtx context.Context) error {
 		return e.driver.Start(launchCtx, invocationID, startSpec)
 	}); err != nil {
 		if !errors.Is(err, exec.ErrDuplicateStart) {
-			return false, false, e.refuseStart(ctx, entry, invocationID, reserved, err)
+			return false, false, refuse(err)
 		}
 	} else {
 		startedNow = true
@@ -1022,7 +1036,7 @@ func (e *Engine) startRecorded(
 	// skipping it would leave the run showing no hold at all (#727).
 	e.pace.forget("hold:" + string(binding.run.ID))
 	// The driver holds the invocation now, so a notice that this daemon could
-	// not run it (readmitStaleAdmission) no longer describes the run.
+	// not run it (refuseHeldReplay) no longer describes the run.
 	if err := releaseProductionQuarantine(
 		ctx, e.store, e.signet, admissionConfigurationChangedPrefix, binding.run.ID,
 	); err != nil {
