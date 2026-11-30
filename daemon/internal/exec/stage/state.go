@@ -354,6 +354,24 @@ func (d *Driver) loadIntent(ctx context.Context, id domain.InvocationID) (intent
 	return d.loadIntentRegated(ctx, id, true)
 }
 
+// recordedPhase reads the phase id's intent file records and authenticates
+// nothing, so it may only end a refusal Inspect keeps, never permit anything.
+func (d *Driver) recordedPhase(id domain.InvocationID) (phase, error) {
+	runID, err := d.validatedProviderRunID(id)
+	if err != nil {
+		return "", err
+	}
+	body, err := os.ReadFile(d.intentPath(runID))
+	if err != nil {
+		return "", err
+	}
+	in, err := decodeIntent(body)
+	if err != nil {
+		return "", err
+	}
+	return in.Phase, nil
+}
+
 // loadIntentAdmission reconstructs an intent against its immutable admission
 // without re-applying mutable start policy. It is reserved for stopping an
 // already-admitted writer, committing a terminal fact, and reading a prompt

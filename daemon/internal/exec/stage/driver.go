@@ -226,8 +226,22 @@ type Driver struct {
 	quarantined map[string]struct{}
 	closed      bool
 	// recoveryFailures holds, per invocation, the error a recovery Inspect
-	// started returned, for the next Inspect to report. Guarded by mu.
+	// started returned, for the next Inspect to report once. A refused
+	// relaunch is kept in relaunchRefusals instead. Guarded by mu.
 	recoveryFailures map[domain.InvocationID]error
+	// checkRefusals and relaunchRefusals hold, per invocation, the
+	// current-policy refusal Inspect has reported or is about to: the
+	// re-check's, and the refused relaunch of a cordoned run that never
+	// started. Inspect answers the kept refusal wherever it would answer
+	// running and not live, until the refused check passes, so the engine,
+	// which clears its hold on running, keeps one hold for the whole refusal
+	// (#3894). Each is also dropped once it no longer applies: the phase
+	// moved, a session is live, the intent ended, its host is lost, or, for a
+	// relaunch, the host shows the run started. They only choose an answer:
+	// neither starts, skips, or authorizes a check or a recovery. Guarded by
+	// mu. In memory only: after a restart the first check answers running.
+	checkRefusals    map[domain.InvocationID]checkRefusal
+	relaunchRefusals map[domain.InvocationID]relaunchRefusal
 	// currentChecks holds, per invocation, the current-policy re-check
 	// Inspect runs off the lock before it recovers a preterminal intent with
 	// no live session (#3268). Guarded by mu. A passed check only schedules:
@@ -260,8 +274,24 @@ type currentCheck struct {
 	// phase is the durable phase the check was started for. A refusal is
 	// reported only while the intent is still in it.
 	phase phase
-	// err is the refusal a failed check left for the next Inspect.
+	// err is the refusal a failed check left for the next Inspect, which
+	// moves it to checkRefusals.
 	err error
+}
+
+// checkRefusal is a current-policy re-check's refusal and the durable phase
+// the check was for.
+type checkRefusal struct {
+	phase phase
+	err   error
+}
+
+// relaunchRefusal is a recovery's errRelaunchRefused. The running phase is
+// the only one a relaunch is refused in. reported is set by the Inspect that
+// answers it first, which starts nothing, as a read of recoveryFailures does.
+type relaunchRefusal struct {
+	err      error
+	reported bool
 }
 
 // currentCheckHold records how long one invocation's current-policy re-check
@@ -740,6 +770,8 @@ func New(cfg Config) (*Driver, error) {
 		deferred:            map[domain.InvocationID]recoveryDeferral{},
 		recoveryNotices:     map[domain.InvocationID]recoveryNotice{},
 		recoveryFailures:    map[domain.InvocationID]error{},
+		checkRefusals:       map[domain.InvocationID]checkRefusal{},
+		relaunchRefusals:    map[domain.InvocationID]relaunchRefusal{},
 		currentChecks:       map[domain.InvocationID]currentCheck{},
 		currentCheckHolds:   map[domain.InvocationID]currentCheckHold{},
 		seedCleanupWarned:   map[domain.InvocationID]string{},
@@ -1145,6 +1177,12 @@ func (d *Driver) Close(ctx context.Context) error {
 // output: status derives from the durable intent and the driver's own
 // pipeline state, per the §5.6 containment guarantee. The live view
 // (LiveTranscript) reads the writer for display only and never feeds it.
+//
+// Once Inspect has answered a current-policy refusal, of the re-check or of a
+// relaunch, it answers it again in place of running and not live until the
+// refused check passes or the refusal no longer applies (checkRefusals). A
+// check or recovery in flight, or one that can't reach its authority, is
+// therefore not mistaken for a policy that passed.
 func (d *Driver) Inspect(ctx context.Context, id domain.InvocationID) (exec.Inspection, error) {
 	// A deferral or current-policy re-check hold can end outside a recovery
 	// pass (a passed or refused check, a Cancel, or a terminal reconstructed
@@ -1173,14 +1211,14 @@ func (d *Driver) Inspect(ctx context.Context, id domain.InvocationID) (exec.Insp
 		if errors.Is(err, ErrRecoveryRetryable) {
 			d.logger.Debug("inspect maps retryable recovery to running",
 				"invocation", string(id), "error", err.Error())
-			return exec.Inspection{Status: exec.StatusRunning}, nil
+			return d.runningUnlessRefused(id)
 		}
 		return exec.Inspection{}, err
 	}
 	if checking {
 		// Recovery waits for the current-policy check, which runs outside
 		// this pass as recovery does; a later Inspect reads its answer.
-		return exec.Inspection{Status: exec.StatusRunning}, nil
+		return d.runningUnlessRefused(id)
 	}
 	switch in.Phase {
 	case phaseCommitted:
@@ -1203,25 +1241,73 @@ func (d *Driver) Inspect(ctx context.Context, id domain.InvocationID) (exec.Insp
 	// (#3215) and Inspect reports running while it does: recovery can
 	// restart a pre-handoff pipeline or leave a running handoff pending
 	// another ward observation, and both are live workflow states, not proof
-	// that the invocation was lost. A later Inspect reads the phase recovery
-	// left, or reports the error it returned.
+	// that the invocation was lost. A kept relaunch refusal stands meanwhile.
+	// A later Inspect reads the phase recovery left, or reports the error it
+	// returned.
 	switch in.Phase {
 	case phaseSeeding, phaseRunning, phaseExported, phaseImportPending:
 		// A hold the passed check ended is resolved before recovery can begin a deferral.
 		d.resolveRecoveryNotices(ctx)
 		d.startRecovery(ctx, in)
-		return exec.Inspection{Status: exec.StatusRunning}, nil
+		return d.runningUnlessRefused(id)
 	case phaseCommitted, phaseLost:
 	}
 	return exec.Inspection{}, fmt.Errorf("invocation %s: phase %q: %w", id, in.Phase, exec.ErrInvalidStatus)
 }
 
+// runningUnlessRefused is Inspect's answer for a preterminal intent with no
+// live session: running, or the refusal kept for it.
+func (d *Driver) runningUnlessRefused(id domain.InvocationID) (exec.Inspection, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if refusal, kept := d.checkRefusals[id]; kept {
+		return exec.Inspection{}, refusal.err
+	}
+	if refusal, kept := d.relaunchRefusals[id]; kept {
+		return exec.Inspection{}, relaunchRefusalError(id, refusal.err)
+	}
+	return exec.Inspection{Status: exec.StatusRunning}, nil
+}
+
+// relaunchRefusalError is how Inspect reports a refused relaunch, each time.
+func relaunchRefusalError(id domain.InvocationID, err error) error {
+	return fmt.Errorf("reconcile invocation %s: %w", id, err)
+}
+
+// dropRefusalsLocked forgets both refusals kept for id. Callers hold mu.
+func (d *Driver) dropRefusalsLocked(id domain.InvocationID) {
+	delete(d.checkRefusals, id)
+	delete(d.relaunchRefusals, id)
+}
+
+// dropMovedRefusalsLocked forgets the refusals kept for id that a durable
+// phase of ph ends: the re-check's when it was for another phase, a relaunch's
+// outside the running phase, and so both for a terminal one. Callers hold mu.
+func (d *Driver) dropMovedRefusalsLocked(id domain.InvocationID, ph phase) {
+	if d.checkRefusals[id].phase != ph {
+		delete(d.checkRefusals, id)
+	}
+	if ph != phaseRunning {
+		delete(d.relaunchRefusals, id)
+	}
+}
+
+// dropRelaunchRefusal forgets the refused relaunch kept for id: recoverIntent
+// found the relaunch allowed, or the run started after all.
+func (d *Driver) dropRelaunchRefusal(id domain.InvocationID) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.relaunchRefusals, id)
+}
+
 // startRecovery runs reconcileIntent for in outside the caller, under a
 // context that keeps the caller's values and ends with the caller's or the
 // driver's lifetime. reconcileIntent skips an invocation already running or
-// recovering, so a second start while one runs does nothing. A retryable
-// error stays a running inspection; any other is kept for the next Inspect,
-// which returns it as the inline recovery did.
+// recovering, so a second start while one runs does nothing, and its nil says
+// nothing about a relaunch refusal: recoverIntent drops that one itself. A
+// retryable error changes no inspection. A refused relaunch is kept in
+// relaunchRefusals, replacing an earlier one; any other error is kept for the
+// next Inspect, which returns it once, as the inline recovery did.
 func (d *Driver) startRecovery(ctx context.Context, in intent) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -1243,6 +1329,10 @@ func (d *Driver) startRecovery(ctx context.Context, in intent) {
 		case errors.Is(err, ErrRecoveryRetryable):
 			d.logger.Debug("inspect maps retryable reconcile to running",
 				"invocation", string(in.InvocationID), "error", err.Error())
+		case errors.Is(err, errRelaunchRefused):
+			d.mu.Lock()
+			d.relaunchRefusals[in.InvocationID] = relaunchRefusal{err: err}
+			d.mu.Unlock()
 		default:
 			d.mu.Lock()
 			d.recoveryFailures[in.InvocationID] = err
@@ -1257,10 +1347,11 @@ func (d *Driver) startRecovery(ctx context.Context, in intent) {
 // After a restart its commit-author check can reach GitHub, which must hold
 // neither the driver's lock nor the engine's pass (#3268, as #3215 did for
 // recovery). It only reads, and its success warms the authority's cache. A
-// pass clears any hold and marks the invocation checked, so the next Inspect
-// takes the locked path, which runs the same re-check again before any
-// recovery; a refusal clears any hold and is kept for the next Inspect to
-// return; a check whose context ended leaves the hold untouched and drops the
+// pass clears any hold and any kept refusal and marks the invocation checked,
+// so the next Inspect takes the locked path, which runs the same re-check
+// again before any recovery; a refusal clears any hold and is kept for the
+// next Inspect to return, and an earlier refusal stands unless the check
+// passes; a check whose context ended leaves the hold untouched and drops the
 // running check; a retryable failure records the hold, warns when the hold
 // begins or its error text changes, and once the hold lasts
 // recoveryNoticeAfter raises one advisory RecoveryStall notice with
@@ -1298,6 +1389,7 @@ func (d *Driver) startCurrentCheckLocked(ctx context.Context, in intent) {
 			delete(d.currentChecks, id)
 		case err == nil:
 			delete(d.currentCheckHolds, id)
+			delete(d.checkRefusals, id)
 			d.currentChecks[id] = currentCheck{state: currentCheckPassed, phase: ph}
 		case errors.Is(err, ErrRecoveryRetryable):
 			retryable = true
@@ -1391,13 +1483,21 @@ func (d *Driver) raiseCurrentCheckNotice(
 // restart, inspectIntent then starts that check in the background
 // (startCurrentCheckLocked), or returns the refusal it left for the same
 // phase, and reports checking while it runs, so Inspect starts no recovery
-// (#3268). A live session needs no detour: Start or recovery ran the full
+// (#3268). The refusal it returns, and one the locked reconstruction makes,
+// is kept in checkRefusals; the next call still starts the next check. A
+// relaunch refusal a recovery left is returned here first, without starting
+// anything. A live session needs no detour: Start or recovery ran the full
 // check before creating it.
 func (d *Driver) inspectIntent(
 	ctx context.Context, id domain.InvocationID,
 ) (in intent, live, checking bool, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	// Dropped before the retries below: a session that can't save what it
+	// holds is still no refusal.
+	if _, registered := d.running[id]; registered {
+		d.dropRefusalsLocked(id)
+	}
 	if err := d.retryPendingIntentLocked(id); err != nil {
 		return intent{}, false, false, err
 	}
@@ -1405,18 +1505,34 @@ func (d *Driver) inspectIntent(
 		return intent{}, false, false, fmt.Errorf("invocation %s terminal commit: %w", id, err)
 	}
 	_, live = d.running[id]
+	var checkedPhase phase
 	if !live {
 		admitted, err := d.loadIntentAdmission(ctx, id)
 		if err != nil {
+			// An intent that moved or ended may be one that can't be
+			// authenticated just now, such as a released export.
+			if recorded, readErr := d.recordedPhase(id); readErr == nil {
+				d.dropMovedRefusalsLocked(id, recorded)
+			}
 			return intent{}, false, false, err
 		}
+		// Before anything below can fail for an intent that moved or ended.
+		d.dropMovedRefusalsLocked(id, admitted.Phase)
 		// Current policy has no say in how an attempt of a lost host ends,
 		// and recovery ends it without loading it against that policy.
 		if lost, err := d.lostHostEnds(ctx, admitted); lost || err != nil {
+			if lost {
+				d.dropRefusalsLocked(id)
+			}
 			return admitted, false, false, err
 		}
 		switch admitted.Phase {
 		case phaseSeeding, phaseRunning, phaseExported, phaseImportPending:
+			if refusal, kept := d.relaunchRefusals[id]; kept && !refusal.reported {
+				refusal.reported = true
+				d.relaunchRefusals[id] = refusal
+				return intent{}, false, false, relaunchRefusalError(id, refusal.err)
+			}
 			check, found := d.currentChecks[id]
 			switch {
 			case !found:
@@ -1431,16 +1547,25 @@ func (d *Driver) inspectIntent(
 				return admitted, false, true, nil
 			case check.state == currentCheckFailed:
 				delete(d.currentChecks, id)
+				d.checkRefusals[id] = checkRefusal{phase: check.phase, err: check.err}
 				return intent{}, false, false, check.err
 			}
 			// A check passed for this phase: take the locked path below.
+			checkedPhase = admitted.Phase
 		case phaseCommitted, phaseLost:
 		}
 	}
 	in, err = d.loadIntent(ctx, id)
 	if err != nil {
+		// The locked re-check can refuse what the earlier one passed. An
+		// ended context or an unreachable authority refuses nothing.
+		if checkedPhase != "" && ctx.Err() == nil && !errors.Is(err, ErrRecoveryRetryable) {
+			d.checkRefusals[id] = checkRefusal{phase: checkedPhase, err: err}
+		}
 		return intent{}, false, false, err
 	}
+	// This re-check passed too, or the intent is terminal or live.
+	delete(d.checkRefusals, id)
 	if in.Phase == phaseCommitted || in.Phase == phaseLost {
 		// A terminal reconstructed here from a durable outcome (for example when
 		// an abandoned recovery's outcome write landed but its intent-file write
