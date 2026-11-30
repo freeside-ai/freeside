@@ -82,7 +82,13 @@ func TestControlSocketAppliesTheReadinessGateToSubmissions(t *testing.T) {
 	// submit posts req to a control socket serving a fresh store.
 	submit := func(t *testing.T, gate engine.ProjectReadinessGate) (*store.Store, submitResult, error) {
 		t.Helper()
-		dbPath := filepath.Join(t.TempDir(), "state.db")
+		// The socket compares the client's path with its own resolved one, and
+		// TempDir's may go through a symlink.
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		dbPath := filepath.Join(root, "state.db")
 		st := storetest.Open(t, dbPath, store.Options{})
 		blobs, err := signet.NewBlobStore(t.TempDir())
 		if err != nil {
