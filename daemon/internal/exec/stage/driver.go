@@ -772,15 +772,34 @@ func cliSafeMountField(value string) bool {
 	return true
 }
 
-// AuthenticateStart runs, on its own, the current-authority check that
-// StartWithInputs runs before it takes the driver's lock. It takes no lock
-// and commits nothing. A caller that must not wait on GitHub, the engine's
-// dispatch pass, runs it ahead of Start so the network call happens outside
-// that pass and its success warms the authority's cache (#3224). It is not
-// the gate: Start runs the same check again, and the full re-check under
-// the lock, whatever this call returned.
+// AuthenticateStart runs, on its own, the check StartWithInputs runs before it
+// takes the driver's lock. For an invocation the driver holds no intent for,
+// or one whose intent restart recovery quarantined, which nothing in this
+// process will collect, that is the authority's start check. For any other it
+// holds, the question is whether the driver can still own it, not whether it
+// may launch: the intent must pass the current-policy check its own phase
+// needs, the one the lookup under the lock makes before it answers
+// ErrDuplicateStart, and the caller's spec must match the recorded admission
+// (#3893). Passing it launches nothing.
+//
+// It calls the authority with no lock held and commits nothing. A caller that
+// must not wait on GitHub, the engine's dispatch pass, runs it ahead of Start
+// so the network call happens outside that pass and its success warms the
+// authority's cache (#3224). It is not the gate: Start runs the same check
+// again, and the full re-check under the lock, whatever this call returned.
 func (d *Driver) AuthenticateStart(ctx context.Context, id domain.InvocationID, spec exec.StartSpec) error {
-	if err := d.authority.AuthenticateStart(ctx, id, spec); err != nil {
+	d.mu.Lock()
+	quarantined := d.quarantinedLocked(id)
+	d.mu.Unlock()
+	authenticate := d.authority.AuthenticateAdmission
+	if quarantined {
+		authenticate = d.authority.AuthenticateStart
+	} else if _, err := d.loadIntent(ctx, id); errors.Is(err, exec.ErrUnknownInvocation) {
+		authenticate = d.authority.AuthenticateStart
+	} else if err != nil {
+		return err
+	}
+	if err := authenticate(ctx, id, spec); err != nil {
 		return fmt.Errorf("authenticate current intent %s: %w", id, err)
 	}
 	return nil
@@ -798,14 +817,18 @@ func (d *Driver) StartWithInputs(
 	} else if lost {
 		return d.refuseLostHostStart(ctx, id, spec, load)
 	}
-	// A new invocation's first current-authority check can reach GitHub
-	// through its commit-author authentication, so it runs before mu, which
-	// every session's commit and every Inspect also takes (#3215). Its
-	// success leaves the invocation authenticated in the authority's cache,
-	// so the full re-check under mu below makes no network call. The
-	// production engine has normally run this check outside its pass
-	// already (#3224), so here the cache answers it; it still runs because
-	// a start can reach the driver without the engine's check.
+	// The invocation's first current-authority check can reach GitHub through
+	// its commit-author authentication, so it runs before mu, which every
+	// session's commit and every Inspect also takes (#3215). Its success
+	// leaves the invocation authenticated in the authority's cache, so the
+	// full re-check under mu below makes no network call. The production
+	// engine has normally run this check outside its pass already (#3224), so
+	// here the cache answers it; it still runs because a start can reach the
+	// driver without the engine's check. An invocation the driver holds is
+	// checked as its intent's phase needs, so it reaches the lookup under mu
+	// and its ErrDuplicateStart after its host's configuration moved (#3893).
+	// A new one must pass the start check here and again before its intent is
+	// saved.
 	if err := d.AuthenticateStart(ctx, id, spec); err != nil {
 		return err
 	}

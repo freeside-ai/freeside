@@ -17,18 +17,35 @@ var errNotConformant = errors.New("backend not conformant")
 
 // replacedBuildAuthority is the authority once a host runs another build than
 // the attempt was admitted under: the start check refuses, and reading a
-// started run's end is refused only while collect is set (#3855).
+// started run's end is refused only while collect is set (#3855). passes is
+// how many start checks pass before that. admitted, when set, is the one
+// admission a spec may cite.
 type replacedBuildAuthority struct {
 	stubAuthority
-	start   error
-	collect error
-	asked   []string
+	start    error
+	passes   int
+	collect  error
+	admitted domain.Digest
+	asked    []string
+}
+
+func (a *replacedBuildAuthority) AuthenticateAdmission(
+	_ context.Context, id domain.InvocationID, spec exec.StartSpec,
+) error {
+	if a.admitted != "" && spec.AdmissionID != a.admitted {
+		return fmt.Errorf("%s cites %s: %w", id, spec.AdmissionID, domain.ErrParentKeyMismatch)
+	}
+	return nil
 }
 
 func (a *replacedBuildAuthority) AuthenticateStart(
 	_ context.Context, id domain.InvocationID, _ exec.StartSpec,
 ) error {
 	a.asked = append(a.asked, "start")
+	if a.passes > 0 {
+		a.passes--
+		return nil
+	}
 	return fmt.Errorf("start %s: %w", id, a.start)
 }
 
@@ -215,6 +232,164 @@ func TestStopFreesNeverStartedRunAfterBuildReplaced(t *testing.T) {
 	}
 }
 
+// replay starts testInvoke again, as an engine whose dispatch is still pending
+// does, and fails if the driver loads its inputs or asks its host for anything.
+func replay(t *testing.T, d *Driver, cordon *fakeCordon, spec exec.StartSpec) error {
+	t.Helper()
+	err := d.StartWithInputs(t.Context(), testInvoke, spec, func(context.Context) (exec.StageInputs, error) {
+		t.Error("the replay loaded its inputs")
+		return exec.StageInputs{}, errors.New("not loaded")
+	})
+	if launches, cancels, releases, calls := cordon.snapshot(); len(launches)+len(cancels)+len(releases)+calls != 0 {
+		t.Errorf("the host was asked for %d launches, %d cancels, %d releases, and %d recoveries; want nothing",
+			len(launches), len(cancels), len(releases), calls)
+	}
+	return err
+}
+
+// TestReplayOfStartedRunAfterBuildReplaced is #3893's driver half. A replayed
+// start of a run the driver holds is a duplicate while its end may be read,
+// and that check's refusal otherwise. It never asks the start check.
+func TestReplayOfStartedRunAfterBuildReplaced(t *testing.T) {
+	t.Parallel()
+	for _, refusal := range []error{nil, errNotConformant} {
+		t.Run(fmt.Sprint(refusal), func(t *testing.T) {
+			t.Parallel()
+			cordon := &fakeCordon{}
+			d, authority, _, base := newReplacedBuildDriver(t, cordon, phaseRunning, nil)
+			authority.collect = refusal
+			want := refusal
+			if refusal == nil {
+				want = exec.ErrDuplicateStart
+			}
+			spec := cordonSpec(base)
+			if err := d.AuthenticateStart(t.Context(), testInvoke, spec); !errors.Is(err, refusal) {
+				t.Errorf("AuthenticateStart = %v, want %v", err, refusal)
+			}
+			if err := replay(t, d, cordon, spec); !errors.Is(err, want) {
+				t.Errorf("StartWithInputs = %v, want %v", err, want)
+			}
+			if len(authority.asked) == 0 || slices.Contains(authority.asked, "start") {
+				t.Errorf("checks = %v, want only collect", authority.asked)
+			}
+		})
+	}
+}
+
+// TestReplayOfQuarantinedRun: nothing in this process collects a run whose
+// intent restart recovery quarantined, so its replay makes the start check,
+// though the check that quarantined it has since passed. It is a duplicate only
+// where that check passes, as it was before #3893.
+func TestReplayOfQuarantinedRun(t *testing.T) {
+	t.Parallel()
+	for _, moved := range []bool{true, false} {
+		t.Run(fmt.Sprintf("moved=%t", moved), func(t *testing.T) {
+			t.Parallel()
+			cordon := &fakeCordon{}
+			d, authority, _, base := newReplacedBuildDriver(t, cordon, phaseRunning, nil)
+			authority.collect = errNotConformant
+			report, err := d.Reconcile(t.Context(), func(error) bool { return false })
+			if err != nil || len(report.Quarantined) != 1 {
+				t.Fatalf("Reconcile = %+v, %v; want the intent quarantined", report, err)
+			}
+			authority.collect, authority.asked = nil, nil
+			want := domain.ErrAdmissionConfigurationMismatch
+			if !moved {
+				authority.passes, want = 1, exec.ErrDuplicateStart
+			}
+			if err := replay(t, d, cordon, cordonSpec(base)); !errors.Is(err, want) {
+				t.Errorf("StartWithInputs = %v, want %v", err, want)
+			}
+			if len(authority.asked) == 0 || authority.asked[0] != "start" {
+				t.Errorf("checks = %v, want the start check first", authority.asked)
+			}
+		})
+	}
+}
+
+// TestReplayOfEndedRunAfterBuildReplaced: current policy has no say in a run
+// that has ended, so its replay is a duplicate with no check.
+func TestReplayOfEndedRunAfterBuildReplaced(t *testing.T) {
+	t.Parallel()
+	for _, ended := range []phase{phaseCommitted, phaseLost} {
+		t.Run(string(ended), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			cordon := &fakeCordon{}
+			from := phaseRunning
+			if ended == phaseCommitted {
+				from = phaseSeeding
+			}
+			d, authority, _, base := newReplacedBuildDriver(t, cordon, from, nil)
+			var err error
+			if ended == phaseLost {
+				err = d.commitLost(ctx, testInvoke, nil)
+			} else {
+				err = d.commitResult(testInvoke, exec.StageResult{
+					InvocationID: testInvoke, Status: exec.StatusFailed, Summary: "failed",
+				})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			authority.collect, authority.asked = errNotConformant, nil
+			spec := cordonSpec(base)
+			if err := d.AuthenticateStart(ctx, testInvoke, spec); err != nil {
+				t.Errorf("AuthenticateStart = %v, want it passed", err)
+			}
+			if err := replay(t, d, cordon, spec); !errors.Is(err, exec.ErrDuplicateStart) {
+				t.Errorf("StartWithInputs = %v, want %v", err, exec.ErrDuplicateStart)
+			}
+			if len(authority.asked) != 0 {
+				t.Errorf("checks = %v, want none", authority.asked)
+			}
+		})
+	}
+}
+
+// TestReplayUnderAnotherAdmissionIsRefused: holding an intent doesn't answer
+// for a spec that cites an admission the invocation wasn't given.
+func TestReplayUnderAnotherAdmissionIsRefused(t *testing.T) {
+	t.Parallel()
+	cordon := &fakeCordon{}
+	d, authority, _, base := newReplacedBuildDriver(t, cordon, phaseRunning, nil)
+	spec := cordonSpec(base)
+	authority.admitted = spec.AdmissionID
+	spec.AdmissionID = "sha256:another"
+	if err := replay(t, d, cordon, spec); !errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Fatalf("StartWithInputs = %v, want %v", err, domain.ErrParentKeyMismatch)
+	}
+}
+
+// TestNewInvocationMakesTheStartCheckBeforeItsIntent: an invocation the driver
+// holds no intent for is never judged by the collect check, and the start
+// check refuses it before an intent is saved, both ahead of the lock and, when
+// that one passed, under it.
+func TestNewInvocationMakesTheStartCheckBeforeItsIntent(t *testing.T) {
+	t.Parallel()
+	for passes := range 2 {
+		t.Run(fmt.Sprintf("after %d passed", passes), func(t *testing.T) {
+			t.Parallel()
+			cordon := &fakeCordon{}
+			d, base := newCordonDriver(t, cordon, &stubGate{}, newStubExports())
+			authority := &replacedBuildAuthority{start: domain.ErrAdmissionConfigurationMismatch, passes: passes}
+			d.authority = authority
+			if err := startCordoned(t, d, cordonSpec(base)); !errors.Is(err, domain.ErrAdmissionConfigurationMismatch) {
+				t.Fatalf("StartWithInputs = %v, want %v", err, domain.ErrAdmissionConfigurationMismatch)
+			}
+			if len(authority.asked) != passes+1 || slices.Contains(authority.asked, "collect") {
+				t.Errorf("checks = %v, want %d start checks", authority.asked, passes+1)
+			}
+			if _, err := d.loadIntentAdmission(t.Context(), testInvoke); !errors.Is(err, exec.ErrUnknownInvocation) {
+				t.Errorf("intent = %v, want none saved", err)
+			}
+			if launches, _, _, _ := cordon.snapshot(); len(launches) != 0 {
+				t.Errorf("launches = %d, want none", len(launches))
+			}
+		})
+	}
+}
+
 // TestOtherRunsKeepTheStartCheck: only a cordoned run the driver handed over
 // is read under the collect check. An uncordoned one reaches it too, where
 // the authority gives its class the exact check.
@@ -236,10 +411,17 @@ func TestOtherRunsKeepTheStartCheck(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			cordon := &fakeCordon{}
-			d, authority, exports, _ := newReplacedBuildDriver(t, cordon, test.phase, test.mutate)
+			d, authority, exports, base := newReplacedBuildDriver(t, cordon, test.phase, test.mutate)
 			authority.collect = domain.ErrAdmissionConfigurationMismatch
 			if _, err := inspectRecovered(t, t.Context(), d, testInvoke); !errors.Is(err, domain.ErrAdmissionConfigurationMismatch) {
 				t.Fatalf("Inspect = %v, want %v", err, domain.ErrAdmissionConfigurationMismatch)
+			}
+			spec := cordonSpec(base)
+			if test.mutate != nil {
+				test.mutate(&spec)
+			}
+			if err := replay(t, d, cordon, spec); !errors.Is(err, domain.ErrAdmissionConfigurationMismatch) {
+				t.Fatalf("StartWithInputs = %v, want %v", err, domain.ErrAdmissionConfigurationMismatch)
 			}
 			if len(authority.asked) == 0 || slices.ContainsFunc(authority.asked, func(c string) bool { return c != test.want }) {
 				t.Errorf("checks = %v, want only %s", authority.asked, test.want)
