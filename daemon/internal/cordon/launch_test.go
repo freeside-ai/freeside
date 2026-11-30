@@ -33,6 +33,8 @@ type fakeHost struct {
 	supervisors map[int]func()
 	// killErr, when set, fails the kill of that pid.
 	killErr map[int]error
+	// killing, when set, runs before each kill.
+	killing func()
 	// terminated lists the pids sent SIGTERM.
 	terminated []int
 }
@@ -103,6 +105,9 @@ func (h *fakeHost) member(pid int, _ proofTarget) (bool, error) {
 }
 
 func (h *fakeHost) kill(pid int) error {
+	if h.killing != nil {
+		h.killing()
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err := h.killErr[pid]; err != nil {
@@ -607,6 +612,32 @@ func TestLaunchBlocksWhenItsEndIsUnproven(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestLaunchBlocksThoughItsCancellationFailed shows a launch whose end is
+// unproven is a BlockedError when its cancellation couldn't be requested
+// either, so nothing it may still be running is released or removed.
+func TestLaunchBlocksThoughItsCancellationFailed(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	cfg.StallLimit = 5 * time.Second // ends the agent the supervisor isn't told to
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		host := newFakeHost()
+		host.killErr[201] = syscall.EPERM
+		b := fakeBackend(t, cfg, &fakeLauncher{host: host, obeyTerm: true, script: func(processSpec, *fakeProcess) { cancel() }})
+		b.newHost = func() (hostProcesses, error) {
+			if ctx.Err() != nil {
+				return nil, errors.New("sysctl failed")
+			}
+			return host, nil
+		}
+		_, err := b.Launch(ctx, request("run-blocked"))
+		var blocked *BlockedError
+		if !errors.As(err, &blocked) || !errors.Is(err, ErrRunEndUnproven) || !strings.Contains(err.Error(), "sysctl failed") {
+			t.Fatalf("Launch = %v, want the failed request and a BlockedError", err)
+		}
+	})
 }
 
 // TestLaunchRetriesAFailedCancellation fails the first, or every,

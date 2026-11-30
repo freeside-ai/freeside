@@ -297,11 +297,12 @@ func errDesktopPass(at hostClass) error {
 // preJobNamedHost is PreJob on a named host. A failed probe settles the
 // host's proof condition when the class is the one that has one (settle).
 //
-// A probe or a launch whose connection drops withdraws the launcher's
-// declaration, and the record of that can't reach the store, which still
-// reads the class as proved. So an unanswered probe, or one refused for want
-// of a declaration the last pass made, marks the class for the next Join.
-// Until that has run, a host that doesn't answer is asked nothing more here.
+// A probe, or a launch's, that fails a check once its connection has dropped
+// withdraws the launcher's declaration, and the record of that can't reach
+// the store, which still reads the class as proved. So an unanswered probe,
+// or one refused for want of a declaration the last pass made, marks the
+// class for the next Join. Until that has run, a host that doesn't answer is
+// asked nothing more here.
 func (p *cordonProofs) preJobNamedHost(ctx context.Context, at hostClass, h *hostProof) error {
 	if !h.pass.TryLock() {
 		return fmt.Errorf("cordon proofs: a full pass of %s is running on host %q", at.class, at.host)
@@ -392,7 +393,14 @@ func (p *cordonProofs) passIfFree(ctx context.Context, at hostClass, h *hostProo
 }
 
 // passLocked is full's body, run with h.pass held.
+//
+// A job's waits for the pass before it, which the same shutdown may have cut
+// short, and a second one's marker would refuse the runs the configuration
+// started. So it isn't begun once ctx has ended.
 func (p *cordonProofs) passLocked(ctx context.Context, at hostClass, h *hostProof) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	digest := h.digest()
 	h.provedUnder = ""
 	err := h.suite.Full(ctx)
@@ -447,10 +455,10 @@ func (p *cordonProofs) passLocked(ctx context.Context, at hostClass, h *hostProo
 // settle leaves the condition as it is; a probe refused because a pass
 // began records nothing, which leaves the marker newest. Every pass
 // settles at its end, a canceled one included, since it runs without ctx's
-// cancel, as the suite records its own steps; a canceled pass's marker
-// stays newest and sets the condition until the next pass. A pass refused
-// before it began, for a replaced binary, writes no marker, so settle reads
-// the record before it.
+// cancel, as the suite records its own steps. A canceled pass's marker
+// stays newest, since it records no failure, and sets the condition until
+// the next pass. A pass refused before it began, for a replaced binary,
+// writes no marker, so settle reads the record before it.
 func (p *cordonProofs) settle(ctx context.Context, at hostClass, h *hostProof, endOfPass bool) error {
 	if at.class != domain.BackendCordonedHostProcess {
 		return nil

@@ -192,7 +192,10 @@ func simctlList(ctx context.Context, what string) ([]byte, bool, error) {
 
 // runOutside runs a launchctl or simctl command under procbound, capturing
 // stdout, and stderr too when combined. Every caller aims it at the
-// suite's own stand-in job, plist, or device, or at a fixed listing.
+// suite's own stand-in job, plist, or device, or at a fixed listing. A command
+// that failed once ctx ended returns ctx's error and not its own, which for
+// one the cancellation killed is an exit status a caller reads as an answer:
+// a job that isn't loaded, or a simctl that can't run.
 func runOutside(ctx context.Context, combined bool, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: callers name only the suite's own targets
 	var out bytes.Buffer
@@ -201,5 +204,8 @@ func runOutside(ctx context.Context, combined bool, name string, args ...string)
 		cmd.Stderr = &out
 	}
 	err := procbound.Run(cmd, 0)
+	if err != nil && ctx.Err() != nil {
+		return nil, fmt.Errorf("%s: %w", name, ctx.Err())
+	}
 	return out.Bytes(), err
 }

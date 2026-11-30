@@ -392,6 +392,25 @@ func TestCordonProofsReplacedBinaryLeavesTheHostsProof(t *testing.T) {
 	}
 }
 
+// TestCordonProofsCanceledPassDoesNotBegin shows a job that waited out a pass a
+// shutdown cut short begins none of its own, whose marker would be the second
+// in a row.
+func TestCordonProofsCanceledPassDoesNotBegin(t *testing.T) {
+	t.Parallel()
+	_, proofs, _ := twoHostProofs(t)
+	suite := &scriptedSuite{}
+	h := proofs.proofs[hostClass{domain.DaemonHostID, domain.BackendCordonedHostProcess}]
+	h.suite, h.provedUnder = suite, ""
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := proofs.PreJob(ctx, domain.DaemonHostID, domain.BackendCordonedHostProcess); !errors.Is(err, context.Canceled) {
+		t.Fatalf("PreJob = %v, want the cancellation", err)
+	}
+	if suite.fulls != 0 {
+		t.Fatalf("%d full passes began under a canceled context, want none", suite.fulls)
+	}
+}
+
 // TestCordonProofsKeepsClassesApart shows a host's Simulator class has its
 // own passes: they neither set nor clear the host's proof condition, a job
 // probes only its own class, and a change of the Simulator configuration
