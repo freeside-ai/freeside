@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
@@ -134,7 +135,16 @@ func TestCombinedFullAddsTheEffectsToTheSimulatorsTargets(t *testing.T) {
 	var ran probeSpec
 	l := &fakeLauncher{host: newFakeHost(), script: func(spec processSpec, p *fakeProcess) {
 		ran = reportPassing(spec)
-		window.log(append([]string{standInClick}, typed(standInText)...)...)
+		window.log(standInClick)
+		// As the real probe does: the suite writes the file from its own
+		// goroutine, which would otherwise race the launch's removal.
+		for {
+			if _, err := os.Lstat(ran.Desktop.Clicked); err == nil {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		window.log(typed(standInText)...)
 		p.exit(0)
 	}}
 	b, err := NewForClass(cfg, domain.BackendUncordonedSimulatorDesktopHostProcess, &fakeSeeder{})
