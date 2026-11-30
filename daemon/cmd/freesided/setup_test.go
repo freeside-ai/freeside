@@ -28,10 +28,22 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
+// resolvedTempDir returns t.TempDir with its symlinks resolved. Setup refuses
+// a symlink in the caller-controlled part of a path, and held-lock errors name
+// the resolved database path, but TMPDIR may itself go through a symlink.
+func resolvedTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestSetupCommandCreatesCorrectedFakeDriverDirectory(t *testing.T) {
 	t.Parallel()
 	var stdout, stderr bytes.Buffer
-	root := filepath.Join(t.TempDir(), "freeside")
+	root := filepath.Join(resolvedTempDir(t), "freeside")
 	if err := runSetup(
 		context.Background(),
 		[]string{
@@ -60,7 +72,7 @@ func TestSetupCommandRegistersAppAndInitializesAuthority(t *testing.T) {
 	keyPEM := pem.EncodeToMemory(&pem.Block{
 		Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key),
 	})
-	root := filepath.Join(t.TempDir(), "freeside")
+	root := filepath.Join(resolvedTempDir(t), "freeside")
 	authorityPath := filepath.Join(root, "state", "installation-authority.json")
 	savedAuthorityPath := authorityPath + ".saved"
 	const manifestCode = "FREESIDE_TEST_MANIFEST_CODE"
@@ -238,7 +250,7 @@ func TestSetupCommandRegistersAppAndInitializesAuthority(t *testing.T) {
 
 func TestSetupCommandDoesNotCreateAuthorityForExistingCredentials(t *testing.T) {
 	t.Parallel()
-	root := filepath.Join(t.TempDir(), "freeside")
+	root := filepath.Join(resolvedTempDir(t), "freeside")
 	layout, err := operations.Setup(context.Background(), root)
 	if err != nil {
 		t.Fatal(err)
@@ -314,7 +326,7 @@ func TestSetupCommandDoesNotCreateAuthorityForExistingCredentials(t *testing.T) 
 
 func TestSetupCommandSelectsOperatorRegistrationFromMultipleApps(t *testing.T) {
 	t.Parallel()
-	root := filepath.Join(t.TempDir(), "freeside")
+	root := filepath.Join(resolvedTempDir(t), "freeside")
 	layout, err := operations.Setup(context.Background(), root)
 	if err != nil {
 		t.Fatal(err)
@@ -378,7 +390,7 @@ func TestSetupCommandSelectsOperatorRegistrationFromMultipleApps(t *testing.T) {
 
 func TestSetupCommandNeverOverwritesMalformedAuthority(t *testing.T) {
 	t.Parallel()
-	root := filepath.Join(t.TempDir(), "freeside")
+	root := filepath.Join(resolvedTempDir(t), "freeside")
 	args := []string{
 		"-config-dir", root,
 		"-operator", "example",
@@ -464,7 +476,7 @@ func TestSetupCommandKeepsRegistrationCodeOutOfProcessArgumentsAndOutput(t *test
 	})))
 	defer server.Close()
 
-	configDir := filepath.Join(t.TempDir(), "freeside")
+	configDir := filepath.Join(resolvedTempDir(t), "freeside")
 	cmd := exec.Command( //nolint:gosec // G204: the test reexecutes its own binary with fixed setup flags and a test temp path.
 		os.Args[0],
 		"-test.run=^TestSetupCommandKeepsRegistrationCodeOutOfProcessArgumentsAndOutput$",

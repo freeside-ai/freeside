@@ -224,7 +224,7 @@ func TestControlRoutesUseRunningDaemonStore(t *testing.T) {
 
 func TestControlRefusesHeldLockWithoutSocket(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
+	root := resolvedTempDir(t)
 	dbPath := filepath.Join(root, "freeside.db")
 	lock, err := daemonlock.Acquire(dbPath)
 	if err != nil {
