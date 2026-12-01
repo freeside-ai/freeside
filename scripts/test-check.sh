@@ -465,6 +465,118 @@ else
   report_failure "two checkouts share one CGO_CPPFLAGS macro"
 fi
 
+# The lint preflight checks the PATH golangci-lint only when GOLANGCI_LINT is
+# unset. The stand-in prints the --version line FAKE_LINT_VERSION and
+# FAKE_LINT_GO describe; it and the go stand-in record each run, so a refused
+# binary leaves no record at all.
+mkdir "$TMP/preflight-tools" "$TMP/preflight-nolint"
+cat >"$TMP/preflight-tools/go" <<'STUB'
+#!/bin/bash
+echo "go $1" >>"$PREFLIGHT_RECORD"
+STUB
+cat >"$TMP/preflight-tools/golangci-lint" <<'STUB'
+#!/bin/bash
+if [[ $1 == --version ]]; then
+  echo "golangci-lint has version $FAKE_LINT_VERSION built with $FAKE_LINT_GO from abc1234 on 2026-10-16T10:51:54Z"
+  exit 0
+fi
+echo lint >>"$PREFLIGHT_RECORD"
+STUB
+chmod +x "$TMP/preflight-tools/"*
+# Without golangci-lint, PATH holds only the system directories; the bash
+# link keeps a newer bash ahead of macOS's /bin/bash 3.2.
+cp "$TMP/preflight-tools/go" "$TMP/preflight-nolint/go"
+ln -s "$BASH" "$TMP/preflight-nolint/bash"
+preflight_root=$TMP/preflight
+mkdir -p "$preflight_root/scripts" "$preflight_root/daemon"
+cp "$CHECK" "$preflight_root/scripts/check.sh"
+printf 'module x\n\ngo 1.27.4\n' >"$preflight_root/daemon/go.mod"
+run_preflight_check() { # <tool-path> <env-args...>; sets OUT and RC
+  local path=$1
+  shift
+  rm -f "$TMP/preflight.record"
+  set +e
+  OUT=$(env -u GOLANGCI_LINT PATH="$path" PREFLIGHT_RECORD="$TMP/preflight.record" "$@" \
+    "$preflight_root/scripts/check.sh" daemon build lint 2>&1)
+  RC=$?
+  set -e
+}
+assert_preflight_record() { # <expected record>; empty means no step ran
+  if [ "$(cat "$TMP/preflight.record" 2>/dev/null)" = "$1" ]; then
+    pass=$((pass + 1))
+  else
+    OUT+=$'\n'"record: $(cat "$TMP/preflight.record" 2>/dev/null || echo missing)"
+    report_failure "unexpected go and golangci-lint runs"
+  fi
+}
+preflight_ran=$'go build\ngo build\ngo build\nlint'
+
+begin_case "daemon lint runs a PATH golangci-lint at the pin built with the module's Go"
+for lint in '2.15.0 go1.27.2' 'v2.15.0 go1.27.4' '2.15.0 go1.28.1'; do
+  read -r version gover <<<"$lint"
+  run_preflight_check "$TMP/preflight-tools:$PATH" FAKE_LINT_VERSION="$version" FAKE_LINT_GO="$gover"
+  assert_rc 0
+  assert_preflight_record "$preflight_ran"
+done
+
+begin_case "a PATH golangci-lint at another version stops daemon build lint before go build"
+run_preflight_check "$TMP/preflight-tools:$PATH" FAKE_LINT_VERSION=2.14.0 FAKE_LINT_GO=go1.27.4
+assert_rc 1
+assert_preflight_record ''
+assert_contains "binary:    $TMP/preflight-tools/golangci-lint"
+assert_contains 'golangci-lint has version 2.14.0 built with go1.27.4'
+assert_contains 'it is version 2.14.0'
+assert_contains 'GOTOOLCHAIN=go1.27.4 go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0'
+assert_contains 'GOLANGCI_LINT=<command>'
+
+begin_case "a PATH golangci-lint built with an older Go stops daemon build lint before go build"
+run_preflight_check "$TMP/preflight-tools:$PATH" FAKE_LINT_VERSION=2.15.0 FAKE_LINT_GO=go1.26.5
+assert_rc 1
+assert_preflight_record ''
+assert_contains 'built with Go 1.27 or later'
+assert_contains 'it was built with Go 1.26'
+
+begin_case "no golangci-lint on PATH stops daemon build lint before go build"
+# A distribution package can put golangci-lint in /usr/bin.
+if [[ -e /usr/bin/golangci-lint || -e /bin/golangci-lint ]]; then
+  echo "  skipped: golangci-lint is installed in /usr/bin or /bin"
+else
+  run_preflight_check "$TMP/preflight-nolint:/usr/bin:/bin"
+  assert_rc 1
+  assert_preflight_record ''
+  assert_contains 'no golangci-lint on PATH'
+  assert_contains 'golangci-lint@v2.15.0'
+fi
+
+begin_case "a GOLANGCI_LINT override runs unchecked"
+run_preflight_check "$TMP/preflight-tools:$PATH" FAKE_LINT_VERSION=2.14.0 FAKE_LINT_GO=go1.26.5 \
+  GOLANGCI_LINT="$TMP/preflight-tools/golangci-lint"
+assert_rc 0
+assert_preflight_record "$preflight_ran"
+
+begin_case "daemon build without lint skips the preflight"
+# run_preflight_check always asks for lint, so ask for build alone here.
+rm -f "$TMP/preflight.record"
+set +e
+OUT=$(env -u GOLANGCI_LINT PATH="$TMP/preflight-nolint:/usr/bin:/bin" \
+  PREFLIGHT_RECORD="$TMP/preflight.record" "$preflight_root/scripts/check.sh" daemon build 2>&1)
+RC=$?
+set -e
+assert_rc 0
+assert_preflight_record "${preflight_ran%$'\n'lint}"
+
+begin_case "check.sh pins the golangci-lint release CI and the project image pin"
+pin_check=$(sed -n 's/^GOLANGCI_LINT_PIN=//p' "$CHECK")
+pin_ci=$(sed -n 's/^ *GOLANGCI_LINT_VERSION: v\{0,1\}//p' "$SCRIPT_DIR/../.github/workflows/daemon-ci.yml")
+pin_image=$(sed -n 's/^[[:space:]]*golangciLintVersion *= *"v\{0,1\}\([^"]*\)".*/\1/p' \
+  "$SCRIPT_DIR/../daemon/internal/projectimage/go_toolchain.go")
+if [[ -n $pin_check && $pin_check == "$pin_ci" && $pin_check == "$pin_image" ]]; then
+  pass=$((pass + 1))
+else
+  OUT="check.sh: '$pin_check', daemon-ci.yml: '$pin_ci', go_toolchain.go: '$pin_image'"
+  report_failure "the golangci-lint pins differ"
+fi
+
 begin_case "daemon vet reads its own cgo file after the checkout that built it is gone"
 # Needs a real Go with cgo on and a C compiler; a verification room may have
 # no C compiler.
