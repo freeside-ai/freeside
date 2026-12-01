@@ -272,6 +272,31 @@ func TestVerificationInvocationAbsenceFailsClosed(t *testing.T) {
 			}
 			return func() {}
 		}},
+		{"symlinked-cidfile", func(t *testing.T, owned *VerificationOwnership, _ *fakeRuntime, _ string) func() {
+			owner, err := newOwnershipLabel()
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, cidPath, finish, err := owned.begin(t.Context(), verificationOwner{Version: 1, TaskID: "task", RunID: "run", InvocationID: "verify"}, owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := finish(true); err != nil {
+				t.Fatal(err)
+			}
+			outside := filepath.Join(t.TempDir(), "target")
+			if err := os.WriteFile(outside, []byte("verification-1\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, cidPath); err != nil {
+				t.Fatal(err)
+			}
+			return func() {
+				if err := os.Remove(cidPath); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}},
 		{"unreadable-record", func(t *testing.T, owned *VerificationOwnership, _ *fakeRuntime, dir string) func() {
 			if err := os.MkdirAll(dir, 0o700); err != nil {
 				t.Fatal(err)
@@ -405,5 +430,40 @@ func TestVerificationInvocationAbsenceWithoutRecords(t *testing.T) {
 	}
 	if err := owned.ProveInvocationAbsent(t.Context(), "task", "run", ""); !errors.Is(err, domain.ErrEmptyID) {
 		t.Fatalf("proof without an invocation = %v", err)
+	}
+}
+
+// begin refuses a run whose cidfile name is already taken, here by a symlink
+// to an outside file, before it writes a record, so the CLI is never handed a
+// name someone else chose the target of.
+func TestVerificationOwnershipRefusesAPreexistingCIDFile(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(t.TempDir(), "owned")
+	owned, err := NewVerificationOwnership(root, newFakeRuntime(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := Label{Key: ownershipLabelKey, Value: "owner"}
+	dir := filepath.Join(root, verificationRunKey("run"))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "target")
+	if err := os.WriteFile(outside, []byte("outside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	name := verificationRunKey(domain.RunID(owner.Value))
+	if err := os.Symlink(outside, filepath.Join(dir, name+".cid")); err != nil {
+		t.Fatal(err)
+	}
+	binding := verificationOwner{Version: 1, TaskID: "task", RunID: "run", InvocationID: "verify"}
+	if _, _, _, err := owned.begin(t.Context(), binding, owner); err == nil {
+		t.Fatal("begin accepted a preexisting cidfile")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, name+".json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("refused begin wrote a record: %v", err)
+	}
+	if body, err := os.ReadFile(outside); err != nil || string(body) != "outside\n" { //nolint:gosec // test fixture path
+		t.Fatalf("outside file = %q, %v; want it untouched", body, err)
 	}
 }

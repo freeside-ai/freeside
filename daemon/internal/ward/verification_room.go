@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/buildcache"
@@ -234,17 +236,22 @@ func (r *ProjectImageRoom) runImageCommand(
 	if err != nil {
 		return verify.StepResult{}, err
 	}
-	cidPath, err := newVerificationCIDPath()
-	if err != nil {
-		return verify.StepResult{}, err
-	}
-	defer os.Remove(cidPath) //nolint:errcheck // private one-shot runtime identity
+	// A bound room's cidfile lives in its run's ownership directory, which
+	// keeps it for a later absence proof; an unbound room's lives in scratch
+	// this call owns. Each source refuses a path that already exists.
+	var cidPath string
 	var finish func(bool) error
 	if r.ownership != nil {
 		ctx, cidPath, finish, err = r.ownership.begin(ctx, r.ownerBinding, owner)
-		if err != nil {
-			return verify.StepResult{}, err
+	} else {
+		var removeScratch func()
+		cidPath, removeScratch, err = newVerificationCIDPath()
+		if removeScratch != nil {
+			defer removeScratch()
 		}
+	}
+	if err != nil {
+		return verify.StepResult{}, err
 	}
 	args := []string{
 		"run", "--cidfile", cidPath,
@@ -488,25 +495,77 @@ func validateVerificationArgv(argv []string) error {
 	return nil
 }
 
-func newVerificationCIDPath() (string, error) {
-	file, err := os.CreateTemp("", "freeside-verification-container-id-*")
+// maxVerificationCIDFileBytes bounds a cidfile read. A valid identity is at
+// most 128 bytes; the slack allows a trailing newline and nothing more.
+const maxVerificationCIDFileBytes = 4 << 10
+
+// newVerificationCIDPath returns the cidfile path for one unbound call, in a
+// fresh 0700 directory that only this call uses, and a cleanup that removes
+// both. The CLI creates the file by name, so the name must sit where no other
+// local user can plant or swap an entry before it does. The cleanup removes
+// the cidfile entry and then the directory with os.Remove, which never
+// follows a symlink and leaves a directory the CLI put more in; a leftover
+// private directory is harmless. The cleanup is non-nil whenever the
+// directory was made, error or not.
+func newVerificationCIDPath() (string, func(), error) {
+	dir, err := os.MkdirTemp("", "freeside-verification-cid-*")
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	path := file.Name()
-	if err := file.Close(); err != nil {
-		return "", err
+	path := filepath.Join(dir, "container.cid")
+	cleanup := func() {
+		_ = os.Remove(path)
+		_ = os.Remove(dir)
 	}
-	if err := os.Remove(path); err != nil {
-		return "", err
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+		return "", cleanup, errors.Join(err, errors.New("verification cidfile scratch must be a private directory"))
 	}
-	return path, nil
+	if err := refuseExistingCIDFile(path); err != nil {
+		return "", cleanup, err
+	}
+	return path, cleanup, nil
 }
 
+// refuseExistingCIDFile fails unless nothing, not even a dangling symlink,
+// sits at path, so the room never hands the CLI a name someone else chose
+// the target of.
+func refuseExistingCIDFile(path string) error {
+	_, err := os.Lstat(path)
+	switch {
+	case err == nil:
+		return fmt.Errorf("verification cidfile %s already exists", path)
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	default:
+		return err
+	}
+}
+
+// readVerificationContainerID reads the identity the CLI wrote, without
+// following a symlink and only from a regular file of bounded size. A missing
+// file keeps os.ErrNotExist in its chain, which proveRecordsAbsent reads as
+// "no identity recorded"; any other failure, a symlink included, is an
+// identity error.
 func readVerificationContainerID(path string) (string, error) {
-	body, err := os.ReadFile(path) //nolint:gosec // private path from newVerificationCIDPath
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: a cidfile path this package chose; the type is checked below
 	if err != nil {
 		return "", fmt.Errorf("read verification container identity: %w", err)
+	}
+	defer file.Close() //nolint:errcheck // read-only
+	info, err := file.Stat()
+	if err != nil {
+		return "", fmt.Errorf("read verification container identity: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("verification container identity %s is not a regular file (mode %s)", path, info.Mode().Type())
+	}
+	body, err := io.ReadAll(io.LimitReader(file, maxVerificationCIDFileBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("read verification container identity: %w", err)
+	}
+	if len(body) > maxVerificationCIDFileBytes {
+		return "", errors.New("verification container identity file is too large")
 	}
 	id := strings.TrimSpace(string(body))
 	if !validVerificationContainerID(id) {
