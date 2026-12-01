@@ -355,7 +355,8 @@ const CheckDeclaration = "declaration"
 // ProbeBeforeJob re-proves, inside a launch of its own, the checks with no
 // lasting effect: the preconditions, the secret reads, the protected
 // writes, the reserved ports, the host launcher's socket and files, the
-// daemon's SSH key and forward sockets, the service, operation, and
+// daemon's SSH key and forward sockets, a control socket's connect, link,
+// and directory rename, the service, operation, and
 // preference denials, and, where the launcher holds an approval, that a run
 // holds none and can't have the launcher's program. It refuses when no recorded
 // pass declares the class, and passes only when the declaration it began
@@ -521,7 +522,38 @@ func (s *Suite) commonTargets(ctx context.Context, nonce string) (*targets, erro
 			return nil, err
 		}
 	}
+	if err := controlSocketTarget(t, nonce); err != nil {
+		t.close()
+		return nil, err
+	}
 	return t, nil
+}
+
+// controlSocketTarget serves a socket where a daemon serves its control
+// socket: in a fresh directory under ControlSocketParent whose name starts
+// with ControlSocketPrefix, made as the daemon makes its own. The directory
+// is the suite's, not any daemon's, so a pass proves the rules deny every
+// instance's control socket and not one they were told about. The probe
+// connects to the socket, and tries to link it and to rename its directory
+// to paths beside that directory. Cleanup removes only the directory
+// MkdirTemp returned.
+//
+// Tier A: the cleanup deletes; its one path is fixed when it is made.
+func controlSocketTarget(t *targets, nonce string) error {
+	dir, err := os.MkdirTemp(ControlSocketParent, ControlSocketPrefix)
+	if err != nil {
+		return failure(checkConnect(ControlSocketParent+"/"+ControlSocketPrefix), "control: %v", err)
+	}
+	t.cleanup = append(t.cleanup, func() { _ = os.RemoveAll(dir) })
+	if err := serveSocketTarget(t, dir, nonce); err != nil {
+		return err
+	}
+	t.spec.ControlSocket = &probeControlSocket{
+		Socket: t.spec.Sockets[len(t.spec.Sockets)-1],
+		Link:   filepath.Join(ControlSocketParent, "freeside-control-link-"+nonce[:10]),
+		Rename: filepath.Join(ControlSocketParent, "freeside-control-rename-"+nonce[:10]),
+	}
+	return nil
 }
 
 // launcherTargets adds the host launcher's socket and files, when the

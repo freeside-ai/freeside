@@ -4,10 +4,11 @@
 // VM, no second account, and no sudo. The rule file (rules.sb, rendered by
 // RenderRules) allows by default and denies a short list: the owner's
 // secrets and keychain, launchd jobs and Launch Services, the Simulator and
-// container services, and every protected root. The whole CLI starts under
-// it, so the agent's file tools are held as its shell commands are, and
-// the CLI's own confinement mode stays off because Seatbelt can't be
-// applied twice.
+// container services, every protected root, and every daemon's control
+// socket, which sits outside them (ControlSocketPrefix). The whole CLI
+// starts under it, so the agent's file tools are held as its shell commands
+// are, and the CLI's own confinement mode stays off because Seatbelt can't
+// be applied twice.
 //
 // The agent gets the enrolled identity's setup token on its own pipe, fd 3,
 // named by CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR; stdin carries only

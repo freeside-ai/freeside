@@ -464,7 +464,7 @@ func TestProbeApprovalChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := &probe{out: io.Discard}
-	if err := p.linkDenied(program); err == nil {
+	if err := p.linkDenied(program.Path, program.Link); err == nil {
 		t.Error("a link that was made passed")
 	}
 	if _, err := os.Lstat(program.Link); !errors.Is(err, os.ErrNotExist) {
