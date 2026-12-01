@@ -23,6 +23,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/gitenv"
+	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
 // bakeRun is one run of swiftMirrorBake on the host: the BusyBox applets
@@ -330,7 +331,7 @@ func TestSwiftMirrorBakeFailsAStalledClone(t *testing.T) {
 		Env:    []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1"},
 		Logger: log.New(io.Discard, "", 0),
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/git-upload-pack") {
 			body, err := io.ReadAll(r.Body)
 			if err != nil {
@@ -344,7 +345,7 @@ func TestSwiftMirrorBakeFailsAStalledClone(t *testing.T) {
 			}
 		}
 		git.ServeHTTP(w, r)
-	}))
+	})))
 	// Cleanups run last first: release any handler still stalled, so Close
 	// doesn't wait on it when the bake failed to end its connections.
 	t.Cleanup(server.Close)

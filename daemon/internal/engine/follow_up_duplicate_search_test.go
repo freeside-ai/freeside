@@ -17,6 +17,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/inference/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
 type openIssueTestTokens struct{}
@@ -38,7 +39,7 @@ func stubOpenIssues(
 ) *openIssueStub {
 	t.Helper()
 	stub := &openIssueStub{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/repositories/123/issues" {
 			t.Errorf("unexpected listing path %q", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -58,7 +59,7 @@ func stubOpenIssues(
 			})
 		}
 		_ = json.NewEncoder(w).Encode(elements)
-	}))
+	})))
 	t.Cleanup(srv.Close)
 	f.workflow.openIssues = publish.NewOpenIssueLister(openIssueTestTokens{}, srv.Client(), srv.URL)
 	return stub

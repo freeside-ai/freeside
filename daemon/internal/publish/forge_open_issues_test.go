@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
 // listingTokens hands out one fixed token and counts its calls.
@@ -38,7 +39,7 @@ type openIssueServer struct {
 func newOpenIssueServer(t *testing.T, respond func(w http.ResponseWriter, root string)) *openIssueServer {
 	t.Helper()
 	s := &openIssueServer{t: t, respond: respond}
-	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.srv = httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/elsewhere" {
 			t.Errorf("the lister followed a redirect")
 			return
@@ -50,7 +51,7 @@ func newOpenIssueServer(t *testing.T, respond func(w http.ResponseWriter, root s
 		}
 		s.auth, s.query = r.Header.Get("Authorization"), r.URL.RawQuery
 		s.respond(w, s.srv.URL)
-	}))
+	})))
 	t.Cleanup(s.srv.Close)
 	return s
 }

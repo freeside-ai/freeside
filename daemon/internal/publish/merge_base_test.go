@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
 // TestMergeBase proves the read asks the compare API for the target branch
@@ -31,11 +32,11 @@ func TestMergeBase(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var got string
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				got = r.Method + " " + r.URL.RequestURI()
 				w.WriteHeader(tc.status)
 				_, _ = w.Write([]byte(tc.body))
-			}))
+			})))
 			defer srv.Close()
 			r := publish.NewReconciler(testTokenSource(), srv.Client(), srv.URL)
 			sha, err := r.MergeBase(context.Background(), "owner/repo", "release/2026", head)
