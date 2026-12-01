@@ -334,7 +334,9 @@ assert_contains "cannot resolve"
 git -C "$r" checkout -qb doomed main
 commit_file "$r" docs/a.md "v2" "doomed edit"
 doomed_sha=$(git -C "$r" rev-parse doomed)
-rm "$r/.git/objects/${doomed_sha:0:2}/${doomed_sha:2}"
+# Git writes loose objects read-only, so a bare rm prompts when stdin is
+# a terminal (#3734).
+rm -f "$r/.git/objects/${doomed_sha:0:2}/${doomed_sha:2}"
 run_audit "$r" main doomed docs
 assert_rc 4
 mkdir -p "$TMP/not-a-repo"
