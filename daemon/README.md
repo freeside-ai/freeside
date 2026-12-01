@@ -8790,6 +8790,36 @@ cd daemon && FREESIDE_CORDON_DESKTOP_LIVE_TEST=1 \
   2>&1 | tee ~/reach-option-2.log
 ```
 
+`TestLiveProgramApprovalReach` measures whether an approval of a program a
+cordoned run starts reaches the run (#3912). It asks about bash, about the
+agent CLI, and about another copy of the CLI. Each program is started
+disclaimed, as the launcher starts a run, and plainly by a run that disclaims
+for itself, and each start has a child of Apple's and one that isn't make the
+attempts. It needs what `TestLiveApprovalReach` does, except Chrome and
+Automation: the approved launcher proves before each attempt that the stand-in
+can be reached.
+
+1. Name the CLI pinned in `images/agent-claude/` (the darwin-arm64 build of the
+   same version), and put a copy of it at another path. A copy must be a second
+   file, not a link. The test gives the CLI no credential, and it makes no model
+   call.
+2. Run the test and watch its Terminal. It prints DO THIS before each group of
+   cases, naming the programs to turn on or off under Screen Recording and under
+   Accessibility. It goes on once the programs answer that way, so close System
+   Settings and take your hands off when it says so. Answer Don't Allow to every
+   prompt that doesn't name the launcher.
+3. It ends by having every one of them turned off again. Remove their entries,
+   and any entry named for the test.
+
+```sh
+cd daemon && FREESIDE_CORDON_DESKTOP_LIVE_TEST=1 \
+  FREESIDE_CORDON_DESKTOP_LAUNCHER=/path/to/freesided \
+  FREESIDE_CORDON_LIVE_CLI=/path/to/claude \
+  FREESIDE_CORDON_LIVE_OTHER_CLI=/path/to/claude-copy \
+  go test ./internal/cordon -run LiveProgramApprovalReach -v -timeout 4h \
+  2>&1 | tee ~/reach-programs.log
+```
+
 The test boots out every launchd job it starts. A killed test leaves at most
 one, labeled `com.freeside.cordon-probe.reach.` and two numbers; remove it
 with `launchctl bootout gui/$(id -u)/<label>`.
