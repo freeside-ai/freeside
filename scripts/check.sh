@@ -1015,8 +1015,11 @@ convergence_run() {
 docs_plan_links() {
   # Every "Section N" citation in docs/plan.md must link to its heading
   # anchor and no citation or existing link may be broken; drop --check to
-  # rewrite the links after a plan edit.
+  # rewrite the links after a plan edit. The decision history's section
+  # links must point at a current plan heading too: revisions moved there
+  # from the plan's section 13 carry in-page anchors that only the plan has.
   in_dir "$ROOT" bash scripts/link-plan-section-refs.sh --check
+  in_dir "$ROOT" bash scripts/link-plan-section-refs.sh --plan docs/plan.md docs/history/decisions.md
 }
 
 # --- dispatch --------------------------------------------------------------

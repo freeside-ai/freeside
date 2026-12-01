@@ -2,6 +2,7 @@
 # link-plan-section-refs.sh — link the plan's section citations to anchors.
 #
 # Usage: link-plan-section-refs.sh [--check] [<markdown-file>]
+#        link-plan-section-refs.sh --plan <plan-file> <markdown-file>
 #
 # Finds every "Section N", "Section N.M", "Sections N and M", and "§N"
 # citation in the file (docs/plan.md by default) and turns the cited
@@ -23,12 +24,24 @@
 # broken references; the script reports every one and exits without
 # writing.
 #
+# With --plan, the file is a document that cites the plan from elsewhere,
+# such as docs/history/decisions.md, and the run only checks it. It reads
+# the numbered headings from <plan-file>, links no raw citation, and never
+# writes. Every link whose label is a section number ("[5.4](...)" or
+# "[§5](...)") outside fenced code and headings must point at the plan's
+# path relative to the file, with that section's current anchor: a
+# revision moved out of the plan otherwise keeps in-page anchors that
+# exist only in the plan. An in-page link, a stale anchor, and a section
+# the plan lacks are broken references; a link to any other file, and a
+# link whose label is not a section number, are not checked.
+#
 # Local example:
 #   bash scripts/link-plan-section-refs.sh
 #   bash scripts/link-plan-section-refs.sh --check
+#   bash scripts/link-plan-section-refs.sh --plan docs/plan.md docs/history/decisions.md
 #
 # Exit codes:
-#   0  the file is (now) fully linked
+#   0  the file is (now) fully linked; --plan: its plan links resolve
 #   1  --check: the file would change (unlinked citations remain)
 #   2  usage error, unreadable file, or a broken section reference
 set -euo pipefail
@@ -37,14 +50,21 @@ PROG=link-plan-section-refs
 
 usage() {
   echo "usage: $PROG [--check] [<markdown-file>]" >&2
+  echo "       $PROG --plan <plan-file> <markdown-file>" >&2
   exit 2
 }
 
 check=0
 file=""
+plan=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) check=1 ;;
+    --plan)
+      [ $# -ge 2 ] && [ -n "$2" ] && [ -z "$plan" ] || usage
+      plan=$2
+      shift
+      ;;
     -h | --help) usage ;;
     -*) usage ;;
     *)
@@ -55,7 +75,13 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-if [ -z "$file" ]; then
+if [ -n "$plan" ]; then
+  [ -n "$file" ] || usage
+  [ -r "$plan" ] || {
+    echo "$PROG: cannot read $plan" >&2
+    exit 2
+  }
+elif [ -z "$file" ]; then
   script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
   file=$(cd "$script_dir/.." && pwd)/docs/plan.md
 fi
@@ -64,18 +90,31 @@ fi
   exit 2
 }
 
-perl - "$file" "$check" "$PROG" <<'PERL'
+perl - "$file" "$check" "$PROG" "$plan" <<'PERL'
 use strict;
 use warnings;
 use utf8;
 binmode STDOUT, ':encoding(UTF-8)';
 binmode STDERR, ':encoding(UTF-8)';
 
-my ($path, $check, $prog) = @ARGV;
+use Cwd qw(abs_path);
+use File::Basename qw(dirname);
+use File::Spec;
 
-open my $in, '<:encoding(UTF-8)', $path or die "$prog: $path: $!\n";
-my @lines = do { local $/; split /\n/, <$in>, -1 };
-close $in;
+my ($path, $check, $prog, $plan_path) = @ARGV;
+# In --plan mode the headings come from the plan and the file is only
+# checked; otherwise the file is the plan itself.
+my $plan_mode = $plan_path ne '';
+my $heading_path = $plan_mode ? $plan_path : $path;
+
+sub read_lines {
+    my ($file) = @_;
+    open my $in, '<:encoding(UTF-8)', $file or die "$prog: $file: $!\n";
+    my @read = do { local $/; split /\n/, <$in>, -1 };
+    close $in;
+    return @read;
+}
+my @lines = read_lines($path);
 
 # GitHub's heading-anchor derivation: lowercase, drop everything except
 # letters, digits, spaces, hyphens, and underscores, then spaces become
@@ -103,7 +142,7 @@ sub fence_closes {
 # Pass 1: numbered headings outside fenced code -> section number -> anchor.
 my %anchor;
 my $fence;
-for my $line (@lines) {
+for my $line ($plan_mode ? read_lines($plan_path) : @lines) {
     if (defined $fence) {
         $fence = undef if fence_closes($line, $fence);
         next;
@@ -116,7 +155,7 @@ for my $line (@lines) {
     die "$prog: duplicate numbered heading $num\n" if exists $anchor{$num};
     $anchor{$num} = github_anchor($heading);
 }
-die "$prog: no numbered headings found in $path\n" unless %anchor;
+die "$prog: no numbered headings found in $heading_path\n" unless %anchor;
 
 # A section number: digits with one optional ".digits" group, not glued
 # to a following word or a deeper dotted level ("1B.1", "5.13.2").
@@ -204,6 +243,34 @@ sub check_links {
     }
 }
 
+# The --plan counterpart of check_links: a section link in a document
+# outside the plan must name the plan's path, relative to the document,
+# and that section's current anchor. An empty path is an in-page anchor,
+# which exists only in the plan; any other path is another file's link
+# and is not this check's to judge. Both paths are resolved first, so a
+# symlink on one side cannot turn the plan into "another file" and let
+# every link pass unchecked. A link to the plan with no anchor is broken
+# too: it names no section.
+my $plan_rel = $plan_mode
+    ? File::Spec->abs2rel(abs_path($plan_path), abs_path(dirname($path)))
+    : '';
+sub check_plan_links {
+    my ($text) = @_;
+    while ($text =~ /\[§?($num_re)\]\(([^()#]*)(?:#([^)]*))?\)/g) {
+        my ($num, $dest_path, $dest, $offset) = ($1, $2, $3, $-[0]);
+        next if $dest_path ne '' && $dest_path ne $plan_rel;
+        my $lineno = segment_lineno($text, $offset);
+        my $shown = $dest_path . (defined $dest ? "#$dest" : '');
+        if (!exists $anchor{$num}) {
+            push @broken, "$path:$lineno: Section $num has no numbered heading";
+        } elsif ($dest_path eq '') {
+            push @broken, "$path:$lineno: Section $num links in-page to $shown, not $plan_rel#$anchor{$num}";
+        } elsif (!defined $dest || $dest ne $anchor{$num}) {
+            push @broken, "$path:$lineno: Section $num links to $shown, not $plan_rel#$anchor{$num}";
+        }
+    }
+}
+
 sub count_citations {
     my ($text) = @_;
     return scalar(() = $text =~ /\bSections?\s+\d|§\d/g);
@@ -216,6 +283,13 @@ my @prose;
 my $lineno = 0;
 my $flush = sub {
     return unless @prose;
+    if ($plan_mode) {
+        my $text = join "\n", @prose;
+        $segment = $text;
+        check_plan_links($text);
+        @prose = ();
+        return;
+    }
     my $linked = link_segment(join "\n", @prose);
     check_links($linked);
     push @out, $linked;
@@ -253,6 +327,11 @@ if (@broken) {
     print STDERR "$_\n" for @broken;
     print STDERR "$prog: ", scalar(@broken), " broken section reference(s); nothing written\n";
     exit 2;
+}
+
+if ($plan_mode) {
+    print "$prog: every section link to $plan_rel in $path resolves\n";
+    exit 0;
 }
 
 my $text = join "\n", @out;

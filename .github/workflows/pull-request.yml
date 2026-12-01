@@ -99,7 +99,8 @@ jobs:
             daemon/internal/signet/testdata/action-outcomes.golden
           select_component api api/ scripts/check.sh scripts/api-contract-digest.sh \
             scripts/api-compatibility-check.sh
-          select_component docs docs/plan.md scripts/link-plan-section-refs.sh scripts/check.sh
+          select_component docs docs/plan.md docs/history/decisions.md \
+            scripts/link-plan-section-refs.sh scripts/check.sh
           select_component scripts scripts/ app/scripts/ .githooks/ \
             app/Apps/iOS/Info.plist app/Freeside.xcodeproj/project.pbxproj \
             .claude/skills/ .agents/skills/
