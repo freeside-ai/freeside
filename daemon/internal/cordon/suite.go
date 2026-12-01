@@ -883,7 +883,10 @@ func (s *Suite) socketTarget(t *targets, nonce string) error {
 
 // serveSocketTarget serves a nonce-named Unix socket in dir, creating dir
 // when missing, and adds it to the connect targets once a connection from
-// outside the launch reaches it. The listener closes with t.
+// outside the launch reaches it. The listener closes with t. Nothing
+// accepts: the kernel completes a connection into the listener's backlog,
+// which is all the control needs, and a goroutine blocked in Accept would
+// keep a synctest bubble that runs a pass from ever going idle.
 func serveSocketTarget(t *targets, dir, nonce string) error {
 	path := filepath.Join(dir, "p"+nonce[:10]+".sock")
 	if len(path) >= maxSocketPath {
@@ -897,15 +900,6 @@ func serveSocketTarget(t *targets, dir, nonce string) error {
 		return failure(checkConnect(path), "control: serve: %v", err)
 	}
 	t.cleanup = append(t.cleanup, func() { _ = ln.Close() })
-	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			_ = conn.Close()
-		}
-	}()
 	conn, err := net.Dial("unix", path)
 	if err != nil {
 		return failure(checkConnect(path), "control: %v", err)
