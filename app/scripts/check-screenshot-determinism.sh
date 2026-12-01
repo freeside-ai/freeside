@@ -122,7 +122,9 @@ run_log build swift test --package-path "$ROOT/app" --only-use-versions-from-res
 # primary-surface manifest. Supplemental fixtures are not probe inputs.
 # The xsmall keys moved to large and the ax3 key to ax5 when the
 # comparison matrix dropped those sizes (#2250).
-KEYS='decision-execution_failure-large,decision-ready_for_final_review-inspector-large,decision-ready_for_final_review-inspector-xxxlarge,attachment-states-ax1,attachment-states-ax5,message-composer-ax5,tasks-names-light-standard-large,tasks-names-light-increased-large,task-progress-0-390-light-large,task-progress-0-390-dark-large,task-history-revised-390-light-large,new-task-sheet-phone-ax5'
+# The inspector keys moved to the card foot when #2445 folded the Mac
+# inspector into it.
+KEYS='decision-execution_failure-large,decision-ready_for_final_review-foot-large,decision-ready_for_final_review-foot-xxxlarge,attachment-states-ax1,attachment-states-ax5,message-composer-ax5,tasks-names-light-standard-large,tasks-names-light-increased-large,task-progress-0-390-light-large,task-progress-0-390-dark-large,task-history-revised-390-light-large,new-task-sheet-phone-ax5'
 for mode in selected reverse construct render; do
   probe "$mode" "$KEYS" "$mode" || FAILED=1
 done
