@@ -209,10 +209,11 @@ func TestHandoffRefusesAnUnsizedSpec(t *testing.T) {
 	}
 }
 
-// TestRecoverRefusesARecordJournaledBeforeSizes pins that a record whose
+// TestRecoverEndsARecordJournaledBeforeSizes pins that a record whose
 // digest bound a spec without Class and Size, the encoding before launch
-// sizes were declared, no longer recovers (#3326).
-func TestRecoverRefusesARecordJournaledBeforeSizes(t *testing.T) {
+// sizes were declared, never resumes as the current shape (#3326): its
+// digest no longer matches, so recovery ends it as a loss (#385).
+func TestRecoverEndsARecordJournaledBeforeSizes(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
 	hs := testHandoffSpec()
@@ -220,13 +221,10 @@ func TestRecoverRefusesARecordJournaledBeforeSizes(t *testing.T) {
 	presize.Class, presize.Size = "", ContainerSize{}
 	fx.openRecord(t, presize)
 
-	if _, err := fx.recover(t, hs.RunID, hs); !errors.Is(err, ErrInvalidJournalRecord) {
-		t.Fatalf("Recover = %v, want ErrInvalidJournalRecord", err)
-	}
-	fx.wantOpen(t, hs.RunID)
+	wantUnmatchedSpecLoss(t, fx, hs)
 }
 
-func TestRecoverRefusesARecordJournaledAtAnotherSize(t *testing.T) {
+func TestRecoverEndsARecordJournaledAtAnotherSize(t *testing.T) {
 	t.Parallel()
 	fx := newRecoveryFixture(t)
 	hs := testHandoffSpec()
@@ -234,10 +232,21 @@ func TestRecoverRefusesARecordJournaledAtAnotherSize(t *testing.T) {
 	other.Size = ContainerSize{CPUs: 8, MemoryMiB: 8192}
 	fx.openRecord(t, other)
 
-	if _, err := fx.recover(t, hs.RunID, hs); !errors.Is(err, ErrInvalidJournalRecord) {
-		t.Fatalf("Recover = %v, want ErrInvalidJournalRecord", err)
+	wantUnmatchedSpecLoss(t, fx, hs)
+}
+
+// wantUnmatchedSpecLoss recovers hs against a record journalled for another
+// spec and asserts the mismatch ended it as a committed loss.
+func wantUnmatchedSpecLoss(t *testing.T, fx *recoveryFixture, hs HandoffSpec) {
+	t.Helper()
+	res, err := fx.recover(t, hs.RunID, hs)
+	if err != nil {
+		t.Fatalf("Recover = %v, want committed loss", err)
 	}
-	fx.wantOpen(t, hs.RunID)
+	if res.Outcome != RecoveryLoss || res.LossCause != unmatchedSpecLossCause {
+		t.Fatalf("result = %+v, want the unmatched-spec loss", res)
+	}
+	fx.wantClosed(t, hs.RunID, HandoffLoss)
 }
 
 func TestCodexReviewKilledAtItsMemoryLimitFailsAsConfiguration(t *testing.T) {
