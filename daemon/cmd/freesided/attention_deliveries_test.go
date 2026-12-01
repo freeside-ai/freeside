@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -433,10 +436,8 @@ func TestDaemonSurvivesANotificationOutage(t *testing.T) {
 
 	t.Run("unreachable", func(t *testing.T) {
 		t.Parallel()
-		// A server that is gone: its address refuses every connection.
-		gone := httptest.NewServer(strayrequest.Ignore(http.NotFoundHandler()))
-		goneURL := gone.URL
-		gone.Close()
+		// An address that resets every connection, held until cleanup.
+		goneURL := resettingServerURL(t)
 		var logs lockedBuffer
 		h := startNotifyingDaemon(t, t.TempDir(), goneURL, &logs)
 		t.Cleanup(func() { _ = h.Close() })
@@ -527,4 +528,39 @@ func durableStops(t *testing.T, h *daemon) []domain.AttentionItem {
 		t.Fatalf("list system health items: %v", err)
 	}
 	return stops
+}
+
+// resettingServerURL returns the URL of a loopback listener that resets every
+// connection it accepts: an ntfy server that can't be reached. A closed
+// server's freed port won't do, because a parallel test can bind it before
+// the daemon dials. This listener holds its port until cleanup, and a reset,
+// unlike a listener that never accepts, fails at once with a non-timeout
+// *net.OpError, which transportFailure in internal/signet/ntfy.go classes as
+// a connection failure.
+//
+// It reads the whole request before the reset. A reset that reached the
+// client before it wrote would leave the write to take the error; on Linux
+// the next read then sees a clean EOF, which classes as "request failed".
+func resettingServerURL(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			if req, err := http.ReadRequest(bufio.NewReader(conn)); err == nil {
+				_, _ = io.Copy(io.Discard, req.Body)
+			}
+			// A zero linger turns Close into a reset.
+			_ = conn.(*net.TCPConn).SetLinger(0)
+			_ = conn.Close()
+		}
+	}()
+	return "http://" + l.Addr().String()
 }
