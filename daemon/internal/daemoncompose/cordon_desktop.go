@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync/atomic"
 
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
@@ -13,8 +14,10 @@ import (
 )
 
 // hostDesktop is a host's one console. A desktop-control run captures and
-// types into it, and so does the full pass of either desktop class, so a pass
-// and a run never use it together, and neither do two passes. A pass holds it
+// types into it, and so does the full pass of either desktop class, and of the
+// cordoned class where the launcher holds an approval
+// (cordon.HostFacts.PassUsesDesktop), so a pass and a run never use it
+// together, and neither do two passes. A pass holds it
 // throughout. A launch takes it only to say that it has begun: what keeps
 // passes out after that is the launch itself while this process waits on it,
 // and its run on the host.
@@ -35,12 +38,14 @@ type hostDesktop struct {
 	launches func(context.Context) ([]string, error)
 	// started asks the host whether a run's directory exists there.
 	started func(context.Context, string) (bool, error)
+	// facts are the host's as last heard, or nil.
+	facts func() *cordon.HostFacts
 	// lost reports whether the operator declared the host lost.
 	lost func(context.Context) (bool, error)
 }
 
 func newHostDesktop(st *store.Store, host domain.ExecutionHostID) *hostDesktop {
-	return &hostDesktop{
+	desktop := &hostDesktop{
 		held: make(chan struct{}, 1),
 		launches: func(ctx context.Context) ([]string, error) {
 			var runs []string
@@ -67,8 +72,39 @@ func newHostDesktop(st *store.Store, host domain.ExecutionHostID) *hostDesktop {
 		started: func(context.Context, string) (bool, error) {
 			return false, errors.New("no launcher to ask")
 		},
-		lost: func(ctx context.Context) (bool, error) { return hostLost(st)(ctx, host) },
+		facts: func() *cordon.HostFacts { return nil },
+		lost:  func(ctx context.Context) (bool, error) { return hostLost(st)(ctx, host) },
 	}
+	if host == domain.DaemonHostID {
+		// The daemon's own backend makes no pass that uses the desktop
+		// (cordon.New), whatever its program holds.
+		desktop.facts = func() *cordon.HostFacts { return &cordon.HostFacts{} }
+	}
+	return desktop
+}
+
+// mayBeUsedByPass says whether class's full pass uses the desktop of some
+// host. A pass of such a class asks for every host's: the facts last heard can
+// be older than an approval, and the launcher's own lock isn't enough, since a
+// launcher that restarted doesn't hold it for a run it only recovered.
+func mayBeUsedByPass(class domain.RunnerBackendClass) bool {
+	return cordon.HostFacts{ScreenRecording: true, Accessibility: true}.PassUsesDesktop(class)
+}
+
+// usedByPass says whether class's full pass uses the desktop, as the host was
+// last heard. One that hasn't been heard from may hold an approval.
+func (d *hostDesktop) usedByPass(class domain.RunnerBackendClass) bool {
+	if facts := d.facts(); facts != nil {
+		return facts.PassUsesDesktop(class)
+	}
+	return mayBeUsedByPass(class)
+}
+
+// controllable says whether the host, as last heard, can grant desktop
+// control.
+func (d *hostDesktop) controllable() bool {
+	facts := d.facts()
+	return facts != nil && facts.DesktopControl()
 }
 
 func (d *hostDesktop) release() { <-d.held }

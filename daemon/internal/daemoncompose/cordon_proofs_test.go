@@ -2,6 +2,7 @@ package daemoncompose
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -38,6 +39,8 @@ type fakeHostSuite struct {
 	class                 domain.RunnerBackendClass
 	digest                domain.Digest
 	fullFails, probeFails bool
+	// check is what a failing full pass fails, "read" when it is empty.
+	check string
 	// silent cuts a full pass short after its superseding marker, as a
 	// dropped connection does.
 	silent        bool
@@ -76,7 +79,7 @@ func (f *fakeHostSuite) Full(ctx context.Context) error {
 	}
 	if f.fullFails {
 		f.record(ctx, domain.ConformanceFailed)
-		return &cordon.ConformanceFailure{Check: "read", Reason: "the probe read it"}
+		return &cordon.ConformanceFailure{Check: cmp.Or(f.check, "read"), Reason: "the probe read it"}
 	}
 	f.record(ctx, domain.ConformancePassed)
 	return nil
