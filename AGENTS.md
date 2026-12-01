@@ -1086,6 +1086,14 @@ substantial revisions (`docs/intro.md` is the example). Keep existing title
 case; leave other headings alone until a substantive revision touches them.
 A heading-only retitle is not a work unit.
 
+A literal path, directory, filename, command, or code identifier in a
+heading keeps its exact spelling; title case applies only to the words
+around it (`## exporter/`, `` ## Hand Over From `prod` ``). A component
+README's H1 may be its directory name, which is such an identifier
+(`# daemon`), or a title-cased word for its subject, which reads as prose
+rather than an identifier (`# Images`); neither form is converted to the
+other.
+
 Keep machine-read record headings exact, including
 `### Post-merge obligations` and `### Coordination model`.
 
