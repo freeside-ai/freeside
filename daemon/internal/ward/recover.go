@@ -99,7 +99,11 @@ type RecoveryResult struct {
 // re-supplies only the HandoffSpec from its durable admission (the
 // StartSpecFromAdmission principle: rebuild from the durable record, never
 // from current policy); the record's spec digest binds the two, so a
-// diverged record cannot resume under a different spec. Concurrent execution
+// diverged record cannot resume under a different spec. A record whose
+// digest the re-supplied spec no longer matches, as after an update that
+// changed the launcher, is instead finished from the record alone: torn
+// down, audited, and closed lost or canceled, never adopted
+// (recoverUnmatchedSpec). Concurrent execution
 // against the same run — a live Handoff or a second Recover — is the
 // caller's to serialize; the journal's closed-record refusal makes a
 // completed double recovery refuse, not race.
@@ -159,7 +163,10 @@ func (b *Backend) Recover(ctx context.Context, runID string, hs HandoffSpec) (re
 		return nil, err
 	}
 	if digest != rec.SpecDigest {
-		return nil, fmt.Errorf("%w: re-supplied spec does not match the record's spec digest", ErrInvalidJournalRecord)
+		// The spec is rebuilt by the current build, so a build that changed
+		// the launcher can never match an older record. Retrying would wait
+		// forever; the record alone still names everything teardown needs.
+		return b.recoverUnmatchedSpec(ctx, rec)
 	}
 	if (hs.AuthStoreLease == nil) != (rec.Lease == nil && rec.ReadHold == nil) {
 		return nil, fmt.Errorf("%w: record and spec disagree on the auth-store lease", ErrInvalidJournalRecord)
@@ -370,185 +377,12 @@ func (b *Backend) Recover(ctx context.Context, runID string, hs HandoffSpec) (re
 	if featureOperatorInputs.enabledBy(hs) && rec.State != nil {
 		st.inputs.fingerprint = rec.State.InputsFingerprint
 	}
-	if rec.Lease != nil {
-		// Re-gate the recorded window against the live store row before any
-		// release can ride it: identity and holder alone cannot distinguish
-		// this run's window from a later run's (sequential same-holder
-		// acquisition is legal), and a damaged row can carry a later
-		// window's fence — or an ordering claim like OpenedAt — pointing at
-		// that run's live window beside its writer. The binding is
-		// therefore exact equality between the recorded window and the live
-		// row (holder, fence, AcquiredAt, ExpiresAt), with the live row as
-		// trusted current state; no decoded ordering claim is load-bearing.
-		// Any mismatch, or a lapsed window, means there is nothing of this
-		// run's to release, and the window is left alone.
-		current, gerr := b.cfg.AuthStoreLeaser.Get(ctx, rec.Lease.AuthIdentityID)
-		if gerr != nil {
-			return nil, fmt.Errorf("re-gate recorded lease for identity %q: %w", rec.Lease.AuthIdentityID, gerr)
-		}
-		// The returned row crosses the same trust boundary as every other
-		// leaser read. A malformed row, or one naming another identity, is an
-		// incoherent store: no decision downstream of it (release, adoption,
-		// observation) can be trusted, so recovery fails closed and stays
-		// retryable rather than proceeding as though the window were simply
-		// not this run's.
-		if verr := current.Validate(); verr != nil {
-			return nil, fmt.Errorf("re-gate recorded lease for identity %q: store row is malformed: %w", rec.Lease.AuthIdentityID, verr)
-		}
-		if current.AuthIdentityID != rec.Lease.AuthIdentityID {
-			return nil, fmt.Errorf("re-gate recorded lease for identity %q: store row names identity %q",
-				rec.Lease.AuthIdentityID, current.AuthIdentityID)
-		}
-		if current.Holder == rec.Lease.Holder && current.Fence == rec.Lease.Fence &&
-			current.AcquiredAt.Equal(rec.Lease.AcquiredAt) && current.ExpiresAt.Equal(rec.Lease.ExpiresAt) &&
-			current.HeldAt(b.cfg.Now()) {
-			st.lease = current
-			st.leaseHeld = true
-		}
-	}
-	if rec.ReadHold != nil {
-		// The same exact-window re-gate as the lease above. A read hold has
-		// no fence, and a holder may open a later window after this one
-		// ended, so only the full recorded window, still live, is this
-		// run's to release.
-		st.sharedWindow = true
-		readHolder, _ := b.readHolder(*hs.AuthStoreLease)
-		current, gerr := readHolder.GetRead(ctx, rec.ReadHold.AuthIdentityID, rec.ReadHold.Holder)
-		// The atomic open wrote the row with the record, so a read failure
-		// is an incoherent or unavailable store, as for the lease.
-		if gerr != nil {
-			return nil, fmt.Errorf("re-gate recorded read hold for identity %q: %w", rec.ReadHold.AuthIdentityID, gerr)
-		}
-		if verr := current.Validate(); verr != nil {
-			return nil, fmt.Errorf("re-gate recorded read hold for identity %q: store row is malformed: %w",
-				rec.ReadHold.AuthIdentityID, verr)
-		}
-		if current.AuthIdentityID != rec.ReadHold.AuthIdentityID || current.Holder != rec.ReadHold.Holder {
-			return nil, fmt.Errorf("re-gate recorded read hold for identity %q: store row names identity %q holder %q",
-				rec.ReadHold.AuthIdentityID, current.AuthIdentityID, current.Holder)
-		}
-		recorded := domain.AuthStoreReadHold{
-			AuthIdentityID: rec.ReadHold.AuthIdentityID, Holder: rec.ReadHold.Holder,
-			AcquiredAt: rec.ReadHold.AcquiredAt, ExpiresAt: rec.ReadHold.ExpiresAt,
-		}
-		if sameReadWindow(current, recorded) && current.HeldAt(b.cfg.Now()) {
-			st.readHold = current
-			st.leaseHeld = true
-		}
+	if err := b.regateRecordedWindow(ctx, rec, st); err != nil {
+		return nil, err
 	}
 
 	defer func() {
-		// A recovery that decided nothing destroys nothing: on an error
-		// return (or a panic) the world stays as observed — every object is
-		// labeled and the record stays open, so a retry re-observes it —
-		// and only this attempt's host scratch is removed. Tearing down
-		// here would trade a still-adoptable workspace for a transient
-		// failure that said nothing about it.
-		if result == nil {
-			for _, dir := range []string{
-				st.archiveDir,
-				st.baseArchiveDir,
-				st.instructionArchiveDir,
-				st.stateArchiveDir,
-				st.credArchiveDir,
-				st.writerArchiveDir,
-				st.exportDir,
-			} {
-				if dir != "" {
-					_ = os.RemoveAll(dir)
-				}
-			}
-			return
-		}
-		// In recovery the lease releases on the audit's full-token absence
-		// bar, not teardown's name-keyed one: a token-carrying orphan under
-		// an unexpected name would pass teardown's writer check, and a
-		// release before the audit could hand the identity to a new holder
-		// beside that credential-bearing survivor. Teardown therefore runs
-		// release-less here, and the release happens only after the audit
-		// proves nothing of the run's survives anywhere.
-		recoveredLease := st.leaseHeld
-		st.leaseHeld = false
-		terr := b.teardown(ctx, names, st)
-		if terr != nil {
-			result = nil
-			if err == nil {
-				err = terr
-			} else {
-				err = errors.Join(err, terr)
-			}
-		} else if aerr := b.auditRunAbsent(ctx, st.ownershipLabel); aerr != nil {
-			// The audit is recovery's own absence bar: beyond teardown's
-			// name-keyed proofs, no object anywhere may still carry this
-			// run's token. An audit failure voids the outcome — a loss
-			// cannot be committed and an export cannot be released over a
-			// surviving orphan.
-			result = nil
-			if err == nil {
-				err = aerr
-			} else {
-				err = errors.Join(err, aerr)
-			}
-		} else if recoveredLease {
-			st.leaseHeld = true
-			if problems := b.releaseAuthStoreLease(ctx, st); len(problems) > 0 {
-				result = nil
-				rerr := failf(CheckRecovery, "%s", strings.Join(problems, "; "))
-				if err == nil {
-					err = rerr
-				} else {
-					err = errors.Join(err, rerr)
-				}
-			}
-		}
-		// Commit the outcome only from proven state, on a detached bounded
-		// context (a cancelled recovery still records a proven end). An
-		// uncommitted close leaves the record open and the recovery
-		// reports failure: loss is the durable rerun-safe signal and
-		// release follows the durable append, so neither exists until the
-		// journal row does.
-		if err == nil && result != nil {
-			outcome := HandoffLoss
-			switch result.Outcome {
-			case RecoveryExported:
-				outcome = HandoffCompleted
-			case RecoveryCanceled:
-				outcome = HandoffCanceled
-			case RecoveryFailed:
-				outcome = HandoffFailed
-			case RecoveryLoss:
-			}
-			jctx, jcancel := context.WithTimeout(context.WithoutCancel(ctx), b.cfg.TeardownTimeout)
-			if cerr := b.cfg.Journal.Close(jctx, rec.RunID, outcome); cerr != nil {
-				result = nil
-				err = fmt.Errorf("journal close %s: %w", outcome, cerr)
-			}
-			jcancel()
-			if err == nil {
-				b.releaseHandoffNamespace(ctx, rec.RunID)
-			}
-		}
-		if st.archiveDir != "" {
-			_ = os.RemoveAll(st.archiveDir)
-		}
-		if st.baseArchiveDir != "" {
-			_ = os.RemoveAll(st.baseArchiveDir)
-		}
-		if st.instructionArchiveDir != "" {
-			_ = os.RemoveAll(st.instructionArchiveDir)
-		}
-		if st.stateArchiveDir != "" {
-			_ = os.RemoveAll(st.stateArchiveDir)
-		}
-		if st.credArchiveDir != "" {
-			_ = os.RemoveAll(st.credArchiveDir)
-		}
-		if st.writerArchiveDir != "" {
-			_ = os.RemoveAll(st.writerArchiveDir)
-		}
-		if st.exportDir != "" && (!st.succeeded || err != nil) {
-			_ = os.RemoveAll(st.exportDir)
-		}
+		result, err = b.finishRecovery(ctx, rec.RunID, names, st, result, err)
 	}()
 
 	if rec.CancellationRequested {
@@ -995,6 +829,212 @@ func (b *Backend) verifyNoTokenStrayContainers(ctx context.Context, ownershipLab
 		}
 	}
 	return nil
+}
+
+// regateRecordedWindow re-gates the record's lease or read hold against the
+// live store row and, only on an exact match that is still held, puts the
+// window in st for finishRecovery to release. The caller has already
+// required the leaser, and its read-hold seam for a read hold.
+func (b *Backend) regateRecordedWindow(ctx context.Context, rec HandoffJournalRecord, st *runState) error {
+	if rec.Lease != nil {
+		// Re-gate the recorded window against the live store row before any
+		// release can ride it: identity and holder alone cannot distinguish
+		// this run's window from a later run's (sequential same-holder
+		// acquisition is legal), and a damaged row can carry a later
+		// window's fence — or an ordering claim like OpenedAt — pointing at
+		// that run's live window beside its writer. The binding is
+		// therefore exact equality between the recorded window and the live
+		// row (holder, fence, AcquiredAt, ExpiresAt), with the live row as
+		// trusted current state; no decoded ordering claim is load-bearing.
+		// Any mismatch, or a lapsed window, means there is nothing of this
+		// run's to release, and the window is left alone.
+		current, gerr := b.cfg.AuthStoreLeaser.Get(ctx, rec.Lease.AuthIdentityID)
+		if gerr != nil {
+			return fmt.Errorf("re-gate recorded lease for identity %q: %w", rec.Lease.AuthIdentityID, gerr)
+		}
+		// The returned row crosses the same trust boundary as every other
+		// leaser read. A malformed row, or one naming another identity, is an
+		// incoherent store: no decision downstream of it (release, adoption,
+		// observation) can be trusted, so recovery fails closed and stays
+		// retryable rather than proceeding as though the window were simply
+		// not this run's.
+		if verr := current.Validate(); verr != nil {
+			return fmt.Errorf("re-gate recorded lease for identity %q: store row is malformed: %w", rec.Lease.AuthIdentityID, verr)
+		}
+		if current.AuthIdentityID != rec.Lease.AuthIdentityID {
+			return fmt.Errorf("re-gate recorded lease for identity %q: store row names identity %q",
+				rec.Lease.AuthIdentityID, current.AuthIdentityID)
+		}
+		if current.Holder == rec.Lease.Holder && current.Fence == rec.Lease.Fence &&
+			current.AcquiredAt.Equal(rec.Lease.AcquiredAt) && current.ExpiresAt.Equal(rec.Lease.ExpiresAt) &&
+			current.HeldAt(b.cfg.Now()) {
+			st.lease = current
+			st.leaseHeld = true
+		}
+	}
+	if rec.ReadHold != nil {
+		// The same exact-window re-gate as the lease above. A read hold has
+		// no fence, and a holder may open a later window after this one
+		// ended, so only the full recorded window, still live, is this
+		// run's to release.
+		st.sharedWindow = true
+		readHolder, herr := b.readHolder(recordedReadHoldClaim(rec))
+		if herr != nil {
+			return herr
+		}
+		current, gerr := readHolder.GetRead(ctx, rec.ReadHold.AuthIdentityID, rec.ReadHold.Holder)
+		// The atomic open wrote the row with the record, so a read failure
+		// is an incoherent or unavailable store, as for the lease.
+		if gerr != nil {
+			return fmt.Errorf("re-gate recorded read hold for identity %q: %w", rec.ReadHold.AuthIdentityID, gerr)
+		}
+		if verr := current.Validate(); verr != nil {
+			return fmt.Errorf("re-gate recorded read hold for identity %q: store row is malformed: %w",
+				rec.ReadHold.AuthIdentityID, verr)
+		}
+		if current.AuthIdentityID != rec.ReadHold.AuthIdentityID || current.Holder != rec.ReadHold.Holder {
+			return fmt.Errorf("re-gate recorded read hold for identity %q: store row names identity %q holder %q",
+				rec.ReadHold.AuthIdentityID, current.AuthIdentityID, current.Holder)
+		}
+		recorded := domain.AuthStoreReadHold{
+			AuthIdentityID: rec.ReadHold.AuthIdentityID, Holder: rec.ReadHold.Holder,
+			AcquiredAt: rec.ReadHold.AcquiredAt, ExpiresAt: rec.ReadHold.ExpiresAt,
+		}
+		if sameReadWindow(current, recorded) && current.HeldAt(b.cfg.Now()) {
+			st.readHold = current
+			st.leaseHeld = true
+		}
+	}
+	return nil
+}
+
+// recordedReadHoldClaim is the claim the record's read hold was taken under.
+// The spec path has already checked it names the spec's claim.
+func recordedReadHoldClaim(rec HandoffJournalRecord) AuthStoreLeaseClaim {
+	return AuthStoreLeaseClaim{AuthIdentityID: rec.ReadHold.AuthIdentityID, Holder: rec.ReadHold.Holder}
+}
+
+// finishRecovery is every recovery's one destructive sequence, run from
+// Recover's defer with its named results: on a decided outcome it tears the
+// run down, audits the full token, releases a re-gated window only after
+// that audit, and closes the journal; on an error it destroys nothing. It
+// returns the results Recover reports.
+func (b *Backend) finishRecovery(
+	ctx context.Context, runID string, names handoffNames, st *runState,
+	result *RecoveryResult, err error,
+) (*RecoveryResult, error) {
+	// A recovery that decided nothing destroys nothing: on an error
+	// return (or a panic) the world stays as observed — every object is
+	// labeled and the record stays open, so a retry re-observes it —
+	// and only this attempt's host scratch is removed. Tearing down
+	// here would trade a still-adoptable workspace for a transient
+	// failure that said nothing about it.
+	if result == nil {
+		for _, dir := range []string{
+			st.archiveDir,
+			st.baseArchiveDir,
+			st.instructionArchiveDir,
+			st.stateArchiveDir,
+			st.credArchiveDir,
+			st.writerArchiveDir,
+			st.exportDir,
+		} {
+			if dir != "" {
+				_ = os.RemoveAll(dir)
+			}
+		}
+		return result, err
+	}
+	// In recovery the lease releases on the audit's full-token absence
+	// bar, not teardown's name-keyed one: a token-carrying orphan under
+	// an unexpected name would pass teardown's writer check, and a
+	// release before the audit could hand the identity to a new holder
+	// beside that credential-bearing survivor. Teardown therefore runs
+	// release-less here, and the release happens only after the audit
+	// proves nothing of the run's survives anywhere.
+	recoveredLease := st.leaseHeld
+	st.leaseHeld = false
+	terr := b.teardown(ctx, names, st)
+	if terr != nil {
+		result = nil
+		if err == nil {
+			err = terr
+		} else {
+			err = errors.Join(err, terr)
+		}
+	} else if aerr := b.auditRunAbsent(ctx, st.ownershipLabel); aerr != nil {
+		// The audit is recovery's own absence bar: beyond teardown's
+		// name-keyed proofs, no object anywhere may still carry this
+		// run's token. An audit failure voids the outcome — a loss
+		// cannot be committed and an export cannot be released over a
+		// surviving orphan.
+		result = nil
+		if err == nil {
+			err = aerr
+		} else {
+			err = errors.Join(err, aerr)
+		}
+	} else if recoveredLease {
+		st.leaseHeld = true
+		if problems := b.releaseAuthStoreLease(ctx, st); len(problems) > 0 {
+			result = nil
+			rerr := failf(CheckRecovery, "%s", strings.Join(problems, "; "))
+			if err == nil {
+				err = rerr
+			} else {
+				err = errors.Join(err, rerr)
+			}
+		}
+	}
+	// Commit the outcome only from proven state, on a detached bounded
+	// context (a cancelled recovery still records a proven end). An
+	// uncommitted close leaves the record open and the recovery
+	// reports failure: loss is the durable rerun-safe signal and
+	// release follows the durable append, so neither exists until the
+	// journal row does.
+	if err == nil && result != nil {
+		outcome := HandoffLoss
+		switch result.Outcome {
+		case RecoveryExported:
+			outcome = HandoffCompleted
+		case RecoveryCanceled:
+			outcome = HandoffCanceled
+		case RecoveryFailed:
+			outcome = HandoffFailed
+		case RecoveryLoss:
+		}
+		jctx, jcancel := context.WithTimeout(context.WithoutCancel(ctx), b.cfg.TeardownTimeout)
+		if cerr := b.cfg.Journal.Close(jctx, runID, outcome); cerr != nil {
+			result = nil
+			err = fmt.Errorf("journal close %s: %w", outcome, cerr)
+		}
+		jcancel()
+		if err == nil {
+			b.releaseHandoffNamespace(ctx, runID)
+		}
+	}
+	if st.archiveDir != "" {
+		_ = os.RemoveAll(st.archiveDir)
+	}
+	if st.baseArchiveDir != "" {
+		_ = os.RemoveAll(st.baseArchiveDir)
+	}
+	if st.instructionArchiveDir != "" {
+		_ = os.RemoveAll(st.instructionArchiveDir)
+	}
+	if st.stateArchiveDir != "" {
+		_ = os.RemoveAll(st.stateArchiveDir)
+	}
+	if st.credArchiveDir != "" {
+		_ = os.RemoveAll(st.credArchiveDir)
+	}
+	if st.writerArchiveDir != "" {
+		_ = os.RemoveAll(st.writerArchiveDir)
+	}
+	if st.exportDir != "" && (!st.succeeded || err != nil) {
+		_ = os.RemoveAll(st.exportDir)
+	}
+	return result, err
 }
 
 // auditRunAbsent is recovery's final absence bar: a full sweep of every

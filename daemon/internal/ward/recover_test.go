@@ -173,13 +173,6 @@ func TestRecoverRefusals(t *testing.T) {
 			fx.j.put(rec)
 			return hs.RunID, hs
 		}, ErrInvalidJournalRecord},
-		{"spec mismatch", func(t *testing.T, fx *recoveryFixture) (string, HandoffSpec) {
-			hs := testHandoffSpec()
-			fx.openRecord(t, hs)
-			diverged := hs
-			diverged.Agent.Command = []string{"sh", "-c", "false"}
-			return hs.RunID, diverged
-		}, ErrInvalidJournalRecord},
 		{"spec names another run", func(t *testing.T, fx *recoveryFixture) (string, HandoffSpec) {
 			hs := testHandoffSpec()
 			fx.openRecord(t, hs)
@@ -382,6 +375,208 @@ func TestRecoverPreWriterCompleteTearsDownAndCommitsLoss(t *testing.T) {
 	}
 	fx.wantClosed(t, hs.RunID, HandoffLoss)
 	fx.assertReaped(t)
+}
+
+// TestRecoverSpecMismatchTearsDownAndCommitsLoss reproduces the daemon
+// upgrade shape: the journal was opened at one spec, and the build that
+// recovers it rebuilds a spec whose launcher argv differs. Recovery stops
+// trusting the spec and finishes the run from the record alone.
+func TestRecoverSpecMismatchTearsDownAndCommitsLoss(t *testing.T) {
+	t.Parallel()
+	fx := newRecoveryFixture(t)
+	hs := testHandoffSpec()
+	fx.openRecord(t, hs)
+	names := namesFor(hs.RunID)
+	labels := fx.runLabels(hs.RunID)
+	fx.worldVolume(t, names.Workspace, labels)
+	fx.worldContainer(t, ContainerSpec{
+		Size: testContainerSize,
+		Name: names.Agent, Image: hs.Agent.Image, Command: hs.Agent.Command, Labels: labels,
+	}, true)
+	if err := fx.rt.CreateNetwork(context.Background(), names.Network, labels); err != nil {
+		t.Fatal(err)
+	}
+	diverged := hs
+	diverged.Agent.Command = []string{"sh", "-c", "false"}
+
+	res, err := fx.recover(t, hs.RunID, diverged)
+	if err != nil {
+		t.Fatalf("Recover = %v, want committed loss", err)
+	}
+	if res.Outcome != RecoveryLoss || res.LossCause == "" {
+		t.Fatalf("result = %+v, want a loss naming its cause", res)
+	}
+	fx.wantClosed(t, hs.RunID, HandoffLoss)
+	fx.assertReaped(t)
+}
+
+// divergedSpec is hs as a newer build rebuilds it: the launcher argv
+// changed, so its digest no longer matches a record journalled for hs.
+func divergedSpec(hs HandoffSpec) HandoffSpec {
+	hs.Agent.Command = []string{"sh", "-c", "false"}
+	return hs
+}
+
+// TestRecoverSpecMismatchReleasesLeaseAfterCleanAudit: the record-only path
+// still releases the recorded window it re-gated against the live row.
+func TestRecoverSpecMismatchReleasesLeaseAfterCleanAudit(t *testing.T) {
+	t.Parallel()
+	fx := newRecoveryFixture(t)
+	hs := testLeasedHandoffSpec()
+	rec := fx.openRecord(t, hs)
+	fx.l.lease = domain.AuthStoreMutationLease{
+		AuthIdentityID: rec.Lease.AuthIdentityID, Holder: rec.Lease.Holder, Fence: rec.Lease.Fence,
+		AcquiredAt: rec.Lease.AcquiredAt, ExpiresAt: rec.Lease.ExpiresAt,
+	}
+
+	res, err := fx.recover(t, hs.RunID, divergedSpec(hs))
+	if err != nil {
+		t.Fatalf("Recover = %v, want committed loss", err)
+	}
+	if res.Outcome != RecoveryLoss {
+		t.Fatalf("Outcome = %q, want loss", res.Outcome)
+	}
+	if !fx.l.released {
+		t.Fatal("lease was not released after the clean audit")
+	}
+	fx.wantClosed(t, hs.RunID, HandoffLoss)
+}
+
+// TestRecoverSpecMismatchTokenOrphanBlocksLeaseRelease: a token-carrying
+// orphan under an unexpected name fails the audit, so the record stays open
+// and the window stays held, as on the spec-trusted path.
+func TestRecoverSpecMismatchTokenOrphanBlocksLeaseRelease(t *testing.T) {
+	t.Parallel()
+	fx := newRecoveryFixture(t)
+	hs := testLeasedHandoffSpec()
+	rec := fx.openRecord(t, hs)
+	fx.l.lease = domain.AuthStoreMutationLease{
+		AuthIdentityID: rec.Lease.AuthIdentityID, Holder: rec.Lease.Holder, Fence: rec.Lease.Fence,
+		AcquiredAt: rec.Lease.AcquiredAt, ExpiresAt: rec.Lease.ExpiresAt,
+	}
+	fx.worldVolume(t, "stray-detached-volume", fx.runLabels(hs.RunID))
+
+	_, err := fx.recover(t, hs.RunID, divergedSpec(hs))
+	wantCheckFailure(t, err, CheckRecovery)
+	fx.wantOpen(t, hs.RunID)
+	if fx.rt.callIndex("lease-release "+string(rec.Lease.AuthIdentityID)) != -1 || fx.l.released {
+		t.Fatal("lease released despite the surviving token orphan")
+	}
+}
+
+// TestRecoverSpecMismatchReleasesReadHoldAfterCleanAudit: a read-held record
+// releases its recorded window by the record's identity and holder, which
+// the untrusted spec no longer vouches for.
+func TestRecoverSpecMismatchReleasesReadHoldAfterCleanAudit(t *testing.T) {
+	t.Parallel()
+	fx := newRecoveryFixture(t)
+	hs := testReadHeldHandoffSpec("run-read-mismatch", "inv-a")
+	opened := time.Date(2026, 7, 1, 11, 0, 0, 0, time.UTC)
+	hold, err := fx.l.grantRead("identity-fixture", "inv-a", opened, opened.Add(100*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.putReadHeldRecord(t, hs, hold)
+
+	res, err := fx.recover(t, hs.RunID, divergedSpec(hs))
+	if err != nil {
+		t.Fatalf("Recover = %v, want committed loss", err)
+	}
+	if res.Outcome != RecoveryLoss {
+		t.Fatalf("Outcome = %q, want loss", res.Outcome)
+	}
+	if n := fx.l.liveReadHolds(); n != 0 {
+		t.Fatalf("live read holds = %d, want the recorded window released", n)
+	}
+	fx.wantClosed(t, hs.RunID, HandoffLoss)
+}
+
+// TestRecoverSpecMismatchNeverAdoptsWriterComplete: a writer-complete record
+// would be adopted under a matching spec, but a mismatch starts no exporter
+// and tears the workspace down.
+func TestRecoverSpecMismatchNeverAdoptsWriterComplete(t *testing.T) {
+	t.Parallel()
+	fx := newRecoveryFixture(t)
+	hs := testHandoffSpec()
+	fx.openRecord(t, hs)
+	if err := fx.j.MarkWriterComplete(context.Background(), hs.RunID); err != nil {
+		t.Fatal(err)
+	}
+	names := namesFor(hs.RunID)
+	fx.worldVolume(t, names.Workspace, fx.runLabels(hs.RunID))
+
+	res, err := fx.recover(t, hs.RunID, divergedSpec(hs))
+	if err != nil {
+		t.Fatalf("Recover = %v, want committed loss", err)
+	}
+	if res.Outcome != RecoveryLoss || res.ExportDir != "" {
+		t.Fatalf("result = %+v, want a loss with no export", res)
+	}
+	if fx.rt.callIndex("create-container "+names.Exporter) != -1 {
+		t.Fatal("a mismatched spec started an exporter")
+	}
+	fx.wantClosed(t, hs.RunID, HandoffLoss)
+	fx.assertReaped(t)
+}
+
+// TestRecoverSpecMismatchHonorsCancellation: recorded daemon cancellation
+// still outranks the loss.
+func TestRecoverSpecMismatchHonorsCancellation(t *testing.T) {
+	t.Parallel()
+	fx := newRecoveryFixture(t)
+	hs := testHandoffSpec()
+	fx.openRecord(t, hs)
+	if err := fx.j.MarkCancellationRequested(context.Background(), hs.RunID); err != nil {
+		t.Fatal(err)
+	}
+	fx.worldVolume(t, namesFor(hs.RunID).Workspace, fx.runLabels(hs.RunID))
+
+	res, err := fx.recover(t, hs.RunID, divergedSpec(hs))
+	if err != nil {
+		t.Fatalf("Recover = %v, want committed cancellation", err)
+	}
+	if res.Outcome != RecoveryCanceled {
+		t.Fatalf("Outcome = %q, want canceled", res.Outcome)
+	}
+	fx.wantClosed(t, hs.RunID, HandoffCanceled)
+	fx.assertReaped(t)
+}
+
+// TestRecoverSpecMismatchLeavesClosedExportAlone: a completed record's
+// export can be re-verified only under its own spec, so a mismatch reports
+// a loss without touching the runtime or the recorded export directory.
+func TestRecoverSpecMismatchLeavesClosedExportAlone(t *testing.T) {
+	t.Parallel()
+	fx := newRecoveryFixture(t)
+	hs := testHandoffSpec()
+	rec := fx.openRecord(t, hs)
+	exportDir := filepath.Join(fx.cfg.ExportRoot, "freeside-handoff-"+hs.RunID+"-out-fixture")
+	if err := os.Mkdir(exportDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	completed := HandoffCompleted
+	rec.WriterComplete = true
+	rec.ExportDir = exportDir
+	rec.Outcome = &completed
+	fx.j.put(rec)
+	callsBefore := len(fx.rt.calls)
+
+	res, err := fx.recover(t, hs.RunID, divergedSpec(hs))
+	if err != nil {
+		t.Fatalf("Recover = %v, want a reported loss", err)
+	}
+	if res.Outcome != RecoveryLoss || res.ExportDir != "" {
+		t.Fatalf("result = %+v, want a loss with no export", res)
+	}
+	for _, c := range fx.rt.calls[callsBefore:] {
+		if !strings.HasPrefix(c, "journal-") {
+			t.Errorf("closed-record recovery touched the runtime: %q", c)
+		}
+	}
+	if _, err := os.Stat(exportDir); err != nil {
+		t.Fatalf("recorded export directory was disturbed: %v", err)
+	}
+	fx.wantClosed(t, hs.RunID, HandoffCompleted)
 }
 
 // TestRecoverUnamendedNonzeroMarkerCommitsFailure closes the crash window

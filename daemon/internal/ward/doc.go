@@ -186,7 +186,11 @@
 // re-supplied spec (digest-bound), then adopts only a writer-complete run
 // whose workspace is provably its own — everything earlier lost its egress
 // proof with the process and is torn down — re-earning every release check
-// with a fresh exporter. Loss is prove-then-persist: teardown's absence
+// with a fresh exporter. A spec that no longer matches the record's digest
+// (a later build rebuilt it differently) is trusted for nothing: the run is
+// finished from the record alone, by its ownership token and run names, and
+// ends lost or canceled, never adopted, because a refusal would retry
+// forever. Loss is prove-then-persist: teardown's absence
 // proofs, then a full-listing ownership-token audit, then the durable close;
 // a nil-error loss is the caller's rerun-safe signal, an error commits
 // nothing and is retryable, and no path releases an export that did not just
@@ -254,6 +258,8 @@
 //     task Stop covers never reached the runtime
 //   - recover.go       restart-safe recovery: adopt-or-loss, the orphan
 //     audit, and the committed outcome
+//   - recover_unmatched.go recovery of a record whose spec digest no longer
+//     matches: record-only teardown to a committed loss or cancellation
 //   - runtime_release.go releasing a closed run's rig names once the runtime
 //     lists no object under them
 //   - export_verify.go check 7: safe archive extraction, manifest and digest
