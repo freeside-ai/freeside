@@ -114,7 +114,7 @@ func TestParsePortsRefusesAnythingButFourCanonicalPorts(t *testing.T) {
 }
 
 // TestHostPortHoldersFindsWhatHoldsAPort holds a port over TCP, then UDP,
-// and checks the kernel-backed check names it; a free port has no holder.
+// and checks the kernel-backed check names it.
 func TestHostPortHoldersFindsWhatHoldsAPort(t *testing.T) {
 	t.Parallel()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -138,7 +138,12 @@ func TestHostPortHoldersFindsWhatHoldsAPort(t *testing.T) {
 	if err != nil || !slices.Contains(holders, "udp 127.0.0.1:"+strconv.Itoa(udpPort)) {
 		t.Fatalf("hostPortHolders with a bound UDP socket = %v, %v", holders, err)
 	}
+}
 
+// TestHostPortHoldersFindsNoHolderOnAFreePort: a free port has no holder.
+//
+//nolint:paralleltest // Serial: freePorts closes its listener before the check, so a parallel test could bind the port in between and read as its holder (#3451).
+func TestHostPortHoldersFindsNoHolderOnAFreePort(t *testing.T) {
 	free := freePorts(t, 1)[0]
 	if holders, err := hostPortHolders(t.Context(), free); err != nil || len(holders) != 0 {
 		t.Fatalf("hostPortHolders on a free port = %v, %v", holders, err)
