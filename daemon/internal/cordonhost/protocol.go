@@ -168,6 +168,8 @@ type factsBody struct {
 	Accessibility   bool `json:"accessibility"`
 	DesktopSession  bool `json:"desktop_session"`
 	Console         bool `json:"console"`
+	// Covered is false from a launcher that doesn't know it.
+	Covered bool `json:"covered"`
 }
 
 // launchBody is a launch's request. The token is its one crossing of the

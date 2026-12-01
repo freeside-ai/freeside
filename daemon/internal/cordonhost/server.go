@@ -392,7 +392,7 @@ func (s *Server) hello() *helloBody {
 	}
 	h.Facts = &factsBody{
 		ScreenRecording: facts.ScreenRecording, Accessibility: facts.Accessibility,
-		DesktopSession: facts.DesktopSession, Console: facts.Console,
+		DesktopSession: facts.DesktopSession, Console: facts.Console, Covered: facts.Covered,
 	}
 	return h
 }
@@ -492,10 +492,12 @@ func (s *Server) prove(class domain.RunnerBackendClass, pass func(served) error)
 	return refuse(pass(b))
 }
 
-// full runs b's pass, refusing it while the host's desktop is in use: a
-// launch may hold that for as long as its run takes.
+// full runs b's pass, refusing it while it would use the host's desktop and
+// another uses it: a launch may hold that for as long as its run takes. A
+// pass that may use it holds it, where the launcher can't read its approvals.
 func (s *Server) full(ctx context.Context, b served) error {
-	if b.Class().NeedsDesktopControl() {
+	facts, err := b.HostFacts()
+	if err != nil || facts.PassUsesDesktop(b.Class()) {
 		select {
 		case s.desktop <- struct{}{}:
 			defer func() { <-s.desktop }()
