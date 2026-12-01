@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"time"
 	"unicode/utf8"
 
@@ -49,8 +50,8 @@ func (a janitorAction) valid() bool {
 //
 // The quarantine set is stored rather than derived from the entries. It is
 // bounded by the number of installations ever quarantined, while the audit log
-// only grows, so an operator who rotates the log for size must be able to do so
-// without silently restoring trust.
+// only grows, so the log can be rotated for size (rotate, which the store runs
+// when an entry would cross the cap) without silently restoring trust.
 type janitorJournal struct {
 	Version     int                       `json:"version"`
 	Quarantined []quarantinedInstallation `json:"quarantined"`
@@ -220,6 +221,65 @@ func (j janitorJournal) record(entry janitorAuditEntry) janitorJournal {
 		RecordedAt:     entry.RequestedAt,
 	})
 	return updated
+}
+
+// rotate splits a journal whose encoding is over maxBytes into a live journal
+// and an archive, both in the current format. Both carry the whole quarantine
+// set: the live journal's set is what keeps trust withdrawn, and each file
+// validates only with the set members its quarantine entries name. The
+// archive takes the oldest
+// entries, as few as bring the live journal to target bytes or under. The
+// newest entry always stays live, since it is the one being recorded; when
+// moving every older entry still leaves the live journal over target, it
+// rotates them all and accepts the live journal if it fits maxBytes.
+//
+// ok is false when the live journal cannot fit maxBytes even with every older
+// entry moved out: no rotation can record the newest entry.
+func (j janitorJournal) rotate(target, maxBytes int) (live, archive []byte, ok bool, err error) {
+	withEntries := func(entries []janitorAuditEntry) janitorJournal {
+		return janitorJournal{
+			Version:     installationJanitorJournalVersion,
+			Quarantined: slices.Clone(j.Quarantined),
+			Entries:     slices.Clone(entries),
+		}
+	}
+	split := func(moved int) (janitorJournal, janitorJournal) {
+		return withEntries(j.Entries[moved:]), withEntries(j.Entries[:moved])
+	}
+	older := len(j.Entries) - 1
+	if older < 1 {
+		return nil, nil, false, nil
+	}
+	// The live encoding shrinks as more entries move out, so the smallest
+	// count that meets the target is a binary search over 1..older.
+	var searchErr error
+	moved := 1 + sort.Search(older, func(index int) bool {
+		if searchErr != nil {
+			return true
+		}
+		candidate, _ := split(index + 1)
+		payload, err := candidate.encode()
+		if err != nil {
+			searchErr = err
+			return true
+		}
+		return len(payload) <= target
+	})
+	if searchErr != nil {
+		return nil, nil, false, searchErr
+	}
+	moved = min(moved, older)
+	liveJournal, archiveJournal := split(moved)
+	if live, err = liveJournal.encode(); err != nil {
+		return nil, nil, false, err
+	}
+	if len(live) > maxBytes {
+		return nil, nil, false, nil
+	}
+	if archive, err = archiveJournal.encode(); err != nil {
+		return nil, nil, false, err
+	}
+	return live, archive, true, nil
 }
 
 // applyQuarantine withdraws every binding and pending envelope the journal has
