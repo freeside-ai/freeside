@@ -225,12 +225,15 @@ the outcome hits a Decision notes trigger or the mandatory-note list.
 
 1. Read docs/plan.md front matter (revision), resolve wave state through the
    §11 three-state resolver over open issues carrying the `tracker` label and
-   a milestone, and read the plan sections your unit's Affected
-   interfaces/contracts field cites. In active-wave state (exactly one match)
-   read that tracker for phase, wave, and active front; inter-wave state (no
-   match) is a valid observed result with no active front, recorded rather
-   than treated as a blocker; more than one match stops and escalates to the
-   human as an invalid authority state.
+   a milestone, and read the plan sections that cover the surfaces your work
+   will change: an issue-backed unit names them in its
+   Affected interfaces/contracts field, and a direct, session-contained
+   assignment takes them from its declared scope (its prompt-backed work
+   contract, and its PR's Scope line once that PR exists). In active-wave
+   state (exactly one match) read that tracker for phase, wave, and active
+   front; inter-wave state (no match) is a valid observed result with no
+   active front, recorded rather than treated as a blocker; more than one
+   match stops and escalates to the human as an invalid authority state.
 2. When resuming an existing unit, read its issue or PR and any decision
    note it links (Decision notes section).
 3. Status queries:
