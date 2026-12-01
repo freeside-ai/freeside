@@ -42,6 +42,12 @@ func (e QueueEntry) Quarantined() bool {
 	return e.Status == outboxStatusQuarantined
 }
 
+// Settled reports whether this inbox row's recorded outcome has been proven
+// against its source once, so a later pass need not prove it again.
+func (e QueueEntry) Settled() bool {
+	return e.Status == inboxStatusSettled
+}
+
 func (e QueueEntry) validStatus() bool {
 	return e.Status == outboxStatusPending ||
 		e.Status == outboxStatusDispatching ||
@@ -60,6 +66,15 @@ const (
 	outboxStatusDispatched  = "dispatched"
 	outboxStatusQuarantined = "quarantined"
 )
+
+// Inbox rows start pending, the schema default. Settled marks a row whose
+// recorded outcome its writer has proven against the source it came from
+// (SettleInbox); the inbox has no other status.
+const inboxStatusSettled = "settled"
+
+func (e QueueEntry) validInboxStatus() bool {
+	return e.Status == outboxStatusPending || e.Status == inboxStatusSettled
+}
 
 const (
 	enqueueOutboxSQL = `
@@ -98,6 +113,9 @@ ON CONFLICT (idempotency_key) DO NOTHING`
 	selectInboxSQL = `
 SELECT id, idempotency_key, kind, payload, status, created_at
 FROM inbox WHERE idempotency_key = ?`
+	settleInboxSQL = `
+UPDATE inbox SET status = ?
+WHERE idempotency_key = ? AND kind = ? AND payload = ? AND status = ?`
 )
 
 // EnqueueOutbox records the intent of an external effect under its
@@ -485,6 +503,47 @@ func (tx *InternalTx) RecordInbox(ctx context.Context, key, kind string, payload
 	return entry, inserted, nil
 }
 
+// SettleInbox marks the pending inbox row that holds exactly this kind and
+// payload as settled. The update is bound to the payload, so only the row the
+// caller proved is settled; a row that has since changed is refused. Settling
+// an already-settled row with the same kind and payload is a no-op. A missing
+// row, or one holding a different kind or payload, wraps ErrImmutableConflict.
+func (tx *InternalTx) SettleInbox(ctx context.Context, key, kind string, payload []byte) error {
+	if key == "" {
+		return errors.New("settle inbox: empty idempotency key")
+	}
+	if kind == "" {
+		return fmt.Errorf("settle inbox %q: empty kind", key)
+	}
+	if payload == nil {
+		payload = []byte{}
+	}
+	res, err := tx.tx.ExecContext(ctx, settleInboxSQL,
+		inboxStatusSettled, key, kind, payload, outboxStatusPending)
+	if err != nil {
+		return fmt.Errorf("settle inbox %q: %w", key, err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("settle inbox %q: %w", key, err)
+	}
+	if affected > 0 {
+		return nil
+	}
+	entry, err := tx.GetInbox(ctx, key)
+	if errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("settle inbox %q: no row: %w", key, ErrImmutableConflict)
+	}
+	if err != nil {
+		return fmt.Errorf("settle inbox %q: %w", key, err)
+	}
+	if !entry.Settled() || entry.Kind != kind || !bytes.Equal(entry.Payload, payload) {
+		return fmt.Errorf("settle inbox %q: row (kind %q, status %q) is not the pending row with this kind and payload: %w",
+			key, entry.Kind, entry.Status, ErrImmutableConflict)
+	}
+	return nil
+}
+
 func (tx *InternalTx) record(ctx context.Context, insertSQL, selectSQL, key, kind string, payload []byte) (QueueEntry, bool, error) {
 	// An empty key would collapse unrelated actions onto one row; an empty
 	// kind is unroutable. The schema CHECKs mirror these, but failing here
@@ -523,7 +582,7 @@ func (tx *InternalTx) record(ctx context.Context, insertSQL, selectSQL, key, kin
 	if err != nil {
 		return QueueEntry{}, false, fmt.Errorf("stored created_at invalid: %w", err)
 	}
-	if !entry.validStatus() {
+	if !entry.validInboxStatus() {
 		return QueueEntry{}, false, fmt.Errorf("stored status %q is invalid", entry.Status)
 	}
 	return entry, affected > 0, nil

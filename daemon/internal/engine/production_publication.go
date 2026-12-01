@@ -3787,7 +3787,7 @@ func (w *productionPublicationWorkflow) recordCompletedTerminal(
 		InvocationID: task.ProducingInvocationID, RunID: task.RunID,
 		StageID: stage.ID, Status: exec.StatusCompleted,
 		HeadSHA: task.HeadSHA, Artifacts: slices.Clone(task.Artifacts), Summary: task.Summary,
-	}, false, completion)
+	}, false, completion, false)
 }
 
 func (w *productionPublicationWorkflow) recordCompletedTerminalAtBoundary(

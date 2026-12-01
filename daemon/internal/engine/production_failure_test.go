@@ -257,8 +257,8 @@ func TestProductionFailedOutcomeConverges(t *testing.T) {
 	f.assertFailure(t, exec.StatusFailed, domain.ExecutionOutcomeFailed, pre)
 
 	// A replayed pass and a restarted engine converge without a second item or
-	// a changed one; every collected terminal is re-authenticated through the
-	// recorded path on each pass.
+	// a changed one; the collected terminal was settled as it was recorded, so
+	// the recorded path skips it without collecting again.
 	_, before := f.item(t, f.failureItemID())
 	if _, err := f.engine.Reconcile(t.Context()); err != nil {
 		t.Fatalf("replayed reconcile: %v", err)
@@ -340,6 +340,99 @@ func TestProductionOutcomeStatusMismatchFailsClosed(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestProductionSettledTerminalSurvivesLostDriverState (#388): a terminal the
+// engine recorded from its own collection is settled, so a later pass over a
+// driver that has lost the invocation's state (a pruned or reset driver state
+// directory) neither re-collects it nor fails the reconcile pass.
+func TestProductionSettledTerminalSurvivesLostDriverState(t *testing.T) {
+	t.Parallel()
+	f := newFailedImplementationFixture(t, execfake.OutcomeFail, "the implementation could not be produced")
+	if _, err := f.engine.Reconcile(t.Context()); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	_, before := f.item(t, f.failureItemID())
+
+	engine := f.newEngine(t, execfake.NewStageDriver())
+	accepted, err := engine.acceptProductionAttempt(t.Context(), f.run, f.attempt)
+	if err != nil || accepted {
+		t.Fatalf("acceptProductionAttempt over a lost driver = accepted %t, %v; want false, nil", accepted, err)
+	}
+	if _, err := engine.Reconcile(t.Context()); err != nil {
+		t.Fatalf("reconcile over a lost driver: %v", err)
+	}
+	if _, after := f.item(t, f.failureItemID()); after.EntityVersion != before.EntityVersion {
+		t.Fatalf("lost driver state advanced the item to version %d (was %d)", after.EntityVersion, before.EntityVersion)
+	}
+}
+
+// TestProductionPendingTerminalSettlesOnceAuthenticated (#388): a pending
+// terminal row (one written before rows were settled, or by publication
+// re-evaluation) is authenticated against the driver once and settled, after
+// which losing the driver's state no longer fails the pass.
+func TestProductionPendingTerminalSettlesOnceAuthenticated(t *testing.T) {
+	t.Parallel()
+	const summary = "the implementation could not be produced"
+	f := newFailedImplementationFixture(t, execfake.OutcomeFail, summary)
+	f.seedPendingTerminal(t, summary)
+	if _, err := f.engine.Reconcile(t.Context()); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if !f.terminalSettled(t) {
+		t.Fatal("authenticated pending terminal was not settled")
+	}
+	if _, err := f.newEngine(t, execfake.NewStageDriver()).Reconcile(t.Context()); err != nil {
+		t.Fatalf("reconcile over a lost driver: %v", err)
+	}
+}
+
+// TestProductionPendingTerminalDisagreementStaysUnsettled (#388): a pending
+// terminal row that disagrees with the driver fails closed and is not
+// settled, so every later pass keeps failing closed.
+func TestProductionPendingTerminalDisagreementStaysUnsettled(t *testing.T) {
+	t.Parallel()
+	f := newFailedImplementationFixture(t, execfake.OutcomeFail, "the implementation could not be produced")
+	f.seedPendingTerminal(t, "a summary the driver never reported")
+	if _, err := f.engine.Reconcile(t.Context()); !errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Fatalf("reconcile with a disagreeing terminal = %v, want ErrParentKeyMismatch", err)
+	}
+	if f.terminalSettled(t) {
+		t.Fatal("disagreeing terminal was settled")
+	}
+}
+
+// seedPendingTerminal records the attempt's failed terminal row as pending,
+// the way a row written before settling existed is stored.
+func (f failedImplementationFixture) seedPendingTerminal(t *testing.T, summary string) {
+	t.Helper()
+	payload, err := json.Marshal(productionTerminalRecord{
+		InvocationID: f.attempt.InvocationID, RunID: f.run.ID, StageID: f.attempt.StageID,
+		Status: exec.StatusFailed, Summary: summary,
+		Cause: productionTerminalCause(exec.StatusFailed, ""),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+		_, _, err := tx.RecordInbox(t.Context(), string(f.attempt.InvocationID), kindProductionStageTerminal, payload)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f failedImplementationFixture) terminalSettled(t *testing.T) bool {
+	t.Helper()
+	var entry store.QueueEntry
+	if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
+		var err error
+		entry, err = tx.GetInbox(t.Context(), string(f.attempt.InvocationID))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return entry.Settled()
 }
 
 // TestProductionDeliveryRefusalReplayStaysInert: the #842 delivery refusal

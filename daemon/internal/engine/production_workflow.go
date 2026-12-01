@@ -1279,18 +1279,24 @@ func (e *Engine) acceptProductionAttempt(ctx context.Context, run domain.Run, at
 
 	var (
 		recorded        *productionTerminalRecord
+		recordedEntry   store.QueueEntry
 		outcomeRecorded bool
 	)
 	err = e.store.Read(ctx, func(tx *store.ReadTx) error {
 		// The terminal inbox row is checked first: once collection has recorded
-		// one, every later pass re-authenticates it against the driver through
-		// the `recorded` path below, never the skip.
+		// one, it is authenticated against the driver through the `recorded`
+		// path below, never the skip, until the row is settled.
 		//
 		// A stored row is a reconstruction boundary, not authority. Trusting
 		// the kind alone would let a corrupted or fabricated row permanently
 		// suppress this attempt's collection: no accepted result, and no
 		// execution_failure item either, which is the one outcome that makes
-		// a failure invisible rather than loud.
+		// a failure invisible rather than loud. A settled row has already
+		// been proven against the driver (or was written from the driver's
+		// own collection), so it still decodes and validates here but is not
+		// collected again: the driver's state for a finished invocation may
+		// be gone, and its absence must not fail an outcome already proven
+		// (#388).
 		entry, err := tx.GetInbox(ctx, string(attempt.InvocationID))
 		switch {
 		case err == nil:
@@ -1299,6 +1305,7 @@ func (e *Engine) acceptProductionAttempt(ctx context.Context, run domain.Run, at
 				return err
 			}
 			recorded = &terminal
+			recordedEntry = entry
 			return nil
 		case !errors.Is(err, store.ErrNotFound):
 			return err
@@ -1348,8 +1355,18 @@ func (e *Engine) acceptProductionAttempt(ctx context.Context, run domain.Run, at
 				return false, nil
 			}
 		}
+		if recordedEntry.Settled() {
+			return false, nil
+		}
+		// A disagreement returns before the row is settled, so it keeps
+		// failing closed on every pass.
 		if err := e.authenticateProductionTerminal(ctx, run, attempt, *recorded); err != nil {
 			return false, err
+		}
+		if err := e.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+			return tx.SettleInbox(ctx, recordedEntry.IdempotencyKey, recordedEntry.Kind, recordedEntry.Payload)
+		}); err != nil {
+			return false, fmt.Errorf("settle terminal record for %q: %w", attempt.InvocationID, err)
 		}
 		return false, nil
 	}
@@ -1589,11 +1606,13 @@ func (e *Engine) productionAdmission(
 // recordProductionTerminal commits one terminal record and, for anything but
 // a completed result, the deterministic execution_failure item in the same
 // transaction. A converged replay (row already present with identical bytes)
-// writes nothing.
+// writes nothing. Its caller must have built terminal from the driver's
+// collection in the same pass (settleProductionAttempt), because the row it
+// inserts is settled: acceptProductionAttempt never collects it again (#388).
 func (e *Engine) recordProductionTerminal(
 	ctx context.Context, run domain.Run, terminal productionTerminalRecord,
 ) (bool, error) {
-	return e.recordProductionTerminalWithAuthority(ctx, run, terminal, true)
+	return e.recordProductionTerminalWithCompletion(ctx, run, terminal, true, nil, true)
 }
 
 func (e *Engine) recordProductionTerminalWithAuthority(
@@ -1603,16 +1622,21 @@ func (e *Engine) recordProductionTerminalWithAuthority(
 	requireCurrentAdmission bool,
 ) (bool, error) {
 	return e.recordProductionTerminalWithCompletion(
-		ctx, run, terminal, requireCurrentAdmission, nil,
+		ctx, run, terminal, requireCurrentAdmission, nil, false,
 	)
 }
 
+// recordProductionTerminalWithCompletion settles the row it inserts only when
+// collected is true: the terminal came from this pass's driver collection, so
+// it agrees with the driver by construction. Any other row is written pending
+// and acceptProductionAttempt authenticates it against the driver once.
 func (e *Engine) recordProductionTerminalWithCompletion(
 	ctx context.Context,
 	run domain.Run,
 	terminal productionTerminalRecord,
 	requireCurrentAdmission bool,
 	completion *signet.PublicationReevaluationCompletion,
+	collected bool,
 ) (bool, error) {
 	payload, err := json.Marshal(terminal)
 	if err != nil {
@@ -1666,6 +1690,11 @@ func (e *Engine) recordProductionTerminalWithCompletion(
 			}
 		}
 		inserted = insertedNow
+		if insertedNow && collected {
+			if err := tx.SettleInbox(ctx, entry.IdempotencyKey, entry.Kind, entry.Payload); err != nil {
+				return err
+			}
+		}
 		if insertedNow && terminal.Status == exec.StatusBlocked {
 			if err := e.recordProductionQuestion(ctx, tx, run, terminal, time.Now().UTC()); err != nil {
 				return err

@@ -552,3 +552,83 @@ func TestPromoteOutboxRejectsUnusableRequest(t *testing.T) {
 		})
 	}
 }
+
+// TestSettleInboxMarksTheProvenRow: settling moves a pending inbox row to
+// settled, a repeat with the same kind and payload is a no-op, and a later
+// RecordInbox under the key still returns the settled row without inserting.
+func TestSettleInboxMarksTheProvenRow(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openStore(t, store.Options{})
+	payload := []byte(`{"terminal":true}`)
+	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		entry, _, err := tx.RecordInbox(ctx, "key-1", "terminal", payload)
+		if err != nil {
+			return err
+		}
+		if entry.Settled() {
+			t.Errorf("new inbox row status = %q, want pending", entry.Status)
+		}
+		if err := tx.SettleInbox(ctx, "key-1", "terminal", payload); err != nil {
+			return err
+		}
+		return tx.SettleInbox(ctx, "key-1", "terminal", payload)
+	}); err != nil {
+		t.Fatalf("settle: %v", err)
+	}
+	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		entry, inserted, err := tx.RecordInbox(ctx, "key-1", "terminal", payload)
+		if err != nil {
+			return err
+		}
+		if inserted || !entry.Settled() || !bytes.Equal(entry.Payload, payload) {
+			t.Errorf("RecordInbox on a settled row = %+v inserted %t, want the settled row", entry, inserted)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("re-record: %v", err)
+	}
+}
+
+// TestSettleInboxRefusesARowItDidNotProve: settling is bound to the exact
+// kind and payload the caller proved, so a row holding anything else, or no
+// row at all, is refused and left pending.
+func TestSettleInboxRefusesARowItDidNotProve(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openStore(t, store.Options{})
+	payload := []byte(`{"terminal":true}`)
+	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		_, _, err := tx.RecordInbox(ctx, "key-1", "terminal", payload)
+		return err
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	for _, tc := range []struct {
+		name, key, kind string
+		payload         []byte
+	}{
+		{"different payload", "key-1", "terminal", []byte(`{"terminal":false}`)},
+		{"different kind", "key-1", "other", payload},
+		{"missing row", "key-2", "terminal", payload},
+	} {
+		err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+			return tx.SettleInbox(ctx, tc.key, tc.kind, tc.payload)
+		})
+		if !errors.Is(err, store.ErrImmutableConflict) {
+			t.Errorf("%s: SettleInbox = %v, want ErrImmutableConflict", tc.name, err)
+		}
+	}
+	if err := s.Read(ctx, func(tx *store.ReadTx) error {
+		entry, err := tx.GetInbox(ctx, "key-1")
+		if err != nil {
+			return err
+		}
+		if entry.Settled() {
+			t.Error("a refused settle left the row settled")
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+}
