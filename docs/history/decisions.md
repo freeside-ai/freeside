@@ -4738,3 +4738,32 @@ host, and dropping the configuration check with no check before a relaunch.
 
 (Proposed in #3855; the owner accepts it by merging its pull request;
 [decision note](../../devlog/2026-11-29-1719-collect-after-build-replaced.md).)
+
+## Revision 145 ("An Approved Host Runs Cordoned Work on Its Own Proof"):
+
+1. **The desktop fallback lifts per host** (Section
+   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+   Runs): a current cordoned pass, made under the approvals the host holds
+   now, opens an approved host to cordoned writers and checks again. Without
+   one, the host runs only projects with the desktop setting, in every
+   operating mode. A host whose launching program is inside an app bundle, is
+   started from a terminal, or holds only one approval can't have that pass.
+   A Simulator-only run stays refused on an approved host.
+2. **The daemon's host keeps its rule** (Section
+   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Host states):
+   it runs no cordoned work while the program that starts runs there holds
+   either approval, and no proof lifts that.
+3. **The owner accepts two risks** (Section [14](../plan.md#14-risks)): code a cordoned
+   run leaves on an approved host for a later desktop-control run to execute
+   with the approvals, accepted on 2026-11-30; and an approval given to a
+   program a cordoned run can start, which would reach it, inferred and not
+   measured, accepted with this revision while #3912 is open, and after it
+   for what #3912 doesn't cover.
+
+Rejected: keeping cordoned work refused on every approved host, for either
+risk; lifting the fallback on every host from one host's measurement; and
+claiming that a pass shows a run can't capture or type by any route, since it
+doesn't try System Events.
+
+(Proposed in #3911; the owner accepts it by merging its pull request;
+[decision note](../../devlog/2026-11-30-2230-desktop-fallback-per-host.md).)
