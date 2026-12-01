@@ -141,6 +141,89 @@ func TestCancelBoundedWaitDoesNotInventTermination(t *testing.T) {
 	})
 }
 
+// TestCancelLiveHandoffCommitsBeforeReturning: StageDriver.Cancel promises a
+// committed canceled result. A live handoff that unwinds canceled leaves the
+// intent phaseRunning, so Cancel recovers ward's closed journal before it
+// returns and the result is collectable at once.
+func TestCancelLiveHandoffCommitsBeforeReturning(t *testing.T) {
+	entered := make(chan struct{})
+	cancellationRecorded := false
+	recoveryCalls := 0
+	gate := &stubGate{
+		cancelFn: func(string) error {
+			cancellationRecorded = true
+			return nil
+		},
+		handoffCtxFn: func(ctx context.Context, _ ward.HandoffSpec) (*ward.HandoffResult, error) {
+			close(entered)
+			<-ctx.Done()
+			return nil, ward.ErrHandoffCanceled
+		},
+		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+			recoveryCalls++
+			return &ward.RecoveryResult{Outcome: ward.RecoveryCanceled}, nil
+		},
+	}
+	d := newTestDriver(t, gate, newStubExports())
+	spec := testStartSpec()
+	inputs := stageInputs(t, &spec)
+	if err := d.StartWithInputs(t.Context(), testInvoke, spec,
+		func(context.Context) (exec.StageInputs, error) { return inputs, nil }); err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	if err := d.Cancel(t.Context(), testInvoke); err != nil {
+		t.Fatal(err)
+	}
+	if !cancellationRecorded {
+		t.Fatal("Cancel did not record ward cancellation intent")
+	}
+	result, err := d.Collect(t.Context(), testInvoke)
+	if err != nil || result.Status != exec.StatusCanceled {
+		t.Fatalf("Cancel returned before committing a canceled result: %+v, %v", result, err)
+	}
+	if recoveryCalls != 1 {
+		t.Fatalf("recoveries = %d, want the one that read ward's canceled journal", recoveryCalls)
+	}
+}
+
+// TestCloseKeepsLiveHandoffRunningForRecovery: daemon shutdown is not a
+// cancellation instruction. Close unwinds a live handoff but leaves its
+// intent phaseRunning, with no inline recovery, for the next process.
+func TestCloseKeepsLiveHandoffRunningForRecovery(t *testing.T) {
+	entered := make(chan struct{})
+	recoveryCalls := 0
+	gate := &stubGate{
+		handoffCtxFn: func(ctx context.Context, _ ward.HandoffSpec) (*ward.HandoffResult, error) {
+			close(entered)
+			<-ctx.Done()
+			return nil, ward.ErrHandoffCanceled
+		},
+		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+			recoveryCalls++
+			return &ward.RecoveryResult{Outcome: ward.RecoveryCanceled}, nil
+		},
+	}
+	d := newTestDriver(t, gate, newStubExports())
+	spec := testStartSpec()
+	inputs := stageInputs(t, &spec)
+	if err := d.StartWithInputs(t.Context(), testInvoke, spec,
+		func(context.Context) (exec.StageInputs, error) { return inputs, nil }); err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	if err := d.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	in, err := d.loadIntent(t.Context(), testInvoke)
+	if err != nil || in.Phase != phaseRunning || in.Result != nil {
+		t.Fatalf("Close advanced the live intent: %+v, %v", in, err)
+	}
+	if recoveryCalls != 0 {
+		t.Fatalf("Close ran %d recoveries, want none", recoveryCalls)
+	}
+}
+
 func TestTaskCancellationLiveHandoffCommitsCanceledResult(t *testing.T) {
 	entered := make(chan struct{})
 	cancellationRecorded := false

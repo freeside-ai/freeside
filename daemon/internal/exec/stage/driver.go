@@ -1602,11 +1602,20 @@ func (d *Driver) Stream(ctx context.Context, id domain.InvocationID) (io.ReadClo
 }
 
 // Cancel stops an in-flight handoff. The gate's own teardown reaps the
-// runtime objects; the terminal result is committed by the pipeline as it
-// unwinds. Cancelling a terminal invocation is a no-op. A stop of an
-// invocation restart recovery quarantined is refused, so it writes nothing
-// for that intent (#386).
+// runtime objects. A live warded handoff that unwinds canceled closes its
+// ward journal canceled but leaves the intent phaseRunning, so Cancel
+// recovers that closed journal before it returns: the intent ends terminal,
+// or Cancel returns an error (wrapping ErrRecoveryRetryable when a later
+// pass can finish it). Cancelling a terminal invocation is a no-op. A stop of an invocation restart recovery
+// quarantined is refused, so it writes nothing for that intent (#386).
 func (d *Driver) Cancel(ctx context.Context, id domain.InvocationID) error {
+	return d.cancel(ctx, id, true)
+}
+
+// cancel is Cancel. commitLive false leaves a live handoff's phaseRunning
+// intent uncommitted for CancelAndConfirm, which proves ward quiescence
+// before any terminal commit.
+func (d *Driver) cancel(ctx context.Context, id domain.InvocationID, commitLive bool) error {
 	d.mu.Lock()
 	if d.quarantinedLocked(id) {
 		d.mu.Unlock()
@@ -1681,6 +1690,41 @@ func (d *Driver) Cancel(ctx context.Context, id domain.InvocationID) error {
 			return fmt.Errorf("invocation %s pre-journal cancellation: %w", id, err)
 		}
 	}
+	if !commitLive {
+		return nil
+	}
+	// A cordoned run's recovery doesn't go through ward and may wait on its
+	// host's run-end proof, so its live cancel keeps the pipeline's own
+	// disposition (#385 non-goal).
+	if cordoned, err := runnerClassOf(in.Spec); err != nil {
+		return err
+	} else if cordoned {
+		return nil
+	}
+	return d.commitLiveCancellation(ctx, id)
+}
+
+// commitLiveCancellation makes a canceled live warded handoff's intent
+// terminal once its session has ended. commitResultLocked won't terminalize phaseRunning
+// without ward's teardown proof, and ward's canceled journal is that proof,
+// so the closed journal is recovered here as restart recovery would.
+func (d *Driver) commitLiveCancellation(ctx context.Context, id domain.InvocationID) error {
+	in, live, err := d.cancellationIntent(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !live && in.Phase != phaseCommitted && in.Phase != phaseLost {
+		if err := d.reconcileIntent(ctx, in); err != nil {
+			return fmt.Errorf("invocation %s canceled result recovery: %w", id, err)
+		}
+		in, live, err = d.cancellationIntent(ctx, id)
+		if err != nil {
+			return err
+		}
+	}
+	if live || (in.Phase != phaseCommitted && in.Phase != phaseLost) {
+		return fmt.Errorf("%w: invocation %s has no durable canceled result", ErrRecoveryRetryable, id)
+	}
 	return nil
 }
 
@@ -1688,7 +1732,7 @@ func (d *Driver) Cancel(ctx context.Context, id domain.InvocationID) error {
 // pipeline and requires ward's fresh owned-resource absence proof. The shared
 // StageDriver.Cancel result and Inspection.Live are deliberately insufficient.
 func (d *Driver) CancelAndConfirm(ctx context.Context, id domain.InvocationID) error {
-	if err := d.Cancel(ctx, id); err != nil {
+	if err := d.cancel(ctx, id, false); err != nil {
 		return err
 	}
 	d.mu.Lock()
