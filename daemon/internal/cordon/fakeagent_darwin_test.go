@@ -41,6 +41,9 @@ func TestMain(m *testing.M) {
 	if len(args) >= len(superviseVerb) && slices.Equal(args[:len(superviseVerb)], superviseVerb) {
 		os.Exit(RunSupervisor(args[len(superviseVerb):]))
 	}
+	if len(args) >= len(disclaimVerb) && slices.Equal(args[:len(disclaimVerb)], disclaimVerb) {
+		os.Exit(RunDisclaimed(args[len(disclaimVerb):], os.Stderr))
+	}
 	// A launch's freeside-commit-plan shim execs this binary with "commit-plan".
 	if len(args) > 0 && args[0] == "commit-plan" {
 		os.Exit(commitplancheck.Run(context.Background(), args[1:], os.Stdout, os.Stderr))
@@ -57,6 +60,7 @@ func TestMain(m *testing.M) {
 	// A probe launch runs the staged copy of this binary as the daemon.
 	if len(args) > len(probeVerb) && slices.Equal(args[:len(probeVerb)], probeVerb) {
 		probeDesktopActions = newLaunchedActions()
+		probeReachActions = &landingReach{refuse: true}
 		os.Exit(RunProbe(args[len(probeVerb):], os.Stdout))
 	}
 	if len(args) > 0 && args[0] == fakeAgentArg {

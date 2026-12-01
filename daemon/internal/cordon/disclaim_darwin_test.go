@@ -85,11 +85,25 @@ func TestDisclaimedProgramsKeepTheirDescriptorLimit(t *testing.T) {
 		return strings.TrimSpace(string(out))
 	}
 	for name, got := range map[string]string{
-		"Go":         run(self, "files"),
-		"disclaimed": run(self, "disclaim", "/bin/sh", "-c", "ulimit -n"),
+		"Go":           run(self, "files"),
+		"disclaimed":   run(self, "disclaim", "/bin/sh", "-c", "ulimit -n"),
+		"the real one": run(self, "cordon", "disclaim", "/bin/sh", "-c", "ulimit -n"),
 	} {
 		if got != "300" {
 			t.Errorf("%s started a program with a limit of %s, want 300", name, got)
 		}
+	}
+}
+
+// TestRunDisclaimed: the verb refuses to run nothing, and one that can't
+// start its program says so rather than looking like the program's own end.
+func TestRunDisclaimed(t *testing.T) {
+	t.Parallel()
+	var stderr bytes.Buffer
+	if got := RunDisclaimed(nil, &stderr); got != 2 || !strings.Contains(stderr.String(), "usage") {
+		t.Errorf("no program = %d: %s", got, &stderr)
+	}
+	if got := RunDisclaimed([]string{t.TempDir() + "/none"}, &stderr); got != 126 || !strings.Contains(stderr.String(), "disclaimed") {
+		t.Errorf("a program that isn't there = %d: %s", got, &stderr)
 	}
 }

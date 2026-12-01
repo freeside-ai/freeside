@@ -89,6 +89,33 @@ func TestHostLaunchFindsCommitPlanValidatorOnPath(t *testing.T) {
 	}
 	b := f.backend(t)
 
+	// Where the rules keep a run from the launcher's program, the command is
+	// a copy of it.
+	t.Run("approved launcher", func(t *testing.T) {
+		var baseSHA string
+		b := approvedBackend(t, f.cfg, moduleSeeder{}, approvedHost)
+		b.facts = func() (HostFacts, error) { return approvedHost, nil }
+		declare(t, b)
+		req := hostRequest("plan-approved", "", "exec", "freeside-commit-plan", "validate")
+		req.Seeder = gitCommitPlanSeeder{
+			t:       t,
+			plan:    `{"version":"freeside.commit-plan/v1","groups":[{"name":"all","message":"Update a","remainder":true}]}`,
+			baseSHA: &baseSHA,
+		}
+		got, err := b.Launch(t.Context(), req)
+		if err != nil {
+			t.Fatalf("Launch: %v", err)
+		}
+		stdout, err := os.ReadFile(got.TranscriptPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rep commitplancheck.Report
+		if err := json.Unmarshal(stdout, &rep); err != nil || !rep.OK || rep.BaseSHA != baseSHA {
+			t.Fatalf("Launch ended %s exit %d: %v: %s", got.EndedBy, got.ExitCode, err, stdout)
+		}
+	})
+
 	t.Run("valid plan", func(t *testing.T) {
 		var baseSHA string
 		req := hostRequest("plan-valid", "", "exec", "freeside-commit-plan", "validate")

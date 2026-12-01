@@ -96,11 +96,16 @@
 // devlog/2026-11-22-2144-cordon-conformance-proof.md.
 //
 // macOS grants the screen-recording and accessibility approvals to the
-// responsible process, the program that starts runs, which every run's
-// processes share (hostfacts.go; docs/plan.md §5.7, Execution Hosts). So no
-// launch starts, and the suite's preconditions fail, while that program
-// holds either, unless the class takes desktop control, which needs both
-// and the console.
+// responsible process, the program that starts runs, which every process of
+// a run started plainly shares (hostfacts.go; docs/plan.md §5.7, Execution
+// Hosts). So no launch starts, and the suite's preconditions fail, while that
+// program holds either, with two exceptions. A class that takes desktop
+// control needs both and the console. The cordoned class's launches are
+// started charged to themselves and kept from the program's file, and they
+// start once a full pass has shown, on a host's own console, that the
+// approvals the program held when it started don't reach them (approvals.go,
+// reachpass.go). Rationale:
+// devlog/2026-11-29-1648-approval-reach-measurement.md.
 //
 // A launch seeds from the backend's seeder unless its request brings one.
 // The host launcher (internal/cordonhost) holds no forge credential, so its

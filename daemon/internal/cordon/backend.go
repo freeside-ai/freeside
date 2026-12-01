@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 
@@ -50,6 +51,13 @@ type Backend struct {
 	// (hostfacts.go). New sets the real reader, and only this package's
 	// tests replace it.
 	facts func() (HostFacts, error)
+	// held are the approvals the program that starts runs held when the
+	// backend was built, and nil when the backend keeps none from its runs
+	// (approvals.go). With it nil, nothing about a launch changes.
+	held *heldApprovals
+	// launcher is daemonPath with its symlinks resolved, the path the rule
+	// file denies while held is set.
+	launcher string
 
 	// detached closes once Detach runs.
 	detached   chan struct{}
@@ -71,16 +79,29 @@ type Backend struct {
 // Compile-time contract assertion (exec package convention).
 var _ exec.ConfigurationBoundBackend = (*Backend)(nil)
 
-// New is NewForClass for the cordoned class.
+// New is NewForClass for the cordoned class as the daemon runs it on its own
+// host. It keeps no approvals from its runs, so while the daemon's program
+// holds one that host runs no cordoned work (docs/plan.md §5.7, Host states).
 func New(cfg Config, seeder Seeder) (*Backend, error) {
-	return NewForClass(cfg, domain.BackendCordonedHostProcess, seeder)
+	return newBackend(cfg, domain.BackendCordonedHostProcess, seeder, hostFactsReader, func() bool { return false })
 }
 
 // NewForClass validates cfg and renders class's rule file once, so every
 // launch the backend runs uses the same bytes. The backend declares nothing
 // until a Suite's Full pass is recorded. A class with no rule file is
 // refused.
+//
+// A cordoned backend also reads the approvals the host launcher, which builds
+// it, holds, and keeps the ones it finds from every run (approvals.go). It reads
+// them once, so a program that gains or loses one restarts before its
+// cordoned launches run again.
 func NewForClass(cfg Config, class domain.RunnerBackendClass, seeder Seeder) (*Backend, error) {
+	return newBackend(cfg, class, seeder, hostFactsReader, chargedToItself)
+}
+
+func newBackend(cfg Config, class domain.RunnerBackendClass, seeder Seeder,
+	facts func() (HostFacts, error), charged func() bool,
+) (*Backend, error) {
 	if seeder == nil {
 		return nil, errors.New("cordon: a seeder is required")
 	}
@@ -88,10 +109,6 @@ func NewForClass(cfg Config, class domain.RunnerBackendClass, seeder Seeder) (*B
 		return nil, err
 	}
 	cfg = cfg.clone()
-	rules, err := RenderRules(cfg, class)
-	if err != nil {
-		return nil, err
-	}
 	daemonPath, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("%w: daemon executable: %w", ErrInvalidConfig, err)
@@ -100,11 +117,23 @@ func NewForClass(cfg Config, class domain.RunnerBackendClass, seeder Seeder) (*B
 	if err != nil {
 		return nil, fmt.Errorf("%w: daemon executable: %w", ErrInvalidConfig, err)
 	}
+	launcher, err := filepath.EvalSymlinks(daemonPath)
+	if err != nil {
+		return nil, fmt.Errorf("%w: daemon executable: %w", ErrInvalidConfig, err)
+	}
+	held := approvalsToKeep(class, launcher, facts, charged)
+	if held == nil {
+		launcher = ""
+	}
+	rules, err := renderRules(cfg, class, launcher)
+	if err != nil {
+		return nil, err
+	}
 	return &Backend{
-		cfg: cfg, class: class, rules: rules, seeder: seeder,
+		cfg: cfg, class: class, rules: rules, seeder: seeder, held: held, launcher: launcher,
 		daemonPath: daemonPath, daemonDigest: daemonDigest,
 		newHost: newHostProcesses, start: startExec, startSupervisor: startSupervisorExec, newSimulator: newSimulatorHost,
-		facts: hostFactsReader, detached: make(chan struct{}),
+		facts: facts, detached: make(chan struct{}),
 	}, nil
 }
 
@@ -160,12 +189,17 @@ type conformanceConfiguration struct {
 	// Class is set for an uncordoned class only, so a cordoned digest is
 	// what it was before a second class had one.
 	Class string `json:"class,omitempty"`
+	// Held is set only while the backend keeps approvals from its runs, so
+	// a pass over a program that held none, or others, proves nothing for
+	// it.
+	Held *heldApprovals `json:"held_approvals,omitempty"`
 }
 
 // ConfigurationDigest is the stable identity of the configuration a
 // conformance pass proves: the daemon executable, the agent CLI's fixed
 // settings and input format, and every Config field, with the rule file entered by its
-// digest, and an uncordoned class's name.
+// digest, an uncordoned class's name, and the approvals the backend keeps
+// from its runs.
 func (b *Backend) ConfigurationDigest() domain.Digest {
 	if b == nil || b.rules == nil {
 		return ""
@@ -195,6 +229,7 @@ func (b *Backend) ConfigurationDigest() domain.Digest {
 		EndGrace:          int64(b.cfg.EndGrace),
 		EndProofTimeout:   int64(b.cfg.EndProofTimeout),
 		Class:             class,
+		Held:              b.held,
 	})
 	if err != nil {
 		panic(fmt.Sprintf("marshal cordon conformance configuration: %v", err))

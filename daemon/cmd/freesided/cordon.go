@@ -27,7 +27,10 @@ import (
 // conformance probe a cordoned probe launch runs, from a copy of this
 // binary, so the probe is the build the conformance record names; it prints
 // only its report. stand-in is the window that probe captures and types
-// into, which the suite starts outside the launch. supervise is the process that owns one cordoned launch:
+// into, which the suite starts outside the launch. disclaim becomes the
+// program its arguments name, which macOS then charges nothing of this
+// binary's to: it starts a launch where this binary holds an approval.
+// supervise is the process that owns one cordoned launch:
 // the daemon starts it in its own session so the launch outlives a daemon
 // restart. serve is the host launcher, run as a LaunchAgent in a run
 // account's desktop session: it serves the backend and its suite to
@@ -40,6 +43,8 @@ func runCordonMain(args []string) {
 			os.Exit(cordon.RunProbe(args[1:], os.Stdout))
 		case "stand-in":
 			os.Exit(cordon.RunStandIn(args[1:], os.Stdin))
+		case "disclaim":
+			os.Exit(cordon.RunDisclaimed(args[1:], os.Stderr))
 		case "supervise":
 			os.Exit(cordon.RunSupervisor(args[1:]))
 		case "serve":
@@ -50,6 +55,7 @@ func runCordonMain(args []string) {
 	}
 	fmt.Fprintln(os.Stderr, "usage: freesided cordon probe <spec-json>")
 	fmt.Fprintln(os.Stderr, "       freesided cordon stand-in <log>")
+	fmt.Fprintln(os.Stderr, "       freesided cordon disclaim <program> [args]")
 	fmt.Fprintln(os.Stderr, "       freesided cordon supervise <runs-root> <run-id>")
 	fmt.Fprintln(os.Stderr, "       freesided cordon serve -control-root DIR -socket PATH -launch-agent-plist PATH [cordon flags]")
 	fmt.Fprintln(os.Stderr, "       freesided cordon holds -socket PATH")

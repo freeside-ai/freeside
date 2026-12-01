@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
@@ -27,9 +26,11 @@ const simulatorDenial = "  (global-name-prefix \"com.apple.CoreSimulator.\")\n"
 // classTemplate is class's rule file before it is rendered: rules.sb for the
 // cordoned class and the desktop one, and rules.sb without simulatorDenial
 // for the two classes that may use the Simulator. No rule can grant or deny
-// desktop control, which the approvals the launching program holds decide
+// desktop control, which the approvals a run is charged to decide
 // (hostfacts.go), so a desktop class keeps the rules of the class it would
-// otherwise be.
+// otherwise be. What keeps an approved launcher's approvals from a cordoned
+// run is how the run is started (approvals.go); its rules only keep it from
+// the launcher's own program (renderRules).
 func classTemplate(class domain.RunnerBackendClass) (string, error) {
 	switch class {
 	case domain.BackendCordonedHostProcess, domain.BackendUncordonedDesktopHostProcess:
@@ -48,8 +49,19 @@ func classTemplate(class domain.RunnerBackendClass) (string, error) {
 // class's rules with the configuration's rename guards and list-valued inputs
 // rendered in at the marker, in a fixed order. The per-launch paths stay -D
 // parameters (sandboxParams), so two launches of one class under one
-// configuration run identical bytes and RuleDigest names them.
+// configuration run identical bytes and one digest names them.
 func RenderRules(cfg Config, class domain.RunnerBackendClass) ([]byte, error) {
+	return renderRules(cfg, class, "")
+}
+
+// renderRules is RenderRules, and with a launcher, the symlink-free path of an
+// approved program, the rules that keep a run from that program. macOS charges
+// an approval to a program by its path, so a run that could start this one, or
+// put it somewhere else under its own file, would hold what it holds.
+//
+// Tier A: without these rules a run started without the launcher's approvals
+// takes them back by starting the launcher.
+func renderRules(cfg Config, class domain.RunnerBackendClass, launcher string) ([]byte, error) {
 	template, err := classTemplate(class)
 	if err != nil {
 		return nil, err
@@ -65,7 +77,7 @@ func RenderRules(cfg Config, class domain.RunnerBackendClass) ([]byte, error) {
 	b.WriteString(";; one of these would bring a denied path out under another name. A literal\n")
 	b.WriteString(";; denies the directory's own rename, mode, and ACL; its entries stay open.\n")
 	b.WriteString("(deny file-write*")
-	for _, dir := range renameGuards(cfg) {
+	for _, dir := range renameGuards(cfg, launcher) {
 		fmt.Fprintf(&b, "\n  (literal %s)", sbString(dir))
 	}
 	b.WriteString(")\n\n")
@@ -84,6 +96,11 @@ func RenderRules(cfg Config, class domain.RunnerBackendClass) ([]byte, error) {
 		}
 		b.WriteString(")\n")
 	}
+	if launcher != "" {
+		b.WriteString("\n;; The program whose approvals the run is kept from. A run can't start,\n")
+		b.WriteString(";; read, copy, link, or replace it.\n")
+		fmt.Fprintf(&b, "(deny process-exec* file-read-data file-write*\n  (literal %s))\n", sbString(launcher))
+	}
 	b.WriteString(tail)
 	return []byte(b.String()), nil
 }
@@ -95,8 +112,9 @@ var homePath = regexp.MustCompile(`\(param "HOME(?:_RE)?"\) "(/[^"]+)"`)
 // (rules.sb's HOME-relative paths and the configured paths), up to but not
 // including /, and the configured paths themselves, which are the bases of
 // the regex denials. The HOME-relative paths are read from rules.sb, so a
-// denial added there is guarded without a second list to keep in step.
-func renameGuards(cfg Config) []string {
+// denial added there is guarded without a second list to keep in step. A
+// launcher's own directories are guarded too, when there is one.
+func renameGuards(cfg Config, launcher string) []string {
 	guarded := map[string]bool{}
 	above := func(path string) {
 		for dir := filepath.Dir(path); dir != "/"; dir = filepath.Dir(dir) {
@@ -110,16 +128,10 @@ func renameGuards(cfg Config) []string {
 		guarded[path] = true
 		above(path)
 	}
-	return slices.Sorted(maps.Keys(guarded))
-}
-
-// RuleDigest names the rule file a launch of class under cfg runs.
-func RuleDigest(cfg Config, class domain.RunnerBackendClass) (string, error) {
-	rules, err := RenderRules(cfg, class)
-	if err != nil {
-		return "", err
+	if launcher != "" {
+		above(launcher)
 	}
-	return contentaddr.Sum(rules), nil
+	return slices.Sorted(maps.Keys(guarded))
 }
 
 // sbString quotes s as a Seatbelt string literal. Seatbelt's reader takes

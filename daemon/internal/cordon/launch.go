@@ -311,7 +311,7 @@ func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 		return LaunchResult{}, err
 	}
 	// Whatever RequireProof says: an approval the launching program holds
-	// reaches the run whether or not a pass declared the class.
+	// reaches the run unless a declared pass proved it doesn't.
 	if err := b.approvalRefusal(b.class); err != nil {
 		return LaunchResult{}, err
 	}
@@ -335,12 +335,16 @@ func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 	}
 	sim, simEnv := b.simulatorPart(req.RunID)
 	env := append(agentEnv(b.cfg, l), simEnv...)
+	// The seed can take minutes, and the approvals may have changed since.
+	if err := b.approvalRefusal(b.class); err != nil {
+		return LaunchResult{}, err
+	}
 	token := req.Token.Reveal()
 	defer clear(token)
 	return b.supervise(ctx, l, supervisorRequest{
 		RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
 		Program: supervisedProcess{
-			Argv: confinedArgv(b.cfg, l, b.cfg.AgentCLI, agentArgs(req.Args)...),
+			Argv: b.programArgv(l, b.cfg.AgentCLI, agentArgs(req.Args)...),
 			Dir:  l.worktree,
 			Env:  env,
 		},
@@ -440,7 +444,7 @@ func (b *Backend) prepare(l layout) error {
 			return fmt.Errorf("cordon: create %s: %w", dir, err)
 		}
 	}
-	if err := writeCommitPlanShim(l.tools, b.daemonPath); err != nil {
+	if err := b.writeCommitPlanTool(l); err != nil {
 		return err
 	}
 	files := []struct {
@@ -518,6 +522,19 @@ func writeExclusive(path string, body []byte) error {
 		return fmt.Errorf("cordon: write %s: %w", path, err)
 	}
 	return nil
+}
+
+// writeCommitPlanTool gives the launch its commit-plan command. A launch
+// kept from the launcher's program can't run it, so it gets its own copy.
+func (b *Backend) writeCommitPlanTool(l layout) error {
+	program := b.daemonPath
+	if b.held != nil {
+		program = filepath.Join(l.tools, "freesided")
+		if err := stageProbe(b.daemonPath, b.daemonDigest, program); err != nil {
+			return fmt.Errorf("cordon: copy the commit-plan command: %w", err)
+		}
+	}
+	return writeCommitPlanShim(l.tools, program)
 }
 
 // writeCommitPlanShim places an executable freeside-commit-plan wrapper in the
