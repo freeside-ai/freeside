@@ -62,14 +62,21 @@ func TestPairingCodeRenewsRunningDaemon(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	// Go's transport can park a spare connection that never sends a request,
+	// and http.Server.Shutdown counts such a connection as busy for five
+	// seconds, the whole ServerShutdownBudget. Cleanups run last-registered
+	// first, so this client's idle connections close before h.Close.
+	transport := &http.Transport{}
+	t.Cleanup(transport.CloseIdleConnections)
+	client := &http.Client{Transport: transport}
 	// The production control and Signet handlers are real. Only the parked
 	// workflow is a fixture; this test is not live campaign acceptance.
 	if _, err := h.Workflow.Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
-	beforeHealth := pairingTestHealth(t, h.Readiness().APIURL)
+	beforeHealth := pairingTestHealth(t, client, h.Readiness().APIURL)
 	workflow := h.Workflow
-	original := pairingTestRedeem(t, h.Readiness().APIURL, h.Readiness().PairingCode)
+	original := pairingTestRedeem(t, client, h.Readiness().APIURL, h.Readiness().PairingCode)
 	mint := func() pairingCodeResult {
 		t.Helper()
 		before := pairingTestWorkflow(t, h.Store)
@@ -91,7 +98,7 @@ func TestPairingCodeRenewsRunningDaemon(t *testing.T) {
 		if after := pairingTestWorkflow(t, h.Store); !reflect.DeepEqual(before, after) {
 			t.Fatal("mint changed workflow state, commands or client revision")
 		}
-		if h.Workflow != workflow || !reflect.DeepEqual(pairingTestHealth(t, result.APIURL), beforeHealth) {
+		if h.Workflow != workflow || !reflect.DeepEqual(pairingTestHealth(t, client, result.APIURL), beforeHealth) {
 			t.Fatal("mint replaced the workflow or daemon")
 		}
 		return result
@@ -100,11 +107,11 @@ func TestPairingCodeRenewsRunningDaemon(t *testing.T) {
 	clockMu.Lock()
 	now = now.Add(10 * time.Minute)
 	clockMu.Unlock()
-	pairingTestRejected(t, expired.APIURL, expired.PairingCode)
+	pairingTestRejected(t, client, expired.APIURL, expired.PairingCode)
 	fresh := mint()
-	pairingTestRejected(t, expired.APIURL, expired.PairingCode)
-	pairingTestRejected(t, fresh.APIURL, h.Readiness().PairingCode)
-	preview := pairingTestPost(t, fresh.APIURL+"/pairing/preview", fresh.PairingCode)
+	pairingTestRejected(t, client, expired.APIURL, expired.PairingCode)
+	pairingTestRejected(t, client, fresh.APIURL, h.Readiness().PairingCode)
+	preview := pairingTestPost(t, client, fresh.APIURL+"/pairing/preview", fresh.PairingCode)
 	if preview.StatusCode != http.StatusOK {
 		t.Fatalf("preview status = %d", preview.StatusCode)
 	}
@@ -115,18 +122,18 @@ func TestPairingCodeRenewsRunningDaemon(t *testing.T) {
 	if facts.CodeExpiresAt != fresh.ExpiresAt {
 		t.Fatal("preview expiry differs from mint result")
 	}
-	second := pairingTestRedeem(t, fresh.APIURL, fresh.PairingCode)
-	pairingTestRejected(t, fresh.APIURL, fresh.PairingCode)
-	pairingTestAuth(t, fresh.APIURL, original.DeviceToken, http.StatusOK)
-	pairingTestAuth(t, fresh.APIURL, second.DeviceToken, http.StatusOK)
+	second := pairingTestRedeem(t, client, fresh.APIURL, fresh.PairingCode)
+	pairingTestRejected(t, client, fresh.APIURL, fresh.PairingCode)
+	pairingTestAuth(t, client, fresh.APIURL, original.DeviceToken, http.StatusOK)
+	pairingTestAuth(t, client, fresh.APIURL, second.DeviceToken, http.StatusOK)
 	if _, err := h.Attention.Revoke(ctx, second.Device.Device.ID, original.Device.Device.ID); err != nil {
 		t.Fatal(err)
 	}
 	_ = mint()
-	pairingTestAuth(t, fresh.APIURL, original.DeviceToken, http.StatusUnauthorized)
-	pairingTestAuth(t, fresh.APIURL, second.DeviceToken, http.StatusOK)
+	pairingTestAuth(t, client, fresh.APIURL, original.DeviceToken, http.StatusUnauthorized)
+	pairingTestAuth(t, client, fresh.APIURL, second.DeviceToken, http.StatusOK)
 
-	response := pairingTestPost(t, fresh.APIURL+"/pairing-code", "unused")
+	response := pairingTestPost(t, client, fresh.APIURL+"/pairing-code", "unused")
 	if response.StatusCode != http.StatusNotFound {
 		t.Fatalf("network API exposed host mint route: HTTP %d", response.StatusCode)
 	}
@@ -180,7 +187,7 @@ func pairingTestWorkflow(t *testing.T, st *store.Store) any {
 	return snapshot
 }
 
-func pairingTestPost(t *testing.T, url, code string) *http.Response {
+func pairingTestPost(t *testing.T, client *http.Client, url, code string) *http.Response {
 	t.Helper()
 	payload := map[string]string{"pairing_code": code}
 	if strings.HasSuffix(url, "/pairing") {
@@ -190,7 +197,7 @@ func pairingTestPost(t *testing.T, url, code string) *http.Response {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := http.Post(url, "application/json", bytes.NewReader(body)) //nolint:gosec // fixture-owned loopback endpoint
+	response, err := client.Post(url, "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,9 +205,9 @@ func pairingTestPost(t *testing.T, url, code string) *http.Response {
 	return response
 }
 
-func pairingTestRedeem(t *testing.T, endpoint, code string) signet.PairingGrant {
+func pairingTestRedeem(t *testing.T, client *http.Client, endpoint, code string) signet.PairingGrant {
 	t.Helper()
-	response := pairingTestPost(t, endpoint+"/pairing", code)
+	response := pairingTestPost(t, client, endpoint+"/pairing", code)
 	if response.StatusCode != http.StatusCreated {
 		t.Fatalf("pairing status = %d", response.StatusCode)
 	}
@@ -211,24 +218,24 @@ func pairingTestRedeem(t *testing.T, endpoint, code string) signet.PairingGrant 
 	return grant
 }
 
-func pairingTestRejected(t *testing.T, endpoint, code string) {
+func pairingTestRejected(t *testing.T, client *http.Client, endpoint, code string) {
 	t.Helper()
 	for _, path := range []string{"/pairing/preview", "/pairing"} {
-		response := pairingTestPost(t, endpoint+path, code)
+		response := pairingTestPost(t, client, endpoint+path, code)
 		if response.StatusCode != http.StatusForbidden {
 			t.Fatalf("%s accepted an expired or consumed code: HTTP %d", path, response.StatusCode)
 		}
 	}
 }
 
-func pairingTestAuth(t *testing.T, endpoint, token string, want int) {
+func pairingTestAuth(t *testing.T, client *http.Client, endpoint, token string, want int) {
 	t.Helper()
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, endpoint+"/sync/revision", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	request.Header.Set("Authorization", "Bearer "+token)
-	response, err := http.DefaultClient.Do(request)
+	response, err := client.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,9 +245,9 @@ func pairingTestAuth(t *testing.T, endpoint, token string, want int) {
 	}
 }
 
-func pairingTestHealth(t *testing.T, endpoint string) signet.HealthResponse {
+func pairingTestHealth(t *testing.T, client *http.Client, endpoint string) signet.HealthResponse {
 	t.Helper()
-	response, err := http.Get(endpoint + "/health")
+	response, err := client.Get(endpoint + "/health")
 	if err != nil {
 		t.Fatal(err)
 	}
