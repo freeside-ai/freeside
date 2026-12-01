@@ -601,9 +601,11 @@ func (a appleBackend) Publish(
 		if probe == nil {
 			probe = probeRegistry
 		}
-		var retained bool
-		var lookupErr error
-		registryContainer, registryToken, retained, lookupErr = a.findRetainedRegistry(
+		// This invocation verifies but does not create a retained service,
+		// so its id and token stay out of the variables cleanup deletes
+		// from, and a failed or canceled readiness wait leaves the registry
+		// and its memory reservation for every recorded reference (#3816).
+		_, retainedToken, retained, lookupErr := a.findRetainedRegistry(
 			ctx, spec.LocalRegistryPort,
 		)
 		if lookupErr != nil {
@@ -611,6 +613,9 @@ func (a appleBackend) Publish(
 		}
 		probeErr := probe(ctx, registryURL)
 		if retained {
+			// Keep the owner label for the build record.
+			registryOwner = retainedToken
+			reusedRegistry = true
 			if probeErr != nil {
 				wait := a.waitRegistry
 				if wait == nil {
@@ -622,13 +627,6 @@ func (a appleBackend) Publish(
 						registry, errors.Join(probeErr, waitErr))
 				}
 			}
-			// This invocation verified but did not create the retained
-			// service, so it must not inherit cleanup ownership.
-			// Keep the owner label for the build record.
-			registryOwner = registryToken
-			registryContainer = ""
-			registryToken = ""
-			reusedRegistry = true
 		} else if err := a.releaseRegistry(ctx, spec.LocalRegistryPort); err != nil {
 			// The listing found no registry for the port, which proves one an
 			// earlier build started gone.
