@@ -1806,6 +1806,88 @@ func TestApplePublishPreservesStoppedRegistryWhenRestartFails(t *testing.T) {
 	}
 }
 
+// A build only reuses a retained registry: when the registry doesn't
+// answer in time, or the build is canceled while it waits, the registry and
+// its memory reservation stay for every recorded reference on the port.
+func TestApplePublishKeepsRetainedRegistryWhenWaitFails(t *testing.T) {
+	t.Parallel()
+	const port = 5101
+	const id = "stopped-registry-id"
+	for _, tc := range []struct {
+		name string
+		wait func(ctx context.Context, cancel context.CancelFunc) error
+	}{
+		{name: "wait fails", wait: func(context.Context, context.CancelFunc) error {
+			return errors.New("registry did not answer")
+		}},
+		{name: "wait canceled", wait: func(ctx context.Context, cancel context.CancelFunc) error {
+			cancel()
+			return ctx.Err()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			stopped := registryContainer(id, "retained-token", port)
+			stopped.Status.State = "stopped"
+			var listed containerInspect
+			listed.ID = id
+			listed.Configuration.ID = id
+			runner := &recordingRunner{run: func(spec commandSpec) (commandOutput, error) {
+				switch {
+				case slices.Equal(spec.Args, []string{"list", "--all", "--format", "json"}):
+					return containerInspectOutput(listed), nil
+				case slices.Equal(spec.Args, []string{"inspect", id}):
+					return containerInspectOutput(stopped), nil
+				case slices.Equal(spec.Args, []string{"start", id}):
+					stopped.Status.State = "running"
+					return commandOutput{}, nil
+				default:
+					return commandOutput{}, nil
+				}
+			}}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			lockDir := t.TempDir()
+			memory := &fakeRegistryMemory{}
+			published, err := (appleBackend{
+				containerPath: "container", runner: runner,
+				registryLockDir: lockDir, registryMemory: memory,
+				probeRegistry: func(context.Context, string) error {
+					return errors.New("registry is not running")
+				},
+				waitRegistry: func(waitCtx context.Context, _ string) error {
+					return tc.wait(waitCtx, cancel)
+				},
+			}).Publish(ctx, publishSpec{
+				LocalRef: "project:local", Digest: testImageDigest,
+				ImageName: "project", RefTag: "v2", LocalRegistryPort: port,
+			})
+			if err == nil || !strings.Contains(err.Error(), "is not ready") || published.Ref != "" {
+				t.Fatalf("Publish = %q, %v; want a not-ready refusal", published.Ref, err)
+			}
+			for _, call := range runner.specs {
+				if call.Args[0] == "delete" {
+					t.Fatalf("Publish deleted the retained registry: %q", call.Args)
+				}
+			}
+			if want := []string{fmt.Sprintf("reserve %d", port)}; !slices.Equal(memory.calls, want) {
+				t.Fatalf("registry memory calls = %q, want %q", memory.calls, want)
+			}
+			// Refuse at once rather than wait, so a held lease fails the test
+			// instead of hanging it.
+			release, err := acquireHostLease(t.Context(),
+				filepath.Join(lockDir, fmt.Sprintf("%d.lock", port)), "local registry port",
+				func() (func(), error) { return nil, errors.New("lease busy") })
+			if err != nil {
+				t.Fatalf("port lease still held after Publish: %v", err)
+			}
+			if err := release(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestApplePublishRejectsForeignLocalRegistry(t *testing.T) {
 	t.Parallel()
 	runner := &recordingRunner{run: func(spec commandSpec) (commandOutput, error) {
