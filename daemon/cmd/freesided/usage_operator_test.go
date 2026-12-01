@@ -184,7 +184,7 @@ func TestClientUsageCommandsDriveCollection(t *testing.T) {
 	})
 	seedUsagePools(t, h.Store)
 	client := usageClient{
-		t: t, api: h.Readiness().APIURL, grant: pairingTestRedeem(t, h.Readiness().APIURL, h.Readiness().PairingCode),
+		t: t, api: h.Readiness().APIURL, grant: pairingTestRedeem(t, http.DefaultClient, h.Readiness().APIURL, h.Readiness().PairingCode),
 	}
 	staleAge := 2 * defaultDoctorInterval
 
