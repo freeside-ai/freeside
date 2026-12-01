@@ -3,6 +3,7 @@ package ward
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -347,6 +348,103 @@ func TestProjectImageRoomRefusesForeignRuntimeIdentity(t *testing.T) {
 	defer runtime.mu.Unlock()
 	if _, exists := runtime.ctrs["foreign-container"]; !exists {
 		t.Fatal("foreign container was deleted")
+	}
+}
+
+// cidfileArg returns the --cidfile path a room passed to the runtime CLI.
+func cidfileArg(args []string) string {
+	for index := 0; index+1 < len(args); index++ {
+		if args[index] == "--cidfile" {
+			return args[index+1]
+		}
+	}
+	return ""
+}
+
+// An unbound room's cidfile sits in a fresh private directory, not loose in
+// the shared temporary directory, where another local user could plant a
+// symlink at the name before the CLI writes it.
+func TestProjectImageRoomKeepsTheCIDFileInPrivateScratch(t *testing.T) {
+	shared := t.TempDir()
+	if err := os.Chmod(shared, 0o755); err != nil { //nolint:gosec // models a world-readable shared temp directory
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", shared)
+	runtime := newFakeRuntime(t)
+	var parents []string
+	runner := func(_ context.Context, _ string, args []string, _ int64) (verify.StepResult, error) {
+		cidPath := cidfileArg(args)
+		parent := filepath.Dir(cidPath)
+		info, err := os.Lstat(parent)
+		if err != nil {
+			return verify.StepResult{}, err
+		}
+		if !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+			t.Errorf("cidfile parent %s mode = %s, want a private directory", parent, info.Mode())
+		}
+		parents = append(parents, parent)
+		id := fmt.Sprintf("verification-%d", len(parents))
+		if err := os.WriteFile(cidPath, []byte(id+"\n"), 0o600); err != nil {
+			return verify.StepResult{}, err
+		}
+		owner := strings.TrimPrefix(args[slices.Index(args, "--label")+1], ownershipLabelKey+"=")
+		runtime.mu.Lock()
+		runtime.ctrs[id] = &fakeCtr{spec: ContainerSpec{
+			Labels: []Label{{Key: ownershipLabelKey, Value: owner}},
+		}, stopped: true, created: "created-" + id}
+		runtime.mu.Unlock()
+		return verify.StepResult{}, nil
+	}
+	room := newProjectImageRoom(
+		"container", verificationProjectImage(t, []string{"prepare"}), runtime,
+		runner, nil, verify.DefaultMaxRoomOutputBytes,
+		DefaultLaunchSize(LaunchVerification),
+	)
+	if _, err := room.Run(t.Context(), t.TempDir(), []string{"verify"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(parents) == 0 {
+		t.Fatal("runner never ran")
+	}
+	for _, parent := range parents {
+		if parent == shared || filepath.Clean(parent) == filepath.Clean(os.TempDir()) {
+			t.Fatalf("cidfile parent = %s, want a private directory beneath it", parent)
+		}
+		if _, err := os.Lstat(parent); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("cidfile scratch %s left behind: %v", parent, err)
+		}
+	}
+}
+
+// A cidfile swapped for a symlink is not read through: the call fails as an
+// identity error and the link's target keeps its bytes.
+func TestProjectImageRoomRefusesASubstitutedCIDFile(t *testing.T) {
+	t.Parallel()
+	outside := filepath.Join(t.TempDir(), "target")
+	if err := os.WriteFile(outside, []byte("verification-1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runtime := newFakeRuntime(t)
+	runner := func(_ context.Context, _ string, args []string, _ int64) (verify.StepResult, error) {
+		owner := strings.TrimPrefix(args[slices.Index(args, "--label")+1], ownershipLabelKey+"=")
+		runtime.mu.Lock()
+		runtime.ctrs["verification-1"] = &fakeCtr{spec: ContainerSpec{
+			Labels: []Label{{Key: ownershipLabelKey, Value: owner}},
+		}, stopped: true, created: "created-verification-1"}
+		runtime.mu.Unlock()
+		return verify.StepResult{}, os.Symlink(outside, cidfileArg(args))
+	}
+	room := newProjectImageRoom(
+		"container", verificationProjectImage(t, []string{"prepare"}), runtime,
+		runner, nil, verify.DefaultMaxRoomOutputBytes,
+		DefaultLaunchSize(LaunchVerification),
+	)
+	if _, err := room.Run(t.Context(), t.TempDir(), []string{"verify"}); err == nil {
+		t.Fatal("a symlinked cidfile was accepted")
+	}
+	body, err := os.ReadFile(outside) //nolint:gosec // test fixture path
+	if err != nil || string(body) != "verification-1\n" {
+		t.Fatalf("outside file = %q, %v; want it untouched", body, err)
 	}
 }
 

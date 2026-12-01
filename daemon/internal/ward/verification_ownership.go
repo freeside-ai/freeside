@@ -83,6 +83,11 @@ func (o *VerificationOwnership) begin(ctx context.Context, binding verificationO
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, "", nil, err
 	}
+	// The run directory holds the call's cidfile, so it must be private even
+	// when it predates this call.
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+		return nil, "", nil, errors.Join(err, errors.New("verification run directory must be a private directory"))
+	}
 	if _, err := os.Lstat(filepath.Join(dir, "stopped")); err == nil {
 		return nil, "", nil, context.Canceled
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -90,6 +95,12 @@ func (o *VerificationOwnership) begin(ctx context.Context, binding verificationO
 	}
 	binding.Owner = owner
 	name := verificationRunKey(domain.RunID(owner.Value))
+	cidPath := filepath.Join(dir, name+".cid")
+	// Refused before the record is written, so a refused call leaves no
+	// record, live entry, or container.
+	if err := refuseExistingCIDFile(cidPath); err != nil {
+		return nil, "", nil, err
+	}
 	path := filepath.Join(dir, name+".json")
 	if err := writeVerificationOwner(path, binding); err != nil {
 		return nil, "", nil, err
@@ -106,7 +117,7 @@ func (o *VerificationOwnership) begin(ctx context.Context, binding verificationO
 		binding.CommandJoined = joined
 		return writeVerificationOwner(path, binding)
 	}
-	return callCtx, filepath.Join(dir, name+".cid"), finish, nil
+	return callCtx, cidPath, finish, nil
 }
 
 func writeVerificationOwner(path string, record verificationOwner) error {
