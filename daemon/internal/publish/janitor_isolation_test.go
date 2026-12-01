@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1416,5 +1417,237 @@ func TestInstallationJanitorFailedAttemptLimitStopsThePass(t *testing.T) {
 	defer examinedMu.Unlock()
 	if examined[501] != 1 || examined[601] != 0 {
 		t.Errorf("enumerations = %v, want only registration 501", examined)
+	}
+}
+
+// janitorClock is a clock the test advances between passes. Only the test's
+// goroutine reads and writes it: every pass runs synchronously.
+type janitorClock struct{ now time.Time }
+
+func (c *janitorClock) read() time.Time { return c.now }
+
+func newClockedJanitor(
+	t *testing.T,
+	server *httptest.Server,
+	recorder publish.JanitorRecorder,
+	clock *janitorClock,
+	maxRemovals int,
+) *publish.InstallationJanitor {
+	t.Helper()
+	janitor, err := publish.NewInstallationJanitor(
+		publicJanitorKeystore(t),
+		server.Client(),
+		server.URL,
+		publicAuthority(),
+		recorder,
+		&captureMintRecorder{},
+		newMemoryMintHolds(),
+		clock.read,
+		maxRemovals,
+	)
+	if err != nil {
+		t.Fatalf("NewInstallationJanitor: %v", err)
+	}
+	return janitor
+}
+
+// TestInstallationJanitorBacksOffAFailingRemoval is the regression for #289:
+// a delete GitHub never accepts used to be retried, and audited, on every
+// pass, so one stuck installation grew the shared journal without bound.
+func TestInstallationJanitorBacksOffAFailingRemoval(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	deletes := 0
+	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/app/installations":
+			_, _ = io.WriteString(w, `[{"id":701,"app_id":501,"target_id":201,"account":{"login":"unknown-one","id":201}}]`)
+		case r.Method == http.MethodDelete && r.URL.Path == "/app/installations/701":
+			mu.Lock()
+			deletes++
+			mu.Unlock()
+			http.Error(w, "server error", http.StatusInternalServerError)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	})))
+	defer srv.Close()
+
+	clock := &janitorClock{now: fixtureTime}
+	recorder := &removalRecorder{}
+	janitor := newClockedJanitor(t, srv, recorder, clock, 10)
+	for pass := range 120 {
+		if err := janitor.RunScheduledPass(context.Background()); err != nil {
+			t.Fatalf("pass %d: %v", pass, err)
+		}
+		clock.now = clock.now.Add(30 * time.Second)
+	}
+
+	// A 1-minute base that doubles up to a 1-hour cap attempts at 0, 1, 3,
+	// 7, 15, and 31 minutes inside the hour these passes span.
+	const wantAttempts = 6
+	mu.Lock()
+	gotDeletes := deletes
+	mu.Unlock()
+	if gotDeletes != wantAttempts {
+		t.Errorf("delete requests = %d, want %d", gotDeletes, wantAttempts)
+	}
+	if got := len(recorder.snapshot()); got != wantAttempts {
+		t.Errorf("audit entries = %d, want %d", got, wantAttempts)
+	}
+	// The last pass deferred the removal; its fault still carries GitHub's
+	// refusal, not only the deferral.
+	faults := janitor.RegistrationFaults()
+	var apiErr *publish.APIError
+	if len(faults) != 1 || faults[0].RegistrationID != 501 ||
+		!strings.Contains(faults[0].Err.Error(), "installation 701") ||
+		!errors.As(faults[0].Err, &apiErr) || apiErr.Status != http.StatusInternalServerError {
+		t.Fatalf("faults = %+v, want registration 501 naming the deferred installation 701 and its 500", faults)
+	}
+	if janitor.ActiveFor(501) {
+		t.Error("a registration with a deferred removal reported coverage")
+	}
+}
+
+// TestInstallationJanitorDeferredRemovalSpendsNoBudget pins that a removal
+// waiting out its backoff sends nothing, records nothing, and leaves the
+// pass's removal budget to the installations that are due.
+func TestInstallationJanitorDeferredRemovalSpendsNoBudget(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var deletes []string
+	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/app/installations":
+			_, _ = io.WriteString(w, `[
+				{"id":701,"app_id":501,"target_id":201,"account":{"login":"stuck","id":201}},
+				{"id":702,"app_id":501,"target_id":202,"account":{"login":"removable","id":202}}
+			]`)
+		case r.Method == http.MethodDelete:
+			mu.Lock()
+			deletes = append(deletes, r.URL.Path)
+			mu.Unlock()
+			if r.URL.Path == "/app/installations/701" {
+				http.Error(w, "server error", http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	})))
+	defer srv.Close()
+
+	clock := &janitorClock{now: fixtureTime}
+	recorder := &removalRecorder{}
+	janitor := newClockedJanitor(t, srv, recorder, clock, 1)
+	for range 2 {
+		if err := janitor.RunScheduledPass(context.Background()); err != nil {
+			t.Fatalf("RunScheduledPass: %v", err)
+		}
+		clock.now = clock.now.Add(30 * time.Second)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{"/app/installations/701", "/app/installations/702"}
+	if !slices.Equal(deletes, want) {
+		t.Errorf("deletes = %v, want %v: the deferred removal must leave the bound to its sibling", deletes, want)
+	}
+	if got := len(recorder.snapshot()); got != len(want) {
+		t.Errorf("audit entries = %d, want %d", got, len(want))
+	}
+	faults := janitor.RegistrationFaults()
+	if len(faults) != 1 || !strings.Contains(faults[0].Err.Error(), "installation 701") {
+		t.Fatalf("faults = %+v, want one naming the deferred installation 701", faults)
+	}
+}
+
+// TestInstallationJanitorClearsBackoffWhenTheRemovalResolves pins that an
+// installation the forge stops listing, or one whose removal succeeds, starts
+// again at the base delay when it next fails.
+func TestInstallationJanitorClearsBackoffWhenTheRemovalResolves(t *testing.T) {
+	t.Parallel()
+	for _, resolve := range []string{"unlisted", "deleted"} {
+		t.Run(resolve, func(t *testing.T) {
+			t.Parallel()
+			var mu sync.Mutex
+			listed, failing := true, true
+			deletes := 0
+			srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/app/installations":
+					if !listed {
+						_, _ = io.WriteString(w, `[]`)
+						return
+					}
+					_, _ = io.WriteString(w, `[{"id":701,"app_id":501,"target_id":201,"account":{"login":"unknown-one","id":201}}]`)
+				case r.Method == http.MethodDelete && r.URL.Path == "/app/installations/701":
+					deletes++
+					if failing {
+						http.Error(w, "server error", http.StatusInternalServerError)
+						return
+					}
+					w.WriteHeader(http.StatusNoContent)
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				}
+			})))
+			defer srv.Close()
+
+			clock := &janitorClock{now: fixtureTime}
+			janitor := newClockedJanitor(t, srv, &removalRecorder{}, clock, 10)
+			pass := func() {
+				t.Helper()
+				if err := janitor.RunScheduledPass(context.Background()); err != nil {
+					t.Fatalf("RunScheduledPass: %v", err)
+				}
+			}
+			set := func(nextListed, nextFailing bool) {
+				mu.Lock()
+				listed, failing = nextListed, nextFailing
+				mu.Unlock()
+			}
+			count := func() int {
+				mu.Lock()
+				defer mu.Unlock()
+				return deletes
+			}
+
+			// Three failures push the next attempt seven minutes out.
+			for _, at := range []time.Duration{0, time.Minute, 3 * time.Minute} {
+				clock.now = fixtureTime.Add(at)
+				pass()
+			}
+			if got := count(); got != 3 {
+				t.Fatalf("deletes = %d after three due attempts, want 3", got)
+			}
+			clock.now = fixtureTime.Add(4 * time.Minute)
+			switch resolve {
+			case "unlisted":
+				set(false, true)
+				pass()
+			case "deleted":
+				// Not due yet; jump to when it is, and let it succeed.
+				clock.now = fixtureTime.Add(7 * time.Minute)
+				set(true, false)
+				pass()
+			}
+			resolvedAt := clock.now
+			before := count()
+
+			// It reappears and fails again: the first attempt is immediate,
+			// and the second waits only the base minute.
+			set(true, true)
+			clock.now = resolvedAt.Add(30 * time.Second)
+			pass()
+			clock.now = clock.now.Add(time.Minute)
+			pass()
+			if got := count() - before; got != 2 {
+				t.Errorf("deletes after the removal resolved = %d, want 2 at the base delay", got)
+			}
+		})
 	}
 }

@@ -635,66 +635,188 @@ func TestQuarantinedInstallationIsDeletedRatherThanRetrustedAfterRestart(t *test
 
 func ptrInt64(value int64) *int64 { return &value }
 
-// TestOversizedJournalIsRefusedBeforeItIsWritten pins the brick a refute-first
-// pass demonstrated. The observed repository set rides the audit entry and is
-// sized by the account being reconciled, which is the untrusted side of this
-// boundary, so a journal could be written past the size it can be read at. That
-// would deny every registration and could not be repaired by the daemon itself,
-// so the write has to fail first, leaving the previous journal readable.
-func TestOversizedJournalIsRefusedBeforeItIsWritten(t *testing.T) {
-	t.Parallel()
-	dir, store := newDocumentStore(t, operatorDocument(operatorBinding(701, fixtureRepositoryID)))
+const (
+	journalArchiveFileName = "installation-janitor-journal.archive.json"
+	journalLimit           = 8 << 20
+)
 
-	// The janitor caps grant enumeration at 10,000 repository IDs, so a handful
-	// of drifted installations reach the journal's bound on their own.
-	observed := make([]int64, 10_000)
-	for index := range observed {
-		observed[index] = int64(index + 1)
+// ascendingRepositoryIDs is a valid observed set of n repository IDs.
+func ascendingRepositoryIDs(n int) []int64 {
+	ids := make([]int64, n)
+	for index := range ids {
+		ids[index] = int64(index + 1)
 	}
-	entry := map[string]any{
-		"action":                  "removal",
-		"requested_at":            fixtureTime.UTC().Format(time.RFC3339Nano),
-		"registration_id":         501,
-		"installation_id":         702,
-		"account_id":              101,
-		"reason":                  string(publish.InstallationRemovalUnbound),
-		"observed_repository_ids": observed,
+	return ids
+}
+
+// writeNearlyFullJournal writes a valid journal one removal entry short of
+// the cap: installation 701 is quarantined, its quarantine entry is the
+// oldest, and removal entries for installations 100000, 100001, and so on
+// follow, each carrying observed repository IDs. It returns the payload.
+func writeNearlyFullJournal(t *testing.T, dir string, observed []int64) []byte {
+	t.Helper()
+	entry := func(action string, installationID int64) map[string]any {
+		return map[string]any{
+			"action":                  action,
+			"requested_at":            fixtureTime.UTC().Format(time.RFC3339Nano),
+			"registration_id":         501,
+			"installation_id":         installationID,
+			"account_id":              101,
+			"reason":                  string(publish.InstallationRemovalGrantDrift),
+			"observed_repository_ids": observed,
+		}
 	}
-	encode := func(count int) []byte {
+	encode := func(removals int) []byte {
 		t.Helper()
+		entries := []map[string]any{entry("quarantine", 701)}
+		for index := range removals {
+			// Six digits throughout, so every removal entry encodes to the
+			// same length.
+			entries = append(entries, entry("removal", int64(100_000+index)))
+		}
 		encoded, err := json.MarshalIndent(map[string]any{
-			"version":     1,
-			"quarantined": []any{},
-			"entries":     slices.Repeat([]map[string]any{entry}, count),
+			"version": 1,
+			"quarantined": []map[string]any{{
+				"registration_id": 501,
+				"installation_id": 701,
+				"recorded_at":     fixtureTime.UTC().Format(time.RFC3339Nano),
+			}},
+			"entries": entries,
 		}, "", "  ")
 		if err != nil {
 			t.Fatalf("encode journal: %v", err)
 		}
 		return append(encoded, '\n')
 	}
-	// The encoding grows by the same number of bytes per entry, so two small
+	// The encoding grows by the same number of bytes per removal, so two small
 	// encodings size the journal instead of re-encoding it on every append.
-	const limit = 8 << 20
 	one := len(encode(1))
 	perEntry := len(encode(2)) - one
 	// One entry short of the bound, so the store can still read it and the next
 	// record is what crosses the line.
-	count := 1 + (limit-1-one)/perEntry
-	payload := encode(count)
-	if len(payload) != one+(count-1)*perEntry || len(payload) >= limit || len(payload)+perEntry < limit {
-		t.Fatalf("journal of %d entries is %d bytes; want under %d and within one entry (%d bytes) of it",
-			count, len(payload), limit, perEntry)
+	removals := 1 + (journalLimit-1-one)/perEntry
+	payload := encode(removals)
+	if len(payload) != one+(removals-1)*perEntry || len(payload) >= journalLimit ||
+		len(payload)+perEntry < journalLimit {
+		t.Fatalf("journal of %d removals is %d bytes; want under %d and within one entry (%d bytes) of it",
+			removals, len(payload), journalLimit, perEntry)
 	}
 	if err := os.WriteFile(filepath.Join(dir, journalFileName), payload, 0o600); err != nil {
 		t.Fatalf("write journal: %v", err)
 	}
+	return payload
+}
 
-	record := removalRecord(701, publish.InstallationRemovalGrantDrift)
-	record.ObservedRepositoryIDs = observed
+func decodeJournalFile(t *testing.T, path string) journalOnDisk {
+	t.Helper()
+	payload, err := os.ReadFile(path) //nolint:gosec // test-owned path under t.TempDir
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var journal journalOnDisk
+	if err := strictjson.Decode(payload, &journal, strictjson.RejectInvalidUTF8, strictjson.NoLimit); err != nil {
+		t.Fatalf("decode %s: %v", path, err)
+	}
+	return journal
+}
+
+// TestRecordRotatesAFullJournal is the regression for #289: a journal that
+// reached its cap used to refuse every later destructive action until an
+// operator trimmed it by hand. Now the oldest audit entries move into one
+// archive file, and the quarantine set stays whole in the live journal.
+func TestRecordRotatesAFullJournal(t *testing.T) {
+	t.Parallel()
+	dir, store := newDocumentStore(t, operatorDocument(operatorBinding(701, fixtureRepositoryID)))
+	writeNearlyFullJournal(t, dir, ascendingRepositoryIDs(1_000))
+	before := readJournal(t, dir)
+
+	// One repository more than each entry already in it, so this record is
+	// what crosses the cap.
+	record := removalRecord(702, publish.InstallationRemovalGrantDrift)
+	record.ObservedRepositoryIDs = ascendingRepositoryIDs(1_001)
+	if err := store.RecordInstallationRemoval(record); err != nil {
+		t.Fatalf("record into a full journal: %v", err)
+	}
+
+	info, err := os.Stat(filepath.Join(dir, journalFileName))
+	if err != nil {
+		t.Fatalf("stat journal: %v", err)
+	}
+	if info.Size() > journalLimit/2 {
+		t.Errorf("live journal is %d bytes, want at most %d", info.Size(), journalLimit/2)
+	}
+	live := readJournal(t, dir)
+	last := live.Entries[len(live.Entries)-1]
+	if last.Action != "removal" || last.InstallationID != 702 {
+		t.Errorf("live journal ends with %+v, want the new removal of 702", last)
+	}
+	archiveInfo, err := os.Lstat(filepath.Join(dir, journalArchiveFileName))
+	if err != nil {
+		t.Fatalf("stat archive: %v", err)
+	}
+	if archiveInfo.Mode().Perm() != 0o600 {
+		t.Errorf("archive is mode %04o, want 0600", archiveInfo.Mode().Perm())
+	}
+	archive := decodeJournalFile(t, filepath.Join(dir, journalArchiveFileName))
+	if archive.Version != 1 {
+		t.Errorf("archive version = %d, want 1", archive.Version)
+	}
+	// Nothing lost and nothing reordered: the archive holds the oldest
+	// entries and the live journal the rest, then the new one.
+	moved := len(archive.Entries)
+	if moved == 0 || moved >= len(before.Entries) {
+		t.Fatalf("archive holds %d of %d entries", moved, len(before.Entries))
+	}
+	if !reflect.DeepEqual(archive.Entries, before.Entries[:moved]) ||
+		!reflect.DeepEqual(live.Entries[:len(live.Entries)-1], before.Entries[moved:]) {
+		t.Error("rotation split the entries other than oldest-first")
+	}
+	for name, journal := range map[string]journalOnDisk{"live": live, "archive": archive} {
+		if !reflect.DeepEqual(journal.Quarantined, before.Quarantined) {
+			t.Errorf("%s quarantine set = %+v, want %+v", name, journal.Quarantined, before.Quarantined)
+		}
+	}
+
+	// The quarantine entry for 701 was the oldest and moved out; the set
+	// member that withholds it did not.
+	authority, err := reopenAuthorityStore(t, dir).InstallationAuthority(t.Context(), 501)
+	if err != nil {
+		t.Fatalf("installation authority after rotation: %v", err)
+	}
+	if len(authority.TrustedInstallations) != 0 {
+		t.Fatalf("rotation re-trusted %+v", authority.TrustedInstallations)
+	}
+}
+
+// TestUnfittableRecordIsRefusedBeforeItIsWritten pins the brick a refute-first
+// pass demonstrated. The observed repository set rides the audit entry and is
+// sized by the account being reconciled, which is the untrusted side of this
+// boundary, so a journal could be written past the size it can be read at. That
+// would deny every registration and could not be repaired by the daemon itself.
+// Rotation makes room for any entry that fits on its own, so the refusal is
+// left for one that does not, and it fails before either file is written.
+func TestUnfittableRecordIsRefusedBeforeItIsWritten(t *testing.T) {
+	t.Parallel()
+	dir, store := newDocumentStore(t, operatorDocument(operatorBinding(701, fixtureRepositoryID)))
+	payload := writeNearlyFullJournal(t, dir, ascendingRepositoryIDs(10_000))
+
+	// More than the cap in one entry, which no rotation can make room for.
+	record := removalRecord(702, publish.InstallationRemovalGrantDrift)
+	record.ObservedRepositoryIDs = ascendingRepositoryIDs(600_000)
 	if err := store.RecordInstallationQuarantine(record); err == nil {
 		t.Fatal("a record that would grow the journal past its read limit was committed")
 	}
 
+	after, err := os.ReadFile(filepath.Join(dir, journalFileName)) //nolint:gosec // test-owned path under t.TempDir
+	if err != nil {
+		t.Fatalf("read journal: %v", err)
+	}
+	if !slices.Equal(after, payload) {
+		t.Error("the refused record changed the journal")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, journalArchiveFileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the refused record wrote an archive: %v", err)
+	}
 	// The refusal must leave the store usable, not wedged.
 	if _, err := reopenAuthorityStore(t, dir).InstallationAuthority(t.Context(), 501); err != nil {
 		t.Fatalf("the refused record left the journal unreadable: %v", err)

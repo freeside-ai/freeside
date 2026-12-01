@@ -200,6 +200,48 @@ type InstallationJanitor struct {
 	// hold's decision; a token is never persisted, so a restart loses it and
 	// the hold runs to its deadline.
 	retained map[int64]Secret
+	// removalRetries holds each failed removal's backoff, keyed by
+	// registration and installation, so a removal GitHub keeps refusing is
+	// retried, and audited, on a capped schedule instead of on every pass
+	// (#289). Only a pass reads or writes it, so cycleMu guards it. It is
+	// never persisted: a restart forgets it and costs one more attempt.
+	removalRetries map[removalRetryKey]removalBackoff
+}
+
+const (
+	// removalRetryBase and removalRetryMax bound the delay before a failed
+	// removal is attempted again: the base doubles on each consecutive
+	// failure up to the cap.
+	removalRetryBase = time.Minute
+	removalRetryMax  = time.Hour
+)
+
+type removalRetryKey struct {
+	registrationID int64
+	installationID int64
+}
+
+// removalBackoff is one removal's consecutive failures, the error the last
+// one returned, and the earliest time it may be attempted again. The error is
+// kept so the registration's fault still names GitHub's refusal on the passes
+// that defer the removal, not only on the pass that tried it.
+type removalBackoff struct {
+	failures    int
+	lastErr     error
+	nextAttempt time.Time
+}
+
+// removalRetryDelay is the wait after the given number of consecutive
+// failures, which is at least one.
+func removalRetryDelay(failures int) time.Duration {
+	delay := removalRetryBase
+	for range failures - 1 {
+		if delay >= removalRetryMax/2 {
+			return removalRetryMax
+		}
+		delay *= 2
+	}
+	return delay
 }
 
 // NewInstallationJanitor constructs a janitor with a hard per-cycle removal
@@ -977,11 +1019,44 @@ func (j *InstallationJanitor) reconcileRegistration(
 		}
 	}
 
+	// A backoff outlives only the removal it delays: an installation that is
+	// no longer listed, or no longer needs removing, starts again at the base
+	// delay if it ever fails again.
+	pending := make(map[int64]struct{}, len(actions))
+	for _, installation := range actions {
+		pending[installation.installationID] = struct{}{}
+	}
+	for key := range j.removalRetries {
+		if key.registrationID != app.AppID {
+			continue
+		}
+		if _, ok := pending[key.installationID]; !ok {
+			delete(j.removalRetries, key)
+		}
+	}
+
 	if len(actions) == 0 {
 		return true, coverage, nil
 	}
 	var removalErrs []error
 	for _, installation := range actions {
+		retryKey := removalRetryKey{registrationID: app.AppID, installationID: installation.installationID}
+		// A removal still waiting out its backoff sends nothing, records
+		// nothing, and spends none of the bound. Its error still keeps the
+		// registration out of coverage and names it in the registration's
+		// fault.
+		if backoff, ok := j.removalRetries[retryKey]; ok && j.now().Before(backoff.nextAttempt) {
+			removalErrs = append(removalErrs, fmt.Errorf(
+				"installation janitor: registration %d installation %d: removal failed %d times in a row, "+
+					"last with %w; next attempt at %s",
+				app.AppID,
+				installation.installationID,
+				backoff.failures,
+				backoff.lastErr,
+				backoff.nextAttempt.UTC().Format(time.RFC3339),
+			))
+			continue
+		}
 		// The bound is spent on attempts, not successes. A failed suspend or
 		// delete used to end the pass, so counting only what completed was
 		// safe; now that the pass continues, counting completions would let
@@ -1034,6 +1109,7 @@ func (j *InstallationJanitor) reconcileRegistration(
 				if ctx.Err() != nil {
 					return false, registrationCoverage{}, errors.Join(removalErrs...)
 				}
+				j.deferRemoval(retryKey, err)
 				continue
 			}
 		}
@@ -1047,8 +1123,10 @@ func (j *InstallationJanitor) reconcileRegistration(
 			if ctx.Err() != nil {
 				return false, registrationCoverage{}, errors.Join(removalErrs...)
 			}
+			j.deferRemoval(retryKey, err)
 			continue
 		}
+		delete(j.removalRetries, retryKey)
 		cycle.Removed++
 	}
 
@@ -1058,6 +1136,20 @@ func (j *InstallationJanitor) reconcileRegistration(
 	// The snapshot was exhaustive, but a destructive pass changed the
 	// collection it described. Only a later clean pass may publish coverage.
 	return false, registrationCoverage{}, nil
+}
+
+// deferRemoval records one more consecutive failure of a removal and when it
+// may next be attempted. A canceled pass records none: shutdown is not the
+// removal's failure.
+func (j *InstallationJanitor) deferRemoval(key removalRetryKey, cause error) {
+	if j.removalRetries == nil {
+		j.removalRetries = make(map[removalRetryKey]removalBackoff)
+	}
+	backoff := j.removalRetries[key]
+	backoff.failures++
+	backoff.lastErr = cause
+	backoff.nextAttempt = j.now().Add(removalRetryDelay(backoff.failures))
+	j.removalRetries[key] = backoff
 }
 
 type installationRemoval struct {

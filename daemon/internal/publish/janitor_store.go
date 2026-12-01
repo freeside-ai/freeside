@@ -28,6 +28,13 @@ const (
 	// quarantine set.
 	installationJanitorJournalFileName = "installation-janitor-journal.json"
 
+	// installationJanitorArchiveFileName holds the oldest audit entries the
+	// last rotation moved out of the journal, with the quarantine set as it
+	// stood then, in the journal's own format. Each rotation replaces it, so
+	// it keeps one generation. Nothing reads it back: the live journal's
+	// quarantine set alone decides trust.
+	installationJanitorArchiveFileName = "installation-janitor-journal.archive.json"
+
 	// installationJanitorLockFileName serializes the journal's
 	// read-modify-write. See lockJournal.
 	installationJanitorLockFileName = "installation-janitor-journal.lock"
@@ -43,7 +50,9 @@ const (
 	// reconciled, so the bound is larger than the operator's file and, unlike
 	// it, is enforced on the way in as well: a journal written past the size it
 	// can be read at would deny every registration and could not be repaired by
-	// the daemon itself.
+	// the daemon itself. An entry that would cross it rotates the oldest
+	// entries into the archive instead, down to half the bound, so a full
+	// journal does not refuse every later destructive request (#289).
 	installationJournalMaxBytes = 8 << 20
 )
 
@@ -401,25 +410,39 @@ func (s *InstallationAuthorityStore) record(action janitorAction, record Install
 	if err != nil {
 		return err
 	}
-	payload, err := journal.record(entry).encode()
+	updated := journal.record(entry)
+	payload, err := updated.encode()
 	if err != nil {
 		return err
 	}
-	if len(payload) > installationJournalMaxBytes {
+	if len(payload) <= installationJournalMaxBytes {
+		return s.writeFile(installationJanitorJournalFileName, payload)
+	}
+	live, archive, ok, err := updated.rotate(installationJournalMaxBytes/2, installationJournalMaxBytes)
+	if err != nil {
+		return err
+	}
+	if !ok {
 		return fmt.Errorf(
-			"installation janitor journal: recording installation %d would grow the journal to %d bytes, "+
-				"over the %d byte limit; trim its audit entries and keep its quarantine set",
-			entry.InstallationID, len(payload), installationJournalMaxBytes,
+			"installation janitor journal: recording installation %d would grow the journal past "+
+				"the %d byte limit even with every earlier audit entry archived",
+			entry.InstallationID, installationJournalMaxBytes,
 		)
 	}
-	return s.writeFile(installationJanitorJournalFileName, payload)
+	// The archive is written first. A crash between the two writes leaves the
+	// moved entries in both files and the previous journal live, which is
+	// whole and readable; the next rotation replaces the archive.
+	if err := s.writeFile(installationJanitorArchiveFileName, archive); err != nil {
+		return fmt.Errorf("installation janitor journal: archive: %w", err)
+	}
+	return s.writeFile(installationJanitorJournalFileName, live)
 }
 
 // InstallationRemovals returns the registration's journaled removal and
 // quarantine requests, in the order the janitor recorded them. It is
 // read-only and exists so onboarding can tell the operator that the
-// installation it waits for is gone. Entries an operator trimmed are not
-// reported.
+// installation it waits for is gone. It reads the live journal only, so
+// entries a rotation archived, or an operator trimmed, are not reported.
 func (s *InstallationAuthorityStore) InstallationRemovals(
 	ctx context.Context,
 	registrationID int64,
