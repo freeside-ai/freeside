@@ -14,6 +14,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
 const (
@@ -282,7 +283,7 @@ func newCheckForge(t *testing.T) (*checkForge, *publish.Reconciler) {
 		runsURI:       {status: http.StatusOK, body: runsBody(t, checkHead, 7), etag: `"w1"`},
 		jobsURI(7, 1): {status: http.StatusOK, body: jobsBody(t, checkHead, 4, issue3591Jobs()...), etag: `"j1"`},
 	}}
-	srv := httptest.NewServer(f)
+	srv := httptest.NewServer(strayrequest.Ignore(f))
 	t.Cleanup(srv.Close)
 	return f, publish.NewReconciler(testTokenSource(), srv.Client(), srv.URL)
 }
@@ -421,9 +422,9 @@ func TestReconcileRequiredCheckRefusesUntrustedResponses(t *testing.T) {
 
 func TestReconcileRequiredCheckRefusesUnsolicited304(t *testing.T) {
 	t.Parallel()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNotModified)
-	}))
+	})))
 	t.Cleanup(srv.Close)
 	r := publish.NewReconciler(testTokenSource(), srv.Client(), srv.URL)
 	if _, err := r.ReconcileRequiredCheck(context.Background(), testRepo, checkBase, checkHead); err == nil {

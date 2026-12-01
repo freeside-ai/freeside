@@ -24,6 +24,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 	"github.com/freeside-ai/freeside/daemon/migrations"
@@ -1132,7 +1133,7 @@ func TestProbeDaemonNamesAnOccupantOfAnyBuild(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			server := httptest.NewServer(handler)
+			server := httptest.NewServer(strayrequest.Ignore(handler))
 			t.Cleanup(server.Close)
 			host := productionRigHost{client: server.Client(), dial: (&net.Dialer{}).DialContext}
 			description, live, err := host.ProbeDaemon(t.Context(), server.Listener.Addr().String())

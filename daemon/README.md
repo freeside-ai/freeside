@@ -1332,8 +1332,15 @@ never fails this way (#2451). Every loopback `httptest` server in `daemon/`
 (`httptest.NewServer` and the like) wraps its handler in
 `strayrequest.Ignore`, which answers exactly an origin-form `GET /` (any query
 string) with 404, so no setting needs changing. Wrap a new loopback fake the
-same way (`internal/strayrequest`). An `httptest.NewTestServer` server doesn't
-need the wrap: it opens no loopback port, so no other program can reach it.
+same way (`internal/strayrequest`), inline, as
+`httptest.NewServer(strayrequest.Ignore(handler))`:
+`TestLoopbackServersIgnoreStrayRequests` in that package scans the module and
+fails on any `httptest.NewServer`, `NewTLSServer`, or `NewUnstartedServer`
+call that doesn't. A fake whose code under test itself requests `/` stays
+unwrapped and goes on that test's exemption list with its reason instead; the
+test also fails on an exemption that matches no call. An
+`httptest.NewTestServer` server doesn't need the wrap: it opens no loopback
+port, so no other program can reach it.
 If a local run fails on another stray request, log its method, path,
 `User-Agent`, and `RemoteAddr` before widening the filter. Name the sender with `lsof -nP -iTCP@127.0.0.1:<remote port>`,
 which only works while the connection is open, so hold the handler for a

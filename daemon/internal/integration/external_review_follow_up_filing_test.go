@@ -11,6 +11,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
 type issueReadTestTokens struct{}
@@ -24,9 +25,9 @@ func (issueReadTestTokens) Token(context.Context, string) (publish.InstallationT
 // without a site call and the filing is proposed.
 func (p *productionPublicationHarness) stubNoOpenIssues(t *testing.T) {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("[]"))
-	}))
+	})))
 	t.Cleanup(srv.Close)
 	p.openIssues = publish.NewOpenIssueLister(issueReadTestTokens{}, srv.Client(), srv.URL)
 }

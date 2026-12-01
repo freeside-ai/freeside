@@ -14,6 +14,7 @@ import (
 	"testing/iotest"
 
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
 const jobLogPath = "/repos/o/r/actions/jobs/41/logs"
@@ -31,21 +32,21 @@ type jobLogServers struct {
 func newJobLogServers(t *testing.T, location func(storage string) string, serve http.HandlerFunc) *jobLogServers {
 	t.Helper()
 	s := &jobLogServers{}
-	s.storage = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.storage = httptest.NewTLSServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.download = append(s.download, r.Clone(context.Background()))
 		s.mu.Unlock()
 		serve(w, r)
-	}))
+	})))
 	t.Cleanup(s.storage.Close)
-	s.api = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.api = httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != jobLogPath || r.Header.Get("Authorization") == "" {
 			http.Error(w, "unexpected", http.StatusBadRequest)
 			return
 		}
 		w.Header().Set("Location", location(s.storage.URL))
 		w.WriteHeader(http.StatusFound)
-	}))
+	})))
 	t.Cleanup(s.api.Close)
 	return s
 }
@@ -219,7 +220,7 @@ func TestReadJobLogTailReportsAnExpiredLog(t *testing.T) {
 			t.Fatalf("storage %d = %v, want ErrJobLogUnavailable", status, err)
 		}
 	}
-	api := httptest.NewServer(http.NotFoundHandler())
+	api := httptest.NewServer(strayrequest.Ignore(http.NotFoundHandler()))
 	t.Cleanup(api.Close)
 	r := publish.NewReconciler(testTokenSource(), api.Client(), api.URL)
 	if _, err := r.ReadJobLogTail(context.Background(), "o/r", 41); !errors.Is(err, publish.ErrJobLogUnavailable) {
