@@ -174,9 +174,10 @@ func (g *cordonGate) Close(context.Context) error {
 // failing it. The launch runs it again under RequireProof, which closes
 // the gap between the two.
 //
-// Where proof isn't required, an attempt that needs desktop control is still
-// refused while a pass uses the host's desktop: passes run in every operating
-// mode. And an attempt the host's newest facts would have its launcher refuse
+// Where proof isn't required, an attempt is still refused while a pass uses
+// the host's desktop, if its class's own pass would: passes run in every
+// operating mode. A desktop-control attempt would share the desktop, and a
+// cordoned one's approvals aren't covered until a pass has ended. And an attempt the host's newest facts would have its launcher refuse
 // is refused here, where it waits, since the launcher's refusal fails it. A
 // host that has reported none can't be shown to grant desktop control.
 func (g *cordonGate) PreJob(ctx context.Context, id domain.InvocationID) error {
@@ -198,7 +199,7 @@ func (g *cordonGate) preJob(ctx context.Context, id domain.InvocationID) error {
 	if g.requiresProof(admission) {
 		return g.probe(ctx, class)
 	}
-	if class.NeedsDesktopControl() && !g.desktop.free() {
+	if g.desktop.usedByPass(class) && !g.desktop.free() {
 		return errDesktopPass(hostClass{g.host, class})
 	}
 	if g.facts == nil {

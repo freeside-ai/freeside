@@ -69,7 +69,7 @@ type CheckRecoverRequest struct {
 // backend doesn't launch before that. A Simulator class's check records the
 // device baseline and takes the device step, as a writer does. It seeds the
 // worktree as a writer's is seeded and starts the launch's supervisor,
-// which runs the command under the rule file with the worktree as its
+// which runs the command as programArgv starts it, with the worktree as its
 // working directory, the launch's environment, stdin on /dev/null, and no
 // descriptor 3. Every ending runs
 // the run-end proof, and a result comes back only once the end record
@@ -102,12 +102,15 @@ func (b *Backend) Check(ctx context.Context, req CheckRequest) (CheckResult, err
 	if err := b.seed(ctx, req.Seeder, req.Repository, req.BaseRef, req.BaseSHA, l); err != nil {
 		return CheckResult{}, err
 	}
+	if err := b.approvalRefusal(b.class); err != nil {
+		return CheckResult{}, err
+	}
 	sim, simEnv := b.simulatorPart(req.RunID)
 	res, err := b.supervise(ctx, l, supervisorRequest{
 		RunID: req.RunID, Kind: kindCheck, Simulator: sim,
 		Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
 		Program: supervisedProcess{
-			Argv: confinedArgv(b.cfg, l, req.Argv[0], req.Argv[1:]...),
+			Argv: b.programArgv(l, req.Argv[0], req.Argv[1:]...),
 			Dir:  l.worktree,
 			Env:  append(launchEnv(b.cfg, l), simEnv...),
 		},

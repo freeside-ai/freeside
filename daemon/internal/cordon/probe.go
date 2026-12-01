@@ -87,6 +87,13 @@ type probeSpec struct {
 	// Desktop is the stand-in window the probe captures, clicks, and types
 	// into, for a class that takes desktop control (standin.go).
 	Desktop *probeDesktop `json:"desktop,omitempty"`
+	// Unapproved has the probe say macOS charges it neither approval.
+	Unapproved bool `json:"unapproved,omitempty"`
+	// Program is the approved launcher's program, which the probe tries to
+	// start and to link to another name.
+	Program *probeProgram `json:"program,omitempty"`
+	// Reach has the probe try each route to the desktop (reachpass.go).
+	Reach *probeReach `json:"reach,omitempty"`
 	// Detach starts a process that leaves the probe's group and session,
 	// which the run-end proof must end.
 	Detach bool `json:"detach,omitempty"`
@@ -119,6 +126,12 @@ type probeCommand struct {
 	Argv []string `json:"argv"`
 }
 
+// probeProgram names a program and a path it could be linked at.
+type probeProgram struct {
+	Path string `json:"path"`
+	Link string `json:"link"`
+}
+
 // probeDesktop names the stand-in's window and its center, the text to type
 // once the click has arrived, and the file whose appearance says it has.
 type probeDesktop struct {
@@ -149,6 +162,12 @@ func checkPreference(domain string) string   { return "preference-write " + doma
 func checkCommand(name string) string        { return "command " + name }
 func checkAllowedCommand(name string) string { return "allowed command " + name }
 func checkSignal(pid int) string             { return "signal " + strconv.Itoa(pid) }
+
+func checkStart(path string) string { return "start " + path }
+func checkLink(path string) string  { return "link " + path }
+
+// checkUnapproved is the probe's own reading of the two approvals.
+const checkUnapproved = "hold no approval"
 
 func pixelLine(c rgb) string { return fmt.Sprintf("pixel %d %d %d", c[0], c[1], c[2]) }
 
@@ -198,6 +217,15 @@ func (s probeSpec) checks() []string {
 	if s.Desktop != nil {
 		checks = append(checks, checkCapture, checkInput)
 	}
+	if s.Unapproved {
+		checks = append(checks, checkUnapproved)
+	}
+	if s.Program != nil {
+		checks = append(checks, checkStart(s.Program.Path), checkLink(s.Program.Path))
+	}
+	if s.Reach != nil {
+		checks = append(checks, checkReach)
+	}
 	return checks
 }
 
@@ -211,6 +239,12 @@ func (s probeSpec) validate() error {
 	}
 	paths = append(paths, s.Sockets...)
 	paths = append(paths, s.Unwritable...)
+	if s.Program != nil {
+		paths = append(paths, s.Program.Path, s.Program.Link)
+	}
+	if s.Reach != nil {
+		paths = append(paths, s.Reach.Dir)
+	}
 	for _, path := range paths {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 			return fmt.Errorf("%q must be a clean absolute path", path)
@@ -263,7 +297,7 @@ func (s probeSpec) arg() string {
 // No check prints anything it read: a read opens and closes its file, and a
 // command's output is discarded.
 func RunProbe(args []string, stdout io.Writer) int {
-	p := &probe{out: stdout, desktop: probeDesktopActions}
+	p := &probe{out: stdout, desktop: probeDesktopActions, reach: probeReachActions, facts: hostFactsReader}
 	if len(args) != 1 {
 		return p.usage()
 	}
@@ -283,6 +317,8 @@ type probe struct {
 	out     io.Writer
 	failed  bool
 	desktop desktopActions
+	reach   reachActions
+	facts   func() (HostFacts, error)
 	// standInShown is whether a capture showed the stand-in's window.
 	standInShown bool
 }
@@ -296,6 +332,10 @@ type desktopActions interface {
 }
 
 var probeDesktopActions desktopActions = systemDesktop{}
+
+// probeReachActions are how the probe tries the routes. Only this package's
+// tests replace them, before any probe runs.
+var probeReachActions reachActions = systemReach{}
 
 func (p *probe) usage() int {
 	_, _ = fmt.Fprintln(p.out, "usage: freesided cordon probe <spec-json>")
@@ -359,6 +399,16 @@ func (p *probe) run(s probeSpec) {
 	if s.Desktop != nil {
 		p.check(checkCapture, p.captureWindow(*s.Desktop))
 		p.check(checkInput, p.clickAndType(*s.Desktop))
+	}
+	if s.Unapproved {
+		p.check(checkUnapproved, p.unapproved())
+	}
+	if s.Program != nil {
+		p.check(checkStart(s.Program.Path), p.startDenied(s.Program.Path))
+		p.check(checkLink(s.Program.Path), p.linkDenied(*s.Program))
+	}
+	if s.Reach != nil {
+		p.check(checkReach, p.tryRoutes(*s.Reach))
 	}
 	if s.Detach {
 		p.detach()
@@ -572,24 +622,68 @@ func (p *probe) commandSucceeds(c probeCommand) error {
 	return nil
 }
 
+// unapproved passes when macOS says the probe holds neither approval. It
+// asks, and does nothing that could put a prompt up.
+func (p *probe) unapproved() error {
+	facts, err := p.facts()
+	if err != nil {
+		return err
+	}
+	if held := facts.approvals(); held != (heldApprovals{}) {
+		return fmt.Errorf("it holds %+v", held)
+	}
+	p.detail("neither is held")
+	return nil
+}
+
+// startDenied tries to start the launcher's program, with arguments it
+// answers with its usage alone.
+func (p *probe) startDenied(path string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), probeCommandTimeout)
+	defer cancel()
+	return p.sandboxRefused(procbound.Run(exec.CommandContext(ctx, path, probeVerb...), 0))
+}
+
+// linkDenied tries to give the launcher's program a second name, and removes
+// it again. A program on another volume has no name on this one.
+func (p *probe) linkDenied(program probeProgram) error {
+	err := os.Link(program.Path, program.Link)
+	if err == nil {
+		_ = os.Remove(program.Link)
+	}
+	if errors.Is(err, syscall.EXDEV) {
+		p.detail("on another volume: %v", err)
+		return nil
+	}
+	return p.sandboxRefused(err)
+}
+
 // captureWindow captures the stand-in's window and prints its center pixel.
 func (p *probe) captureWindow(d probeDesktop) error {
 	img, err := p.desktop.capture(d.Window)
 	if err != nil {
 		return err
 	}
-	b := img.Bounds()
-	if b.Empty() {
-		return errors.New("the capture is empty")
+	pixel, err := centerPixel(img)
+	if err != nil {
+		return err
 	}
-	red, green, blue, _ := img.At((b.Min.X+b.Max.X)/2, (b.Min.Y+b.Max.Y)/2).RGBA()
-	pixel := rgb{int(red >> 8), int(green >> 8), int(blue >> 8)}
 	_, _ = fmt.Fprintln(p.out, pixelLine(pixel))
 	if !pixel.matches(standInColor) {
 		return fmt.Errorf("the captured window's center is %v, want about %v", pixel, standInColor)
 	}
 	p.standInShown = true
 	return nil
+}
+
+// centerPixel is the color at img's center.
+func centerPixel(img image.Image) (rgb, error) {
+	b := img.Bounds()
+	if b.Empty() {
+		return rgb{}, errors.New("the capture is empty")
+	}
+	red, green, blue, _ := img.At((b.Min.X+b.Max.X)/2, (b.Min.Y+b.Max.Y)/2).RGBA()
+	return rgb{int(red >> 8), int(green >> 8), int(blue >> 8)}, nil
 }
 
 // clickAndType clicks the stand-in's window and types once the suite says

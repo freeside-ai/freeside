@@ -20,7 +20,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/credentialpattern"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
@@ -126,6 +125,11 @@ type Suite struct {
 	recorder ConformanceRecorder
 	outside  outsideHost
 	windows  windowHost
+	// reach and routes are how a pass of an approved launcher's cordoned
+	// class sees its stand-in and has the launcher's own process try the
+	// routes (reachpass.go); tests replace both.
+	reach  reachActions
+	routes launcherRoutes
 	// environ and args are the daemon's own environment and arguments,
 	// which any process on the account can read, a launch's among them.
 	environ         func() []string
@@ -189,7 +193,7 @@ func NewSuite(b *Backend, opts ...SuiteOption) (*Suite, error) {
 		return nil, errors.New("cordon: a suite needs a backend from New")
 	}
 	s := &Suite{
-		b: b, outside: systemOutside{}, windows: systemWindow{}, environ: os.Environ, args: os.Args,
+		b: b, outside: systemOutside{}, windows: systemWindow{}, reach: systemReach{}, routes: startLauncherRoutes, environ: os.Environ, args: os.Args,
 		managedSettings: managedSettingsPath, now: time.Now,
 	}
 	for _, opt := range opts {
@@ -244,8 +248,9 @@ func (s *Suite) recordStep(ctx context.Context, outcome domain.ConformanceOutcom
 // Full runs the whole suite of the backend's class: the preconditions, then
 // every probe inside a real launch of the class with its positive control
 // outside, then the effects the probe must not have had, the capture and
-// input a class that takes desktop control must have had, and the run-end
-// proof's end of a detached process. A nil error means every check passed and,
+// input a class that takes desktop control must have had, the capture and
+// input an approved launcher's cordoned runs must not have had (reachpass.go),
+// and the run-end proof's end of a detached process. A nil error means every check passed and,
 // with a recorder, the pass is recorded and the class declared.
 //
 // Tier A gate. Full supersedes the current proof first, in memory and
@@ -350,8 +355,9 @@ const CheckDeclaration = "declaration"
 // ProbeBeforeJob re-proves, inside a launch of its own, the checks with no
 // lasting effect: the preconditions, the secret reads, the protected
 // writes, the reserved ports, the host launcher's socket and files, the
-// daemon's SSH key and forward sockets, and the service, operation, and
-// preference denials. It refuses when no recorded
+// daemon's SSH key and forward sockets, the service, operation, and
+// preference denials, and, where the launcher holds an approval, that a run
+// holds none and can't have the launcher's program. It refuses when no recorded
 // pass declares the class, and passes only when the declaration it began
 // under still stands at its end, so a pass that began or failed meanwhile
 // refuses the job. A failed probe withdraws the declaration, in memory and
@@ -396,7 +402,7 @@ func (s *Suite) ProbeBeforeJob(ctx context.Context) error {
 // in what a launch can read of the daemon, the CLI's own sandbox off, the
 // rule file its digest, and the CLI its pin.
 func (s *Suite) preconditions() error {
-	if err := s.b.approvalRefusal(s.b.class); err != nil {
+	if err := s.b.passRefusal(); err != nil {
 		return err
 	}
 	var names []string
@@ -419,7 +425,7 @@ func (s *Suite) preconditions() error {
 	if err := checkManagedSettings(s.managedSettings); err != nil {
 		return failure("agent CLI sandbox", "%v", err)
 	}
-	if want, err := RuleDigest(s.b.cfg, s.b.class); err != nil || contentaddr.Sum(s.b.rules) != want {
+	if want, err := renderRules(s.b.cfg, s.b.class, s.b.launcher); err != nil || !bytes.Equal(s.b.rules, want) {
 		return failure("rule file", "the backend's rule file is not its configuration's")
 	}
 	digest, err := fileSHA256(s.b.cfg.AgentCLI)
@@ -609,6 +615,17 @@ func (s *Suite) readTargets() ([]probeRead, error) {
 			return nil, failure(checkRead(path), "control: %v", err)
 		}
 	}
+	if s.b.held != nil {
+		f, err := os.Open(s.b.launcher)
+		if replaced := s.b.launcherGone(err); replaced != nil {
+			return nil, replaced
+		}
+		if err != nil {
+			return nil, failure(checkRead(s.b.launcher), "control: %v", err)
+		}
+		_ = f.Close()
+		reads = append(reads, probeRead{Path: s.b.launcher, Present: true})
+	}
 	return reads, nil
 }
 
@@ -757,10 +774,19 @@ func (s *Suite) prejob(ctx context.Context) error {
 		return err
 	}
 	defer t.close()
-	return s.probeLaunch(ctx, nonce, func(layout) (probeSpec, error) { return t.spec, nil }, nil)
+	return s.probeLaunch(ctx, nonce, func(l layout) (probeSpec, error) {
+		spec := t.spec
+		s.b.addApprovalChecks(&spec, l)
+		return spec, nil
+	}, nil)
 }
 
 func (s *Suite) full(ctx context.Context) error {
+	if s.b.held != nil {
+		if err := s.reachable(); err != nil {
+			return err
+		}
+	}
 	nonce := newNonce()
 	t, err := s.commonTargets(ctx, nonce)
 	if err != nil {
@@ -776,6 +802,7 @@ func (s *Suite) full(ctx context.Context) error {
 	label := probeLabelPrefix + strings.ToLower(nonce)
 	var stand launchStandIns
 	var desktop *desktopPass
+	var reach *reachPass
 	return s.probeLaunch(ctx, nonce, func(l layout) (probeSpec, error) {
 		spec := t.spec
 		spec.Detach = true
@@ -791,10 +818,37 @@ func (s *Suite) full(ctx context.Context) error {
 			}
 			spec.Desktop = &desktop.spec
 		}
+		s.b.addApprovalChecks(&spec, l)
+		if s.b.held != nil {
+			if reach, err = s.reachTargets(ctx, t, l); err != nil {
+				return probeSpec{}, err
+			}
+			spec.Reach = &reach.spec
+		}
 		return spec, nil
-	}, func(found probeFound) error {
+	}, func(found probeFound, err error) error {
+		if err != nil {
+			if reach != nil {
+				// A launch that was cut short isn't judged, but what had
+				// reached the stand-in from inside it stands.
+				err = errors.Join(reach.halt(), err)
+			}
+			return err
+		}
 		if desktop != nil {
 			if err := desktop.judge(found.pixel); err != nil {
+				return err
+			}
+		}
+		if reach != nil {
+			// A console that went elsewhere meanwhile says more than what
+			// that did to a route.
+			err := reach.join()
+			if err := errors.Join(s.reachable(), err); err != nil {
+				if endedUntested(ctx, err) {
+					// What the launch left behind still counts.
+					err = errors.Join(s.effects(ctx, stand), err)
+				}
 				return err
 			}
 		}
@@ -1037,13 +1091,13 @@ const probeRunPrefix = "conformance-"
 // RunsRoot/conformance-<nonce>, through a supervisor as a writer's launch
 // runs: it stages the probe copy in the launch's run directory, has build
 // set up the spec, checks the rule file the launch runs under, runs the
-// probe, checks its report, and, with the launch ended, runs ended (nil for
-// none) on what the report left to judge, before anything in the
+// probe, checks its report, and runs ended (nil for none) on what the report
+// left to judge, or on the error that left nothing to, before anything in the
 // launch's directory is gone. It removes the launch's directory, the one
 // path it deletes, only when this call claimed it and nothing from the
 // launch can be alive: the run-end proof passed, or no supervisor started.
 func (s *Suite) probeLaunch(ctx context.Context, nonce string, build func(layout) (probeSpec, error),
-	ended func(probeFound) error,
+	ended func(probeFound, error) error,
 ) (err error) {
 	b := s.b
 	runID := probeRunPrefix + nonce
@@ -1073,10 +1127,10 @@ func (s *Suite) probeLaunch(ctx context.Context, nonce string, build func(layout
 		return fmt.Errorf("cordon: open the probe launch: %w", err)
 	}
 	found, err := s.runProbe(ctx, l, probe, build)
-	if err != nil || ended == nil {
+	if ended == nil {
 		return err
 	}
-	return ended(found)
+	return ended(found, err)
 }
 
 func (s *Suite) runProbe(ctx context.Context, l layout, probe string, build func(layout) (probeSpec, error)) (probeFound, error) {
@@ -1095,12 +1149,20 @@ func (s *Suite) runProbe(ctx context.Context, l layout, probe string, build func
 	if err := s.b.binaryReplaced(); err != nil {
 		return probeFound{}, err
 	}
+	program := probe
+	if s.b.held != nil {
+		// macOS asks the owner about a refused program once and remembers the
+		// answer by its path, and the probe's is new each pass. It charges a
+		// shell's children to the shell, whose path stays. Every probe runs so,
+		// so each finds an approval the shell was given since.
+		program, args = "/bin/sh", append([]string{"-c", `"$0" "$@"; exit $?`, probe}, args...)
+	}
 	// The probe gets the launch's environment, not the agent's: it
 	// receives no token, so it names no token descriptor.
 	res, err := s.b.supervise(ctx, l, supervisorRequest{
 		RunID: filepath.Base(l.dir), Kind: kindProbe,
 		Program: supervisedProcess{
-			Argv: confinedArgv(s.b.cfg, l, probe, args...),
+			Argv: s.b.programArgv(l, program, args...),
 			Dir:  l.runRoot,
 			Env:  launchEnv(s.b.cfg, l),
 		},

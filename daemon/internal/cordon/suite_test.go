@@ -74,6 +74,9 @@ func testSuite(t *testing.T, b *Backend, opts ...SuiteOption) *Suite {
 	s.environ = func() []string { return []string{"PATH=/usr/bin:/bin", "HOME=/Users/owner"} }
 	s.args = []string{"freesided", "prod"}
 	s.managedSettings = filepath.Join(t.TempDir(), "managed-settings.json")
+	// No test's pass may look at or post to the real desktop.
+	s.reach = &landingReach{}
+	s.routes = fakeLauncherRoutes(s.reach)
 	return s
 }
 
@@ -519,7 +522,7 @@ func TestProbeLaunchChecksEffectsBeforeItRemovesTheLaunch(t *testing.T) {
 		err := s.probeLaunch(t.Context(), "N0NCE", func(launched layout) (probeSpec, error) {
 			l = launched
 			return probeSpec{Reads: []probeRead{{Path: "/absent"}}}, nil
-		}, func(probeFound) error {
+		}, func(probeFound, error) error {
 			if _, err := os.Stat(l.ctl); err != nil {
 				t.Errorf("the launch's directory is gone before the effects: %v", err)
 			}

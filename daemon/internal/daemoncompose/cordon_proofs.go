@@ -53,11 +53,12 @@ var (
 // conditions it has.
 //
 // A pass of a class that needs desktop control captures and types at its
-// host's console. Add, Join, and RunScheduled skip it while a desktop-control
-// run may be running there, as one may on any host declared lost, and record
+// host's console, and so does the cordoned class's where the launcher holds an
+// approval. Add, Join, and RunScheduled skip both
+// while a desktop-control run may be running there, as one may on any host declared lost, and record
 // nothing for the skip; a skipped class is proved at the next Join or
-// scheduled pass after the run, or once the host isn't lost. The two desktop
-// classes' passes never overlap on a host (hostDesktop).
+// scheduled pass after the run, or once the host isn't lost. Passes that use
+// the desktop never overlap on a host (hostDesktop).
 //
 // Tier A: it binds each record to the host whose suite wrote it, and
 // decides when a host's proof of a class is run again.
@@ -127,20 +128,25 @@ func (p *cordonProofs) Desktop(host domain.ExecutionHostID) *hostDesktop {
 }
 
 // ForgetDesktop has the next Join prove host's desktop classes again, for a
-// host that can grant desktop control again after it couldn't. It waits out
+// host that can grant desktop control again after it couldn't, and its
+// cordoned class if that didn't pass, as it can't on a host whose launcher
+// holds approvals while the console is another's. It waits out
 // a pass of theirs, which may have run while the host couldn't.
 func (p *cordonProofs) ForgetDesktop(host domain.ExecutionHostID) {
 	p.mu.Lock()
+	var classes []domain.RunnerBackendClass
 	var proofs []*hostProof
 	for at, h := range p.proofs {
-		if at.host == host && at.class.NeedsDesktopControl() {
-			proofs = append(proofs, h)
+		if at.host == host && (at.class.NeedsDesktopControl() || at.class == domain.BackendCordonedHostProcess) {
+			classes, proofs = append(classes, at.class), append(proofs, h)
 		}
 	}
 	p.mu.Unlock()
-	for _, h := range proofs {
+	for i, h := range proofs {
 		h.pass.Lock()
-		h.provedUnder = ""
+		if classes[i].NeedsDesktopControl() || !h.passed {
+			h.provedUnder = ""
+		}
 		h.pass.Unlock()
 	}
 }
@@ -251,7 +257,7 @@ func cordonedFirst(a, b domain.RunnerBackendClass) int {
 // namedHostProbeTimeout for its probe: it is refused while a pass runs, and
 // until Join or the doctor schedule has proved a changed configuration. A
 // desktop class's
-// job is refused while a pass of either desktop class runs on its host.
+// job is refused while a pass that uses its host's desktop runs.
 func (p *cordonProofs) PreJob(ctx context.Context, host domain.ExecutionHostID, class domain.RunnerBackendClass) error {
 	at := hostClass{host, class}
 	h, err := p.proof(at)
@@ -281,13 +287,24 @@ func (p *cordonProofs) PreJob(ctx context.Context, host domain.ExecutionHostID, 
 	return errors.Join(probeErr, p.settle(ctx, at, h, false))
 }
 
-// desktopWithheld reports whether err failed a check of a desktop class
-// because the host couldn't grant desktop control at that moment. That may
+// desktopWithheld reports whether err failed a check because the host couldn't
+// grant desktop control at that moment. That may
 // last less than the time between two hellos, so no hello need ever tell that
 // control is back: the class is proved again at the next hello that has it.
-func desktopWithheld(class domain.RunnerBackendClass, err error) bool {
+//
+// The cordoned class is joined at every hello, with control or without, since
+// a pass it can't make there must leave a failed record, not the one before
+// it. So it counts here only while the host was last heard to have control; a
+// host heard to be without it is proved again when it has it (ForgetDesktop).
+func (p *cordonProofs) desktopWithheld(at hostClass, err error) bool {
 	var failed *cordon.ConformanceFailure
-	return class.NeedsDesktopControl() && errors.As(err, &failed) && failed.Check == cordon.CheckApprovals
+	if !errors.As(err, &failed) {
+		return false
+	}
+	if at.class == domain.BackendCordonedHostProcess {
+		return failed.Check == cordon.CheckDesktop && p.Desktop(at.host).controllable()
+	}
+	return at.class.NeedsDesktopControl() && failed.Check == cordon.CheckApprovals
 }
 
 func errDesktopPass(at hostClass) error {
@@ -324,7 +341,7 @@ func (p *cordonProofs) preJobNamedHost(ctx context.Context, at hostClass, h *hos
 	if h.pass.TryLock() {
 		defer h.pass.Unlock()
 		switch {
-		case errors.Is(err, cordonhost.ErrNoAnswer), undeclared && h.passed, desktopWithheld(at.class, err):
+		case errors.Is(err, cordonhost.ErrNoAnswer), undeclared && h.passed, p.desktopWithheld(at, err):
 			h.provedUnder = ""
 		case failed != nil:
 			h.passed = false
@@ -347,7 +364,7 @@ func (p *cordonProofs) Settle(
 	if err != nil {
 		return err
 	}
-	if desktopWithheld(class, failed) {
+	if p.desktopWithheld(at, failed) {
 		h.pass.Lock()
 		h.provedUnder = ""
 		h.pass.Unlock()
@@ -375,12 +392,11 @@ func (p *cordonProofs) full(ctx context.Context, at hostClass, h *hostProof) err
 	return err
 }
 
-// passIfFree runs passLocked, unless the class needs a desktop that a run
+// passIfFree runs passLocked, unless the pass uses a desktop that a run
 // may be using, and reports whether it did. It asks once it holds the
 // desktop, which a launch takes before it begins, so no run starts between.
 func (p *cordonProofs) passIfFree(ctx context.Context, at hostClass, h *hostProof) (ran bool, err error) {
-	if at.class.NeedsDesktopControl() {
-		desktop := p.Desktop(at.host)
+	if desktop := p.Desktop(at.host); mayBeUsedByPass(at.class) {
 		if err := desktop.take(ctx); err != nil {
 			return false, err
 		}
@@ -421,7 +437,7 @@ func (p *cordonProofs) passLocked(ctx context.Context, at hostClass, h *hostProo
 	// replaced binary counts: it's refused the same way until its program
 	// restarts, which changes the digest or the launcher process.
 	h.provedUnder, h.passed = digest, err == nil
-	if desktopWithheld(at.class, err) {
+	if p.desktopWithheld(at, err) {
 		h.provedUnder = ""
 	}
 	if settleErr != nil {

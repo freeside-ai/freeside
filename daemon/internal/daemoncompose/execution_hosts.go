@@ -261,6 +261,7 @@ func composeNamedHost(
 				logger.Error("execution host's conformance pass", "host", string(host.ID), "class", string(class), "error", err)
 			}
 		})
+	proofs.Desktop(host.ID).facts = observer.facts
 	if gates.hostsChanged != nil {
 		observer.changed = gates.hostsChanged
 	}
@@ -424,9 +425,9 @@ func (o *hostObserver) facts() *cordon.HostFacts {
 	return nil
 }
 
-// joinClasses first has the desktop classes proved again if the host regained
-// desktop control, then joins each class the newest hello names, one after
-// another, but a desktop class only while that hello has desktop control:
+// joinClasses first has the classes that need it proved again if the host
+// regained desktop control, then joins each class the newest hello names, one
+// after another, but a desktop class only while that hello has desktop control:
 // without it the pass would only record its refusal, at every hello.
 // A later pass of one class may overlap another's; each names its stand-ins
 // with a nonce of its own.

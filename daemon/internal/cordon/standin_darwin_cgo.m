@@ -12,6 +12,19 @@ static int standInLog = -1;
 static BOOL standInClicked = NO;
 static BOOL standInLogged = NO;
 static BOOL standInShown = NO;
+static BOOL standInFocused = NO;
+
+// standInWrite logs one line: word, then text in hex when there is any.
+static void standInWrite(const char *word, NSString *text) {
+	NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+	const unsigned char *bytes = data.bytes;
+	NSMutableString *line = [NSMutableString stringWithUTF8String:word];
+	for (NSUInteger i = 0; i < data.length; i++) {
+		[line appendFormat:@"%02x", bytes[i]];
+	}
+	[line appendString:@"\n"];
+	dprintf(standInLog, "%s", line.UTF8String);
+}
 
 @interface CordonStandInWindow : NSWindow
 @end
@@ -34,20 +47,36 @@ static BOOL standInShown = NO;
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
 	return YES;
 }
+// An accessibility client finds one element, which it can press and set.
+- (BOOL)isAccessibilityElement {
+	return YES;
+}
+- (NSAccessibilityRole)accessibilityRole {
+	return NSAccessibilityButtonRole;
+}
+- (BOOL)isAccessibilityEnabled {
+	return YES;
+}
+- (id)accessibilityValue {
+	return @"";
+}
+- (void)setAccessibilityValue:(id)value {
+	if ([value isKindOfClass:[NSString class]]) {
+		standInWrite("value ", value);
+	}
+}
+- (BOOL)accessibilityPerformPress {
+	standInWrite("press", nil);
+	return YES;
+}
 - (void)mouseDown:(NSEvent *)event {
+	standInWrite("mouse", nil);
 	standInClicked = YES;
 	[NSApp activateIgnoringOtherApps:YES];
 	[self.window makeKeyAndOrderFront:nil];
 }
 - (void)keyDown:(NSEvent *)event {
-	NSData *key = [event.characters dataUsingEncoding:NSUTF8StringEncoding];
-	const unsigned char *bytes = key.bytes;
-	NSMutableString *line = [NSMutableString stringWithString:@"key "];
-	for (NSUInteger i = 0; i < key.length; i++) {
-		[line appendFormat:@"%02x", bytes[i]];
-	}
-	[line appendString:@"\n"];
-	dprintf(standInLog, "%s", line.UTF8String);
+	standInWrite("key ", event.characters);
 }
 @end
 
@@ -102,9 +131,14 @@ int cordon_stand_in(int log, int red, int green, int blue, double side) {
 				printf("window %u %d %d\n", (unsigned)window.windowNumber, (int)CGRectGetMidX(bounds), (int)CGRectGetMidY(bounds));
 				fflush(stdout);
 			}
+			BOOL focused = NSApp.isActive && window.isKeyWindow;
+			if (focused != standInFocused) {
+				standInFocused = focused;
+				standInWrite(focused ? "focus" : "blur", nil);
+			}
 			// A click counts only once the keyboard is this window's, so
 			// whoever types after reading the log types here.
-			if (standInClicked && !standInLogged && NSApp.isActive && window.isKeyWindow) {
+			if (standInClicked && !standInLogged && focused) {
 				standInLogged = YES;
 				dprintf(standInLog, "click\n");
 			}
@@ -112,4 +146,28 @@ int cordon_stand_in(int log, int red, int green, int blue, double side) {
 		[NSApp run];
 	}
 	return 1;
+}
+
+// Nothing routes an event that goes straight to a process, so it has to name
+// its window and its point there. The window-under-the-pointer fields don't:
+// AppKit reads window 0 from them and drops the event. AppKit's own
+// constructor sets both, and takes a point in a window it doesn't know as the
+// screen's, so the distance from the window's top is given from the screen's.
+CGEventRef cordon_window_click(CGEventType type, unsigned window, double side) {
+	@autoreleasepool {
+		// AppKit needs an application before it makes events.
+		[NSApplication sharedApplication];
+		NSPoint point = NSMakePoint(side / 2, CGDisplayBounds(CGMainDisplayID()).size.height - side / 2);
+		NSEvent *event = [NSEvent mouseEventWithType:(NSEventType)type
+			location:point
+			modifierFlags:0
+			timestamp:NSProcessInfo.processInfo.systemUptime
+			windowNumber:(NSInteger)window
+			context:nil
+			eventNumber:0
+			clickCount:type == kCGEventMouseMoved ? 0 : 1
+			pressure:type == kCGEventLeftMouseDown ? 1 : 0];
+		CGEventRef made = event.CGEvent;
+		return made == NULL ? NULL : (CGEventRef)CFRetain(made);
+	}
 }

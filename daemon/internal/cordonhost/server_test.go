@@ -63,6 +63,8 @@ type fakeServed struct {
 	full         func(context.Context) error
 	hold         func(context.Context, string) (*cordon.DeviceHold, error)
 	leftovers    func(context.Context) (cordon.Leftovers, error)
+	// facts, when set, replace a host's that holds no approval.
+	facts func() (cordon.HostFacts, error)
 
 	mu       sync.Mutex
 	launches int
@@ -113,6 +115,9 @@ func (f *fakeServed) Detach() {
 }
 
 func (f *fakeServed) HostFacts() (cordon.HostFacts, error) {
+	if f.facts != nil {
+		return f.facts()
+	}
 	return cordon.HostFacts{DesktopSession: true}, nil
 }
 func (f *fakeServed) ConfigurationDigest() domain.Digest   { return f.digest }

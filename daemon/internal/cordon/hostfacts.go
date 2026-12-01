@@ -13,17 +13,24 @@ import (
 //
 // macOS charges an approval to a LaunchAgent's program, and every process
 // a launch starts inherits that program's responsibility, so an approval
-// it holds reaches every cordoned run, which the rule file can't deny
-// (#3596 items 4 and 5). A backend therefore refuses every launch while
-// either is held, except of a class that takes desktop control, which it
-// refuses unless both are held and the session holds the console
-// (docs/plan.md §5.7, Execution Hosts, Host states). Its suite's
-// preconditions fail the same way.
+// it holds reaches every run it starts plainly, which the rule file can't
+// deny (#3596 items 4 and 5). A backend therefore refuses every launch while
+// either is held, with two exceptions (docs/plan.md §5.7, Execution Hosts,
+// Host states):
+//
+//   - A class that takes desktop control, which it refuses unless both are
+//     held and the session holds the console.
+//   - The cordoned class, where a current pass shows its runs are kept from
+//     what is held now (Covered, approvals.go).
 type HostFacts struct {
 	ScreenRecording bool
 	Accessibility   bool
 	DesktopSession  bool
 	Console         bool
+	// Covered says a current pass of the cordoned class shows that the
+	// approvals held now don't reach its runs. Backend.HostFacts sets it;
+	// nothing reads it from the host.
+	Covered bool
 }
 
 // DesktopControl says whether a desktop-control run could see and drive its
@@ -42,17 +49,24 @@ const CheckApprovals = "launcher approvals"
 
 // HostFacts reads the facts the backend's approval check reads, so what a
 // host launcher reports is what its launches are held to.
-func (b *Backend) HostFacts() (HostFacts, error) { return b.facts() }
+func (b *Backend) HostFacts() (HostFacts, error) {
+	facts, err := b.facts()
+	if err != nil {
+		return HostFacts{}, err
+	}
+	facts.Covered = b.covers(facts)
+	return facts, nil
+}
 
-// approvalRefusal is the refusal of a launch of class, or of its pass, on
-// the approvals the program that starts runs holds. A class that takes
-// desktop control needs both of them and the console; every other one is
-// refused while either is held, whether or not the session holds the
-// console, because the console is the host's to give back at any moment. A
+// approvalRefusal is the refusal of a launch of class on the approvals the
+// program that starts runs holds. A class that takes desktop control needs
+// both of them and the console; every other one is refused while either is
+// held, whether or not the session holds the console, because the console is
+// the host's to give back at any moment, unless a pass covers the class. A
 // reader that fails refuses every class: an approval that can't be read can
 // be shown neither absent nor held.
 func (b *Backend) approvalRefusal(class domain.RunnerBackendClass) error {
-	facts, err := b.facts()
+	facts, err := b.HostFacts()
 	if err != nil {
 		return failure(CheckApprovals, "read the approvals the program that starts runs holds: %v", err)
 	}
@@ -79,6 +93,9 @@ func (f HostFacts) Refusal(class domain.RunnerBackendClass) error {
 		}
 		return nil
 	}
+	if class == domain.BackendCordonedHostProcess && f.Covered {
+		return nil
+	}
 	var held []string
 	if f.ScreenRecording {
 		held = append(held, "screen recording")
@@ -91,4 +108,13 @@ func (f HostFacts) Refusal(class domain.RunnerBackendClass) error {
 			strings.Join(held, " and "))
 	}
 	return nil
+}
+
+// PassUsesDesktop says whether class's full pass captures and types into the
+// desktop of a host with these facts: a desktop class's does to show its runs
+// can, and the cordoned class's, where an approval is held, to show they
+// can't.
+func (f HostFacts) PassUsesDesktop(class domain.RunnerBackendClass) bool {
+	return class.NeedsDesktopControl() ||
+		class == domain.BackendCordonedHostProcess && f.approvals() != (heldApprovals{})
 }

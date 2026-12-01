@@ -145,3 +145,79 @@ func TestDesktopCheckHoldsTheDesktop(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestAnApprovedLaunchersCordonedPassHoldsTheDesktop: where the launcher
+// holds an approval, or can't say whether it does, its cordoned pass waits for
+// the desktop as a desktop class's does. Its cordoned launches never do.
+func TestAnApprovedLaunchersCordonedPassHoldsTheDesktop(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		facts cordon.HostFacts
+		err   error
+		holds bool
+	}{
+		"none":             {facts: cordon.HostFacts{Console: true}},
+		"screen recording": {facts: cordon.HostFacts{ScreenRecording: true}, holds: true},
+		"accessibility":    {facts: cordon.HostFacts{Accessibility: true}, holds: true},
+		"unreadable":       {err: errors.New("tccd went away"), holds: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			class := domain.BackendUncordonedDesktopHostProcess
+			began, release := make(chan struct{}), make(chan struct{})
+			cordoned := &fakeServed{
+				digest: digestOf("config"), full: func(context.Context) error { return nil },
+				facts: func() (cordon.HostFacts, error) { return tc.facts, tc.err },
+				launch: func(context.Context, cordon.LaunchRequest) (cordon.LaunchResult, error) {
+					return cordon.LaunchResult{EndedBy: cordon.EndedByExited}, nil
+				},
+			}
+			desktop := &fakeServed{
+				class: class, digest: digestOf(string(class)),
+				launch: func(context.Context, cordon.LaunchRequest) (cordon.LaunchResult, error) {
+					close(began)
+					<-release
+					return cordon.LaunchResult{EndedBy: cordon.EndedByExited}, nil
+				},
+			}
+			s := serve(t, "build", cordoned, desktop)
+			c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+			done := make(chan error, 1)
+			go func() {
+				req := launchRequest(t, "run-desktop")
+				req.Class = class
+				_, err := c.Launch(t.Context(), req)
+				done <- err
+			}()
+			<-began
+			err := c.Suite(domain.BackendCordonedHostProcess).Full(t.Context())
+			if errors.Is(err, ErrDesktopBusy) != tc.holds || !tc.holds && err != nil {
+				t.Errorf("a cordoned pass beside a desktop launch = %v, want it put off %t", err, tc.holds)
+			}
+			if _, err := c.Launch(t.Context(), launchRequest(t, "run-cordoned")); err != nil {
+				t.Errorf("a cordoned launch beside a desktop launch = %v", err)
+			}
+			close(release)
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// TestHelloSaysWhetherAPassCoversTheApprovals: what the launcher's backend
+// reports reaches its client, whichever way it is.
+func TestHelloSaysWhetherAPassCoversTheApprovals(t *testing.T) {
+	t.Parallel()
+	for _, want := range []cordon.HostFacts{
+		{ScreenRecording: true, Accessibility: true, Console: true, DesktopSession: true, Covered: true},
+		{ScreenRecording: true, Accessibility: true, Console: true, DesktopSession: true},
+	} {
+		s := serve(t, "build", &fakeServed{digest: digestOf("config"), facts: func() (cordon.HostFacts, error) { return want, nil }})
+		c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+		hello, err := c.Hello(t.Context())
+		if err != nil || hello.Facts == nil || *hello.Facts != want {
+			t.Errorf("facts = %+v, %v, want %+v", hello.Facts, err, want)
+		}
+	}
+}

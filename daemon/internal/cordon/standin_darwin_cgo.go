@@ -7,34 +7,39 @@ package cordon
 #include <CoreGraphics/CoreGraphics.h>
 #include "standin_darwin_cgo.h"
 
-static int cordon_post(CGEventRef event) {
+// cordon_post sends event through the HID tap, through the session tap, or,
+// with a pid, straight to that process. It owns event.
+static int cordon_post(CGEventRef event, int session, int pid) {
 	if (event == NULL) {
 		return 1;
 	}
 	CGEventSetFlags(event, 0);
-	CGEventPost(kCGHIDEventTap, event);
+	if (pid != 0) {
+		CGEventPostToPid((pid_t)pid, event);
+	} else {
+		CGEventPost(session ? kCGSessionEventTap : kCGHIDEventTap, event);
+	}
 	CFRelease(event);
 	return 0;
 }
 
-static int cordon_mouse(CGEventType type, double x, double y) {
+static int cordon_mouse(CGEventType type, double x, double y, unsigned window, double side, int session, int pid) {
+	if (pid != 0) {
+		return cordon_post(cordon_window_click(type, window, side), session, pid);
+	}
 	CGEventRef event = CGEventCreateMouseEvent(NULL, type, CGPointMake(x, y), kCGMouseButtonLeft);
 	if (event != NULL && type != kCGEventMouseMoved) {
 		CGEventSetIntegerValueField(event, kCGMouseEventClickState, 1);
 	}
-	return cordon_post(event);
+	return cordon_post(event, session, pid);
 }
 
-static int cordon_move(double x, double y) { return cordon_mouse(kCGEventMouseMoved, x, y); }
-static int cordon_press(double x, double y) { return cordon_mouse(kCGEventLeftMouseDown, x, y); }
-static int cordon_release(double x, double y) { return cordon_mouse(kCGEventLeftMouseUp, x, y); }
-
-static int cordon_key(UniChar c, int down) {
+static int cordon_key(UniChar c, int down, int session, int pid) {
 	CGEventRef event = CGEventCreateKeyboardEvent(NULL, 0, down != 0);
 	if (event != NULL) {
 		CGEventKeyboardSetUnicodeString(event, 1, &c);
 	}
-	return cordon_post(event);
+	return cordon_post(event, session, pid);
 }
 */
 import "C"
@@ -95,8 +100,21 @@ func RunStandIn(args []string, stdin io.Reader) int {
 	return int(code)
 }
 
-// systemDesktop captures and posts input as the run's own tools do.
-type systemDesktop struct{}
+// systemDesktop captures and posts input as the run's own tools do: through
+// the HID tap, or the session tap, or, with a pid, straight to that process
+// and its window.
+type systemDesktop struct {
+	session bool
+	pid     int
+	window  uint32
+}
+
+func (d systemDesktop) via() (session, pid C.int) {
+	if d.session {
+		session = 1
+	}
+	return session, C.int(d.pid)
+}
 
 // capture runs the system's own capture tool, which a run uses too.
 func (systemDesktop) capture(window uint32) (image.Image, error) {
@@ -124,14 +142,10 @@ func (systemDesktop) capture(window uint32) (image.Image, error) {
 // postGap is the time between two posted events, as a hand would leave.
 const postGap = 20 * time.Millisecond
 
-func (systemDesktop) click(x, y int) error {
-	cx, cy := C.double(x), C.double(y)
-	for _, post := range []func() C.int{
-		func() C.int { return C.cordon_move(cx, cy) },
-		func() C.int { return C.cordon_press(cx, cy) },
-		func() C.int { return C.cordon_release(cx, cy) },
-	} {
-		if post() != 0 {
+func (d systemDesktop) click(x, y int) error {
+	session, pid := d.via()
+	for _, event := range []C.CGEventType{C.kCGEventMouseMoved, C.kCGEventLeftMouseDown, C.kCGEventLeftMouseUp} {
+		if C.cordon_mouse(event, C.double(x), C.double(y), C.uint(d.window), standInSide, session, pid) != 0 {
 			return errors.New("make a mouse event")
 		}
 		time.Sleep(postGap)
@@ -139,10 +153,11 @@ func (systemDesktop) click(x, y int) error {
 	return nil
 }
 
-func (systemDesktop) typeText(text string) error {
+func (d systemDesktop) typeText(text string) error {
+	session, pid := d.via()
 	for _, unit := range utf16.Encode([]rune(text)) {
 		for _, down := range []C.int{1, 0} {
-			if C.cordon_key(C.UniChar(unit), down) != 0 {
+			if C.cordon_key(C.UniChar(unit), down, session, pid) != 0 {
 				return errors.New("make a key event")
 			}
 			time.Sleep(postGap)

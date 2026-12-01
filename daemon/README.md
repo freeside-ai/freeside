@@ -8445,9 +8445,38 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   and Accessibility are macOS approvals of the launcher, and the console is
   the host's screen and input (Serve Cordoned Launches From A Host). A host
   that reports all three runs desktop and combined launches, and its
-  launcher refuses Simulator-only launches and checks. Cordoned launches are
-  refused there as well, whether or not the session holds the console. The
-  other hosts run all of those and refuse desktop and combined launches.
+  launcher refuses Simulator-only launches and checks. It runs cordoned
+  launches and checks only while its cordoned proof shows that the approvals
+  don't reach them (next item), whether or not the session holds the console.
+  The other hosts run all of those and refuse desktop and combined launches.
+- **An approved launcher's cordoned runs are kept from its approvals**
+  (`internal/cordon/approvals.go`). macOS charges a run started plainly to
+  the launcher. So where the launcher holds an approval when it starts, each
+  cordoned program is started charged to itself (`freesided cordon
+  disclaim`), and its rules deny running, reading, linking, or replacing the
+  launcher's binary, which would win the approvals back. The run gets its own
+  copy of the binary for `freeside-commit-plan`. The cordoned configuration
+  digest names the approvals, so a pass made without them proves nothing with
+  them. Where the launcher holds none, launches and digests are as before.
+- **That host's cordoned full pass tries every route.** It shows the stand-in
+  window on the console. For each route to capture, click, type, or use
+  Accessibility, the launcher goes through first. The probe, inside the
+  launch, then tries the same route, and nothing may arrive. The pass needs
+  both approvals and the console, and it uses the console as a desktop
+  class's pass does: it skips while a desktop-control run is there, and a
+  desktop-control launch waits for it. A writer's cordoned attempt waits for it
+  too. A check that begins meanwhile is refused, and so
+  is a launch or a check still being prepared when a pass begins. The probe before each unattended job
+  posts and captures nothing. It checks, in a program charged to `sh` as a
+  check's own shell is, that a run holds neither approval, and that it can't
+  have the launcher's binary.
+- **A missing proof closes cordoned launches, nothing else.** They are
+  refused when an approval differs from those held when the launcher started,
+  when the newest cordoned pass failed, or when the launcher's binary has a
+  second hard link. A pass that fails only because the account doesn't hold
+  the console is recorded as failed and made again once it does. One cut
+  short records no failure, unless something had reached the stand-in from
+  inside the launch.
 - **One desktop-control run per host at a time.** Two would share one
   console. A second one waits as a second Simulator run does (below), and
   the admitting write refuses it
@@ -8462,12 +8491,13 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   status. The pass fails while an approval or the console is missing, with
   no launch started.
 - **A pass and a run never share the console.** The joining and scheduled
-  passes of a desktop class skip, and record nothing, while a desktop-control
+  passes of a desktop class and of the cordoned class
+  skip, and record nothing, while a desktop-control
   run has started on the host, or may have because the host doesn't answer.
   The class is proved after the run, at the next hello when it was due. They
   skip the same way while the host is declared lost, whose runs may be alive
-  with their attempts ended. The passes of the two desktop classes never overlap on one host, a job of
-  either is refused while one runs, in every operating mode, and a launch
+  with their attempts ended. Passes that use the desktop never overlap on one
+  host, a desktop job is refused while one runs, in every operating mode, and a launch
   that began meanwhile waits for it. An admitted run that never started
   skips no pass: after a launcher restart it waits for one. The launcher
   keeps the two apart as well, for a pass or a launch whose connection
@@ -8621,6 +8651,63 @@ sandbox, so run it with a bare `go test`:
 cd daemon && FREESIDE_CORDON_DESKTOP_LIVE_TEST=1 \
   go test ./internal/cordon -run LiveDesktop -v
 ```
+
+`TestLiveApprovalReach` measures what an approved launcher's approvals
+reach, under each way of keeping them from a run (#3602). It shares the
+desktop test's opt-in and captures, clicks, and types at its own stand-in.
+For every route and every case, the installed launcher itself first reaches
+the stand-in, so a refusal can't come from a broken test. It prints one
+table per case. A route counts as refused only where the launcher and a
+confined run with the setting both get through; where a disclaimed start is
+involved, the launcher's own binary must also get through disclaimed with no
+rules. Anything else is unknown. An option's tables for winning the approvals
+back follow only when the option lets nothing through and breaks none of the
+standard work that works today.
+
+Run it on an extra host from a checkout, as the run account, from a Terminal
+in the desktop session that holds the console. First:
+
+1. Install the launcher from that checkout under the fleet's signing
+   identity (Serve Cordoned Launches From A Host).
+2. Approve it for both permissions (Approve A Host For Desktop Control).
+   Terminal needs neither.
+3. Install Google Chrome, which the headless-browser check runs.
+4. Stop serving work on the host, so no run has the desktop.
+
+The test opens by raising every prompt that names the launcher: answer Allow
+to each, and to the one that asks about the private window picker. It goes on
+by itself once they're gone. From then on touch nothing, except to answer
+Don't Allow to a prompt, dragging it clear of the test's window if that
+covers it: the test prints a WAITING line and waits up to five minutes for it
+to be gone. The prompt can be behind another window. The table names each app
+that opened a window. The whole measurement takes about 45 minutes, with
+prompts throughout. Answer an Automation prompt within 90 seconds. Afterward,
+turn the launcher off under Screen Recording, Accessibility, and Automation,
+and turn off any program those lists name for the test.
+`tccutil reset AppleEvents` takes Automation away when its switch won't turn
+off, for every app of the account's:
+
+```sh
+cd daemon && FREESIDE_CORDON_DESKTOP_LIVE_TEST=1 \
+  FREESIDE_CORDON_DESKTOP_LAUNCHER=/path/to/freesided \
+  go test ./internal/cordon -run LiveApprovalReach -v -timeout 3h \
+  2>&1 | tee ~/reach.log
+```
+
+Measure only the controls and option 2 with the launcher denied, into a log of
+its own. This leaves out what a copy or a link wins back with no rules:
+
+```sh
+cd daemon && FREESIDE_CORDON_DESKTOP_LIVE_TEST=1 \
+  FREESIDE_CORDON_DESKTOP_LAUNCHER=/path/to/freesided \
+  go test ./internal/cordon -v -timeout 3h \
+  -run '^TestLiveApprovalReach$/^(launcher|desktop_setting|rules_now|no_rules,_regain_through_the_launcher|option_2,_disclaimed)$/with_the_launcher_denied$' \
+  2>&1 | tee ~/reach-option-2.log
+```
+
+The test boots out every launchd job it starts. A killed test leaves at most
+one, labeled `com.freeside.cordon-probe.reach.` and two numbers; remove it
+with `launchctl bootout gui/$(id -u)/<label>`.
 
 The credential live suite, `TestLiveCredentialLaunchAuthenticates`, has its
 own opt-in, because it reads a real token and spends one short turn of its
@@ -8834,10 +8921,11 @@ The launcher refuses to serve, naming the path, when it runs as root, when
 its binary or plist or a directory above either isn't root-owned or is
 writable by the run account, or when its socket sits outside every
 protected root. Its suite also proves a run can't connect to the socket
-or write the binary or plist. Any process holding the screen-recording or
-accessibility approval refuses every cordoned launch, and launchd charges
-a LaunchAgent's approvals to the launcher, so grant neither to it unless the
-host is for desktop control (Approve A Host For Desktop Control). The
+or write the binary or plist. launchd charges a LaunchAgent's approvals to
+the launcher. One that holds the screen-recording or accessibility approval
+refuses every cordoned launch until a pass shows the approvals don't reach
+it, so grant neither unless the host is for desktop control (Approve A Host
+For Desktop Control). The
 launcher holds no forge credential: each launch's base arrives from the
 client as a tar of the daemon's own seed, `.git` included. A client that
 disconnects mid-launch leaves the run running; only its cancellation
@@ -8850,14 +8938,36 @@ kickstart -k` over a real forward and recovers a check that outlived it.
 #### Approve A Host For Desktop Control
 
 A host runs desktop-control launches while its launcher holds both approvals
-and its run account holds the console. The approvals reach everything that
-launcher starts, so the host then runs nothing but desktop and combined
-launches. Nothing in Freeside grants an approval or asks for one.
+and its run account holds the console. It also runs cordoned launches once
+its cordoned pass has shown that the approvals don't reach them (Uncordoned
+Classes), and refuses Simulator-only ones. Nothing in Freeside grants an
+approval or asks for one.
 
-- **Approve a host that is running nothing.** A run already there gains the
-  approvals as soon as they are given, whatever its class.
-- **Restart the launcher after changing an approval.** Whether a launcher
-  that is already running sees the change hasn't been measured.
+- **Approve a host that is running nothing.** A run already there was started
+  plainly and gains the approvals as soon as they are given, whatever its
+  class.
+- **Give both approvals.** With only one, the launcher can't show what a run
+  is refused, so it runs no cordoned launch and no desktop one.
+- **Restart the launcher after changing an approval.** It reads them when it
+  starts, keeps exactly those from cordoned runs, and refuses cordoned
+  launches once it reads others. Whether a launcher that is already running
+  sees the change hasn't been measured, so one that started with none may
+  start runs plainly after a grant, until it restarts.
+- **Install the launcher outside any app.** macOS may know a program in an
+  app bundle by the bundle, which denying its path doesn't cover, so a bundled
+  launcher that holds an approval runs no cordoned launch.
+- **Leave the binary one name.** A hard link to the launcher's binary closes
+  cordoned launches, because a run could start it there. Install a new build
+  by replacing the file, not by linking to it, and remove an older approved
+  copy from the lists: the rules deny only the binary the launcher runs from.
+- **The first cordoned pass puts prompts on the screen,** for each permission
+  it's refused and in the name of `sh` or `bash`. Answer Don't Allow. macOS
+  remembers the answer. A cordoned run that tries to capture or control the
+  screen can raise the same prompts in its own program's name.
+- **Approve no program a run can start.** A cordoned run is charged to its
+  own program, so an approval given to the agent CLI, `sh`, or `bash` reaches
+  every cordoned run, and so does allowing one to control System Events. The
+  probe finds an approval of the shell and no other program's.
 - **The fleet repository approves the launcher at the console**, under
   Screen Recording and under Accessibility, which recent macOS lists as
   Device Control and Data Access. Each switch asks for an administrator's
@@ -8872,29 +8982,35 @@ launches. Nothing in Freeside grants an approval or asks for one.
   captures may fail.
 - **Screen lock stays off.** A locked session still holds the console as far
   as the host reports, so a pass or a run behind the lock fails. A class
-  whose pass failed there is proved again when the doctor next runs.
+  whose pass failed there is proved again when the doctor next runs. A window
+  over the stand-in, or a person at the mouse, fails the cordoned pass the
+  same way.
 - **The run account stays logged in at the console.** After a restart, a
   person logs it in. While another account holds the console, the host
   carries `no_desktop_control`.
 
 The first hello that reports all three clears `no_desktop_control`, and both
-desktop classes are proved then, without waiting for the doctor. A host that
+desktop classes are proved then, without waiting for the doctor, and so is
+the cordoned class when its proof isn't current. A host that
 couldn't grant desktop control for a moment between two hellos never carries
 the condition, so a check that failed on it in that moment has its class
-proved again too, at the next hello. Neither class is proved at a hello that
-lacks any of the three. A pass takes
-the console for a few seconds: it shows a window above every other, clicks
-it, and types into it.
+proved again too, at the next hello. Neither desktop class is proved at a
+hello that lacks any of the three. A pass takes
+the console, a desktop class's for a few seconds and the cordoned one's for
+about half a minute: it shows a window above every other, clicks
+it, and types into it. The daemon's own host runs no cordoned
+launch while the program macOS charges there holds an approval.
 
 A host carries no condition that says it's approved. So under
 `attended_dev`, where admission needs no proof, a Simulator-only launch can
-be placed on an approved host. The cordon gate refuses it there before it
+be placed on an approved host, and so can a cordoned one before the host's
+pass covers it. The cordon gate refuses it there before it
 starts, on what the host's newest hello reported. The held attempt keeps its
 place there, so it holds the host's one Simulator run and every combined
 launch waits for it, until its task is closed or the approvals are taken
 away. An approval that changes after that hello is caught by the launcher
-instead, and the attempt fails. Cordoned launches are kept away by the host's cordoned
-proof, which fails there and sets `proof_not_current`.
+instead, and the attempt fails. Under `unattended`, a cordoned proof that
+isn't current there sets `proof_not_current` and keeps cordoned launches away.
 
 #### Name An Execution Host
 

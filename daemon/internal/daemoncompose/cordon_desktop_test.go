@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
+	"github.com/freeside-ai/freeside/daemon/internal/cordonhost"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
@@ -527,8 +528,10 @@ func TestPreJobRefusesWhatTheLauncherWouldRefuse(t *testing.T) {
 		{"not approved", &cordon.HostFacts{Console: true}, true, false},
 		{"approved without the console", &cordon.HostFacts{ScreenRecording: true, Accessibility: true}, false, false},
 		{"no hello", nil, true, false},
+		{"approved, covered", &cordon.HostFacts{ScreenRecording: true, Accessibility: true, Covered: true}, false, false},
 	} {
 		for class, want := range map[domain.RunnerBackendClass]bool{
+			domain.BackendCordonedHostProcess:                   tc.simulator || tc.facts != nil && tc.facts.Covered,
 			domain.BackendUncordonedSimulatorHostProcess:        tc.simulator,
 			domain.BackendUncordonedDesktopHostProcess:          tc.desk,
 			domain.BackendUncordonedSimulatorDesktopHostProcess: tc.desk,
@@ -538,6 +541,40 @@ func TestPreJobRefusesWhatTheLauncherWouldRefuse(t *testing.T) {
 			if err := gate.PreJob(t.Context(), testCordonInvocation); (err == nil) != want {
 				t.Errorf("%s: a job of %s = %v, want taken %t", tc.name, class, err, want)
 			}
+		}
+	}
+}
+
+// TestAnAttendedJobWaitsForAPassOfItsDesktop: while a pass uses the host's
+// desktop, a job whose class's own pass would use it is refused where it
+// waits, without proof as well. The cordoned class is one on an approved host.
+func TestAnAttendedJobWaitsForAPassOfItsDesktop(t *testing.T) {
+	t.Parallel()
+	covered := approvedFacts(true)()
+	covered.Covered = true
+	for name, tc := range map[string]struct {
+		facts *cordon.HostFacts
+		class domain.RunnerBackendClass
+		waits bool
+	}{
+		"cordoned, approved":     {covered, domain.BackendCordonedHostProcess, true},
+		"cordoned, unknown":      {nil, domain.BackendCordonedHostProcess, true},
+		"cordoned, not approved": {&cordon.HostFacts{Console: true}, domain.BackendCordonedHostProcess, false},
+		"desktop":                {covered, domain.BackendUncordonedDesktopHostProcess, true},
+	} {
+		p := newDesktopProofs()
+		gate := desktopGate(t, p, tc.class, false)
+		gate.facts = func() *cordon.HostFacts { return tc.facts }
+		p.desktop.facts = gate.facts
+		if err := p.desktop.take(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := gate.PreJob(t.Context(), testCordonInvocation); (err != nil) != tc.waits {
+			t.Errorf("%s: a job during a pass = %v, want it to wait %t", name, err, tc.waits)
+		}
+		p.desktop.release()
+		if err := gate.PreJob(t.Context(), testCordonInvocation); err != nil {
+			t.Errorf("%s: a job after the pass = %v", name, err)
 		}
 	}
 }
@@ -596,4 +633,109 @@ func TestDesktopChecksRunsAreTheHostsLaunches(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(namedTestHost, nil)
+}
+
+// approvedFacts are a host's whose launcher holds both approvals.
+func approvedFacts(console bool) func() *cordon.HostFacts {
+	return func() *cordon.HostFacts {
+		return &cordon.HostFacts{ScreenRecording: true, Accessibility: true, Console: console}
+	}
+}
+
+// TestACordonedPassTakesItsHostsDesktop: the cordoned class's pass skips while
+// a desktop-control run may be running, and holds the desktop while it runs.
+// What the host last said it holds makes no difference, since it may hold more
+// by now.
+func TestACordonedPassTakesItsHostsDesktop(t *testing.T) {
+	t.Parallel()
+	for name, facts := range map[string]func() *cordon.HostFacts{
+		"approved":     approvedFacts(true),
+		"unknown":      func() *cordon.HostFacts { return nil },
+		"not approved": func() *cordon.HostFacts { return &cordon.HostFacts{Console: true} },
+	} {
+		_, p, suites := twoHostProofs(t)
+		suite, desktop := suites[proofsHostB], p.Desktop(proofsHostB)
+		desktop.facts = facts
+		free := true
+		suite.onFull = func() { free = desktop.free() }
+		desktop.launches = func(context.Context) ([]string, error) { return []string{"run-desktop"}, nil }
+		desktop.started = func(context.Context, string) (bool, error) { return true, nil }
+		join := func() error {
+			return p.Join(t.Context(), proofsHostB, suite.class, suite, func() domain.Digest { return suite.digest }, "restarted")
+		}
+		if err := join(); err != nil || suite.fulls.Load() != 1 {
+			t.Errorf("%s: a join beside a run = %v, %d passes, want 1", name, err, suite.fulls.Load())
+		}
+		desktop.launches = func(context.Context) ([]string, error) { return nil, nil }
+		if err := join(); err != nil {
+			t.Fatal(err)
+		}
+		if free {
+			t.Errorf("%s: the pass left the desktop free", name)
+		}
+	}
+}
+
+// TestTheDaemonsHostHasNoDesktopPass: what its program holds changes nothing
+// about an attended job there, since no pass of its uses the desktop.
+func TestTheDaemonsHostHasNoDesktopPass(t *testing.T) {
+	t.Parallel()
+	if newHostDesktop(nil, domain.DaemonHostID).usedByPass(domain.BackendCordonedHostProcess) {
+		t.Error("the daemon's host has a cordoned pass that uses the desktop")
+	}
+}
+
+// TestACordonedProofTheConsoleWithheldIsMadeAgain: a pass that failed because
+// the host didn't hold the console leaves the host's proof not current. The
+// class is proved again at the next join while the host was last heard to
+// hold the console, and otherwise once it is heard to hold it again, not at
+// every hello. Another failure, and a pass that stands, are left alone.
+func TestACordonedProofTheConsoleWithheldIsMadeAgain(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		check   string
+		console bool
+		again   bool
+		forgot  bool
+	}{
+		"no console, as last heard":   {check: cordon.CheckDesktop, forgot: true},
+		"no console, for a moment":    {check: cordon.CheckDesktop, console: true, again: true},
+		"a route got through":         {check: "reach the desktop", console: true, forgot: true},
+		"the approvals changed":       {check: cordon.CheckApprovals, console: true, forgot: true},
+		"a pass that stands, no need": {},
+	} {
+		st, p, suites := twoHostProofs(t)
+		suite := suites[proofsHostB]
+		p.Desktop(proofsHostB).facts = approvedFacts(tc.console)
+		// A pass that is to run again at the next join doesn't complete.
+		join := func(completes bool) {
+			t.Helper()
+			err := p.Join(t.Context(), proofsHostB, suite.class, suite, func() domain.Digest { return suite.digest }, "launcher")
+			if completes && err != nil || !completes && !errors.Is(err, cordonhost.ErrNoAnswer) {
+				t.Fatalf("%s: join = %v, want it to complete %t", name, err, completes)
+			}
+		}
+		suite.fullFails, suite.check = tc.check != "", tc.check
+		join(!tc.again)
+		suite.fullFails = false
+		if current := latestCordoned(t, st, proofsHostB).Outcome == domain.ConformancePassed; current == (tc.check != "") {
+			t.Errorf("%s: the proof reads as current %t", name, current)
+		}
+		join(true)
+		want := int32(2)
+		if tc.again {
+			want++
+		}
+		if got := suite.fulls.Load(); got != want {
+			t.Errorf("%s: %d passes after the next join, want %d", name, got, want)
+		}
+		p.ForgetDesktop(proofsHostB)
+		join(true)
+		if tc.forgot {
+			want++
+		}
+		if got := suite.fulls.Load(); got != want {
+			t.Errorf("%s: %d passes after the console came back, want %d", name, got, want)
+		}
+	}
 }

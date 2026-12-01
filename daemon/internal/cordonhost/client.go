@@ -194,7 +194,7 @@ func exchangeHellos(conn net.Conn, build string) (Hello, error) {
 	if h.Facts != nil {
 		hello.Facts = &cordon.HostFacts{
 			ScreenRecording: h.Facts.ScreenRecording, Accessibility: h.Facts.Accessibility,
-			DesktopSession: h.Facts.DesktopSession, Console: h.Facts.Console,
+			DesktopSession: h.Facts.DesktopSession, Console: h.Facts.Console, Covered: h.Facts.Covered,
 		}
 	}
 	if h.MemoryPressure != nil {
