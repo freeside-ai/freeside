@@ -1,9 +1,9 @@
 ;; The cordon rule file a cordoned writer launch runs under (#3466). It is
 ;; the rule file the #3463 spike ended with (docs/spikes/cordoned-writer.sb)
-;; plus the two plan §5.7 denials no spike carried: the container runtime's
-;; service and a Unix socket under a protected root. It allows by default and
-;; denies a short list. Network and most writes stay open; the network rule
-;; is #3477.
+;; plus the plan §5.7 denials no spike carried: the container runtime's
+;; service, a Unix socket under a protected root, and every daemon's control
+;; socket (#3832). It allows by default and denies a short list. Network
+;; and most writes stay open; the network rule is #3477.
 ;;
 ;; Single-valued inputs arrive as sandbox-exec -D parameters, as
 ;; daemon/internal/macverify/profile.sb takes them: HOME, OWNER_CLAUDE_CONFIG,

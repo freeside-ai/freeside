@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/atomicfile"
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
@@ -93,7 +94,7 @@ func newPairingControl(dbPath, stateDir string) (_ *pairingControl, err error) {
 	}()
 	// macOS limits Unix socket addresses to 104 bytes. State roots and even
 	// os.TempDir() can exceed that; advertise a short, private runtime path.
-	dir, err := os.MkdirTemp("/tmp", "freeside-pairing-")
+	dir, err := os.MkdirTemp(cordon.ControlSocketParent, cordon.ControlSocketPrefix)
 	if err != nil {
 		return nil, fmt.Errorf("create pairing socket directory: %w", err)
 	}

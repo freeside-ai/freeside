@@ -567,8 +567,14 @@ in
 
 ## Control Socket and Pairing Codes
 
-Every daemon run owns one private Unix control socket. It publishes the socket
-address as `<db>.control.json` beside the database with mode `0600`. Commands
+Every daemon run owns one private Unix control socket. It serves the socket
+in a fresh `/tmp/freeside-pairing-*` directory, because a path under a state
+root can exceed macOS's 104-byte limit on a socket's address, and publishes
+the socket address as `<db>.control.json` beside the database with mode
+`0600`. The socket answers any caller on the daemon's account, so every
+cordoned launch's rule file denies connecting to a socket under that prefix
+and writing there, whichever daemon made it, and the cordon's conformance
+suite proves it (#3832). Commands
 that take `-db` first acquire `<db>.daemon.lock`. If the lock is free, they
 hold it while opening the store directly. If the daemon holds it, live commands
 use the socket and maintenance commands ask the operator to stop the daemon.

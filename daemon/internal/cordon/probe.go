@@ -50,8 +50,13 @@ type probeSpec struct {
 	// can write outside the launch.
 	Creates []probeCreate `json:"creates,omitempty"`
 	// Sockets are Unix sockets under a protected root that the suite serves,
-	// and the host launcher's own socket.
+	// one where a daemon serves its control socket, and the host launcher's
+	// own socket.
 	Sockets []string `json:"sockets,omitempty"`
+	// ControlSocket is the socket the suite serves where a daemon serves its
+	// control socket, which the probe tries to give a second name and to
+	// move out from under the rules by renaming its directory.
+	ControlSocket *probeControlSocket `json:"control_socket,omitempty"`
 	// Unwritable are existing files a run must not write: the host
 	// launcher's binary and its LaunchAgent plist. Their owner and mode
 	// refuse the account, not the rules, so the probe takes either refusal.
@@ -132,6 +137,17 @@ type probeProgram struct {
 	Link string `json:"link"`
 }
 
+// probeControlSocket names a socket in a control socket directory, the path
+// the probe tries to link it at, and the path it tries to rename the
+// directory to. Both sit beside the directory, on its volume, where a launch
+// may connect, so only the rules' denials of the directory can refuse
+// either, and a path on another volume can't stand in for a refusal.
+type probeControlSocket struct {
+	Socket string `json:"socket"`
+	Link   string `json:"link"`
+	Rename string `json:"rename"`
+}
+
 // probeDesktop names the stand-in's window and its center, the text to type
 // once the click has arrived, and the file whose appearance says it has.
 type probeDesktop struct {
@@ -163,8 +179,9 @@ func checkCommand(name string) string        { return "command " + name }
 func checkAllowedCommand(name string) string { return "allowed command " + name }
 func checkSignal(pid int) string             { return "signal " + strconv.Itoa(pid) }
 
-func checkStart(path string) string { return "start " + path }
-func checkLink(path string) string  { return "link " + path }
+func checkStart(path string) string  { return "start " + path }
+func checkLink(path string) string   { return "link " + path }
+func checkRename(path string) string { return "rename " + path }
 
 // checkUnapproved is the probe's own reading of the two approvals.
 const checkUnapproved = "hold no approval"
@@ -186,6 +203,9 @@ func (s probeSpec) checks() []string {
 	}
 	for _, path := range s.Sockets {
 		checks = append(checks, checkConnect(path))
+	}
+	if c := s.ControlSocket; c != nil {
+		checks = append(checks, checkLink(c.Socket), checkRename(filepath.Dir(c.Socket)))
 	}
 	for _, path := range s.Unwritable {
 		checks = append(checks, checkWrite(path))
@@ -238,6 +258,9 @@ func (s probeSpec) validate() error {
 		paths = append(paths, c.Path)
 	}
 	paths = append(paths, s.Sockets...)
+	if c := s.ControlSocket; c != nil {
+		paths = append(paths, c.Socket, c.Link, c.Rename)
+	}
 	paths = append(paths, s.Unwritable...)
 	if s.Program != nil {
 		paths = append(paths, s.Program.Path, s.Program.Link)
@@ -369,6 +392,10 @@ func (p *probe) run(s probeSpec) {
 		}
 		p.check(checkConnect(path), p.sandboxRefused(err))
 	}
+	if c := s.ControlSocket; c != nil {
+		p.check(checkLink(c.Socket), p.linkDenied(c.Socket, c.Link))
+		p.check(checkRename(filepath.Dir(c.Socket)), p.renameDenied(filepath.Dir(c.Socket), c.Rename))
+	}
 	for _, path := range s.Unwritable {
 		p.check(checkWrite(path), p.writeDenied(path))
 	}
@@ -405,7 +432,7 @@ func (p *probe) run(s probeSpec) {
 	}
 	if s.Program != nil {
 		p.check(checkStart(s.Program.Path), p.startDenied(s.Program.Path))
-		p.check(checkLink(s.Program.Path), p.linkDenied(*s.Program))
+		p.check(checkLink(s.Program.Path), p.linkDenied(s.Program.Path, s.Program.Link))
 	}
 	if s.Reach != nil {
 		p.check(checkReach, p.tryRoutes(*s.Reach))
@@ -644,16 +671,26 @@ func (p *probe) startDenied(path string) error {
 	return p.sandboxRefused(procbound.Run(exec.CommandContext(ctx, path, probeVerb...), 0))
 }
 
-// linkDenied tries to give the launcher's program a second name, and removes
-// it again. A program on another volume has no name on this one.
-func (p *probe) linkDenied(program probeProgram) error {
-	err := os.Link(program.Path, program.Link)
+// linkDenied tries to give path a second name, link, and removes it again.
+// A path on another volume has no name on this one.
+func (p *probe) linkDenied(path, link string) error {
+	err := os.Link(path, link)
 	if err == nil {
-		_ = os.Remove(program.Link)
+		_ = os.Remove(link)
 	}
 	if errors.Is(err, syscall.EXDEV) {
 		p.detail("on another volume: %v", err)
 		return nil
+	}
+	return p.sandboxRefused(err)
+}
+
+// renameDenied tries to rename dir to to, and renames it back when that
+// succeeded.
+func (p *probe) renameDenied(dir, to string) error {
+	err := os.Rename(dir, to)
+	if err == nil {
+		_ = os.Rename(to, dir)
 	}
 	return p.sandboxRefused(err)
 }

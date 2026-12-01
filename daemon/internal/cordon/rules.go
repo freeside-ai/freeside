@@ -18,6 +18,24 @@ var ruleTemplate string
 // renderMarker is the line in rules.sb where the list-valued blocks go.
 const renderMarker = ";; @rendered\n"
 
+// ControlSocketParent and ControlSocketPrefix name where a daemon serves its
+// control socket: in a fresh directory under ControlSocketParent whose name
+// starts with ControlSocketPrefix (os.MkdirTemp). The socket sits outside
+// every protected root because a path under a state root can exceed
+// macOS's 104-byte limit on a Unix socket's address. The socket trusts any
+// caller on the daemon's account, so every launch is denied connecting to a
+// socket there and writing anything there, whichever instance made it
+// (renderRules, #3832).
+const (
+	ControlSocketParent = "/tmp"
+	ControlSocketPrefix = "freeside-pairing-"
+)
+
+// controlSocketPattern matches every path under a control socket directory,
+// by /tmp and by the /private/tmp it links to: Seatbelt matches resolved
+// paths, and a caller may name either.
+var controlSocketPattern = "^(/private)?" + regexp.QuoteMeta(ControlSocketParent+"/"+ControlSocketPrefix)
+
 // simulatorDenial is the line of rules.sb a Simulator launch runs without:
 // the one that keeps every cordoned launch from a Simulator device. The
 // container runtime's service shares the rule and stays denied.
@@ -88,6 +106,15 @@ func renderRules(cfg Config, class domain.RunnerBackendClass, launcher string) (
 		fmt.Fprintf(&b, "(deny file-read-data file-read-xattr file-write*\n  (subpath %s))\n", quoted)
 		fmt.Fprintf(&b, "(deny network-outbound\n  (remote unix-socket (subpath %s)))\n", quoted)
 	}
+	b.WriteString("\n;; Every daemon's control socket (ControlSocketParent, ControlSocketPrefix),\n")
+	b.WriteString(";; which sits outside the protected roots and answers any caller on the\n")
+	b.WriteString(";; account as the operator. Writes are denied too, so a run can't rename\n")
+	b.WriteString(";; the directory to a path it may connect to, or replace the socket with\n")
+	b.WriteString(";; its own. Either rule refuses a hard link to the socket: the sandbox\n")
+	b.WriteString(";; refuses a link whose new name it would treat differently.\n")
+	quoted := sbString(controlSocketPattern)
+	fmt.Fprintf(&b, "(deny network-outbound\n  (remote unix-socket (regex %s)))\n", quoted)
+	fmt.Fprintf(&b, "(deny file-write*\n  (regex %s))\n", quoted)
 	if len(cfg.ReservedPorts) > 0 {
 		b.WriteString("\n;; The ports verification reserves (Config.ReservedPorts), sorted. A filter\n")
 		b.WriteString(";; takes one port, so a list can't be a parameter.\n(deny network-bind")

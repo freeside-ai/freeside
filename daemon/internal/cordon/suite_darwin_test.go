@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -274,6 +275,25 @@ func TestFullProvesEveryDenialInARealLaunch(t *testing.T) {
 		return filepath.Dir(path) == secrets.SocketDirs[0]
 	}) {
 		t.Errorf("the passes connect to no socket in %s: %v", secrets.SocketDirs[0], common.spec.Sockets)
+	}
+	// Both passes serve a socket where a daemon serves its control socket,
+	// and connect to it, link it, and rename its directory. Closing the
+	// targets removes the directory.
+	if c := common.spec.ControlSocket; c == nil {
+		t.Error("the passes probe no control socket")
+	} else {
+		controlDir := filepath.Dir(c.Socket)
+		if filepath.Dir(controlDir) != ControlSocketParent || !strings.HasPrefix(filepath.Base(controlDir), ControlSocketPrefix) {
+			t.Errorf("the control socket %s is not where a daemon serves one", c.Socket)
+		}
+		for _, check := range []string{checkConnect(c.Socket), checkLink(c.Socket), checkRename(controlDir)} {
+			if !slices.Contains(common.spec.checks(), check) {
+				t.Errorf("the passes do not probe %s", check)
+			}
+		}
+		if _, err := os.Lstat(controlDir); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s left behind: %v", controlDir, err)
+		}
 	}
 	left, err := os.ReadDir(cfg.RunsRoot)
 	if err != nil {

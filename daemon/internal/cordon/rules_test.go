@@ -128,10 +128,10 @@ func TestCordonedConfigurationIsUnchanged(t *testing.T) {
 		return contentaddr.Sum(rules), b.ConfigurationDigest()
 	}
 	rules, configuration := digests(domain.BackendCordonedHostProcess)
-	if want := "sha256:02e172388e49657397cb54fb01d5d460c68aa900e7305f89399bd1553dee7230"; rules != want {
+	if want := "sha256:4097e9e7bd833e847347e6865df97f3a6eca7aaa4c4d14a7960539d34e6d5bee"; rules != want {
 		t.Errorf("cordoned rules = %s, want %s", rules, want)
 	}
-	if want := domain.Digest("sha256:6140cde22d018792f55775c8a5dfe5b8d65b2215e96031e8986e0a23483f7d70"); configuration != want {
+	if want := domain.Digest("sha256:20d128b4a170a67de2af12db01088033674d7708a00b979b658afb39b62014fc"); configuration != want {
 		t.Errorf("cordoned configuration = %s, want %s", configuration, want)
 	}
 	if simulatorRules, _ := digests(domain.BackendUncordonedSimulatorHostProcess); simulatorRules == rules {
@@ -171,7 +171,8 @@ func TestRenderRulesIsFixedPerConfiguration(t *testing.T) {
 
 // TestRenderRulesOrdersTheReopeningRules pins the two ordering rules
 // Seatbelt's last-match semantics need: the run root's allow follows every
-// protected-root denial, and the tag rule is the last rule of all.
+// protected-root and control-socket denial, and the tag rule is the last
+// rule of all.
 func TestRenderRulesOrdersTheReopeningRules(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
@@ -184,6 +185,15 @@ func TestRenderRulesOrdersTheReopeningRules(t *testing.T) {
 		denial := strings.LastIndex(rules, sbString(root))
 		if denial < 0 || denial > allow {
 			t.Fatalf("protected root %s is denied at %d, not before the run-root allow at %d", root, denial, allow)
+		}
+	}
+	pattern := sbString(controlSocketPattern)
+	for _, rule := range []string{
+		"(deny network-outbound\n  (remote unix-socket (regex " + pattern + ")))\n",
+		"(deny file-write*\n  (regex " + pattern + "))\n",
+	} {
+		if denial := strings.Index(rules, rule); denial < 0 || denial > allow {
+			t.Fatalf("control-socket rule %q is at %d, not before the run-root allow at %d", rule, denial, allow)
 		}
 	}
 	var lastRule string
