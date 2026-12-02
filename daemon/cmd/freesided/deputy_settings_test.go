@@ -125,6 +125,15 @@ func TestLoadDeputySettingsRefusesNamingTheField(t *testing.T) {
 			s["review"].(map[string]any)["reasoning"] = "high"
 		}, `unknown object member name "reasoning"`},
 		"wrong version": {func(s map[string]any) { s["version"] = "freeside-deputy-settings-v0" }, "version"},
+		"relative cordon agent CLI": {func(s map[string]any) {
+			s["cordon"] = map[string]any{"agent_cli": "claude", "agent_cli_sha256": strings.Repeat("c", 64), "projects": "/p"}
+		}, "cordon.agent_cli must be an absolute path"},
+		"cordon without projects": {func(s map[string]any) {
+			s["cordon"] = map[string]any{"agent_cli": "/c", "agent_cli_sha256": strings.Repeat("c", 64)}
+		}, "cordon.projects is required"},
+		"relative launcher socket": {func(s map[string]any) {
+			s["execution_host_launcher"] = map[string]any{"socket": "launcher.sock"}
+		}, "execution_host_launcher.socket must be an absolute path"},
 		"retained recipe not a digest": {func(s map[string]any) {
 			s["retained_recipes"] = []string{"sha256:short"}
 		}, "retained_recipes holds a value that is not a sha256 digest"},

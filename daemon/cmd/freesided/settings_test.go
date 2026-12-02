@@ -339,6 +339,62 @@ func TestSettingsSetImageBuildsAppliesAtTheNextStart(t *testing.T) {
 	}
 }
 
+// TestSettingsSetAndShowTheCordonSections sets the cordon and the named
+// hosts' launcher socket, which the installed daemon reads at start
+// (#3850), shows both, and refuses a malformed cordon naming its field.
+func TestSettingsSetAndShowTheCordonSections(t *testing.T) {
+	t.Parallel()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	seedTemplateStore(t, dbPath)
+	cordonValue := `{"agent_cli":"/opt/claude","agent_cli_sha256":"` + strings.Repeat("c", 64) +
+		`","projects":"/Users/run/projects","protected_roots":["/Users/owner/.freeside-deputy"]}`
+	for section, value := range map[string]string{
+		"cordon": cordonValue, "execution_host_launcher": `{"socket":"/var/run/freeside/launcher.sock"}`,
+	} {
+		out, err := runSettings(t, t.Context(), "set", "-db", dbPath, "-section", section, "-value", value)
+		if err != nil {
+			t.Fatalf("set %s: %v", section, err)
+		}
+		var set settingsSetResult
+		if err := json.Unmarshal([]byte(out), &set); err != nil || set.TakesEffect != settingsTakeEffect {
+			t.Fatalf("%s set result %q (%v), want it to apply %s", section, out, err, settingsTakeEffect)
+		}
+	}
+	out, err := runSettings(t, t.Context(), "show", "-db", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var instance domain.InstanceSettingsRecord
+	if err := json.Unmarshal([]byte(out), &instance); err != nil {
+		t.Fatal(err)
+	}
+	var settings domain.InstanceSettings
+	for _, revision := range instance.Sections {
+		decoded, _, err := domain.DecodeInstanceSection(revision.Section, revision.Value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch revision.Section {
+		case domain.InstanceSectionCordon:
+			settings.Cordon = decoded.Cordon
+		case domain.InstanceSectionExecutionHostLauncher:
+			settings.ExecutionHostLauncher = decoded.ExecutionHostLauncher
+		default:
+			t.Fatalf("show listed section %s, which no set wrote", revision.Section)
+		}
+	}
+	if settings.Cordon == nil || settings.Cordon.AgentCLI != "/opt/claude" ||
+		!slices.Equal(settings.Cordon.ProtectedRoots, []string{"/Users/owner/.freeside-deputy"}) ||
+		settings.ExecutionHostLauncher == nil || settings.ExecutionHostLauncher.Socket != "/var/run/freeside/launcher.sock" {
+		t.Fatalf("shown cordon %+v and launcher %+v", settings.Cordon, settings.ExecutionHostLauncher)
+	}
+	if _, err := runSettings(t, t.Context(), "set", "-db", dbPath, "-section", "cordon",
+		"-value", strings.Replace(cordonValue, `"/opt/claude"`, `"claude"`, 1)); err == nil ||
+		!strings.Contains(err.Error(), "cordon.agent_cli must be an absolute path") {
+		t.Fatalf("malformed cordon set: error %v, want a refusal naming cordon.agent_cli", err)
+	}
+}
+
 func TestSettingsSetAndShowWithTheDaemonStopped(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
