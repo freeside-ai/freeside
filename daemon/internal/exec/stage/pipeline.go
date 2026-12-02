@@ -320,7 +320,7 @@ func (d *Driver) handoffAndImport(ctx context.Context, in intent) (exec.StageRes
 	}
 	// The live view tails this handoff's writer only while the handoff runs,
 	// and drops what it holds when it returns, whatever the result.
-	closeLive := d.openLiveTranscript(in.InvocationID, in.RunID)
+	closeLive := d.openLiveTranscript(in.InvocationID, d.wardLiveTranscript(in.RunID))
 	handoff, err := d.gate.Handoff(ctx, hs)
 	closeLive()
 	if err != nil {

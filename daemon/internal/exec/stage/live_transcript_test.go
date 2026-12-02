@@ -63,7 +63,7 @@ func newLiveHarness(t *testing.T) *liveHarness {
 		defer h.mu.Unlock()
 		return h.now
 	}
-	h.close = h.d.openLiveTranscript(liveTestInvocation, "run-live")
+	h.close = h.d.openLiveTranscript(liveTestInvocation, h.d.wardLiveTranscript("run-live"))
 	t.Cleanup(h.close)
 	return h
 }
@@ -351,7 +351,7 @@ func TestLiveTranscriptClosesWithTheHandoff(t *testing.T) {
 	if _, found, err := h.d.LiveTranscript(context.Background(), liveTestInvocation, 0); found || err != nil {
 		t.Fatalf("after close = found %v, %v", found, err)
 	}
-	reopen := h.d.openLiveTranscript(liveTestInvocation, "run-live")
+	reopen := h.d.openLiveTranscript(liveTestInvocation, h.d.wardLiveTranscript("run-live"))
 	defer reopen()
 	h.write("")
 	if got := h.read(t, 0); got.Start != 0 || string(got.Records) != `{"a":1}`+"\n" {
