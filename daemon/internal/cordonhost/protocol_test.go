@@ -27,6 +27,7 @@ func TestFramesCarryOnlyTheirKindsFields(t *testing.T) {
 		{Kind: kindReleaseFinished, RunIDs: []string{"run-1"}},
 		{Kind: kindCancel},
 		{Kind: kindFull, RunnerClass: domain.BackendCordonedHostProcess},
+		{Kind: kindMessage, Message: &messageBody{RunID: "run-1", Ordinal: 1, CommandID: "cmd-1", Text: "t"}},
 		{Kind: kindReply, Reply: &replyBody{}},
 	}
 	for _, f := range good {
@@ -49,6 +50,8 @@ func TestFramesCarryOnlyTheirKindsFields(t *testing.T) {
 		{Kind: kindCheck, RunID: "run-1"},
 		{Kind: kindFull},
 		{Kind: kindRecoverCheck, Check: &checkBody{RunID: "run-1"}},
+		{Kind: kindMessage},
+		{Kind: kindMessage, RunID: "run-1", Message: &messageBody{RunID: "run-1", Ordinal: 1, CommandID: "cmd-1", Text: "t"}},
 		{Kind: kindReply, Reply: &replyBody{}, Hello: &helloBody{Build: "b"}},
 	}
 	for _, f := range bad {
@@ -164,9 +167,14 @@ func TestRefusalsCrossAsTheBackendsErrors(t *testing.T) {
 		"binary replaced": {fmt.Errorf("stage probe: %w: /x is gone", cordon.ErrBinaryReplaced), func(e error) bool {
 			return errors.Is(e, cordon.ErrBinaryReplaced) && !errors.Is(e, cordon.ErrConformance) && strings.Contains(e.Error(), "/x is gone")
 		}},
-		"build":    {ErrBuildMismatch, func(e error) bool { return errors.Is(e, ErrBuildMismatch) }},
-		"record":   {fmt.Errorf("%w: disk", cordon.ErrConformanceRecord), func(e error) bool { return errors.Is(e, cordon.ErrConformanceRecord) }},
-		"internal": {errors.New("anything"), func(e error) bool { return strings.Contains(e.Error(), "anything") }},
+		"run ended":         {fmt.Errorf("%w: run-1", cordon.ErrRunEnded), onlyMessageRefusal(cordon.ErrRunEnded)},
+		"input closed":      {fmt.Errorf("%w: run-1", cordon.ErrInputClosed), onlyMessageRefusal(cordon.ErrInputClosed)},
+		"not streamed":      {fmt.Errorf("%w: run-1", cordon.ErrNotStreamed), onlyMessageRefusal(cordon.ErrNotStreamed)},
+		"message not taken": {fmt.Errorf("%w: run-1", cordon.ErrNotTaken), onlyMessageRefusal(cordon.ErrNotTaken)},
+		"not started":       {fmt.Errorf("%w: run-1", cordon.ErrNotStarted), onlyMessageRefusal(cordon.ErrNotStarted)},
+		"build":             {ErrBuildMismatch, func(e error) bool { return errors.Is(e, ErrBuildMismatch) }},
+		"record":            {fmt.Errorf("%w: disk", cordon.ErrConformanceRecord), func(e error) bool { return errors.Is(e, cordon.ErrConformanceRecord) }},
+		"internal":          {errors.New("anything"), func(e error) bool { return strings.Contains(e.Error(), "anything") }},
 		"blocked": {blocked, func(e error) bool {
 			var b *cordon.BlockedError
 			return errors.As(e, &b) && b.RunID == "run-1" && b.EndedBy == cordon.EndedByStalled && errors.Is(e, cordon.ErrRunEndUnproven)
@@ -192,6 +200,45 @@ func TestRefusalsCrossAsTheBackendsErrors(t *testing.T) {
 	}
 	if got := encodeError(errors.New(strings.Repeat("é", maxText))).Message; len(got) > maxText {
 		t.Fatalf("a long message crossed at %d bytes", len(got))
+	}
+}
+
+// messageRefusals are the backend's refusals of a message, each a
+// sentinel the gate settles the message on.
+var messageRefusals = []error{cordon.ErrRunEnded, cordon.ErrInputClosed, cordon.ErrNotStreamed, cordon.ErrNotTaken, cordon.ErrNotStarted}
+
+// onlyMessageRefusal matches an error that wraps want and no other
+// message refusal.
+func onlyMessageRefusal(want error) func(error) bool {
+	return func(e error) bool {
+		for _, refusal := range messageRefusals {
+			if errors.Is(e, refusal) != errors.Is(want, refusal) {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+// TestAMessageAtItsBoundsFitsAFrame: the longest command ID and text,
+// written as JSON's longest escape of each byte, cross a frame intact.
+func TestAMessageAtItsBoundsFitsAFrame(t *testing.T) {
+	t.Parallel()
+	want := messageBody{
+		RunID: "run-1", Ordinal: 1,
+		CommandID: strings.Repeat("<", domain.MaxOperatorMessageCommandIDBytes),
+		Text:      strings.Repeat("<", cordon.MaxMessageBytes),
+	}
+	var buf bytes.Buffer
+	if err := writeFrame(&buf, frame{Kind: kindMessage, Message: &want}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := readFrame(&buf, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *f.Message != want {
+		t.Fatal("the message changed crossing a frame")
 	}
 }
 

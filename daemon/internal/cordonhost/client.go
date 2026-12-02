@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
@@ -258,7 +259,7 @@ func (cc *clientConn) await(ctx context.Context) (*replyBody, error) {
 			}
 		case kindHello, kindLaunch, kindCheck, kindCancel, kindRecorded, kindStarted, kindRequestCancellation,
 			kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold,
-			kindLeftovers:
+			kindLeftovers, kindMessage:
 			return nil, fmt.Errorf("%w: the launcher sent a %s frame", ErrProtocol, f.Kind)
 		}
 	}
@@ -890,11 +891,46 @@ func (s ClassSuite) run(ctx context.Context, k kind) error {
 	return expectEmpty(reply, "")
 }
 
-// SendMessage refuses every message with ErrMessageUnsupported, without
-// dialing: the launcher's backend streams its runs' input, but no frame
-// carries a message to it yet (#3702).
-func (c *Client) SendMessage(context.Context, string, int64, string, string) error {
-	return ErrMessageUnsupported
+// SendMessage offers text to runID's agent as message ordinal, as
+// cordon.Backend.SendMessage does, and returns once the launcher's backend
+// took the message or refused it. A refusal wraps the backend's own
+// sentinel. A connection that ends before the reply returns an error that
+// wraps none of them, so the daemon leaves the message recorded and offers
+// it again: the launcher's backend sees its context end and leaves a
+// waiting message waiting.
+//
+// A message the backend would refuse for its shape is refused here, without
+// dialing. Text that isn't valid UTF-8 is among them: JSON would cross it
+// with each bad byte replaced, and the agent would read other words than
+// the operator's. No error names the text.
+func (c *Client) SendMessage(ctx context.Context, runID string, ordinal int64, commandID, text string) error {
+	if err := messageShape(runID, ordinal, commandID, text); err != nil {
+		return err
+	}
+	reply, err := c.call(ctx, frame{Kind: kindMessage, Message: &messageBody{
+		RunID: runID, Ordinal: ordinal, CommandID: commandID, Text: text,
+	}})
+	if err != nil {
+		return err
+	}
+	return expectEmpty(reply, runID)
+}
+
+// messageShape refuses a message the backend would refuse whatever its
+// run's state, or a command ID over the daemon's own bound. Its errors
+// wrap no cordon sentinel and never name the text.
+func messageShape(runID string, ordinal int64, commandID, text string) error {
+	switch {
+	case !cordon.ValidRunID(runID):
+		return fmt.Errorf("cordonhost: run id %q is not one plain path component", runID)
+	case ordinal < 1:
+		return fmt.Errorf("cordonhost: message %d needs a positive ordinal", ordinal)
+	case commandID == "" || len(commandID) > domain.MaxOperatorMessageCommandIDBytes:
+		return fmt.Errorf("cordonhost: message %d needs a command id of 1 to %d bytes", ordinal, domain.MaxOperatorMessageCommandIDBytes)
+	case text == "" || len(text) > cordon.MaxMessageBytes || !utf8.ValidString(text):
+		return fmt.Errorf("cordonhost: message %d must be UTF-8 text of 1 to %d bytes", ordinal, cordon.MaxMessageBytes)
+	}
+	return nil
 }
 
 // Detach closes every connection and refuses every later operation with
