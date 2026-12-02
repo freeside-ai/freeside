@@ -8,7 +8,8 @@ public enum SettingsFixtures {
         "host_tools", "images", "seed_root", "prompts", "agent_tree", "review",
         "judgment", "timeouts", "manual_submission_config", "build",
         "macos_verification", "execution_pause", "cordoned_launches",
-        "execution", "image_builds", "agent_base",
+        "execution", "image_builds", "agent_base", "cordon",
+        "execution_host_launcher",
     ]
 
     /// Project section names in `domain.AllProjectSettingsSections` order.
