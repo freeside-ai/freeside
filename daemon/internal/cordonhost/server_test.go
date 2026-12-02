@@ -64,6 +64,7 @@ type fakeServed struct {
 	hold         func(context.Context, string) (*cordon.DeviceHold, error)
 	leftovers    func(context.Context) (cordon.Leftovers, error)
 	message      func(ctx context.Context, runID string, ordinal int64, commandID, text string) error
+	read         func(context.Context, string, int64, int) ([]byte, error)
 	// facts, when set, replace a host's that holds no approval.
 	facts func() (cordon.HostFacts, error)
 
@@ -94,6 +95,10 @@ func (f *fakeServed) RecoverCheck(ctx context.Context, req cordon.CheckRecoverRe
 func (f *fakeServed) Started(context.Context, string) (bool, error) { return true, nil }
 func (f *fakeServed) DeviceHold(ctx context.Context, runID string) (*cordon.DeviceHold, error) {
 	return f.hold(ctx, runID)
+}
+
+func (f *fakeServed) ReadLiveTranscript(ctx context.Context, runID string, offset int64, maxBytes int) ([]byte, error) {
+	return f.read(ctx, runID, offset, maxBytes)
 }
 
 func (f *fakeServed) Leftovers(ctx context.Context) (cordon.Leftovers, error) {
@@ -1621,32 +1626,134 @@ func TestLeftoversFromALauncherThatAnswersWrongly(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			socket := filepath.Join(shortDir(t), "l.sock")
-			ln, err := net.Listen("unix", socket)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = ln.Close() })
-			go func() {
-				conn, err := ln.Accept()
-				if err != nil {
-					return
-				}
-				defer func() { _ = conn.Close() }()
-				if _, err := readFrame(conn, true); err != nil {
-					return
-				}
-				_ = writeFrame(conn, frame{Kind: kindHello, Hello: &helloBody{
-					Build: "build", Configurations: cordonedConfiguration(), Account: &Account{Name: "run", UID: 501},
-				}})
-				if _, err := readFrame(conn, false); err != nil {
-					return
-				}
-				_ = writeFrame(conn, frame{Kind: kindReply, Reply: reply})
-			}()
-			c := newTestClient(t, socket, "build", &countingSeeder{}, &collectingRecorder{})
+			c := newTestClient(t, replyingLauncher(t, reply), "build", &countingSeeder{}, &collectingRecorder{})
 			if got, err := c.Leftovers(t.Context()); !errors.Is(err, ErrProtocol) {
 				t.Fatalf("Leftovers = %+v, %v; want ErrProtocol", got, err)
+			}
+		})
+	}
+}
+
+// replyingLauncher is a launcher that answers one request with reply,
+// whatever it asked, and returns its socket.
+func replyingLauncher(t *testing.T, reply *replyBody) string {
+	t.Helper()
+	socket := filepath.Join(shortDir(t), "l.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		if _, err := readFrame(conn, true); err != nil {
+			return
+		}
+		_ = writeFrame(conn, frame{Kind: kindHello, Hello: &helloBody{
+			Build: "build", Configurations: cordonedConfiguration(), Account: &Account{Name: "run", UID: 501},
+		}})
+		if _, err := readFrame(conn, false); err != nil {
+			return
+		}
+		_ = writeFrame(conn, frame{Kind: kindReply, Reply: reply})
+	}()
+	return socket
+}
+
+// TestLiveTranscriptReadsCrossBounded shows a read of a running writer's
+// transcript crosses to the launcher's backend and back, and that a read
+// outside its bounds is refused on both sides: the client sends nothing
+// and the launcher reads nothing.
+func TestLiveTranscriptReadsCrossBounded(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var reads []string
+	backend := &fakeServed{digest: digestOf("config"), read: func(_ context.Context, runID string, offset int64, maxBytes int) ([]byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		reads = append(reads, fmt.Sprintf("%s@%d+%d", runID, offset, maxBytes))
+		if runID == "run-gone" {
+			return nil, fmt.Errorf("%w: %s", cordon.ErrNoRun, runID)
+		}
+		return []byte("{\"a\":1}\n"), nil
+	}}
+	s := serve(t, "build", backend)
+	c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	ctx := t.Context()
+	if got, err := c.ReadLiveTranscript(ctx, "run-1", 8, 64); err != nil || string(got) != "{\"a\":1}\n" {
+		t.Fatalf("ReadLiveTranscript = %q, %v", got, err)
+	}
+	if _, err := c.ReadLiveTranscript(ctx, "run-gone", 0, 64); !errors.Is(err, cordon.ErrNoRun) {
+		t.Fatalf("a run with no directory = %v, want ErrNoRun", err)
+	}
+	for _, r := range []struct {
+		runID    string
+		offset   int64
+		maxBytes int
+	}{
+		{"run-1", -1, 64},
+		{"run-1", 0, 0},
+		{"run-1", 0, MaxLiveTranscriptReadBytes + 1},
+		{"../run-1", 0, 64},
+	} {
+		if _, err := c.ReadLiveTranscript(ctx, r.runID, r.offset, r.maxBytes); err == nil {
+			t.Errorf("ReadLiveTranscript(%q, %d, %d) was sent", r.runID, r.offset, r.maxBytes)
+		}
+	}
+	if got, want := s.kinds(), []kind{kindHello, kindReadTranscript, kindHello, kindReadTranscript}; !slices.Equal(got, want) {
+		t.Fatalf("the client sent %v, want only the two reads in bounds", got)
+	}
+
+	conn, err := net.Dial("unix", s.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if err := conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []frame{
+		{Kind: kindHello, Hello: &helloBody{Build: "build"}},
+		{Kind: kindReadTranscript, ReadTranscript: &transcriptReadBody{RunID: "run-1", MaxBytes: MaxLiveTranscriptReadBytes + 1}},
+	} {
+		if err := writeFrame(conn, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := readFrame(conn, true); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := readFrame(conn, false)
+	if err != nil || reply.Reply == nil || reply.Reply.Error == nil || reply.Reply.LiveTranscript != nil {
+		t.Fatalf("the launcher's reply to an oversized read = %+v, %v, want a refusal", reply.Reply, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"run-1@8+64", "run-gone@0+64"}; !slices.Equal(reads, want) {
+		t.Fatalf("the backend read %v, want %v", reads, want)
+	}
+}
+
+// TestLiveTranscriptFromALauncherThatAnswersWrongly shows the client
+// refuses a reply longer than it asked for, or one that carries another
+// answer.
+func TestLiveTranscriptFromALauncherThatAnswersWrongly(t *testing.T) {
+	t.Parallel()
+	for name, reply := range map[string]*replyBody{
+		"longer than asked": {LiveTranscript: &liveTranscriptBody{Bytes: []byte("12345")}},
+		"no body":           {},
+		"another answer":    {DeviceHold: &deviceHoldBody{}},
+		"an answer besides": {LiveTranscript: &liveTranscriptBody{Bytes: []byte("1")}, Leftovers: &leftoversBody{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newTestClient(t, replyingLauncher(t, reply), "build", &countingSeeder{}, &collectingRecorder{})
+			if got, err := c.ReadLiveTranscript(t.Context(), "run-1", 0, 4); !errors.Is(err, ErrProtocol) {
+				t.Fatalf("ReadLiveTranscript = %q, %v; want ErrProtocol", got, err)
 			}
 		})
 	}

@@ -48,6 +48,11 @@
 //     empty reports clear lost.
 //     The same frame answers Holds, the check on the host itself that says
 //     whether its launcher holds a launch.
+//   - A read_transcript frame asks for a byte range of a running writer's
+//     transcript, for the daemon's live view. Both sides refuse a range
+//     past MaxLiveTranscriptReadBytes, and the client refuses a reply
+//     longer than it asked for. The bytes are the agent's own, untrusted
+//     and unscanned: the daemon's tailer scans them before any leave it.
 //   - A check crosses as a launch does, with no token. Its end carries the
 //     tail of the command's output, the command's own untrusted bytes, at
 //     most the request's bound, which is at most MaxCheckOutputBytes so it
@@ -75,7 +80,7 @@
 //     bounded at ward.MaxFailureTranscriptBytes, which the client keeps
 //     under its scratch root for the gate to screen. A clean exit's
 //     transcript stays on the launcher, and reaches the daemon only as
-//     the export's evidence.
+//     the export's evidence, besides the live view's reads while it ran.
 //
 // # Seeds
 //

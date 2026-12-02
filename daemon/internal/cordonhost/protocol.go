@@ -64,6 +64,11 @@ const maxText = 4096
 // run's transcript has.
 const MaxCheckOutputBytes = ward.MaxFailureTranscriptBytes
 
+// MaxLiveTranscriptReadBytes bounds one read of a running writer's
+// transcript: the stage driver's pull cap, well under maxFrame once the
+// bytes are base64 in the JSON.
+const MaxLiveTranscriptReadBytes = 1 << 20
+
 // kind is a frame's kind. A connection carries one operation: the
 // client's hello and the launcher's, then the client's request, then the
 // launcher's reply, with record and recorded frames between them while the
@@ -90,6 +95,7 @@ const (
 	kindDeviceHold          kind = "device_hold"
 	kindLeftovers           kind = "leftovers"
 	kindMessage             kind = "message"
+	kindReadTranscript      kind = "read_transcript"
 	kindReply               kind = "reply"
 )
 
@@ -97,14 +103,14 @@ const (
 var allKinds = []kind{
 	kindHello, kindLaunch, kindCheck, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation,
 	kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold, kindLeftovers, kindMessage,
-	kindReply,
+	kindReadTranscript, kindReply,
 }
 
 func (k kind) valid() bool {
 	switch k {
 	case kindHello, kindLaunch, kindCheck, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation,
 		kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold, kindLeftovers,
-		kindMessage, kindReply:
+		kindMessage, kindReadTranscript, kindReply:
 		return true
 	default:
 		return false
@@ -121,8 +127,10 @@ type frame struct {
 	Recover      *exportRequestBody `json:"recover,omitempty"`
 	RecoverCheck *recoverCheckBody  `json:"recover_check,omitempty"`
 	Export       *exportRequestBody `json:"export,omitempty"`
-	RunID        string             `json:"run_id,omitempty"`
-	RunIDs       []string           `json:"run_ids,omitempty"`
+	// ReadTranscript is a read of a running writer's transcript.
+	ReadTranscript *transcriptReadBody `json:"read_transcript,omitempty"`
+	RunID          string              `json:"run_id,omitempty"`
+	RunIDs         []string            `json:"run_ids,omitempty"`
 	// RunnerClass is the class whose suite a full pass or a pre-job probe
 	// runs.
 	RunnerClass domain.RunnerBackendClass `json:"runner_class,omitempty"`
@@ -219,6 +227,14 @@ func requestClass(wire domain.RunnerBackendClass) domain.RunnerBackendClass {
 	return wire
 }
 
+// transcriptReadBody asks for up to MaxBytes of a running writer's
+// transcript from Offset.
+type transcriptReadBody struct {
+	RunID    string `json:"run_id"`
+	Offset   int64  `json:"offset"`
+	MaxBytes int    `json:"max_bytes"`
+}
+
 type recoverCheckBody struct {
 	RunID          string `json:"run_id"`
 	MaxOutputBytes int64  `json:"max_output_bytes"`
@@ -273,6 +289,15 @@ type replyBody struct {
 	DeviceHold *deviceHoldBody `json:"device_hold,omitempty"`
 	// Leftovers answers leftovers.
 	Leftovers *leftoversBody `json:"leftovers,omitempty"`
+	// LiveTranscript answers read_transcript.
+	LiveTranscript *liveTranscriptBody `json:"live_transcript,omitempty"`
+}
+
+// liveTranscriptBody is a read of a running writer's transcript: the
+// agent's own untrusted bytes, at most the request's MaxBytes, which the
+// daemon scans before any leave it.
+type liveTranscriptBody struct {
+	Bytes []byte `json:"bytes"`
 }
 
 // deviceHoldBody is what holds a Simulator run's end. Both fields are empty
@@ -343,6 +368,8 @@ func fieldsOf(k kind) []string {
 		return []string{"recover_check"}
 	case kindExport:
 		return []string{"export"}
+	case kindReadTranscript:
+		return []string{"read_transcript"}
 	case kindStarted, kindRequestCancellation, kindDeviceHold:
 		return []string{"run_id"}
 	case kindReleaseFinished:
@@ -375,6 +402,7 @@ func (f frame) present() []string {
 		{"recover", f.Recover != nil},
 		{"recover_check", f.RecoverCheck != nil},
 		{"export", f.Export != nil},
+		{"read_transcript", f.ReadTranscript != nil},
 		{"run_id", f.RunID != ""},
 		{"run_ids", f.RunIDs != nil},
 		{"runner_class", f.RunnerClass != ""},
@@ -660,6 +688,18 @@ func boundText(s string) string {
 }
 
 func shortText(s string) bool { return len(s) <= maxText }
+
+// liveTranscriptRead refuses a live transcript read a reply can't carry.
+func liveTranscriptRead(runID string, offset int64, maxBytes int) error {
+	if !cordon.ValidRunID(runID) {
+		return fmt.Errorf("cordonhost: run id %q is not one plain path component", runID)
+	}
+	if offset < 0 || maxBytes < 1 || maxBytes > MaxLiveTranscriptReadBytes {
+		return fmt.Errorf("cordonhost: a live transcript read of %d bytes at %d is outside 1 to %d bytes at 0 or later",
+			maxBytes, offset, MaxLiveTranscriptReadBytes)
+	}
+	return nil
+}
 
 // checkOutputBound refuses a check's output bound a reply can't carry.
 func checkOutputBound(n int64) error {
