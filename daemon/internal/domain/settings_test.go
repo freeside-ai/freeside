@@ -50,6 +50,11 @@ func instanceSettingsFixture() domain.InstanceSettings {
 		ImageBuilds:      &domain.ImageBuildSettings{MaxConcurrent: 2},
 		Execution:        &domain.EnabledSettings{Enabled: true},
 		AgentBase:        &domain.AgentBaseSettings{RepositoryID: 42, Repository: "acme/freeside"},
+		Cordon: &domain.CordonSettings{
+			AgentCLI: "/opt/claude/bin/claude", AgentCLISHA256: strings.Repeat("f", 64), Projects: "/Users/run/projects",
+			ProtectedRoots: []string{"/Users/owner/.freeside-deputy"},
+		},
+		ExecutionHostLauncher: &domain.ExecutionHostLauncherSettings{Socket: "/var/run/freeside/launcher.sock"},
 	}
 }
 
@@ -397,6 +402,15 @@ func assertSameJSON(t *testing.T, got, want any) {
 
 // TestSettingsSectionRefusalsNameTheField sets a section to a value that
 // breaks one of its rules; the refusal names the field.
+// settingsHex is a valid agent_cli_sha256 value, quoted.
+var settingsHex = `"` + strings.Repeat("f", 64) + `"`
+
+// settingsCordonValue is a cordon value with its three required keys given
+// and extra appended inside the object.
+func settingsCordonValue(agentCLI, sha256, projects, extra string) string {
+	return `{"agent_cli":` + agentCLI + `,"agent_cli_sha256":` + sha256 + `,"projects":` + projects + extra + `}`
+}
+
 func TestSettingsSectionRefusalsNameTheField(t *testing.T) {
 	for _, tc := range []struct {
 		section domain.InstanceSettingsSection
@@ -440,6 +454,28 @@ func TestSettingsSectionRefusalsNameTheField(t *testing.T) {
 		{domain.InstanceSectionAgentBase, `{"repository_id":0,"repository":"acme/freeside"}`, "source repository_id 0"},
 		{domain.InstanceSectionAgentBase, `{"repository_id":42,"repository":"freeside"}`, `source repository "freeside"`},
 		{domain.InstanceSectionAgentBase, `{"repository_id":42}`, "agent_base: repository: required settings key is absent"},
+		{domain.InstanceSectionCordon, settingsCordonValue(`"claude"`, settingsHex, `"/p"`, ``), "cordon.agent_cli must be an absolute path"},
+		{domain.InstanceSectionCordon, settingsCordonValue(`"/c"`, settingsHex, `"/p/../q"`, ``), "cordon.projects must be a clean path"},
+		{
+			domain.InstanceSectionCordon, settingsCordonValue(`"/c"`, `"`+strings.Repeat("a", 63)+`"`, `"/p"`, ``),
+			"cordon.agent_cli_sha256 must be 64 lowercase hex digits",
+		},
+		{
+			domain.InstanceSectionCordon, settingsCordonValue(`"/c"`, `"`+strings.Repeat("A", 64)+`"`, `"/p"`, ``),
+			"cordon.agent_cli_sha256 must be 64 lowercase hex digits",
+		},
+		{
+			domain.InstanceSectionCordon, settingsCordonValue(`"/c"`, settingsHex, `"/p"`, `,"protected_roots":["/r","/r"]`),
+			`cordon.protected_roots names "/r" twice`,
+		},
+		{
+			domain.InstanceSectionCordon, settingsCordonValue(`"/c"`, settingsHex, `"/p"`, `,"protected_roots":["r"]`),
+			"cordon.protected_roots must be an absolute path",
+		},
+		{domain.InstanceSectionCordon, settingsCordonValue(`"/c"`, settingsHex, `"/p"`, `,"extra":1`), "unknown"},
+		{domain.InstanceSectionCordon, `{"agent_cli":"/c","agent_cli_sha256":` + settingsHex + `}`, "cordon: projects: required settings key is absent"},
+		{domain.InstanceSectionExecutionHostLauncher, `{"socket":"launcher.sock"}`, "execution_host_launcher.socket must be an absolute path"},
+		{domain.InstanceSectionExecutionHostLauncher, `{}`, "execution_host_launcher: socket: required settings key is absent"},
 		{domain.InstanceSectionExecution, `true`, "execution: "},
 		{domain.InstanceSectionHostTools, `{"container":"/c","extra":1}`, "unknown"},
 		{domain.InstanceSectionHostTools, `{"container":"/c","container":"/d"}`, "duplicate"},

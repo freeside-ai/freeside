@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -54,6 +55,19 @@ const (
 	// the Claude agent base from (plan §5.7, Agent-base upkeep). Unset, no
 	// base is built and project images keep the base they have.
 	InstanceSectionAgentBase InstanceSettingsSection = "agent_base"
+	// InstanceSectionCordon configures the cordon on the daemon's own host
+	// (#3850): the agent CLI and its digest, the projects directory, and the
+	// other roots a cordoned launch is denied. It holds what the -cordon-*
+	// path flags hold, so the installed daemon and a deputy can compose the
+	// cordon without them. Unset, no cordon is composed on the daemon's host.
+	// The retired cordoned_launches name stays with its old section.
+	InstanceSectionCordon InstanceSettingsSection = "cordon"
+	// InstanceSectionExecutionHostLauncher names the socket the daemon reaches
+	// named execution hosts' launchers through, as
+	// -execution-host-launcher-socket does. It is apart from cordon because
+	// the daemon reaches named hosts whether or not it composes a cordon on
+	// its own host. Unset, no named host is reached.
+	InstanceSectionExecutionHostLauncher InstanceSettingsSection = "execution_host_launcher"
 )
 
 // AllInstanceSettingsSections lists every InstanceSettingsSection in the
@@ -63,7 +77,8 @@ var AllInstanceSettingsSections = []InstanceSettingsSection{
 	InstanceSectionAgentTree, InstanceSectionReview, InstanceSectionJudgment, InstanceSectionTimeouts,
 	InstanceSectionManualSubmissionConfig, InstanceSectionBuild, InstanceSectionMacosVerification,
 	InstanceSectionExecutionPause, InstanceSectionCordonedLaunches, InstanceSectionExecution,
-	InstanceSectionImageBuilds, InstanceSectionAgentBase,
+	InstanceSectionImageBuilds, InstanceSectionAgentBase, InstanceSectionCordon,
+	InstanceSectionExecutionHostLauncher,
 }
 
 func (s InstanceSettingsSection) valid() bool {
@@ -72,7 +87,8 @@ func (s InstanceSettingsSection) valid() bool {
 		InstanceSectionAgentTree, InstanceSectionReview, InstanceSectionJudgment, InstanceSectionTimeouts,
 		InstanceSectionManualSubmissionConfig, InstanceSectionBuild, InstanceSectionMacosVerification,
 		InstanceSectionExecutionPause, InstanceSectionCordonedLaunches, InstanceSectionExecution,
-		InstanceSectionImageBuilds, InstanceSectionAgentBase:
+		InstanceSectionImageBuilds, InstanceSectionAgentBase, InstanceSectionCordon,
+		InstanceSectionExecutionHostLauncher:
 		return true
 	default:
 		return false
@@ -93,7 +109,8 @@ func (s InstanceSettingsSection) Optional() bool {
 	switch s {
 	case InstanceSectionJudgment, InstanceSectionManualSubmissionConfig, InstanceSectionMacosVerification,
 		InstanceSectionExecutionPause, InstanceSectionCordonedLaunches, InstanceSectionExecution,
-		InstanceSectionImageBuilds, InstanceSectionAgentBase:
+		InstanceSectionImageBuilds, InstanceSectionAgentBase, InstanceSectionCordon,
+		InstanceSectionExecutionHostLauncher:
 		return true
 	case InstanceSectionHostTools, InstanceSectionImages, InstanceSectionSeedRoot, InstanceSectionPrompts,
 		InstanceSectionAgentTree, InstanceSectionReview, InstanceSectionTimeouts, InstanceSectionBuild:
@@ -235,6 +252,61 @@ func (m MacosVerificationSettings) Validate() error {
 	return nil
 }
 
+// CordonSettings is the cordon section's value: the same values as the
+// -cordon-agent-cli, -cordon-agent-cli-sha256, -cordon-projects, and
+// repeatable -cordon-protected-root flags, for a daemon that composes its
+// cordon from settings. protected_roots may be omitted; it is the only way to
+// deny a cordoned launch another instance's root on the same Mac, such as a
+// deputy's beside prod's. The cordon's durations are not stored: a cordon
+// composed from settings runs with the flags' defaults.
+type CordonSettings struct {
+	AgentCLI       string   `json:"agent_cli"`
+	AgentCLISHA256 string   `json:"agent_cli_sha256"`
+	Projects       string   `json:"projects"`
+	ProtectedRoots []string `json:"protected_roots,omitempty"`
+}
+
+// cordonSHA256 is the digest form cordon.Config requires of the agent CLI.
+var cordonSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// Validate refuses settings that cannot configure a cordon, one line naming
+// the field. Whether the paths exist and the account can use them stays with
+// the cordon's own configuration, which runs at daemon start for the flags
+// too. The deputy settings file's check calls it, so the file and the store
+// hold one rule.
+func (c CordonSettings) Validate() error {
+	if err := requireCleanAbsolutePath("cordon.agent_cli", c.AgentCLI); err != nil {
+		return err
+	}
+	if !cordonSHA256.MatchString(c.AgentCLISHA256) {
+		return errors.New("cordon.agent_cli_sha256 must be 64 lowercase hex digits")
+	}
+	if err := requireCleanAbsolutePath("cordon.projects", c.Projects); err != nil {
+		return err
+	}
+	for i, root := range c.ProtectedRoots {
+		if err := requireCleanAbsolutePath("cordon.protected_roots", root); err != nil {
+			return err
+		}
+		if slices.Contains(c.ProtectedRoots[:i], root) {
+			return fmt.Errorf("cordon.protected_roots names %q twice", root)
+		}
+	}
+	return nil
+}
+
+// ExecutionHostLauncherSettings is the execution_host_launcher section's
+// value: the socket -execution-host-launcher-socket names.
+type ExecutionHostLauncherSettings struct {
+	Socket string `json:"socket"`
+}
+
+// Validate refuses a socket that is not a clean absolute path, naming the
+// field. The deputy settings file's check calls it.
+func (e ExecutionHostLauncherSettings) Validate() error {
+	return requireCleanAbsolutePath("execution_host_launcher.socket", e.Socket)
+}
+
 // ExecutionPauseState is how far an operator's pause of prod's execution has
 // gone. The zero value is invalid.
 type ExecutionPauseState string
@@ -314,22 +386,24 @@ type AgentBaseSettings struct {
 // of the packages that use a value (the allowed review auth modes, the build
 // proxy's form) are re-run by the settings gate in daemoncompose.
 type InstanceSettings struct {
-	HostTools              HostToolsSettings          `json:"host_tools"`
-	Images                 InstanceImageSettings      `json:"images"`
-	SeedRoot               string                     `json:"seed_root"`
-	Prompts                PromptSettings             `json:"prompts"`
-	AgentTree              AgentTreeSettings          `json:"agent_tree"`
-	Review                 InstanceReviewSettings     `json:"review"`
-	Judgment               *JudgmentSettings          `json:"judgment"`
-	Timeouts               TimeoutSettings            `json:"timeouts"`
-	ManualSubmissionConfig *string                    `json:"manual_submission_config"`
-	Build                  BuildSettings              `json:"build"`
-	MacosVerification      *MacosVerificationSettings `json:"macos_verification"`
-	ExecutionPause         *ExecutionPauseSettings    `json:"execution_pause"`
-	CordonedLaunches       *CordonedLaunchSettings    `json:"cordoned_launches"`
-	Execution              *EnabledSettings           `json:"execution"`
-	ImageBuilds            *ImageBuildSettings        `json:"image_builds"`
-	AgentBase              *AgentBaseSettings         `json:"agent_base"`
+	HostTools              HostToolsSettings              `json:"host_tools"`
+	Images                 InstanceImageSettings          `json:"images"`
+	SeedRoot               string                         `json:"seed_root"`
+	Prompts                PromptSettings                 `json:"prompts"`
+	AgentTree              AgentTreeSettings              `json:"agent_tree"`
+	Review                 InstanceReviewSettings         `json:"review"`
+	Judgment               *JudgmentSettings              `json:"judgment"`
+	Timeouts               TimeoutSettings                `json:"timeouts"`
+	ManualSubmissionConfig *string                        `json:"manual_submission_config"`
+	Build                  BuildSettings                  `json:"build"`
+	MacosVerification      *MacosVerificationSettings     `json:"macos_verification"`
+	ExecutionPause         *ExecutionPauseSettings        `json:"execution_pause"`
+	CordonedLaunches       *CordonedLaunchSettings        `json:"cordoned_launches"`
+	Execution              *EnabledSettings               `json:"execution"`
+	ImageBuilds            *ImageBuildSettings            `json:"image_builds"`
+	AgentBase              *AgentBaseSettings             `json:"agent_base"`
+	Cordon                 *CordonSettings                `json:"cordon"`
+	ExecutionHostLauncher  *ExecutionHostLauncherSettings `json:"execution_host_launcher"`
 }
 
 // Validate checks every section that is set and that every required one
@@ -365,6 +439,10 @@ func (s InstanceSettings) unset(section InstanceSettingsSection) bool {
 		return s.ImageBuilds == nil
 	case InstanceSectionAgentBase:
 		return s.AgentBase == nil
+	case InstanceSectionCordon:
+		return s.Cordon == nil
+	case InstanceSectionExecutionHostLauncher:
+		return s.ExecutionHostLauncher == nil
 	case InstanceSectionHostTools, InstanceSectionImages, InstanceSectionSeedRoot, InstanceSectionPrompts,
 		InstanceSectionAgentTree, InstanceSectionReview, InstanceSectionTimeouts, InstanceSectionBuild:
 		return false
@@ -462,6 +540,16 @@ func (s InstanceSettings) ValidateSection(section InstanceSettingsSection) error
 			return fmt.Errorf("agent_base: %w", err)
 		}
 		return nil
+	case InstanceSectionCordon:
+		if s.Cordon == nil {
+			return errors.New("cordon is required")
+		}
+		return s.Cordon.Validate()
+	case InstanceSectionExecutionHostLauncher:
+		if s.ExecutionHostLauncher == nil {
+			return errors.New("execution_host_launcher is required")
+		}
+		return s.ExecutionHostLauncher.Validate()
 	}
 	return fmt.Errorf("instance settings section %q: %w", section, ErrUnknownSettingsSection)
 }
@@ -550,6 +638,10 @@ func (s *InstanceSettings) field(section InstanceSettingsSection) any {
 		return &s.ImageBuilds
 	case InstanceSectionAgentBase:
 		return &s.AgentBase
+	case InstanceSectionCordon:
+		return &s.Cordon
+	case InstanceSectionExecutionHostLauncher:
+		return &s.ExecutionHostLauncher
 	}
 	return nil
 }

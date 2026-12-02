@@ -63,5 +63,16 @@
   "agent_base": {
     "repository_id": 42,
     "repository": "acme/freeside"
+  },
+  "cordon": {
+    "agent_cli": "/opt/claude/bin/claude",
+    "agent_cli_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "projects": "/Users/run/projects",
+    "protected_roots": [
+      "/Users/owner/.freeside-deputy"
+    ]
+  },
+  "execution_host_launcher": {
+    "socket": "/var/run/freeside/launcher.sock"
   }
 }
