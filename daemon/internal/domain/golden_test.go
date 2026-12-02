@@ -2818,6 +2818,12 @@ func TestGolden(t *testing.T) {
 		},
 	}
 
+	remoteHead := domain.RemoteHead{
+		ControlPlaneID: "0123456789abcdef0123456789abcdef", Mode: domain.RemoteHeadPortable,
+		ActiveHostID: "studio", ActiveEpoch: 3, CheckpointID: "ckpt-1", JournalFrontier: 42,
+		BlobClosureDigest: "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+	}
+
 	cases := []struct {
 		name  string
 		value any
@@ -2934,6 +2940,12 @@ func TestGolden(t *testing.T) {
 		{"enrolled_host", domain.EnrolledHost{
 			ID: "studio", PublicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEnrolledHostKeyFixture", EnrolledAt: ts,
 		}},
+		{"remote_head_portable", remoteHead},
+		{"remote_head_activating", func() domain.RemoteHead {
+			head := remoteHead
+			head.Mode, head.ActiveEpoch, head.JournalFrontier = domain.RemoteHeadActivating, 1, 0
+			return head
+		}()},
 		{"update_drain_transition", domain.UpdateDrainTransition{
 			State:      domain.UpdateDrainDraining,
 			Build:      "sha256:1111111111111111111111111111111111111111111111111111111111111111",

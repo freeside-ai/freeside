@@ -88,6 +88,9 @@
 //   - host_loss.go    the binding of a declaration that a host is lost (#2167)
 //   - control_plane.go the control plane's id and mode, and the enrolled
 //     hosts that may hold its seat (§5.9)
+//   - control_plane_seat.go the portable remote head (§5.10) and the gate
+//     that decides from it whether this host holds the control plane's
+//     seat, at which epoch, and what is durable (Tier A)
 //   - workflow.go     resolved workflow-definition initiators (§5.12)
 //   - run.go          run/stage/attempt and invocation identities (§5.3)
 //   - observation.go  run observations: milestones, holds, invocation
