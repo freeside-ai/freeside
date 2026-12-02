@@ -716,6 +716,13 @@ var (
 	ErrInvalidCordonedLaunchHold     = errors.New("cordoned launch hold names no host, or repeats or misorders one")
 )
 
+// Control-plane record errors (issue #265).
+var (
+	ErrInvalidControlPlane = errors.New("control plane record is invalid")
+	ErrInvalidEnrolledHost = errors.New("enrolled host record is invalid")
+	ErrEnrolledHostExists  = errors.New("an enrolled host with this id or public key already exists")
+)
+
 // ErrInvalidWorkHoursPeriod refuses a work-hours period outside 1 to
 // MaxWorkHoursDays days or without a time zone (issue #3241).
 var ErrInvalidWorkHoursPeriod = errors.New("invalid work hours period")

@@ -2928,6 +2928,12 @@ func TestGolden(t *testing.T) {
 			RunAccount: domain.HostRunAccount{DaemonOwner: true},
 			Conditions: []domain.HostObservedCondition{},
 		}},
+		{"control_plane_standalone", domain.ControlPlane{
+			ID: "0123456789abcdef0123456789abcdef", Mode: domain.ControlPlaneStandalone,
+		}},
+		{"enrolled_host", domain.EnrolledHost{
+			ID: "studio", PublicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEnrolledHostKeyFixture", EnrolledAt: ts,
+		}},
 		{"update_drain_transition", domain.UpdateDrainTransition{
 			State:      domain.UpdateDrainDraining,
 			Build:      "sha256:1111111111111111111111111111111111111111111111111111111111111111",

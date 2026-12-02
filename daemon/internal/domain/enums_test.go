@@ -374,6 +374,10 @@ func TestEnumValidity(t *testing.T) {
 		valids["ExecutionHostCondition"] = append(valids["ExecutionHostCondition"], v.valid)
 	}
 	invalids["ExecutionHostCondition"] = ExecutionHostCondition("").valid
+	for _, v := range AllControlPlaneModes {
+		valids["ControlPlaneMode"] = append(valids["ControlPlaneMode"], v.valid)
+	}
+	invalids["ControlPlaneMode"] = ControlPlaneMode("").valid
 	for _, v := range AllSupersessionKinds {
 		valids["SupersessionKind"] = append(valids["SupersessionKind"], v.valid)
 	}
