@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -147,6 +148,43 @@ func TestNewClaudeDriverConfigCarriesTheImageBuildLimit(t *testing.T) {
 	settings.Instance.ImageBuilds = &domain.ImageBuildSettings{MaxConcurrent: 3}
 	if cfg := daemoncompose.NewClaudeDriverConfig(settings, daemoncompose.RunLaunch{}); cfg.ImageBuildLimit != 3 {
 		t.Fatalf("limit = %d, want 3", cfg.ImageBuildLimit)
+	}
+}
+
+// TestNewClaudeDriverConfigComposesTheCordonFromSettings maps the cordon
+// and execution_host_launcher sections: unset, each half configures
+// nothing, as the empty flags do; set, the cordon carries the stored values
+// and the flags' default durations, and the named hosts the launch's build.
+func TestNewClaudeDriverConfigComposesTheCordonFromSettings(t *testing.T) {
+	t.Parallel()
+	var settings daemoncompose.RunSettings
+	launch := daemoncompose.RunLaunch{Build: "build-1"}
+	cfg := daemoncompose.NewClaudeDriverConfig(settings, launch)
+	if !reflect.DeepEqual(cfg.Cordon, daemoncompose.CordonBackendConfig{}) ||
+		cfg.ExecutionHosts != (daemoncompose.ExecutionHostsConfig{}) {
+		t.Fatalf("unset sections composed cordon %+v and hosts %+v, want neither", cfg.Cordon, cfg.ExecutionHosts)
+	}
+	roots := []string{"/Users/owner/.freeside-deputy"}
+	settings.Instance.Cordon = &domain.CordonSettings{
+		AgentCLI: "/opt/claude", AgentCLISHA256: strings.Repeat("f", 64), Projects: "/projects", ProtectedRoots: roots,
+	}
+	settings.Instance.ExecutionHostLauncher = &domain.ExecutionHostLauncherSettings{Socket: "/run/launcher.sock"}
+	cfg = daemoncompose.NewClaudeDriverConfig(settings, launch)
+	want := daemoncompose.CordonBackendConfig{
+		AgentCLI: "/opt/claude", AgentCLISHA256: strings.Repeat("f", 64), Projects: "/projects",
+		ProtectedRoots: []string{"/Users/owner/.freeside-deputy"},
+		StallLimit:     daemoncompose.DefaultCordonStallLimit, EndGrace: daemoncompose.DefaultCordonEndGrace,
+		EndProofTimeout: daemoncompose.DefaultCordonEndProofTimeout,
+	}
+	if !reflect.DeepEqual(cfg.Cordon, want) {
+		t.Fatalf("cordon %+v, want %+v", cfg.Cordon, want)
+	}
+	if want := (daemoncompose.ExecutionHostsConfig{LauncherSocket: "/run/launcher.sock", Build: "build-1"}); cfg.ExecutionHosts != want {
+		t.Fatalf("execution hosts %+v, want %+v", cfg.ExecutionHosts, want)
+	}
+	roots[0] = "/elsewhere"
+	if cfg.Cordon.ProtectedRoots[0] != "/Users/owner/.freeside-deputy" {
+		t.Fatal("the composed cordon shares the settings' protected roots")
 	}
 }
 

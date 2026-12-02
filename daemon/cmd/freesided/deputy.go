@@ -924,6 +924,7 @@ func deputyClaudeDriverConfig(
 		ReviewWorkspaceSizeMB: unattendedReviewWorkspaceSizeMB,
 		RunConformance:        true,
 		OperatingMode:         domain.ModeUnattended,
+		Build:                 buildVersion(),
 	})
 }
 

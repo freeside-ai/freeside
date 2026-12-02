@@ -2,9 +2,11 @@ package daemoncompose
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
@@ -188,6 +191,74 @@ func TestComposeCordonBackendOnlyStopsOnAnUnwrittenRecord(t *testing.T) {
 	// At start, an unwritten record fails the composition.
 	if _, err := ComposeCordonBackend(t.Context(), newCordonProofs(st, nil), config, refusingSeeder{}, prove); !errors.Is(err, cordon.ErrConformanceRecord) {
 		t.Fatalf("an unwritten record at start = %v, want ErrConformanceRecord", err)
+	}
+}
+
+// A cordon section stored for the installed daemon reaches the cordon it
+// composes (#3850): the stored settings load into the driver configuration,
+// with the flags' default durations, and the cordon's own configuration
+// accepts them under the unattended mode. A cordon whose pass failed then
+// declares nothing, so it doesn't clear the class's unattended floor, which
+// is the refusal admission holds under backend_not_conformant
+// (engine.TestCordonedWriterHoldsWithoutAProvenCordon). A passing pass
+// needs a real sandboxed launch, which cordon's own suite tests run.
+func TestStoredCordonSectionComposesTheCordon(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fixture, account, state := cordonFixture(t)
+	st := storedDecisionStore(t, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
+		"project-widgets": storedProject("acme/widgets", 42, "main"),
+	})
+	section, err := json.Marshal(domain.CordonSettings{
+		AgentCLI: fixture.AgentCLI, AgentCLISHA256: fixture.AgentCLISHA256, Projects: fixture.Projects,
+		ProtectedRoots: fixture.ProtectedRoots,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		_, err := tx.AppendInstanceSettingsRevision(ctx, domain.InstanceSettingsInput{
+			Section: domain.InstanceSectionCordon, Value: section, SetBy: "cli:operator",
+		}, servedNow)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := LoadRunSettings(ctx, st, "project-widgets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := storedDriverConfig([]RunSettings{settings}, RunLaunch{StateDir: state, OperatingMode: domain.ModeUnattended})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fixture
+	want.StallLimit, want.EndGrace, want.EndProofTimeout =
+		DefaultCordonStallLimit, DefaultCordonEndGrace, DefaultCordonEndProofTimeout
+	if !reflect.DeepEqual(cfg.Cordon, want) {
+		t.Fatalf("stored cordon composed %+v, want %+v", cfg.Cordon, want)
+	}
+
+	config, err := CordonConfig(cfg.Cordon, account, cfg.StateDir, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.AgentCLI != fixture.AgentCLI || config.Projects != fixture.Projects ||
+		!slices.Contains(config.ProtectedRoots, fixture.ProtectedRoots[0]) || config.StallLimit != DefaultCordonStallLimit {
+		t.Fatalf("cordon configuration %+v does not carry the stored section", config)
+	}
+	failed := &cordon.ConformanceFailure{Check: "read", Reason: "the probe read it"}
+	composed, err := ComposeCordonBackend(ctx, newCordonProofs(st, nil), config, refusingSeeder{},
+		func(context.Context, *cordon.Suite) error { return failed })
+	if err != nil {
+		t.Fatalf("compose the stored cordon: %v", err)
+	}
+	floor, err := domain.RequiredCapabilities(cfg.OperatingMode, domain.BackendCordonedHostProcess, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := exec.CheckCapabilities(composed.Backend, floor); err == nil {
+		t.Fatal("a cordon whose pass failed clears the unattended floor")
 	}
 }
 

@@ -152,6 +152,9 @@ type RunLaunch struct {
 	// Served are the projects a stored start serves; a settings-file launch
 	// leaves it empty and serves the one project its settings name.
 	Served []ServedProject
+	// Build is the daemon's build, which a named host's launcher must run
+	// (ExecutionHostsConfig.Build).
+	Build string
 }
 
 // NewClaudeDriverConfig composes the Claude driver's configuration from run
@@ -211,7 +214,34 @@ func NewClaudeDriverConfig(settings RunSettings, launch RunLaunch) ClaudeDriverC
 		ApprovedRecipe:        project.ApprovedRecipe,
 		WriterClass:           project.WriterClass,
 		Served:                launch.Served,
+		Cordon:                newCordonBackendConfig(instance.Cordon),
+		ExecutionHosts:        newExecutionHostsConfig(instance.ExecutionHostLauncher, launch.Build),
 	}
+}
+
+// newCordonBackendConfig maps the cordon section, with the flags' default
+// durations; an absent section maps to the zero value, whose empty AgentCLI
+// composes no cordon, as an empty -cordon-agent-cli does. Start sets the
+// database path.
+func newCordonBackendConfig(section *domain.CordonSettings) CordonBackendConfig {
+	if section == nil {
+		return CordonBackendConfig{}
+	}
+	return CordonBackendConfig{
+		AgentCLI: section.AgentCLI, AgentCLISHA256: section.AgentCLISHA256, Projects: section.Projects,
+		ProtectedRoots: slices.Clone(section.ProtectedRoots),
+		StallLimit:     DefaultCordonStallLimit, EndGrace: DefaultCordonEndGrace, EndProofTimeout: DefaultCordonEndProofTimeout,
+	}
+}
+
+// newExecutionHostsConfig maps the execution_host_launcher section and the
+// daemon's build; an absent section maps to the zero value, which reaches
+// no named host, as an empty -execution-host-launcher-socket does.
+func newExecutionHostsConfig(section *domain.ExecutionHostLauncherSettings, build string) ExecutionHostsConfig {
+	if section == nil {
+		return ExecutionHostsConfig{}
+	}
+	return ExecutionHostsConfig{LauncherSocket: section.Socket, Build: build}
 }
 
 // newJudgmentConfig maps the judgment section; an absent section turns

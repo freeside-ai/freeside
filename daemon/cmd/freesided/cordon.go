@@ -275,11 +275,11 @@ func cordonBackendFlags(flags *flag.FlagSet) func() daemoncompose.CordonBackendC
 	var protectedRoots repeatedStringFlag
 	flags.Var(&protectedRoots, "cordon-protected-root",
 		"directory a cordoned launch can't list, read, write, or reach a socket under, besides -state-dir; repeatable")
-	stallLimit := flags.Duration("cordon-stall-limit", 10*time.Minute,
+	stallLimit := flags.Duration("cordon-stall-limit", daemoncompose.DefaultCordonStallLimit,
 		"end a cordoned launch whose output has been silent this long")
-	endGrace := flags.Duration("cordon-end-grace", 10*time.Second,
+	endGrace := flags.Duration("cordon-end-grace", daemoncompose.DefaultCordonEndGrace,
 		"time a cordoned launch being ended has between SIGTERM and SIGKILL")
-	endProofTimeout := flags.Duration("cordon-end-proof-timeout", time.Minute,
+	endProofTimeout := flags.Duration("cordon-end-proof-timeout", daemoncompose.DefaultCordonEndProofTimeout,
 		"bound on the proof that no process of a cordoned launch is alive; a launch it can't prove ended is blocked")
 	return func() daemoncompose.CordonBackendConfig {
 		return daemoncompose.CordonBackendConfig{
