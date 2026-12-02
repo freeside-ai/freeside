@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
@@ -27,8 +28,11 @@ type fakeCordonLauncher struct {
 	checks   []cordon.CheckRequest
 	recover  cordon.RecoveryResult
 	// hold and holdErr are what DeviceHold answers.
-	hold     *cordon.DeviceHold
-	holdErr  error
+	hold    *cordon.DeviceHold
+	holdErr error
+	// readFn answers ReadLiveTranscript; reads counts its calls.
+	readFn   func(context.Context, string, int64, int) ([]byte, error)
+	reads    int
 	err      error
 	requests []cordon.LaunchRequest
 	detached chan struct{}
@@ -73,6 +77,17 @@ func (f *fakeCordonLauncher) SendMessage(context.Context, string, int64, string,
 
 func (f *fakeCordonLauncher) Leftovers(context.Context) (cordon.Leftovers, error) {
 	return cordon.Leftovers{}, f.err
+}
+
+func (f *fakeCordonLauncher) ReadLiveTranscript(ctx context.Context, runID string, offset int64, maxBytes int) ([]byte, error) {
+	f.mu.Lock()
+	f.reads++
+	read := f.readFn
+	f.mu.Unlock()
+	if read == nil {
+		return nil, f.err
+	}
+	return read(ctx, runID, offset, maxBytes)
 }
 
 func (f *fakeCordonLauncher) DeviceHold(context.Context, string) (*cordon.DeviceHold, error) {
@@ -510,6 +525,63 @@ func TestCordonPortError(t *testing.T) {
 	if err := gate.AuthenticateReleasedExport(context.Background(), "r", "/x"); !errors.Is(err, stage.ErrUnsupportedStart) {
 		t.Fatalf("AuthenticateReleasedExport = %v, want a refusal that never retries", err)
 	}
+}
+
+// TestCordonGateReadLiveTranscript shows the gate carries a live transcript
+// read to its backend and maps a run with no directory to the port's
+// sentinel, sends a lost host nothing, and gives up on a host that never
+// answers.
+func TestCordonGateReadLiveTranscript(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	backend := newFakeCordonLauncher()
+	backend.readFn = func(_ context.Context, runID string, offset int64, maxBytes int) ([]byte, error) {
+		if runID == "run-gone" {
+			return nil, fmt.Errorf("%w: %s", cordon.ErrNoRun, runID)
+		}
+		return []byte(fmt.Sprintf("%s@%d+%d\n", runID, offset, maxBytes)), nil
+	}
+	gate, _ := newTestCordonGate(t, backend, false)
+	if got, err := gate.ReadLiveTranscript(ctx, "run", 8, 64); err != nil || string(got) != "run@8+64\n" {
+		t.Fatalf("ReadLiveTranscript = %q, %v", got, err)
+	}
+	if _, err := gate.ReadLiveTranscript(ctx, "run-gone", 0, 64); !errors.Is(err, stage.ErrCordonNoRun) {
+		t.Fatalf("a run with no directory = %v, want ErrCordonNoRun", err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		lost bool
+		err  error
+		want error
+	}{
+		{"lost", true, nil, stage.ErrCordonHostLost},
+		{"unread", false, errors.New("database is locked"), stage.ErrCordonDetached},
+	} {
+		lostBackend := newFakeCordonLauncher()
+		lostGate, _ := newTestCordonGate(t, lostBackend, false)
+		lostGate.host = "h0123456789abcdef"
+		lostGate.lost = func(context.Context) (bool, error) { return tc.lost, tc.err }
+		if _, err := lostGate.ReadLiveTranscript(ctx, "run", 0, 64); !errors.Is(err, tc.want) {
+			t.Errorf("%s: ReadLiveTranscript = %v, want %v", tc.name, err, tc.want)
+		}
+		if lostBackend.reads != 0 {
+			t.Errorf("%s: the host got %d reads", tc.name, lostBackend.reads)
+		}
+	}
+
+	silent := newFakeCordonLauncher()
+	silent.readFn = func(ctx context.Context, _ string, _ int64, _ int) ([]byte, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	silentGate, _ := newTestCordonGate(t, silent, false)
+	silentGate.host = "h0123456789abcdef"
+	synctest.Test(t, func(t *testing.T) {
+		if _, err := silentGate.ReadLiveTranscript(t.Context(), "run", 0, 64); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("a host that never answers = %v, want the read's deadline", err)
+		}
+	})
 }
 
 func ptr(s string) *string { return &s }

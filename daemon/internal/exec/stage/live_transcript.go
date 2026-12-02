@@ -121,6 +121,13 @@ func (d *Driver) wardLiveTranscript(runID string) liveTranscriptRead {
 	}
 }
 
+// cordonLiveTranscript reads a cordoned run's transcript through its port.
+func cordonLiveTranscript(port CordonGate, runID string) liveTranscriptRead {
+	return func(ctx context.Context, offset int64, maxBytes int) ([]byte, error) {
+		return port.ReadLiveTranscript(ctx, runID, offset, maxBytes)
+	}
+}
+
 // liveTailer is one running handoff's tail state. mu guards every field;
 // it is never held across a read.
 type liveTailer struct {

@@ -52,6 +52,12 @@
 // launch can neither read nor write them. The worktree is untrusted: the daemon runs no
 // hook, config, or script from it, and touches it only to seed it.
 //
+// While a writer runs, the daemon, or a named host's launcher for it, reads
+// byte ranges of its ctl/transcript for the operator's live view
+// (ReadLiveTranscript; #3709). The launch never sees the read, and the
+// daemon scans every byte before any leaves it. Rationale:
+// devlog/2026-12-02-1148-cordoned-live-transcript.md.
+//
 // The run-end proof (runend.go) finds a launch's processes by their
 // sandbox, not their process group: each launch's rules deny the metadata
 // of its own tag path, and sandbox_check tells which processes that rule

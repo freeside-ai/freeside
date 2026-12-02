@@ -39,6 +39,7 @@ type cordonLauncher interface {
 	RecoverCheck(context.Context, cordon.CheckRecoverRequest) (cordon.CheckResult, error)
 	Detach()
 	DeviceHold(ctx context.Context, runID string) (*cordon.DeviceHold, error)
+	ReadLiveTranscript(ctx context.Context, runID string, offset int64, maxBytes int) ([]byte, error)
 	Leftovers(context.Context) (cordon.Leftovers, error)
 }
 
@@ -431,6 +432,22 @@ func (g *cordonGate) Recover(ctx context.Context, req stage.CordonExportRequest)
 // daemon.
 func (g *cordonGate) SendMessage(ctx context.Context, runID string, ordinal int64, commandID, text string) error {
 	return cordonPortError(g.backend.SendMessage(ctx, runID, ordinal, commandID, text))
+}
+
+// ReadLiveTranscript reads a byte range of a running writer's transcript
+// for the stage driver's live view, which scans it before any byte leaves
+// the daemon. A lost host is sent nothing. The read is bounded, as Started
+// is, since a client's view waits on it and a named host may never answer.
+// Like SendMessage, it reaches the backend while the gate detaches: it
+// changes nothing about how the run ends.
+func (g *cordonGate) ReadLiveTranscript(ctx context.Context, runID string, offset int64, maxBytes int) ([]byte, error) {
+	if err := g.refuseLost(ctx); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, hostHelloTimeout)
+	defer cancel()
+	data, err := g.backend.ReadLiveTranscript(ctx, runID, offset, maxBytes)
+	return data, cordonPortError(err)
 }
 
 // AuthenticateReleasedExport refuses for good, as ward's journal refusal

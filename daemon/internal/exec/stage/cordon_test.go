@@ -56,11 +56,13 @@ type fakeCordon struct {
 	recoverFn func(CordonExportRequest) (CordonRecovery, error)
 	authFn    func(runID, dir string) error
 	sendFn    func(runID string, ordinal int64, commandID, text string) error
-	preJobErr error
-	launches  []CordonLaunch
-	cancels   []string
-	releases  []string
-	calls     int
+	// liveReadFn answers ReadLiveTranscript; nil reads nothing.
+	liveReadFn func(runID string, offset int64, maxBytes int) ([]byte, error)
+	preJobErr  error
+	launches   []CordonLaunch
+	cancels    []string
+	releases   []string
+	calls      int
 }
 
 func (c *fakeCordon) called() {
@@ -140,6 +142,14 @@ func (c *fakeCordon) SendMessage(_ context.Context, runID string, ordinal int64,
 		return errors.New("no send scripted")
 	}
 	return c.sendFn(runID, ordinal, commandID, text)
+}
+
+func (c *fakeCordon) ReadLiveTranscript(_ context.Context, runID string, offset int64, maxBytes int) ([]byte, error) {
+	c.called()
+	if c.liveReadFn == nil {
+		return nil, nil
+	}
+	return c.liveReadFn(runID, offset, maxBytes)
 }
 
 // ReleaseFinished removes each run's directory, as the real backend does.
@@ -285,7 +295,7 @@ func TestCordonedStartLaunchesExportsAndImports(t *testing.T) {
 		t.Fatalf("a cordoned run reached the ward: specs %d, releases %v", len(gate.specs), gate.released())
 	}
 	if _, found, err := d.LiveTranscript(ctx, testInvoke, 0); err != nil || found {
-		t.Fatalf("LiveTranscript = found %v, %v; a cordoned run has no live view", found, err)
+		t.Fatalf("LiveTranscript = found %v, %v; the live view outlived the launch", found, err)
 	}
 }
 
@@ -877,4 +887,147 @@ func TestCordonedStartsRouteByHost(t *testing.T) {
 	if err := startCordoned(t, d3, onC); !errors.Is(err, exec.ErrStartHostUnsupported) {
 		t.Fatalf("start on host C = %v, want ErrStartHostUnsupported", err)
 	}
+}
+
+// liveDuringLaunch runs a cordoned start whose launch reads its live view
+// once through read, and returns that answer. It fails the test if the
+// view is still served once the launch has returned, at the export or
+// after the run.
+func liveDuringLaunch(t *testing.T, read func(offset int64, maxBytes int) ([]byte, error)) LiveTranscript {
+	t.Helper()
+	ctx := context.Background()
+	cordon := &fakeCordon{}
+	d, base := newCordonDriver(t, cordon, &stubGate{}, newStubExports())
+	runID := testRunIDFor(testInvoke)
+	cordon.liveReadFn = func(gotRun string, offset int64, maxBytes int) ([]byte, error) {
+		if gotRun != runID {
+			t.Errorf("live read of run %q, want %q", gotRun, runID)
+		}
+		return read(offset, maxBytes)
+	}
+	var during LiveTranscript
+	var found bool
+	cordon.launchFn = func(context.Context, CordonLaunch) (CordonEnd, error) {
+		var err error
+		during, found, err = d.LiveTranscript(ctx, testInvoke, 0)
+		if err != nil {
+			t.Errorf("LiveTranscript during the launch: %v", err)
+		}
+		return CordonEnd{EndedBy: CordonEndedByExited}, nil
+	}
+	cordon.exportFn = func(CordonExportRequest) (CordonExport, error) {
+		if _, found, _ := d.LiveTranscript(ctx, testInvoke, 0); found {
+			t.Error("the live view outlived the launch")
+		}
+		return cordonExport(t, cordon.runsRoot, runID, base), nil
+	}
+	if err := startCordoned(t, d, cordonSpec(base)); err != nil {
+		t.Fatal(err)
+	}
+	awaitPipeline(t, d)
+	if !found {
+		t.Fatal("no live view while the launch ran")
+	}
+	if _, found, _ := d.LiveTranscript(ctx, testInvoke, 0); found {
+		t.Error("the live view outlived the run")
+	}
+	d.liveMu.Lock()
+	defer d.liveMu.Unlock()
+	if len(d.live) != 0 {
+		t.Errorf("%d tailers held after the run", len(d.live))
+	}
+	return during
+}
+
+// TestCordonedLiveTranscriptLastsOnlyAsLongAsTheLaunch: the pipeline opens
+// the tailer before the cordoned launch, serves the writer's records through
+// the cordon's port while it runs, and drops it when the launch returns.
+func TestCordonedLiveTranscriptLastsOnlyAsLongAsTheLaunch(t *testing.T) {
+	t.Parallel()
+	transcript := []byte(`{"a":1}` + "\n" + `{"b":2}` + "\n")
+	got := liveDuringLaunch(t, func(offset int64, maxBytes int) ([]byte, error) {
+		rest := transcript[min(offset, int64(len(transcript))):]
+		return rest[:min(len(rest), maxBytes)], nil
+	})
+	if got.State != LiveTranscriptLive || string(got.Records) != string(transcript) || got.End != int64(len(transcript)) {
+		t.Fatalf("live view during the launch = %+v, want the writer's records", got)
+	}
+}
+
+// TestCordonedLiveTranscriptWithholdsAMatch: a cordoned writer's transcript
+// goes through the same scan as a warded one's, so a credential withholds
+// the view.
+func TestCordonedLiveTranscriptWithholdsAMatch(t *testing.T) {
+	t.Parallel()
+	got := liveDuringLaunch(t, func(offset int64, _ int) ([]byte, error) {
+		if offset != 0 {
+			return nil, nil
+		}
+		return []byte(`{"t":"` + liveTestToken + `"}` + "\n"), nil
+	})
+	if got.State != LiveTranscriptWithheld || got.Records != nil {
+		t.Fatalf("live view of a matching transcript = %+v, want withheld", got)
+	}
+}
+
+// TestCordonedLiveTranscriptBeforeTheRunExists: a read that arrives before
+// the launch has claimed its directory answers live and empty.
+func TestCordonedLiveTranscriptBeforeTheRunExists(t *testing.T) {
+	t.Parallel()
+	got := liveDuringLaunch(t, func(int64, int) ([]byte, error) {
+		return nil, fmt.Errorf("%w: run", ErrCordonNoRun)
+	})
+	if got.State != LiveTranscriptLive || len(got.Records) != 0 || got.End != 0 {
+		t.Fatalf("live view before the run exists = %+v, want live and empty", got)
+	}
+}
+
+// TestCordonedLiveTranscriptCancelsAReadInFlight: a read still in flight
+// when the launch returns is canceled, so none outlives the launch.
+func TestCordonedLiveTranscriptCancelsAReadInFlight(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cordon := &fakeCordon{}
+	d, base := newCordonDriver(t, cordon, &stubGate{}, newStubExports())
+	runID := testRunIDFor(testInvoke)
+	reading, canceled := make(chan struct{}), make(chan error, 1)
+	readCtx := make(chan context.Context, 1)
+	cordon.launchFn = func(context.Context, CordonLaunch) (CordonEnd, error) {
+		go func() { _, _, _ = d.LiveTranscript(ctx, testInvoke, 0) }()
+		<-reading
+		return CordonEnd{EndedBy: CordonEndedByExited}, nil
+	}
+	cordon.exportFn = func(CordonExportRequest) (CordonExport, error) {
+		return cordonExport(t, cordon.runsRoot, runID, base), nil
+	}
+	port := &blockingLiveRead{fakeCordon: cordon, reading: reading, ctx: readCtx}
+	d.cordons[domain.DaemonHostID] = port
+	if err := startCordoned(t, d, cordonSpec(base)); err != nil {
+		t.Fatal(err)
+	}
+	awaitPipeline(t, d)
+	go func() {
+		rc := <-readCtx
+		<-rc.Done()
+		canceled <- rc.Err()
+	}()
+	// A read that outlives the launch blocks here until the test times out.
+	if err := <-canceled; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the read in flight ended with %v, want canceled", err)
+	}
+}
+
+// blockingLiveRead is a fakeCordon whose live read blocks until its context
+// ends, after handing that context over.
+type blockingLiveRead struct {
+	*fakeCordon
+	reading chan struct{}
+	ctx     chan context.Context
+}
+
+func (b *blockingLiveRead) ReadLiveTranscript(ctx context.Context, _ string, _ int64, _ int) ([]byte, error) {
+	b.ctx <- ctx
+	close(b.reading)
+	<-ctx.Done()
+	return nil, ctx.Err()
 }

@@ -214,7 +214,8 @@ func settingsArg(arg string) bool {
 
 // cordonHandoff is handoffAndImport for a cordoned intent. The cordon seeds
 // its own worktree, so nothing is seeded here. The run gets no stall hook
-// and no live transcript (non-goals of #3584).
+// (a non-goal of #3584). The live view tails the launch as it tails a ward
+// handoff, reading through the cordon's port (#3709).
 func (d *Driver) cordonHandoff(ctx context.Context, in intent) (exec.StageResult, error) {
 	launch, req, err := d.cordonLaunch(ctx, in)
 	if err != nil {
@@ -240,7 +241,11 @@ func (d *Driver) cordonHandoff(ctx context.Context, in intent) (exec.StageResult
 	if err := d.advance(&in, phaseRunning, nil); err != nil {
 		return exec.StageResult{}, err
 	}
+	// The live view tails this launch's writer only while the launch runs,
+	// and drops what it holds when it returns, whatever the result.
+	closeLive := d.openLiveTranscript(in.InvocationID, cordonLiveTranscript(port, in.RunID))
 	end, err := port.Launch(ctx, launch)
+	closeLive()
 	if errors.Is(err, ErrCordonHostLost) {
 		// The gate sent the host nothing, so there is nothing to ask it. An
 		// earlier launch may have reached it, and then recovery ends the
