@@ -609,6 +609,13 @@ var storedRowKinds = []storedRowKind{
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard(tx.ExecutionHost(ctx, domain.ExecutionHostID(k.s[0])))
 		})},
+	{"control plane", []string{"control_plane"}, inRead(func(ctx context.Context, tx *ReadTx) error {
+		return discard(tx.ControlPlane(ctx))
+	})},
+	{"enrolled host", []string{"enrolled_hosts"}, eachKey(`SELECT id FROM enrolled_hosts`, "s",
+		func(ctx context.Context, tx *ReadTx, k rowKey) error {
+			return discard(tx.EnrolledHost(ctx, domain.EnrolledHostID(k.s[0])))
+		})},
 	{"operator message", []string{"operator_messages"}, eachKey(`SELECT command_id FROM operator_messages`, "s",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard(tx.GetOperatorMessage(ctx, k.s[0]))
