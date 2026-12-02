@@ -4,7 +4,7 @@
     {"argv": ["bash", "scripts/verify-range-check.sh", "scripts/check-migration-history.sh"], "room": "project_image", "history": true},
     ["env", "GOFLAGS=-p=2", "GOMEMLIMIT=768MiB", "bash", "scripts/check.sh", "scripts", "tier-a-paths", "credential-literals", "recipe-selectors"],
     {"argv": ["bash", "scripts/check.sh", "docs"], "room": "project_image",
-     "paths": ["docs/plan.md", "scripts/link-plan-section-refs.sh", "scripts/check.sh"]},
+     "paths": ["docs/plan.md", "docs/history/decisions.md", "scripts/link-plan-section-refs.sh", "scripts/check.sh"]},
     {"argv": ["env", "VACUUM=vacuum", "bash", "scripts/check.sh", "api", "lint", "digest", "policy"], "room": "project_image",
      "paths": ["api/", "scripts/check.sh", "scripts/api-contract-digest.sh", "scripts/api-compatibility-check.sh"]},
     {"argv": ["env", "GOFLAGS=-p=2", "GOMEMLIMIT=768MiB", "bash", "scripts/check.sh", "daemon", "vet", "lint"], "room": "project_image",

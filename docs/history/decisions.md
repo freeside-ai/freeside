@@ -1637,7 +1637,7 @@ Revision 49 ("Operator-Declared Publication Branches"):
 Revision 50 ("Protected User-Prompt Delivery"):
 
 1. **New Claude invocations receive the complete user prompt through a
-   protected file** (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes)):
+   protected file** (Section [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes)):
    Ward seeds at most 1 MiB of UTF-8 input into an owned volume, independently
    observes the root-owned, mode-0400 file and its digest, and journals the
    volume binding before writer creation. The writer mounts it read-only
@@ -1867,7 +1867,7 @@ Revision 61 ("Durable Task Cancellation Requests"):
    requires, which showed the gap. The decomposed build units are unscheduled
    deferrals; the spine places them in a wave when it schedules them (expected
    1B.1), and this revision does not itself schedule them or edit the Section
-   [11](#11-roadmap-build-order-and-coordination) table. (Owner-assigned #1414;
+   [11](../plan.md#11-roadmap-build-order-and-coordination) table. (Owner-assigned #1414;
    [decision note](../../devlog/2026-09-19-0823-publication-author-site.md);
    [ADR 0003](../decisions/0003-author-client-pr-metadata-from-a-frozen-recipe.md).)
 
@@ -1877,7 +1877,7 @@ Revision 61 ("Durable Task Cancellation Requests"):
 
 1. **Every agent activity is a role that picks its agent and its prompt
    through the lineup.** A lineup line maps one role to an agent and a prompt,
-   each by digest. The agent is the Section [5.4](#54-credential-modes-egress-profiles-and-concurrency) document, so the harness comes with
+   each by digest. The agent is the Section [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency) document, so the harness comes with
    it and is never a separate setting. Every judgment site joins: task namer,
    finding classifier, finding adjudicator, drift auditor, diagnostic, attention
    discussion, and briefer, after revision 64's publication author. Roles sit
@@ -1899,12 +1899,12 @@ Revision 61 ("Durable Task Cancellation Requests"):
    shape, and blocking or failing safe is a property of the role. One wardless
    admission class covers every judgment role: the stage admission steps with
    runner conformance dropped and the call launch proved per adapter build.
-   Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Admission, holds the class, the interim hand-audit exception,
+   Section [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency), Admission, holds the class, the interim hand-audit exception,
    credential handling on the host, the unbound-role rule, and the call record.
    A call has no gate before first use; its site's authority contract bounds
    it. "Not choosable" limits what a model's answer may select, not what an
    operator writes on a lineup line. Review independence is a recorded fact,
-   never an admission gate (owner decision; Section [7](#7-review-policy)). This supersedes the
+   never an admission gate (owner decision; Section [7](../plan.md#7-review-policy)). This supersedes the
    earlier default that the review offer's lineage group differ from the
    implementation offer's unless a project lineup relaxed it, with unknown
    lineage failing closed. The role-key and wardless-admission
@@ -1920,7 +1920,7 @@ Revision 61 ("Durable Task Cancellation Requests"):
 1. **The daemon posts the approved public plan as one comment on the task's
    bound issue.** Until now the approved specification lived only inside
    Freeside, so a reader of the issue or the pull request could not see what
-   was approved. Section [5.11](#511-github-integration-reconciliation-plus-intake) holds the effect. It is engine-run and
+   was approved. Section [5.11](../plan.md#511-github-integration-reconciliation-plus-intake) holds the effect. It is engine-run and
    never proposal-gated. A human approve on `spec_approval` is the only
    trigger, so a policy with the gate off posts nothing. The daemon selects
    the target from the label-intake `issue_subject` binding; a client task's
@@ -1943,23 +1943,23 @@ Revision 61 ("Durable Task Cancellation Requests"):
    posts a successor comment that names the digest it supersedes, and the
    daemon never edits or deletes a posted comment. A failed post never blocks
    the run. A transient rejection GitHub made before creating anything, or an
-   attempt that never dispatched, retries within Section [5.9](#59-durability-effectively-once). A definite
+   attempt that never dispatched, retries within Section [5.9](../plan.md#59-durability-effectively-once). A definite
    refusal ends quietly. Any other dispatched attempt with no candidate is
    never retried, and only residual ambiguity raises a `system_health` item.
 4. **The comment's fan-out is named and bounded.** An App-authored comment
    notifies subscribers and starts `issue_comment` workflows that hold
-   repository secrets. The Section [5.5](#55-the-ci-trust-boundary) workflow audit now enumerates those
+   repository secrets. The Section [5.5](../plan.md#55-the-ci-trust-boundary) workflow audit now enumerates those
    workflows under `allow_issue_comment_workflows` and digests each one with
    its local dependencies. The daemon rechecks the set and the digests at the
    default-branch tip before each post, and a profile reviewed before
    this revision does not approve the operation. The comment mints its
    own `issues: write` and `metadata: read` token, which only the daemon's
    publisher holds. Every registration requests `issues: write` (Section
-   [10](#10-operations-and-onboarding); #1416 tracks the owner's grant). Label
+   [10](../plan.md#10-operations-and-onboarding); #1416 tracks the owner's grant). Label
    intake never reads comments, so the comment cannot create work. The
    decomposed build units are unscheduled deferrals that the spine places
    (expected 1B.1); this revision does not edit the Section
-   [11](#11-roadmap-build-order-and-coordination) table. (Owner-assigned #1415.
+   [11](../plan.md#11-roadmap-build-order-and-coordination) table. (Owner-assigned #1415.
    The positions are the issue's recommendations as refined by the
    implementing session, decided by the owner through this revision's review;
    [decision note](../../devlog/2026-09-20-0903-spec-issue-comment.md).)
@@ -1970,19 +1970,19 @@ Revision 61 ("Durable Task Cancellation Requests"):
    joins the lineup at #1425.** Revisions 64 and 65 made the author a lineup
    role that picks its agent, model and effort like every other judgment site.
    Every such site runs on the deployment-pinned `inference.Binding` today, the
-   interim flag path of Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), and #1425 moves them all to
+   interim flag path of Section [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency), and #1425 moves them all to
    the lineup together. By owner decision the author joins that interim rather
    than waiting for its own lineup wiring, because the lineup path runs through
    several unmerged units while today's client PRs still carry fixed boilerplate
    and no close reference. The author stays a lineup role in the plan; only the
    order it arrives in changes, and until #1425 nobody can tune its agent or
-   prompt per role. Sections [5.13](#513-deterministic-components-judgment-calls-and-the-effect-registry) and [5.15](#515-evidence-and-images) carry the
+   prompt per role. Sections [5.13](../plan.md#513-deterministic-components-judgment-calls-and-the-effect-registry) and [5.15](../plan.md#515-evidence-and-images) carry the
    interim; the wardless admission class and role-name lineup keys are unchanged.
 2. **The source-issue closure proposal is the first `effect_proposal`
-   instance.** Section [4](#4-the-attention-model) and the Wave 8 row named
+   instance.** Section [4](../plan.md#4-the-attention-model) and the Wave 8 row named
    human-gated follow-up issue filing as the first instance. The closure
-   proposal (Section [5.13](#513-deterministic-components-judgment-calls-and-the-effect-registry)) now comes first, and follow-up filing reuses
-   the same card. This rewords the Section [11](#11-roadmap-build-order-and-coordination) Wave 8 clause but
+   proposal (Section [5.13](../plan.md#513-deterministic-components-judgment-calls-and-the-effect-registry)) now comes first, and follow-up filing reuses
+   the same card. This rewords the Section [11](../plan.md#11-roadmap-build-order-and-coordination) Wave 8 clause but
    schedules nothing: it adds, moves, and removes no unit.
 
 (Owner decision of 2026-09-20, owner-assigned #1442; [decision note](../../devlog/2026-09-20-1017-author-pinned-interim.md).)
@@ -1993,7 +1993,7 @@ Revision 61 ("Durable Task Cancellation Requests"):
    publication.** A `verified` proposal (daemon-bound `issue_subject` source)
    and a `recommended` proposal (same-repository client-supplied source URL)
    both get a recorded approval from the project's policy actor, binding the
-   same fields a human approval binds (Section [5.13](#513-deterministic-components-judgment-calls-and-the-effect-registry)) and superseded by a new
+   same fields a human approval binds (Section [5.13](../plan.md#513-deterministic-components-judgment-calls-and-the-effect-registry)) and superseded by a new
    merge exactly as before. The publisher writes `Closes` for a `resolves=true`
    proposal (a valid `resolves=false` result finalizes `Refs`), and the PR opens
    mergeable.
@@ -2006,7 +2006,7 @@ Revision 61 ("Durable Task Cancellation Requests"):
 3. **The human decision survives as a manual override and a policy option.** A
    project policy switch restores the prior behavior (attention item, the
    draft-or-required-check hold); with the gate on, the `effect_proposal` card
-   (Section [4](#4-the-attention-model)) still lets a person decline or flip a
+   (Section [4](../plan.md#4-the-attention-model)) still lets a person decline or flip a
    policy-approved closure before merge.
 
 (Owner decision of 2026-09-21, owner-assigned #1482; [decision note](../../devlog/2026-09-21-2151-closure-policy-approval.md).)
@@ -3119,11 +3119,11 @@ The client work is #1798 to #1803.)
    tapped card is the normal Freeside loop and a chore outside it is not.
 2. **A refusal by a policy clause alone ends in one adoption card.** A
    changed recipe digest or an undeclared registry authority at the tip
-   raises a card bound to it. Approving the card opens a Section [4](#4-the-attention-model)
+   raises a card bound to it. Approving the card opens a Section [4](../plan.md#4-the-attention-model)
    project-policy proposal, merging that proposal is the adoption, and the
    builder then builds a new image under the adopted policy. Recipe approval
    and the registry set are trusted project policy, so the adoption has to
-   pass the Section [5.8](#58-control-plane-trust) control-plane gate. The owner's original choice, a
+   pass the Section [5.8](../plan.md#58-control-plane-trust) control-plane gate. The owner's original choice, a
    one-tap `effect_proposal` into the trust profile, would have changed
    policy outside that gate. Rejected: an agent task for
    every refusal (the change is already in the repository and needs a trust
@@ -3135,7 +3135,7 @@ The client work is #1798 to #1803.)
    task. Its base is the refused tip, so its writer is the one exception to
    composition's admissibility check: the refusal record stands in for
    verifying the base, and the candidate is verified in an image built and
-   proven at the candidate head. Rejected: Section [5.17](#517-follow-up-issue-filing) issue filing (a
+   proven at the candidate head. Rejected: Section [5.17](../plan.md#517-follow-up-issue-filing) issue filing (a
    human-gated fan-out whose issues are propose-only, so it adds two gates
    and no information).
 4. **Each repository has one admitted-image pointer per agent base.** Only
@@ -3155,7 +3155,7 @@ The client work is #1798 to #1803.)
 7. **Agent-base upkeep is designed now and scheduled later** (#2338).
    Rejected: building it in row 12 (it needs Freeside onboarded against its
    own repository first).
-8. **Image upkeep is Section [11](#11-roadmap-build-order-and-coordination) row 12, in 1B.2,** and the 1B exit
+8. **Image upkeep is Section [11](../plan.md#11-roadmap-build-order-and-coordination) row 12, in 1B.2,** and the 1B exit
    evaluation moves to that row. Rejected: a Phase 2 bullet (unattended operation does not
    hold over time without it); folding it into row 11 (the initiative view
    shares no code with it).
@@ -3174,7 +3174,7 @@ The client work is #1798 to #1803.)
    tail in wave 9 (with the Codex plan downgraded, a hedge that holds
    contract-chain slots through four units delays Freeside's own
    onboarding); dropping Codex altogether (review on a second vendor is
-   still the independence Section [7](#7-review-policy) prefers).
+   still the independence Section [7](../plan.md#7-review-policy) prefers).
 2. **A router above admission reads usage readings and failures and writes
    the task line; admission reads only the line.** This overturns revision
    77's rule that no reading selects an agent. The balancing the owner did
@@ -3187,7 +3187,7 @@ The client work is #1798 to #1803.)
    client.** This narrows the rule that clients never edit settings: an
    operator setting chooses among credentials the committed lineup already
    approved and approves none, the class task lines already opened. Other
-   configuration still passes the Section [5.8](#58-control-plane-trust)
+   configuration still passes the Section [5.8](../plan.md#58-control-plane-trust)
    gate. Rejected: policy in the committed agent tree (a PR for every
    change of preference); an approval card per change (the operator is the
    one deciding, so the card would approve its own author).
@@ -3233,17 +3233,17 @@ The client work is #1798 to #1803.)
    records the card's exact recipe digest or registry hosts in its own
    trusted policy, for the card's repository only, and project-image upkeep
    then builds a new image at the tip under it, with the positive run and
-   masked-cache proof, as onboarding does (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes)). Section [5.8](#58-control-plane-trust)
+   masked-cache proof, as onboarding does (Section [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes)). Section [5.8](../plan.md#58-control-plane-trust)
    names the approved card as a reviewed change to recipe approval and the
    registry set, beside the operator's own edit; an adopted host still meets
-   Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)'s public-registry criterion. This returns to the
+   Section [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency)'s public-registry criterion. This returns to the
    owner's original choice on #1999, which revision 98 departed from.
    Rejected: revision 98's route, where approving the card opens a Section
-   [4](#4-the-attention-model) project-policy PR and merging it is the adoption (recipe approval
+   [4](../plan.md#4-the-attention-model) project-policy PR and merging it is the adoption (recipe approval
    and the registry set are operator host configuration, not repository
    files, and no daemon code implements that path, so the PR has no
    target); moving both keys into a repository-hosted control-plane tree
-   and building the Section [4](#4-the-attention-model) PR path first (a new policy tree and a new
+   and building the Section [4](../plan.md#4-the-attention-model) PR path first (a new policy tree and a new
    path, for a decision the card already carries).
 
 (Owner decision of 2026-10-27 on #2335;
@@ -3259,7 +3259,7 @@ The client work is #1798 to #1803.)
    choose which module versions are fetched but never where from. The gate
    then admits a `go.mod` or `go.sum` change whose required modules
    `go.sum` pins, when the registry set declares the proxy (Section
-   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes)), lifting revision 92's refusal of every Go dependency change. A
+   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes)), lifting revision 92's refusal of every Go dependency change. A
    `go.sum` checksum mismatch, a module version the proxy answers 404 or
    410 for, or a `go.mod` Go refuses to read is a failed install the
    candidate caused. Rejected: a module

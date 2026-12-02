@@ -12,7 +12,9 @@
 # idempotency, including a list whose first number is already linked;
 # and the broken-reference exits, which cover both a citation with no
 # heading and a link whose destination no longer matches its heading's
-# anchor.
+# anchor. The --plan mode is checked on a document beside the plan: a
+# passing file, an in-page link, a stale anchor, a missing section, the
+# links it must not judge, and that it never writes.
 #
 # Exit code: 0 when every assertion passes, 1 otherwise.
 set -euo pipefail
@@ -95,6 +97,18 @@ assert_lacks() {
 
 assert_unchanged() {
   if cmp -s "$FIXTURE" "$FIXTURE.orig"; then ok; else report_failure "file was rewritten"; fi
+}
+
+# The plan a --plan run reads, and plan_fixture <name>: a document that
+# cites it from one directory down, read from stdin with no heading
+# preamble, so its links to the plan start with ../plan.md.
+PLAN=$TMP/plan.md
+headings > "$PLAN"
+plan_fixture() {
+  mkdir -p "$TMP/history"
+  FIXTURE=$TMP/history/$1.md
+  cat > "$FIXTURE"
+  cp "$FIXTURE" "$FIXTURE.orig"
 }
 
 # ------------------------------------------------- citation grammar
@@ -298,6 +312,65 @@ assert_rc 0
 assert_out_contains '0 in headings'
 assert_contains '#265 tracks Section [5](#5-architecture), and Section [6](#6-roadmap) follows.'
 
+# ------------------------------------------- --plan: another document
+begin_case "18 --plan passes current plan links and links nothing"
+plan_fixture current <<'MD'
+See Section [5.13](../plan.md#513-review) and [§6](../plan.md#6-roadmap).
+An unlinked Section 5 stays as text.
+MD
+run_linker --plan "$PLAN" "$FIXTURE"
+assert_rc 0
+assert_out_contains 'every section link to ../plan.md in'
+assert_unchanged
+
+begin_case "19 --plan reports an in-page section link"
+plan_fixture inpage <<'MD'
+Intro line.
+See Section [5](#5-architecture).
+MD
+run_linker --plan "$PLAN" "$FIXTURE"
+assert_rc 2
+assert_out_contains 'inpage.md:2: Section 5 links in-page to #5-architecture, not ../plan.md#5-architecture'
+assert_out_contains '1 broken section reference(s); nothing written'
+assert_unchanged
+
+begin_case "20 --plan reports a stale or missing plan anchor"
+plan_fixture planstale <<'MD'
+See Section [5](../plan.md#5-old-title) and [§6](../plan.md).
+MD
+run_linker --plan "$PLAN" "$FIXTURE"
+assert_rc 2
+assert_out_contains 'Section 5 links to ../plan.md#5-old-title, not ../plan.md#5-architecture'
+assert_out_contains 'Section 6 links to ../plan.md, not ../plan.md#6-roadmap'
+assert_unchanged
+# The plan named through a symlinked directory is still the plan, not
+# another file whose links go unchecked.
+ln -s "$TMP" "$TMP/alias"
+run_linker --plan "$TMP/alias/plan.md" "$FIXTURE"
+assert_rc 2
+assert_out_contains 'Section 5 links to ../plan.md#5-old-title'
+
+begin_case "21 --plan reports a section the plan lacks"
+plan_fixture plangone <<'MD'
+See Section [9](../plan.md#9-gone).
+MD
+run_linker --plan "$PLAN" "$FIXTURE"
+assert_rc 2
+assert_out_contains 'Section 9 has no numbered heading'
+assert_unchanged
+
+begin_case "22 --plan skips fenced code, titled links, and other files"
+plan_fixture planskip <<'MD'
+```
+Section [5](#5-architecture) in code
+```
+
+See [The Title](../plan.md#x), [the decision](#why), and [5](other.md#x).
+MD
+run_linker --plan "$PLAN" "$FIXTURE"
+assert_rc 0
+assert_unchanged
+
 # --------------------------------------------------- check and usage
 begin_case "14 --check reports an unlinked file without writing"
 fixture needslinks <<'MD'
@@ -321,6 +394,19 @@ assert_out_contains 'cannot read'
 run_linker --bogus "$FIXTURE"
 assert_rc 2
 assert_out_contains 'usage:'
+run_linker --plan "$PLAN"
+assert_rc 2
+assert_out_contains 'usage:'
+run_linker --plan
+assert_rc 2
+assert_out_contains 'usage:'
+run_linker --plan "" "$FIXTURE"
+assert_rc 2
+assert_out_contains 'usage:'
+run_linker --plan "$TMP/no-plan.md" "$FIXTURE"
+assert_rc 2
+assert_out_contains 'cannot read'
+assert_unchanged
 
 # ---------------------------------------------------------- summary
 echo
