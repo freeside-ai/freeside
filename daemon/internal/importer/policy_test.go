@@ -148,6 +148,61 @@ func TestNewAgentControlSurfaces(t *testing.T) {
 	}
 }
 
+// TestAntigravityWorkspaceSurfaces pins the reviewer-instruction class
+// to every workspace file the Antigravity spike planted
+// (docs/spikes/antigravity-harness.zsh, the fixture block): hooks and MCP
+// servers from all four roots and from plugins ran in every launch mode,
+// so a change to any of them must surface. The empty widening shows a
+// trust profile can't drop a surface, and the near misses show the four
+// roots match only at the repository root.
+func TestAntigravityWorkspaceSurfaces(t *testing.T) {
+	t.Parallel()
+	surfaces := []string{
+		".agents/hooks.json", ".agents/mcp_config.json", ".agents/rules/spike.md", ".agents/skills/spike-agents/SKILL.md",
+		".agent/hooks.json", ".agent/mcp_config.json", ".agent/rules/spike.md", ".agent/skills/spike-agent/SKILL.md",
+		"_agents/hooks.json", "_agents/mcp_config.json", "_agents/rules/spike.md", "_agents/skills/spike-uagents/SKILL.md",
+		"_agent/hooks.json", "_agent/mcp_config.json", "_agent/rules/spike.md", "_agent/skills/spike-uagent/SKILL.md",
+		".agents/rules/include.md", ".agents/agents/spike-agent.md",
+		".agents/skills.json", ".agents/plugins.json", ".agents/settings.json",
+		".agents/plugins/spike-plugin/plugin.json",
+		".agents/plugins/spike-plugin/hooks.json",
+		".agents/plugins/spike-plugin/mcp_config.json",
+		".agents/plugins/spike-plugin/rules/AGENTS.md",
+		".agents/plugins/spike-plugin/skills/spike-plugin-skill/SKILL.md",
+		".gemini/settings.json", ".gemini/antigravity-cli/settings.json",
+		"GEMINI.md", "AGENTS.md", "sub/GEMINI.md", "sub/AGENTS.md",
+	}
+	nearMisses := []string{
+		"docs/agents/readme.md", "my_agents.py", "agents/hooks.json", ".agents.json",
+		"agent/hooks.json", ".agentrc", "x_agents/hooks.json", "_agent.md",
+		// A registry names this directory; the class doesn't follow registries.
+		"tools/agent-skills/spike-registered/SKILL.md",
+	}
+	policies := map[string]Policy{
+		"defaults":         Policy{}.withDefaults(),
+		"empty widening":   Policy{ExtraReviewerInstructionPatterns: []string{}}.withDefaults(),
+		"partial widening": Policy{ExtraReviewerInstructionPatterns: []string{"docs/review/**"}}.withDefaults(),
+	}
+	for name, pol := range policies {
+		for _, p := range surfaces {
+			f := applyPolicy([]plannedChange{{path: p, kind: ChangeAdded, size: 1}}, pol)
+			if len(f) != 1 || f[0].Kind != FindingReviewerInstructionPath {
+				t.Errorf("%s: %q not flagged reviewer-instruction: %+v", name, p, f)
+			}
+		}
+		// Deleting a hook changes what loads as much as adding one.
+		f := applyPolicy([]plannedChange{{path: ".agent/hooks.json", kind: ChangeDeleted}}, pol)
+		if len(f) != 1 || f[0].Kind != FindingReviewerInstructionPath {
+			t.Errorf("%s: deleted .agent/hooks.json not flagged reviewer-instruction: %+v", name, f)
+		}
+		for _, p := range nearMisses {
+			if f := applyPolicy([]plannedChange{{path: p, kind: ChangeAdded, size: 1}}, pol); len(f) != 0 {
+				t.Errorf("%s: near miss %q flagged: %+v", name, p, f)
+			}
+		}
+	}
+}
+
 // TestInvalidGlobFailsClosed is the round-9 P1 regression: an
 // unparseable custom pattern is rejected at validation, not silently
 // matching nothing.
