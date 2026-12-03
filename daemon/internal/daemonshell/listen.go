@@ -181,13 +181,36 @@ func isTailscaleIP(ip net.IP) bool {
 	return isTailscaleAddr(addr)
 }
 
+// ReadTailscaleIPs reads this host's Tailscale addresses from a source a
+// process on the daemon's own account can't stand in for: first tailscaled's
+// local API socket, answered by a root server, then a root-owned Tailscale
+// CLI from a fixed list. It never looks a program up on PATH.
 func ReadTailscaleIPs() ([]netip.Addr, error) {
+	socketCtx, cancelSocket := context.WithTimeout(context.Background(), tailscaleIPTimeout)
+	addrs, socketErr := readTailscaledIPs(socketCtx, tailscaledSocket, 0)
+	cancelSocket()
+	if socketErr == nil {
+		return addrs, nil
+	}
+	addrs, cliErr := readTailscaleCLIIPs()
+	if cliErr == nil {
+		return addrs, nil
+	}
+	return nil, fmt.Errorf("tailscaled socket %s: %w; %w; run tailscaled as a root system daemon "+
+		"(Homebrew: sudo tailscaled install-system-daemon) or install the Tailscale app",
+		tailscaledSocket, socketErr, cliErr)
+}
+
+func readTailscaleCLIIPs() ([]netip.Addr, error) {
+	cli, err := chooseTailscaleCLI(tailscaleCLIPaths)
+	if err != nil {
+		return nil, fmt.Errorf("tailscale ip: %w", err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), tailscaleIPTimeout)
 	defer cancel()
 
-	// The executable name and arguments are fixed; only the trusted supervisor
-	// controls the daemon's PATH.
-	cmd := osexec.CommandContext(ctx, "tailscale", "ip") //nolint:gosec // G204 has no untrusted command input.
+	// cli is one of the fixed paths, checked root-owned by chooseTailscaleCLI.
+	cmd := osexec.CommandContext(ctx, cli, "ip") //nolint:gosec // G204: cli comes only from tailscaleCLIPaths.
 	procbound.Bind(cmd, procbound.DefaultWaitDelay)
 	defer procbound.Reap(cmd)
 	output, err := cmd.Output()

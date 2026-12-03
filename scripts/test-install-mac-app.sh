@@ -615,7 +615,7 @@ cat >"$STUB_AGENT_TEMPLATE" <<'PLIST'
 	<key>EnvironmentVariables</key>
 	<dict>
 		<key>PATH</key>
-		<string>/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin:/Applications/Tailscale.app/Contents/MacOS</string>
+		<string>/usr/bin:/bin:/usr/sbin:/sbin</string>
 	</dict>
 	<key>KeepAlive</key>
 	<true/>
@@ -1827,8 +1827,9 @@ assert_program_arguments "$agent" \
     -db "$daemon_dir/freeside.db" \
     -state-dir "$daemon_dir" \
     -listen 127.0.0.1:7331
-# The daemon's PATH reaches git and the tailscale CLI under launchd (#2083).
-assert_file_contains "$agent" "<string>/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin:/Applications/Tailscale.app/Contents/MacOS</string>"
+# The daemon's PATH holds only system directories: git comes from /usr/bin,
+# and the daemon runs the Tailscale CLI by path, never from PATH (#3664).
+assert_file_contains "$agent" "<string>/usr/bin:/bin:/usr/sbin:/sbin</string>"
 assert_file_contains "$agent" "<string>ai.freeside.daemon</string>"
 assert_file_contains "$destination/Contents/Info.plist" "CFBundleIdentifier=ai.freeside.app.macos"
 assert_file_contains "$destination/Contents/Info.plist" "FreesideEnvironment=prod"
