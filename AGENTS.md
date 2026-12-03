@@ -521,6 +521,13 @@ lists only the names resolved against it. All under `daemon/`:
 
 - **Runner containment, egress, and credential volumes:**
   `internal/ward/`, `internal/wardstore/`, `internal/buildproxy/`,
+  `internal/daemonshell/tailscale_cli.go` (chooses the only Tailscale CLI
+  the daemon starts, and refuses one a cordoned run on its host could
+  replace), `internal/daemonshell/tailscaled_socket.go` and
+  `internal/daemonshell/peer_uid.go`, `internal/daemonshell/peer_uid_darwin.go`,
+  and `internal/daemonshell/peer_uid_linux.go` (ask tailscaled for the
+  listen addresses only when its socket's peer and file are both root, so
+  a cordoned run can't answer in its place),
   `internal/projectimage/apple.go` (the host-side image provenance and
   allowlist gates), `internal/projectimage/oci_evidence.go` (decodes
   and verifies the untrusted image archive),
