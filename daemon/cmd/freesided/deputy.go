@@ -930,7 +930,8 @@ func deputyClaudeDriverConfig(
 
 // checkDeputyDaemonSettings refuses known startup failures before any lease,
 // credential adoption, or passing evidence. Startup still revalidates mutable
-// files and addresses when it uses them.
+// files and addresses when it uses them. It also refuses a configuration
+// whose writers could never be admitted.
 func checkDeputyDaemonSettings(
 	settings loadedDeputySettings, paths deputyPaths, tailscaleIPs func() ([]netip.Addr, error),
 ) error {
@@ -940,12 +941,39 @@ func checkDeputyDaemonSettings(
 	if _, err := daemonshell.ResolveListenAddress(settings.Listen, tailscaleIPs); err != nil {
 		return fmt.Errorf("settings: listen: %w", err)
 	}
+	if err := checkDeputyWriterBackend(settings); err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
 	cfg := deputyClaudeDriverConfig(settings, paths, "")
 	if err := cfg.Validate(); err != nil {
 		return fmt.Errorf("settings: Claude configuration: %w", err)
 	}
 	if _, err := daemoncompose.ReadPromptPackages(cfg); err != nil {
 		return fmt.Errorf("settings: %w", err)
+	}
+	return nil
+}
+
+// checkDeputyWriterBackend refuses a project whose writer class resolves to
+// the cordon when the deputy configures neither a local cordon nor a named
+// host launcher. Without one, a run passes startup, spends a specification,
+// and then holds every writer under backend_not_conformant. It judges the
+// project's class alone: a task's own warded requirement isn't known here.
+// Deputy settings always name images.agent, so hasImage is true.
+func checkDeputyWriterBackend(settings loadedDeputySettings) error {
+	var project *domain.RunnerBackendClass
+	if settings.Repository.WriterClass != "" {
+		project = &settings.Repository.WriterClass
+	}
+	class, err := domain.ResolveWriterClass(project, nil, true)
+	if err != nil {
+		return fmt.Errorf("repository.writer_class: %w", err)
+	}
+	if class == domain.BackendCordonedHostProcess && settings.Cordon == nil && settings.ExecutionHostLauncher == nil {
+		return fmt.Errorf("repository.writer_class resolves to %s, but no cordoned backend is configured: "+
+			"set repository.writer_class to %s, or configure cordon or execution_host_launcher "+
+			"(a configured backend's conformance proof is still checked at start)",
+			domain.BackendCordonedHostProcess, domain.BackendFreshVMReadOnlyVolumeHandoff)
 	}
 	return nil
 }
