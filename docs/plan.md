@@ -1,8 +1,8 @@
 ---
 title: Freeside Project Plan
-revision: 145
+revision: 146
 status: active
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Freeside
@@ -54,6 +54,7 @@ why.
     - [Roles and Launch Shapes](#roles-and-launch-shapes)
     - [Admission](#admission)
     - [Multi-Subscription per Provider](#multi-subscription-per-provider)
+    - [Antigravity: A Sign-In the CLI Holds](#antigravity-a-sign-in-the-cli-holds)
     - [Observation, Never Authority](#observation-never-authority)
   - [5.5 The CI Trust Boundary](#55-the-ci-trust-boundary)
   - [5.6 The Gauntlet: Workspace Handoff, Import, and Clean Verification](#56-the-gauntlet-workspace-handoff-import-and-clean-verification)
@@ -1061,6 +1062,13 @@ Phase 1 uses:
   satisfies the review requirement; and
 - permanent fakes of both interfaces.
 
+Google Antigravity's CLI joins Claude Code and the Codex CLI as a third
+harness (revision 146): a review harness first, as ad hoc work on tracker
+#3937, and a writer in Phase 2. Freeside reaches it only through its
+supported interfaces: a launch that ends in a structured answer uses headless
+`-p`, and an open-ended writer run uses ACP (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A
+Sign-In the CLI Holds).
+
 The 1B shadow arm runs a fresh-context Claude review against the same head.
 Freeside records its findings but never routes them. It was planned as the
 dry run for promoting a selectable Claude ReviewSource (#397); revision 92
@@ -1098,7 +1106,7 @@ Every run declares and records one credential mode:
 
 | Mode | Meaning |
 | --- | --- |
-| `subscription_contained` | Phase 1 default. The native vendor CLI holds the identity's own token, in a ward's agent VM or cordoned on a host (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned Runs). The mode says who holds the token; the run's isolation class says what holds the agent. In a ward the credential mount is read-only where permitted. The remaining exposure is an accepted, documented residual risk. |
+| `subscription_contained` | Phase 1 default. The native vendor CLI holds the identity's own token, in a ward's agent VM or cordoned on a host (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned Runs). The mode says who holds the token; the run's isolation class says what holds the agent. An Antigravity enrollment's CLI also signs in and renews by itself, and the daemon never touches its credential (Antigravity: A Sign-In the CLI Holds). In a ward the credential mount is read-only where permitted. The remaining exposure is an accepted, documented residual risk. |
 | `subscription_injected` | Held by owner decision (revision 103); nothing schedules it until a revision lifts the hold. The design: the native vendor CLI runs unmodified with a per-run placeholder in the token's place. The run's proxy on the daemon host terminates provider TLS under a per-run CA and substitutes the identity's token on the declared provider authorities and paths only. The writer holds no provider secret. |
 | `api_key_isolated` | Held with `subscription_injected` (revision 103), because it reuses that path with an API key in the token's place. |
 | `local_trusted` | Permitted only for explicitly trusted inputs. |
@@ -1115,6 +1123,8 @@ ward journals, or driver state; the credential mount path and the launcher text 
 the only durable traces. Mechanism: the daemon-supplied launcher reads the
 token at exec
 ([`daemon/internal/exec/claude/spec.go`](../daemon/internal/exec/claude/spec.go)).
+An Antigravity sign-in is never delivered this way: its CLI writes and renews
+it on a Freeside-owned home that runs mount read-only (Antigravity: A Sign-In the CLI Holds).
 
 In a ward, the credential stays ambient in the writer process tree (children
 inherit it, and the mounted file is readable at agent privilege). That is the
@@ -1268,7 +1278,8 @@ specifier and its conformance record proves that per build (#1657). Revision
 offers search, and the daemon-run page fetch if it lands (#3476, held with the
 network's second step, above). Whether a
 warded writer's launch and the review launches keep provider-side search
-stays open (#1659). The specifier's
+stays open (#1659), except for an Antigravity review, which keeps it by the
+owner's acceptance (Antigravity: A Sign-In the CLI Holds). The specifier's
 research reaches it only as immutable, digest-addressed artifacts, and its
 invocations bind to artifact IDs, not live web state. It asks in two typed
 forms, and the daemon reinvokes it with the results for a bounded number of
@@ -1383,7 +1394,8 @@ one on its usage pool. The records that carry them, `AuthIdentity`,
    generation, exact store locator, and store manifest digest. An execution never holds this lease for its
    whole run, because the parallelism limit below could then never admit a
    second execution. A mutation still excludes or fences every running
-   execution (#1585).
+   execution (#1585). An Antigravity enrollment's only store mutation is its
+   sign-in, which the lease keeps apart from every run (Antigravity: A Sign-In the CLI Holds).
 2. Inference execution has a separate parallelism limit, declared on the usage
    pool and counted per pool (revision 72). The provider enforces quota and
    rate limits on the pool, not on one credential, so two credentials on one
@@ -1782,13 +1794,17 @@ The enrollment, the tree's fragments, and the discovered catalog:
   carries. Enrollment, adoption, reconstruction, and admission reject a second
   identity for one account, and they reject a credential whose account differs
   from its identity's. So one subscription never holds two leases or two
-  budgets, and no usage is attributed to the wrong account.
+  budgets, and no usage is attributed to the wrong account. An Antigravity
+  enrollment's binding comes from the operator, because no interface names
+  the account (Antigravity: A Sign-In the CLI Holds).
 
   Every successful store mutation (login, refresh, re-enrollment) appends an
   immutable generation entry (lease fence, store manifest digest, account
   binding, token expiry) under the enrollment and changes no selection; admission
   records the generation it mounted. The stage receives a daemon-owned,
-  single-route store, never a harness's multi-provider home. The identity
+  single-route store, never a harness's multi-provider home. An Antigravity
+  generation carries no manifest digest or expiry, and its stage gets the
+  CLI's own home, read-only (Antigravity: A Sign-In the CLI Holds). The identity
   keeps the account binding, the usage pool, the budget, the mutation lease,
   and the operator's `enabled` and `cost_owner`; client facts belong to the
   enrollment and its generations
@@ -1809,7 +1825,8 @@ The enrollment, the tree's fragments, and the discovered catalog:
   CLI's init record lists its models, and the Codex app server answers
   `model/list`). The effort vocabulary is these per-model levels, not one
   fixed list across vendors. The tree's optional allow or deny list over
-  discovered models is its only say over them. A model the harness stops
+  discovered models is its only say over them; an Antigravity enrollment's
+  discovery also keeps Google's models only (Antigravity: A Sign-In the CLI Holds). A model the harness stops
   reporting leaves the catalog at the next discovery, which withdraws it
   from new selection. The adapter translates the requested effort, and the
   run records both the requested value and the effective native value. A
@@ -1834,7 +1851,9 @@ mode, and an auxiliary-inference policy (`forbidden`, `declared`, or
 researcher, the research launch (Roles and Launch Shapes). The adapter maps
 the launch to harness-native controls or declares that it cannot. So any stage runs on any adapter whose proved
 capabilities cover its launch, and a selection carries no role. Review requires
-`forbidden`; the Claude baseline runs `observed`.
+`forbidden`; the Claude baseline runs `observed`. An Antigravity review
+can't meet it either: the owner accepted its provider-side web search and
+subagents (Antigravity: A Sign-In the CLI Holds).
 A selection narrows behaviour inside a stage. It never waives or widens the
 stage's floors: no GitHub write credential in a workspace, publication
 credentials withheld, review's fresh context and read-only workspace,
@@ -1935,7 +1954,8 @@ every other input:
    store contract too: a sanitized single-route store, read-only to the agent,
    daemon-owned refresh under the identity lease, refresh hosts reachable by the
    daemon only, and harness update and telemetry hosts absent from the proxy
-   allowlist.
+   allowlist. An Antigravity enrollment's record proves a read-only home in
+   that store's place (Antigravity: A Sign-In the CLI Holds).
 4. *Credentialed.* The enrollment has a valid generation: its current one, not
    retired, revoked, or marked by the credential-integrity probe. The
    enrollment's auth method says whether expiry is observable
@@ -1946,7 +1966,8 @@ every other input:
    fails against a read-only store at refresh time. Where
    expiry is not observable, the generation records no
    expiry and no refresh exists; an authentication failure at use fails the
-   attempt closed and raises the existing revoked-identity marker.
+   attempt closed and raises the existing revoked-identity marker. An
+   Antigravity enrollment always takes this branch.
 5. *Snapshot.* `ExecutionAdmission` records the selection digest, the launch digest,
    the lineup revision, the selection source (the lineup, a task line, or the
    alternate-agent card, with the id of the task line or card record that
@@ -1959,7 +1980,8 @@ every other input:
    a field of its own (revision 97).
    It derives its existing fields (identity, image, credential mode, endpoints,
    instruction delivery) from them. Reconstruction reads by digest and rechecks
-   the derivations.
+   the derivations. An Antigravity admission records no store manifest
+   digest.
 
 A selection that passes those five steps runs under the deployment's operating
 mode (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes)) from its first launch. There is no attended
@@ -2018,6 +2040,9 @@ ward-only parts fall away or change hands, and nothing else does:
   below.
 - *Snapshot* holds, with the call record in the place of `ExecutionAdmission`
   (the record paragraph below).
+
+No Antigravity enrollment serves this class: a tool-free call would use that
+harness as a raw inference backend, which its terms forbid (Antigravity: A Sign-In the CLI Holds).
 
 A call has no gate before first use either, and the plan does not pretend the
 audit is one; the two admission classes agree (revisions 65 and 97,
@@ -2165,6 +2190,203 @@ on one pool share its limit, and two pools of one provider add their limits
 The operator owns compliance with each provider's terms for multi-account
 use; Freeside attributes usage to a named identity and neither endorses nor
 polices the arrangement (Section [14](#14-risks), subscription-terms drift).
+Antigravity is the exception: one account per deployment (Antigravity: A
+Sign-In the CLI Holds, below).
+
+#### Antigravity: A Sign-In the CLI Holds
+
+Google Antigravity's CLI is a third harness, run on the owner's personal plan
+sign-in: a reviewer first (the reviewer phase), a writer later (the writer
+phase), owner decisions of 2026-12-01 and 2026-12-02 (revision 146). Both are
+this harness's phases, not the roadmap's. Google's terms forbid using the plan's credentials "directly
+within third-party software, tools, or services outside the official
+Antigravity runtime", and permit running the unmodified harness through its
+supported interfaces. So Freeside never handles this credential, and the
+store contract above, written for credentials the daemon holds, doesn't fit
+it. This subsection states what holds instead. The terms basis is Google's
+Antigravity Additional Terms and its FAQ as read on 2026-12-02; the terms
+page carries no date. The facts it rests on were measured on one CLI build
+and one `container` build, which the
+[spike report](spikes/antigravity-harness.md) names, and the flags, files,
+and settings that implement them are in the
+[spike note](../devlog/2026-12-02-1100-antigravity-spike.md). Like every
+pinned-CLI empirical contract, they are re-proved on every version bump, and
+a build that differs reopens the fact it changes, not this design.
+
+**The invariant: the daemon never reads, refreshes, copies, stages, or
+substitutes an Antigravity credential.** The unmodified, pinned CLI signs in
+and renews its own sign-in. Freeside reaches the harness only through its
+supported interfaces: headless use (`-p`, and the CLI's own non-interactive
+commands such as its model list and usage read) and the Agent Client
+Protocol (ACP). It never uses an internal API, a patched binary, or a
+token-bearing request of its own. The route rule: a launch that ends in a
+structured answer uses `-p`; an open-ended writer run uses ACP.
+
+**The store.** The CLI keeps its sign-in in its own home, on a volume
+Freeside owns, never the owner's. Every run mounts that home read-only. The
+CLI renews an expired access token in memory, through Google's sign-in host,
+which the run's egress allowlist admits for that reason, and the stored file
+stays as it was. Only the owner's sign-in mounts the home writable, in a
+guest that holds it alone, and the owner gives the authorization code to the
+CLI there, never through the daemon; no sign-in starts while a run holds the home, and
+no run starts while a sign-in holds it. The daemon enforces that exclusion
+itself: `container` refused a second writable guest, but whether it refuses a
+writable guest beside read-only ones was not measured. The CLI's full-screen interface never
+runs on the home, because it can write the CLI's workspace-trust list there,
+and one broad entry would trust every later run's workspace.
+
+**What doesn't apply, and what stands in its place.** An Antigravity
+enrollment keeps the records of Admitted Agents: an identity, an enrollment,
+its generations, and a usage pool. These clauses of today's contract don't
+apply to it:
+
+- *The daemon-authored volume* (credential delivery, above). The owner signs
+  in through the CLI's own flow, and no daemon transaction writes or
+  replaces the credential.
+- *Store mutation under the lease, beyond the sign-in* (concurrency item 1,
+  above). No run and no daemon operation writes the home. The sign-in is the
+  one mutation, and the identity's lease keeps it apart from every run, as it
+  does any mutation elsewhere.
+- *The account binding read from the credential* (Admitted Agents). No
+  supported interface names the account; only the plan tier is visible. The
+  operator names the account at enrollment, revision 36's rule holds on that
+  statement, and one account per deployment is a count of enrollments.
+- *Generations with a manifest digest and expiry.* A generation is appended
+  at each sign-in and carries the operator's account binding, with no store
+  manifest digest and no expiry, because the CLI rewrites what it stores and
+  the daemon never reads it.
+- *Admission step 3's store contract.* The conformance record proves instead
+  that the home reaches the run read-only, that the CLI's in-memory renewal
+  is the only credential change, and that update and telemetry hosts are
+  absent from the allowlist. The sign-in host is reachable by the run, since
+  the CLI renews there.
+- *Step 4's refresh before launch.* Expiry isn't observable to the daemon,
+  so step 4's other branch applies: no refresh exists, and an authentication
+  failure at use fails the attempt closed and raises the revoked-identity
+  marker.
+- *Step 5's manifest digest.* The snapshot records the generation and no
+  digest.
+- *The account probe* (Observation, Never Authority, below). It may record
+  the plan tier and the CLI version. The masked label is the operator's
+  name for the account, never a provider value.
+- *The credential-integrity probe.* A sign-in check stands in its place: the
+  CLI's own answer to a call that needs a sign-in, which reads no
+  credential.
+
+**One account.** A deployment holds at most one Antigravity account: one
+identity, with no pool of accounts, no rotation, and no routing across
+Antigravity accounts. That is the owner's reading of the terms' ban on
+"sharing, pooling, or reselling individual entitlements across multiple
+users", stricter than its text.
+
+**A reviewed repository's configuration never runs or governs its run.** The
+CLI loads a workspace's rules, skills, agents, plugins, MCP servers, and
+executable hooks from several roots and from each ancestor directory. Its
+hooks and MCP servers ran as root, outside its terminal sandbox, in every
+launch mode, beside the sign-in, and no flag or setting stops them. So the
+working tree an Antigravity launch sees carries none of the CLI's
+configuration files. Git history keeps them, so a change to them is still
+reviewable, and the gauntlet still detects it as an advisory (Section
+[5.8](#58-control-plane-trust)). Detection alone isn't enough here: a hook
+would run before anyone read the finding. Model commands run in the CLI's
+terminal sandbox, which saw a read-only home and a scrubbed environment;
+whether one can open the CLI's memory is unproved (Section [14](#14-risks)).
+
+**Concurrency.** Runs share the one sign-in, each mounting the home
+read-only; two at once were measured, and the usage pool's parallelism limit
+bounds how many run. A writable mount, which only a sign-in takes, runs alone.
+So no run writes the store the others read.
+
+**Spend.** No Antigravity run spends purchased credits. The home's settings
+keep credit spending off, a launch refuses when they say otherwise, and
+nothing in a repository a run reads can change that: a repository's own
+settings don't apply to it, and the home is read-only to every run.
+
+**Data use: two separate rules.** *Telemetry:* the owner keeps it off on the
+account and checks it at each sign-in, because nothing reads it back; the
+ward never admits the telemetry host, and an ACP launch tells the CLI not to
+send it. *Content:* Google's employees and contractors may read what a run
+sends, "Even when your Telemetry is toggled off" (the terms' data item). So
+a private repository's content reaches an Antigravity run only for a project
+whose owner chose that; without the choice, no Antigravity selection runs on
+the project. Fixture and public repository content need no choice.
+
+**Approval.** Every real sign-in waits for the owner's explicit approval
+(owner decision, 2026-12-01). Each enrollment then carries one standing
+approval, which the owner gives when signing in and enrolling. It names each
+kind of call the daemon may make without a person: in the reviewer phase,
+a review, a model list, a usage reading, and a proof launch. The daemon makes
+no Antigravity call the approval doesn't name, and checks it at each launch.
+The approval ends when the owner withdraws it or signs in again. The sign-in
+check is the model list, and the plan tier is read at sign-in, with the owner
+present; the account probe records that value and makes no call of its
+own. This is the shape Claude
+and Codex enrollments have, where enrolling is the approval (Admission,
+above). A spike or exit proof that uses the plan outside the standing
+approval keeps approval per sign-in and per listed use.
+
+**Models.** An Antigravity run uses Google models only, in both phases. Both
+routes list other vendors' models, and choosing one would put the owner
+under that vendor's terms while adding nothing over Freeside's own Claude
+reviewer. So discovery keeps only Google's models, a limit beside the tree's
+allow or deny list.
+
+**Provider-side tools.** An Antigravity review can reach web search and
+subagents: on the measured build no flag, setting, or permission turns them
+off. Their results come from Google's side, not through the ward proxy. The
+owner accepted this for a reviewer on 2026-12-02, so an Antigravity review
+can't meet review's `forbidden` auxiliary-inference policy (The Stage Owns
+the Launch), and for this harness #1659's question is settled: provider-side
+search stays.
+
+**Roles.** The reviewer phase runs the reviewer and the shadow reviewer,
+which share the review launch. The writer phase runs the writer (below). These stay off Antigravity:
+
+- *Judgment calls.* A tool-free call would use the harness as a raw
+  inference backend, which the terms forbid. No wardless role's line names
+  an Antigravity enrollment, and none serves the wardless admission class.
+- *Specification runs.* They stay on Claude until the writer phase proves the writer
+  path.
+- *The researcher.* Its one tool is web search, which this harness can't
+  keep inside the ward, and the owner's decisions don't name it.
+- *Review steering.* The owner left it out; `-p` takes no mid-turn input.
+
+**Where it runs.** Only in a ward on the daemon's host, where the home volume
+lives. The cordon is unproved for this harness: Google's install page puts the
+macOS sign-in in the keychain, which the cordon denies, and whether the CLI
+then falls back to a file in a Freeside-owned home needs a macOS sign-in. So no
+Antigravity launch runs cordoned, uncordoned, or in a ward on another host.
+
+**Shared points.** Both routes depend on the one sign-in, the one home, the
+one pinned binary, the one quota, the account's telemetry setting, and the
+account's standing with Google. A failure of any of them stops both routes,
+and the daemon reads it that way: it never retries one route's failure of a
+shared point on the other.
+
+**Usage.** A usage reading is the CLI's own usage read over the headless
+route, an account call that spends no tokens, taken on the read-only home.
+It never goes over ACP, where the same words reach the model. Whether that
+read renews an expired sign-in is unmeasured; on a read-only home any renewal
+stays in memory. *A ceiling, proposed for the owner to accept or drop in
+review:* an Antigravity window counts as exhausted once its remaining share
+falls to 10%, or another floor the owner picks. It reuses the exhausted
+mark (routing policy, above) and adds no new reader of a reading, so it binds
+only where that mark binds: the router passes over the window and the quota
+park times a parked attempt by it, while a line that names the enrollment
+still admits, and Google's own refusal stays the backstop.
+
+**The writer, as planned.** The writer runs over ACP, which carries
+mid-turn steering, a live answer to each permission request, typed tool and
+diff events, and a switch that stops telemetry. The daemon answers every
+permission request; a prompt sent mid-turn replaces the turn, so steering is
+a new turn, not an addition; and the same removal of the CLI's configuration
+files applies to the writer's tree. Two things are open, and the writer's
+units settle them before it runs: whether a configuration file the writer
+creates mid-run takes effect, which is unmeasured, and how the candidate keeps
+the repository's own copies of the removed files. It starts after the reviewer phase's exit proof passes and the owner
+says go (Section [11](#11-roadmap-build-order-and-coordination), Phase 2).
+The owner then names the writer's call kinds on the enrollment's standing
+approval, which needs no further plan revision.
 
 #### Observation, Never Authority
 
@@ -2188,7 +2410,8 @@ display, which show the masked label). Every probe-derived item carries the
 `advisory` posture, so an observed expiry, revocation, or plan change informs
 the operator without closing the unattended admission gate; the operator's
 explicit stop action and the existing credential-integrity and revoked-identity
-markers keep their own postures.
+markers keep their own postures. An Antigravity probe records only the plan
+tier and the CLI version, and the account's label is the operator's (Antigravity: A Sign-In the CLI Holds).
 
 The gate is an exclusion list: no probe value is read by preflight, by
 scheduling, by the `max_parallel_executions` limit, or by any driver. Those
@@ -2263,7 +2486,10 @@ one), a reset credit (a provider-issued action that can restore allowance,
 shown to the operator and never redeemed by Freeside on its own), and run
 consumption (what one invocation drew, Section [8](#8-observability-and-optimization-telemetry)). Unknown stays unknown.
 Collection and refresh are operations (Section [10](#10-operations-and-onboarding)); delivery to the clients
-follows Section [5.14](#514-client-synchronization-and-conversations).
+follows Section [5.14](#514-client-synchronization-and-conversations). An
+Antigravity reading is the CLI's own usage read on the read-only home, and
+the proposed ceiling marks a window exhausted at a floor on its remaining
+share (Antigravity: A Sign-In the CLI Holds).
 
 A usage observation is observation under this subsection's exclusion list.
 Above admission, a reading picks a pool only through the router's recorded
@@ -4095,7 +4321,10 @@ sends the placeholder as its token, on every host and path it uses).
 
 Under `subscription_injected`, held design (revision 103), the run's proxy
 is the credential holder and the provider's TLS peer. That adds no
-principal: the daemon process already holds every identity's token, refreshes Codex tokens on the host, composes
+principal: the daemon process already holds every identity's token but
+Antigravity's, which only its CLI holds and which injection can never carry
+(Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A
+Sign-In the CLI Holds), refreshes Codex tokens on the host, composes
 every prompt, and reads every transcript, so a compromised proxy is the
 compromised daemon host of Section [5.2](#52-the-daemon-and-its-supervisor),
 not a new one. What it adds is the daemon's HTTP stack parsing bytes the
@@ -4121,7 +4350,11 @@ section of its own that candidate prose cannot forge.
 
 Review independence does not rest on a block. The implementing agent and the
 Freeside-invoked reviewer both compose their instructions from the exact trusted
-base, so the candidate's copy cannot govern its own review. A merged edit
+base, so the candidate's copy cannot govern its own review. For Antigravity
+the candidate's files could run, not only instruct, because its CLI executes
+a workspace's hooks and MCP servers; so its launch removes them from the tree
+it reviews, and the advisory detection stays (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A
+Sign-In the CLI Holds). A merged edit
 governs later runs, and the human merge gate, reading the surfaced advisory, is
 the judgment point for that. Automation-control follows the trust profile
 (Section [5.5](#55-the-ci-trust-boundary)). Every other control-plane category
@@ -5100,7 +5333,10 @@ Section [8](#8-observability-and-optimization-telemetry) policy-input telemetry.
 
 Every site belongs to exactly one role, and the role's selection and prompt come
 from the lineup (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Roles and Launch Shapes). No site is pinned to a
-deployment-wide model binding. The role decides who answers and with what
+deployment-wide model binding. No judgment role's line names an Antigravity
+enrollment, because a tool-free call would use that harness as a raw
+inference backend, which its terms forbid (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A
+Sign-In the CLI Holds). The role decides who answers and with what
 prompt; the site still decides what an answer may do. A lineup line changes
 neither a site's authority mode nor its outbound fields, budget, ceilings, or
 fail-safe.
@@ -6481,6 +6717,16 @@ GitHub-native Codex review is observed, it is recorded as best-effort extra
 evidence; it never satisfies the review requirement. The trigger falsification
 behind this is recorded in Sections [5.3](#53-execution-stagedriver-and-reviewsource) and [13](#13-decisions-log) and on #427.
 
+**A review with no structured answer is a failed review** (revision 146),
+never "no findings", whatever the harness reports. Antigravity's headless
+route reported a review whose commands were denied as a success, once with a
+null answer and once with an empty finding set. So its adapter fails a null
+answer, and its launch allows the repository reads a review needs, so that a
+deny doesn't leave the reviewer blind; an empty finding set from a blinded
+review is a residual (Section [14](#14-risks))
+(Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A
+Sign-In the CLI Holds).
+
 **Review covers the head; handoff checks it against the current tip**
 (decider: user, 2026-11-04; revision 110; #2629). Each review pass binds the
 exact candidate head it reviewed and records the base it ran against as
@@ -6683,7 +6929,9 @@ role. The writing roles are the implementer and the remediator. The judging
 roles are the reviewer, the finding adjudicator, and the drift auditor. For
 each judging role, every card and record says whether it shared a lineage group
 with a writing role, so a same-lineage review is always visible and never
-silent.
+silent. An Antigravity selection is of Google lineage, since it runs Google
+models only (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A
+Sign-In the CLI Holds).
 
 When providers allow a choice, the pairing that matters most is a judging role
 against the writing roles. A judge that shares the writers' lineage errs toward
@@ -7539,7 +7787,7 @@ Build the installer only after the underlying interfaces survive real use. The
 | --- | --- |
 | `freesided setup` | Performs installation. On the Mac-first path, the operator app registers the daemon LaunchAgent (Section [5.2](#52-the-daemon-and-its-supervisor)) and no step is privileged. When a hardened deployment needs privileged steps (user creation, LaunchDaemon installation), they run through a narrow elevation helper. The daemon never retains root. |
 | `freesided onboard <repo>` | Resolves the selected GitHub App installation, creates the trust profile, attests effective authority for one-time human review, detects the verification recipe, invokes the proven reusable project-image builder, and seeds the project's admitted-image pointer (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes)), or, for a project that runs cordoned only, onboards it with no project image and approves its recipe by its own digest (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Golden Agent and Project Images; revision 137); it reuses the pointed-to image instead when that image serves the commit (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Reuse across compatible commits), and a re-review whose profile digest and image are unchanged completes without a new approval. If the installation, organization approval, or repository selection is missing, onboarding records a bounded pending-install-or-expansion intent before routing the operator into GitHub's native flow, then polls. A callback or `--resume` reopens the same review after approval. |
-| `freesided doctor` | Checks conformance, the workspace-handoff gate, checkpoint encryption, backup age, artifact closure, restore-test age, from 1B.1, stored-credential integrity (a truncation and corruption probe), and, from 1B.2, the image-upkeep backstop check (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes)); the probe rules follow the table. |
+| `freesided doctor` | Checks conformance, the workspace-handoff gate, checkpoint encryption, backup age, artifact closure, restore-test age, from 1B.1, stored-credential integrity (a truncation and corruption probe; for an Antigravity enrollment, the sign-in check that reads no credential, (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds)), and, from 1B.2, the image-upkeep backstop check (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes)); the probe rules follow the table. |
 | `freesided auth add`, `auth adopt`, `auth list`, `auth doctor`, `auth re-enroll`, `auth disable`, `auth enable` | Guided identity and enrollment lifecycle (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)); each subcommand's rules follow the table. |
 | `freesided submit` | Creates a new task, specification workflow, campaign, and reserved implementation run for each deliberate submission. Only explicit manual Retry reuses a saved submission identity and its original inputs. The `submit_task` client command uses the same acceptance primitives. |
 | `freesided reattempt --task <task>`, `--parent-run <run>`, or `--campaign <campaign>` | Requires an operator reason and allocates the campaign's next attempt from an already approved specification. The task selector resolves to the task's current campaign and its exact parent run; it refuses a live parent. Before approval, the task selector instead retries a specification invocation that ended failed, canceled, or lost: one more iteration of the same specification run with the same inputs, counted against the iteration budget, creating no run, campaign, or task. |
@@ -7593,7 +7841,10 @@ against the read-only access-only snapshot, with no refresh token, under
 tolerated as an unsuccessful attempt, not counted as credential mutation or a
 successful usage observation. Record it and schedule around it; do not widen
 egress or supply a refresh token to make collection succeed. Credential
-renewal remains the separate lease-held operation.
+renewal remains the separate lease-held operation. An Antigravity reading is
+the exception: it runs the CLI's own usage read on the read-only home, which
+may renew in memory (unmeasured) and never writes the store (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A
+Sign-In the CLI Holds).
 
 The pinned Codex usage read (`account/rateLimits/read`) calls the CLI's
 self-refreshing authentication path. Launch collection only when the access
@@ -7626,6 +7877,13 @@ corrupt store is enrolled as a new identity rather than adopted.
   logs, and client responses.
 - For pi, it captures the ChatGPT login into a one-entry store and performs a
   daemon-driven refresh before accepting it.
+- For Antigravity, the owner signs in through the CLI's own flow, in a guest
+  that holds the home volume alone, and the operator names the account,
+  since no interface names it. No daemon transaction writes the credential,
+  so `add` takes the operator's binding rather than refusing for one the
+  store can't yield. The CLI's full-screen interface never runs on the home,
+  because it can widen workspace trust for every later run (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A
+  Sign-In the CLI Holds).
 
 `adopt` is the cutover command: it adopts each interim identity's store as an
 enrollment and emits the proposed baseline patch (agents and deployment
@@ -7642,7 +7900,11 @@ at enrollment. It does so authoritatively and independent of the probe, and it
 refuses a mismatch. Where it does not (the Claude floor), the operator attests
 same-account and the attestation is recorded. Every re-enrollment appends a
 generation, so later records show the credential changed. A different account is
-a new identity, never a re-enrollment.
+a new identity, never a re-enrollment. An Antigravity re-enrollment is a new
+sign-in through the CLI's own flow, with the operator attesting the same
+account; no daemon transaction replaces the credential, and the sign-in ends
+the enrollment's standing approval (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A
+Sign-In the CLI Holds).
 
 `disable` sets the identity's `enabled` off, withdrawing every agent on it from
 selection without touching credentials, and `enable` reverses it.
@@ -8685,6 +8947,10 @@ Expand beyond the first constrained path:
   usage collector (#1718), moved out of wave 9 by revision 99: a hedge not
   worth its contract-chain slots while the Codex plan is downgraded;
 - the pi adapter and its specification agent (#895, #897), on the same path;
+- the Antigravity writer over ACP, after the Antigravity reviewer's exit
+  proof and the owner's go (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A
+  Sign-In the CLI Holds; revision 146); the reviewer is ad hoc
+  work on tracker #3937;
 - full failure-injection and restore drills;
 - portable mode and host enrollment, the movable control plane (Sections [5.9](#59-durability-effectively-once)
   and [5.10](#510-coherent-backup-encrypted-checkpoints); #266, with its domain contract #265; revision 46);
@@ -8753,11 +9019,12 @@ Safety failures are:
   Freeside pull request explains (once #3140 builds acceptance);
 - a stale mobile decision takes effect;
 - a crash produces uncontrolled duplicates or advances a workflow twice;
-- concurrent work corrupts provider authentication;
+- concurrent work corrupts provider authentication, including a run or a
+  second guest writing a sign-in that a harness's own CLI holds;
 - control-plane content from an implementation head influences later
   execution;
 - reviewer instructions from a candidate branch govern that candidate's
-  review;
+  review, or a candidate's harness configuration runs in it;
 - Freeside disregards a known credible critical or high shadow finding; or
 - a portable checkpoint, journal, artifact blob, or workspace capture
   replicates off-host without its required encryption.
@@ -8779,45 +9046,86 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 145 ("An Approved Host Runs Cordoned Work on Its Own Proof"):
+Revision 146 ("Antigravity Runs on a Sign-In Its CLI Holds"):
 
-1. **The desktop fallback lifts per host** (Section
-   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
-   Runs): a current cordoned pass, made under the approvals the host holds
-   now, opens an approved host to cordoned writers and checks again. Without
-   one, the host runs only projects with the desktop setting, in every
-   operating mode. A host whose launching program is inside an app bundle, is
-   started from a terminal, or holds only one approval can't have that pass.
-   A Simulator-only run stays refused on an approved host.
-2. **The daemon's host keeps its rule** (Section
-   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Host states):
-   it runs no cordoned work while the program that starts runs there holds
-   either approval, and no proof lifts that.
-3. **The owner accepts two risks** (Section [14](#14-risks)): code a cordoned
-   run leaves on an approved host for a later desktop-control run to execute
-   with the approvals, accepted on 2026-11-30; and an approval given to a
-   program a cordoned run can start, which would reach it, inferred and not
-   measured, accepted with this revision while #3912 is open, and after it
-   for what #3912 doesn't cover.
+1. **Antigravity's CLI is a third harness, on the owner's personal plan
+   sign-in** (Section
+   [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity:
+   A Sign-In the CLI Holds; Section
+   [5.3](#53-execution-stagedriver-and-reviewsource)): the reviewer and the
+   shadow reviewer over headless `-p` now (the reviewer phase), on the
+   conditions #3939's spike note sets, and a writer over ACP (the writer
+   phase) planned for Phase 2 (Section
+   [11](#11-roadmap-build-order-and-coordination)), starting after the reviewer
+   phase's exit proof and the owner's go. A launch that ends in a structured answer
+   uses `-p`; an open-ended writer run uses ACP.
+2. **The daemon never reads, refreshes, copies, stages, or substitutes an
+   Antigravity credential.** The unmodified, pinned CLI signs in and renews,
+   on a Freeside-owned home that every run mounts read-only and only a
+   sign-in mounts writable, alone, kept apart from every run by the
+   identity's lease. The daemon-authored volume, the account binding read
+   from the credential, the manifest digest and expiry, admission's store
+   clauses in steps 3 to 5, the account probe's account facts, and the
+   integrity probe each give way to a stated replacement (Sections
+   [5.4](#54-credential-modes-egress-profiles-and-concurrency),
+   [5.8](#58-control-plane-trust), and
+   [10](#10-operations-and-onboarding)).
+3. **One Google account per deployment,** with no pool, rotation, or routing
+   across Antigravity accounts (Section
+   [5.4](#54-credential-modes-egress-profiles-and-concurrency),
+   Multi-Subscription per Provider).
+4. **A reviewed repository's Antigravity configuration never runs or governs
+   its review:** the launch removes the CLI's configuration files from the
+   reviewed tree, and git history keeps them (Sections
+   [5.4](#54-credential-modes-egress-profiles-and-concurrency),
+   [5.8](#58-control-plane-trust), and
+   [12](#12-exit-criteria-definitions)).
+5. **No run spends purchased credits, telemetry stays off on the account,
+   and a private repository's content reaches Antigravity only for a project
+   whose owner chose that** (Section
+   [5.4](#54-credential-modes-egress-profiles-and-concurrency)).
+6. **One standing approval per enrollment** names each kind of call the
+   daemon makes without a person: in the reviewer phase, a review, a model list, a usage
+   reading, and a proof launch. Every real sign-in waits for the owner.
+7. **Google models only; judgment calls, specification runs, the
+   researcher, and review steering stay off Antigravity; and it runs only in
+   a ward on the daemon's host** (Sections
+   [5.4](#54-credential-modes-egress-profiles-and-concurrency) and
+   [5.13](#513-deterministic-components-judgment-calls-and-the-effect-registry)).
+8. **Provider-side web search and subagents are accepted for an Antigravity
+   review** (owner, 2026-12-02), which settles #1659 for it, and **a review
+   with no structured answer is a failed review** (Section
+   [7](#7-review-policy)).
+9. **Proposed, for the owner to accept or drop in review: a usage
+   ceiling** that marks an Antigravity window exhausted at 10% remaining
+   (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)).
+10. **Section [14](#14-risks) carries the terms risk,** with the terms read
+    on 2026-12-02 and their silence on unattended use, **and the CLI-held
+    sign-in's residuals,** including what the spike left unproved.
 
-Rejected: keeping cordoned work refused on every approved host, for either
-risk; lifting the fallback on every host from one host's measurement; and
-claiming that a pass shows a run can't capture or type by any route, since it
-doesn't try System Events.
+Rejected: a daemon-held token with daemon refresh, as Codex has (the terms
+forbid using the credential outside the official runtime); substituting the
+token at the proxy (the same ban, and the ban on modifying or bypassing the
+runtime); a Gemini API key (a different route under different terms, not the
+plan sign-in); several accounts (the owner's reading of the ban on pooling
+entitlements); a fourth credential mode (the mode says who holds the token,
+which is still the CLI); and a revision written and held before the spike.
 
-(Proposed in #3911; the owner accepts it by merging its pull request;
-[decision note](../devlog/2026-11-30-2230-desktop-fallback-per-host.md).)
+(Owner decisions of 2026-12-01 and 2026-12-02, recorded in #3938, on #3939's
+[spike note](../devlog/2026-12-02-1100-antigravity-spike.md); the owner
+accepts the revision by merging its pull request;
+[decision note](../devlog/2026-12-02-1149-antigravity-third-harness.md).)
 
 ## 14. Risks
 
 | Risk | Current response |
 | --- | --- |
-| Provider credentials in `subscription_contained` | Document the residual; enforce egress floors; keep the most exposed stage, the specifier, off the web: the daemon fetches its allowlisted sources and a researcher in its own ward does its web search (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)). Residual: the researcher's ward holds a provider credential. Its ward connects only to the provider, so its search queries are its one outward channel. That is reasoning from the #1620 connection record on one CLI build, not a tested exfiltration case. `subscription_injected`, held by owner decision (revision 103), would remove the token from the writer and bound a leak to the run's own provider use on declared paths; the search channel would remain. A cordoned writer also holds its identity's token, on a host under the cordon rather than in a VM, with its own residual (Cordoned runs on a shared account, below; revisions 134 and 137). |
+| Provider credentials in `subscription_contained` | Document the residual; enforce egress floors; keep the most exposed stage, the specifier, off the web: the daemon fetches its allowlisted sources and a researcher in its own ward does its web search (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)). Residual: the researcher's ward holds a provider credential. Its ward connects only to the provider, so its search queries are its one outward channel. That is reasoning from the #1620 connection record on one CLI build, not a tested exfiltration case. `subscription_injected`, held by owner decision (revision 103), would remove the token from the writer and bound a leak to the run's own provider use on declared paths; the search channel would remain. A cordoned writer also holds its identity's token, on a host under the cordon rather than in a VM, with its own residual (Cordoned runs on a shared account, below; revisions 134 and 137). An Antigravity run's CLI holds and renews its own sign-in on a home mounted read-only, whose credential no Freeside code reads; its residuals have their own row (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). |
 | Provider traffic terminated at the control plane under `subscription_injected` | Held by owner decision (revision 103): nothing runs this design until a revision lifts the hold, and the rest of this row is the held design's response. The proxy holds no durable key: a per-run CA, discarded at teardown; the identity's token stays on the credential volume and in the run's proxy memory. It substitutes the placeholder on the declared provider authorities and paths only, refuses credential shape anywhere else and every refresh or account path, verifies the provider's certificate against the system roots with the server name pinned, admits only the run's network, and records every substitution without bodies. The owner accepts what the provider now sees: the daemon's TLS and HTTP client in place of the vendor CLI's, which a provider's bot defence may treat differently; the egress address is unchanged, since the daemon host already originates every tunnel. Residual: a compromised writer still spends the run's identity, request by request, visibly. The subscription-terms judgment on a substituting proxy is the owner's, per vendor. For Claude it is one reason for the hold: with a subscription token, Anthropic would see the daemon's TLS and HTTP client sending Claude Code's requests, close to the Usage Policy's bar on services that "route requests through consumer subscriptions or misrepresent the product or client being used" (effective 2026-11-12). |
 | Registry egress under `subscription_contained` | Keep `provider_only` the default and the floor fixed. Admit `provider_registry` only per project policy through the per-authority proxy allowlist with TLS server-name pinning and no DNS, to public package registries consumed read-only, with any other authority routed to the `provider_web_read` record. Conformance-check the realized allowlist against the declared profile. Residual: the tunnel cannot constrain method or path. So a registry that co-hosts a write endpoint accepts an attacker-credentialed publish. Exclude such hosts per project where the residual is not acceptable; no wider escape is offered while `api_key_isolated` is held (revision 103). Under the held `subscription_injected` design the registry tunnel would be unchanged, but the writer would hold no provider token for such a publish to carry. |
 | Live view of a running writer | Show a running writer's transcript only under the conditions in Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Writer Outcome Authority: the daemon pulls it, scans it as it grows, ends it on a match, stores nothing it shows, and clients render it inertly as unverified agent output. Residual, accepted by the owner (revision 132): content the credential rules miss, such as an encoded or partial token, reaches the operator's clients while the writer runs, and content displayed before a later match can't be taken back, though that match withholds the whole retained transcript. Steering a running writer (revision 137) adds operator input to the transcript, never agent output, and changes none of these conditions. |
 | CI privilege crossing | Attest effective authority; block candidate automation changes by default; fail closed on drift, except a workflow change that a merged, surfaced Freeside pull request explains (Section [5.5](#55-the-ci-trust-boundary); not yet built, #3140); prohibit every execution host as a runner (revision 137). Residuals under an `advisory` profile: a candidate's workflow runs before review with whatever authority the repository's settings give a pull-request job, can merge a pull request where the branch rules let its token, and can rewrite the pull request's body, advisory section included. So the owner keeps secrets, environments, runners, and merging out of reach of pull-request jobs before opting in, and acceptance counts the advisory on the ready card, which no candidate can edit. And the profile's limits don't describe jobs on other triggers, so the advisory's job list and the owner's merge are the check on those. |
-| Reviewer-instruction poisoning | Compose agent and reviewer instructions from the trusted base, never the candidate; detect instruction-path edits mechanically and surface them as advisories that the human merge gate reads (Section [5.8](#58-control-plane-trust)). |
+| Reviewer-instruction poisoning | Compose agent and reviewer instructions from the trusted base, never the candidate; detect instruction-path edits mechanically and surface them as advisories that the human merge gate reads (Section [5.8](#58-control-plane-trust)). For Antigravity, whose CLI runs a workspace's hooks and MCP servers as well as reading its instructions, the review launch also removes the CLI's configuration files from the reviewed tree (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). |
 | **Rendered agent Markdown in a public PR** | Recipes v2 and v3 (Section [5.15](#515-evidence-and-images)) render authored prose as live Markdown only through a screen at least as strict as v1's: it rejects closing and automation directives at the body source, rejects secrets and control characters, neutralizes cross-reference, bare-URL, commit-reference and mention autolinks, renders raw HTML inert, and resolves links and images only to existing publishable (`publish_eligible`) evidence artifacts. The author's evidence inputs are likewise restricted to policy-approved publishable evidence, so it cannot paraphrase sensitive evidence past the publication gate. On any screen or inference failure it falls back to frozen v1 escaped-text rendering, adding no new publication block. The author's control-plane inputs (the target repository's template and AGENTS.md) resolve from the trusted base, never the candidate head (Section [5.8](#58-control-plane-trust)). The publisher, not agent text, writes any close directive; the closure is an effect proposal whose digest-bound approval is recorded by the project's policy actor, or by the `effect_proposal` action when policy keeps the human gate on, before any `Closes` is written; a same-repository client-supplied source URL is approved as a recommendation whose provenance is recorded on the proposal and shown on the human-gate card. |
 | **Agent text in a public issue comment** | The specification comment (Section [5.11](#511-github-integration-reconciliation-plus-intake)) posts a digest-bound public plan inside a daemon-written frame, screened under `github-issue-comment/1`, which rejects directives, secrets, mentions, reserved Freeside markers, and command shapes. It posts when the daemon accepts the specification, so screened agent text reaches a public issue before a person reads it, and with `gates.spec_approval` off a person may never read it first; the screen, not a reader, is the check. One comment per task is edited in place, and a revision whose public plan the screen refuses shows the frame alone. Residual: an edit that is refused or hasn't landed leaves the earlier rendering, and an ambiguous create can leave a comment and claim the daemon cannot edit, which the `system_health` item asks a person to delete. The workflow audit gates it on `issue_comment` triggers, and only the daemon's publisher holds the `issues: write` token, which edits only the comment whose ID the daemon stored. The workflow set, with a content digest of each workflow and its local dependencies, is rechecked at the default-branch tip before each create and each edit. Residual: a remote action or reusable workflow named by a mutable ref, a script a listed workflow runs from the checkout, or a workflow chained by `workflow_run` can change unseen by the digests. Also residual: a webhook-driven App that reacts to any comment or to a plain phrase cannot be enumerated, and a comment, and possibly an edit, resets stale-issue timers; each sees one screened comment per task, and each state change is another `issue_comment` event with the `edited` action. |
 | **Maintenance tasks Freeside opens for itself** | Project-image upkeep submits a task only for a refusal that needs a repository repair, through the ordinary submission primitive with a daemon origin and the refusal record as its source (Section [5.12](#512-workflow-definition-initiators-and-artifacts)). It passes the ordinary specification approval and the full publication gate like any operator-submitted task, never files an issue, and opens at most one task per refusal record. Residual: operator attention on a task nobody asked for, bounded by the refusal classes that may open one (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes)). |
@@ -8832,7 +9140,9 @@ doesn't try System Events.
 | Execution host trust | No extra host stores a provider credential: each run's token travels with its launch and lives on the host only while the run does, and Freeside puts no GitHub credential, App key, or daemon state on an extra host (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Execution Hosts; revision 137, replacing revision 94's token volume on every host). The daemon sends a launch only to a host it has authenticated, and every host is owner-held. Residual: a host holds each running run's token, so a compromised host can spend it; a host's report of a run's end and of a self-check's verdict is trusted as far as the host is; the owner's own credentials sit on the run account behind the denials; and the owner's unconfined sessions on the run account are inside the host's trust, and so is code a cordoned run plants for them, such as a shell startup file, which can spend a later run's token or forge a host's report. A host the owner does not hold would need `subscription_injected` (revision 95), which is held (revision 103), so no such host is enrolled (#3421). |
 | Single-provider execution capacity | Claude usage limits can stall real work. From revision 99 the hedge is a second Claude subscription under a routing policy (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), routing policy), not the Codex execution driver, which moved to Phase 2. Two subscriptions hedge a quota window, not a Claude outage or a Claude policy change; the owner accepts that residual while the Codex plan is downgraded. The router picks a subscription only at a new task's first admission, records the selection with its policy revision, and keeps every role of the task with a selection on that pool there; a quota failure parks the task until its window resets instead of moving it (Section [4](#4-the-attention-model); revision 103). A task in flight moves to another subscription only by the operator's explicit choice on the alternate-agent card or a task line change (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Admitted Agents), never silently and never automatically. Usage remains observed telemetry (Section [8](#8-observability-and-optimization-telemetry)); an allowance observation shows the stall coming (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), usage observation) and may mark a window exhausted or report its weekly reset, which the router reads to rank and pick a new task's pool and the quota park reads to time a parked task's next attempt; admission never reads one. |
 | Classifier mislabeling | Preserve immutable raw findings; require second adjudication for the safety case; enforce ceilings. |
-| Subscription-terms drift | Keep it as an explicit operating risk. Open question: whether Anthropic permits choosing among one owner's Claude subscriptions to spend each before its reset (the routing policy's drain-first by reset, Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)). The Consumer Terms (effective 2025-10-08) forbid "bypassing any of our systems or protective measures", and Claude Code's legal page says advertised Pro and Max limits "assume ordinary, individual usage". Current response (revisions 103 and 107): the router chooses a subscription only for new tasks, ranking by reset, and pins each task to it, nothing fails over mid-task, and proxy credential injection is held. Recommended: ask Anthropic; its answer reopens revisions 103 and 107. |
+| Subscription-terms drift | Keep it as an explicit operating risk. Open question: whether Anthropic permits choosing among one owner's Claude subscriptions to spend each before its reset (the routing policy's drain-first by reset, Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)). The Consumer Terms (effective 2025-10-08) forbid "bypassing any of our systems or protective measures", and Claude Code's legal page says advertised Pro and Max limits "assume ordinary, individual usage". Current response (revisions 103 and 107): the router chooses a subscription only for new tasks, ranking by reset, and pins each task to it, nothing fails over mid-task, and proxy credential injection is held. Recommended: ask Anthropic; its answer reopens revisions 103 and 107. Antigravity's terms have their own row. |
+| Antigravity terms change or suspension | Google's Antigravity terms, as read on 2026-12-02, permit the unmodified CLI through its supported interfaces, headless `-p` and ACP among them, forbid using its credentials outside the official runtime, and sanction a breach with suspension of Antigravity access, with an appeal path (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). They don't address unattended use: agents may act "in a supervised or autonomous manner", and the docs describe CI use. Freeside proceeds on that silence as the owner's reading, not as Google's answer, and keeps one account per deployment, stricter than the terms' text. Response (revision 146): the owner re-reads the terms and FAQ at each sign-in, and a change that contradicts revision 146's decisions stops Antigravity launches until a revision answers it. A suspension stops both routes at once, and its work moves to another line only by the operator's choice. |
+| Antigravity's CLI-held sign-in | Freeside never touches the sign-in, so what protects it is the read-only home, the removal of the reviewed repository's configuration files, and the ward (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). Residuals: a configuration surface the removal misses runs as root beside the sign-in; Google's employees and contractors may read what a run sends; provider-side search can carry outside text into a review's findings; and a review whose commands the CLI denies can still answer with an empty finding set that reads as a clean pass, which the launch's read allowance keeps away but no check of the answer catches. Unproved after the spike, each with what settles it: how long the stored refresh token lasts unused and whether Google rotates it, which a read-only run would lose (a read-only run days after the last sign-in); whether a model command can open the CLI's memory (opening it, without reading it, from a model command in the ward); whether a configuration file a writer creates mid-run takes effect (a case in the writer's units, before the writer runs); the refusal when the quota runs out (the first real exhaustion, unless the proposed ceiling keeps it away); and whether a cordon can hold the sign-in (a macOS sign-in under the cordon). |
 | Apple container immaturity | Prove actual runner capabilities and retain honest fallback classes. |
 | Vendor CLI churn | Pin tooling in golden images and verify its contracts. |
 | Review saturation | Bound work by review bandwidth and use yield policy; the Section [7](#7-review-policy) drift audit stops a loop that converges finding by finding into an over-built change. |
@@ -8843,7 +9153,7 @@ doesn't try System Events.
 | Backup confidentiality | Require encryption policy and exclude credentials by default. |
 | Large Phase 1A scope | Order it into three internal exits. |
 | Reviewer monoculture | Require a fresh-context adversarial review at every implementation wave exit. |
-| Prompt injection, the organizing threat | Keep write credentials out of workspaces; prove handoff; import through the out-of-process two-channel gauntlet; use trusted overlays; block automation paths by default, or surface them as advisories where the trust profile says so, and surface instruction-path edits; enforce egress floors; keep the specifier off the web, with allowlisted sources fetched by the daemon and web search done by a researcher that sees only the research questions (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)); gate irreversible actions; use budgets and brakes. Residual: search results come from the open web, not an allowlist, so a research report can carry injected text to the specifier. The report is input and never authority, and the specifier's ward still connects only to its provider. An injected researcher can leak only what its ward holds, the questions and its credential. Also residual: an injected specifier can write task or repository text into its research questions, which leave as search queries; the daemon bounds and secret-scans the questions, which narrows that channel without closing it. Cordoned implementer and remediator launches offer search and, while the network rule is held, the host's open network, so their search queries and anything a tool sends are outward channels (revisions 134 and 137; Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)). And `provider_only` does not withhold provider-side search from a warded writer's launch or the review launches (#1659). |
+| Prompt injection, the organizing threat | Keep write credentials out of workspaces; prove handoff; import through the out-of-process two-channel gauntlet; use trusted overlays; block automation paths by default, or surface them as advisories where the trust profile says so, and surface instruction-path edits; enforce egress floors; keep the specifier off the web, with allowlisted sources fetched by the daemon and web search done by a researcher that sees only the research questions (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)); gate irreversible actions; use budgets and brakes. Residual: search results come from the open web, not an allowlist, so a research report can carry injected text to the specifier. The report is input and never authority, and the specifier's ward still connects only to its provider. An injected researcher can leak only what its ward holds, the questions and its credential. Also residual: an injected specifier can write task or repository text into its research questions, which leave as search queries; the daemon bounds and secret-scans the questions, which narrows that channel without closing it. Cordoned implementer and remediator launches offer search and, while the network rule is held, the host's open network, so their search queries and anything a tool sends are outward channels (revisions 134 and 137; Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)). And `provider_only` does not withhold provider-side search from a warded writer's launch or the review launches (#1659). An Antigravity review keeps Google's web search and subagents by the owner's acceptance, so their results can carry outside text into its findings (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). |
 
 ## 15. Naming and References
 

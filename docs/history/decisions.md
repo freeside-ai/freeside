@@ -4767,3 +4767,73 @@ doesn't try System Events.
 
 (Proposed in #3911; the owner accepts it by merging its pull request;
 [decision note](../../devlog/2026-11-30-2230-desktop-fallback-per-host.md).)
+
+## Revision 146 ("Antigravity Runs on a Sign-In Its CLI Holds"):
+
+1. **Antigravity's CLI is a third harness, on the owner's personal plan
+   sign-in** (Section
+   [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency), Antigravity:
+   A Sign-In the CLI Holds; Section
+   [5.3](../plan.md#53-execution-stagedriver-and-reviewsource)): the reviewer and the
+   shadow reviewer over headless `-p` now (the reviewer phase), on the
+   conditions #3939's spike note sets, and a writer over ACP (the writer
+   phase) planned for Phase 2 (Section
+   [11](../plan.md#11-roadmap-build-order-and-coordination)), starting after the reviewer
+   phase's exit proof and the owner's go. A launch that ends in a structured answer
+   uses `-p`; an open-ended writer run uses ACP.
+2. **The daemon never reads, refreshes, copies, stages, or substitutes an
+   Antigravity credential.** The unmodified, pinned CLI signs in and renews,
+   on a Freeside-owned home that every run mounts read-only and only a
+   sign-in mounts writable, alone, kept apart from every run by the
+   identity's lease. The daemon-authored volume, the account binding read
+   from the credential, the manifest digest and expiry, admission's store
+   clauses in steps 3 to 5, the account probe's account facts, and the
+   integrity probe each give way to a stated replacement (Sections
+   [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency),
+   [5.8](../plan.md#58-control-plane-trust), and
+   [10](../plan.md#10-operations-and-onboarding)).
+3. **One Google account per deployment,** with no pool, rotation, or routing
+   across Antigravity accounts (Section
+   [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency),
+   Multi-Subscription per Provider).
+4. **A reviewed repository's Antigravity configuration never runs or governs
+   its review:** the launch removes the CLI's configuration files from the
+   reviewed tree, and git history keeps them (Sections
+   [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency),
+   [5.8](../plan.md#58-control-plane-trust), and
+   [12](../plan.md#12-exit-criteria-definitions)).
+5. **No run spends purchased credits, telemetry stays off on the account,
+   and a private repository's content reaches Antigravity only for a project
+   whose owner chose that** (Section
+   [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency)).
+6. **One standing approval per enrollment** names each kind of call the
+   daemon makes without a person: in the reviewer phase, a review, a model list, a usage
+   reading, and a proof launch. Every real sign-in waits for the owner.
+7. **Google models only; judgment calls, specification runs, the
+   researcher, and review steering stay off Antigravity; and it runs only in
+   a ward on the daemon's host** (Sections
+   [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency) and
+   [5.13](../plan.md#513-deterministic-components-judgment-calls-and-the-effect-registry)).
+8. **Provider-side web search and subagents are accepted for an Antigravity
+   review** (owner, 2026-12-02), which settles #1659 for it, and **a review
+   with no structured answer is a failed review** (Section
+   [7](../plan.md#7-review-policy)).
+9. **Proposed, for the owner to accept or drop in review: a usage
+   ceiling** that marks an Antigravity window exhausted at 10% remaining
+   (Section [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency)).
+10. **Section [14](../plan.md#14-risks) carries the terms risk,** with the terms read
+    on 2026-12-02 and their silence on unattended use, **and the CLI-held
+    sign-in's residuals,** including what the spike left unproved.
+
+Rejected: a daemon-held token with daemon refresh, as Codex has (the terms
+forbid using the credential outside the official runtime); substituting the
+token at the proxy (the same ban, and the ban on modifying or bypassing the
+runtime); a Gemini API key (a different route under different terms, not the
+plan sign-in); several accounts (the owner's reading of the ban on pooling
+entitlements); a fourth credential mode (the mode says who holds the token,
+which is still the CLI); and a revision written and held before the spike.
+
+(Owner decisions of 2026-12-01 and 2026-12-02, recorded in #3938, on #3939's
+[spike note](../../devlog/2026-12-02-1100-antigravity-spike.md); the owner
+accepts the revision by merging its pull request;
+[decision note](../../devlog/2026-12-02-1149-antigravity-third-harness.md).)
