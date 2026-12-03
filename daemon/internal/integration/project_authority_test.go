@@ -149,15 +149,34 @@ func recipeAuthority(p *productionPublicationHarness, current *atomic.Pointer[do
 	}))
 }
 
+// TestUnattendedPublicationNeedsARecipeSource: an unattended, non-hold-only
+// publication lane with an empty operator recipe set and no project
+// authority source refuses to start, since its recipe set would approve
+// nothing. With a source, the same empty set starts the lane (#3973,
+// TestRecipeGateReadsTheRunsProjectRecipe).
+func TestUnattendedPublicationNeedsARecipeSource(t *testing.T) {
+	t.Parallel()
+	p := newProductionPublicationHarness(t, "")
+	p.withoutProjectAuthority = true
+	_, err := p.tryNewEngineForMode(
+		t, productionCrashSeams{}, true, nil, domain.ModeUnattended, false,
+	)
+	if err == nil || !strings.Contains(err.Error(), "approved recipe set is empty") {
+		t.Fatalf("engine.New with no recipe source: %v, want the empty-set refusal", err)
+	}
+}
+
 // TestRecipeGateReadsTheRunsProjectRecipe: the publication lane's recipe set
 // is the operator's recipes plus the run's own project's current recipe
 // (#3209). Another project approving the run's recipe never counts, and an
 // edit to the run's project's recipe holds or releases the run at its next
-// recipe gate, with the same engine and no restart.
+// recipe gate, with the same engine and no restart. The operator set is
+// empty, as on the installed daemon, whose stored settings supply each
+// project's recipe and whose LaunchAgent passes no recipe flag (#3973).
 func TestRecipeGateReadsTheRunsProjectRecipe(t *testing.T) {
 	t.Parallel()
 	unrelated := productionDigest([]byte("unrelated recipe"))
-	operator := map[domain.Digest]bool{productionDigest([]byte("operator recipe")): true}
+	var operator map[domain.Digest]bool
 
 	t.Run("another project's recipe never counts", func(t *testing.T) {
 		t.Parallel()

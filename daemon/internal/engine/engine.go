@@ -331,6 +331,9 @@ func New(st *store.Store, attention *signet.Service, driver exec.StageDriver, op
 		e.productionPublication.admitUncordonedCheck = e.admitUncordonedCheck
 		e.productionPublication.readinessGate = e.readinessGate
 		e.productionPublication.projectAuthority = e.projectAuthoritySource
+		if err := e.productionPublication.requireRecipeAuthority(); err != nil {
+			return nil, fmt.Errorf("configure production publication: %w", err)
+		}
 		if e.inference.SupportsSite(inference.AdjudicatorSiteID) {
 			e.productionPublication.findingAdjudicator = &productionFindingAdjudicator{
 				client: e.inference, store: e.store, artifacts: e.productionPublication.artifacts,

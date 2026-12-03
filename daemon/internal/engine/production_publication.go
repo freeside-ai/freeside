@@ -139,7 +139,9 @@ type ProductionPublicationConfig struct {
 	// ApprovedRecipes is the operator's recipe set. Each task's project
 	// adds its own approved recipe and its repository's adopted recipes
 	// (productionPublicationWorkflow.recipes), so no project's recipe
-	// belongs here.
+	// belongs here. It may be empty, as on the installed daemon, when the
+	// engine has a project authority source to name each task's recipe
+	// (requireRecipeAuthority).
 	ApprovedRecipes map[domain.Digest]bool
 	NewRoom         func(domain.ProjectImage, ward.ContainerSize) (ProductionVerificationRoom, error)
 	// NewBoundRoom supplies concrete task-bound ownership for production.
@@ -307,7 +309,8 @@ type productionPublicationWorkflow struct {
 	// no project's recipe. Wherever an image's recipe or recipe-bearing
 	// evidence is gated, read the task's set through recipes, which adds the
 	// task's project's recipe and its repository's adopted recipes; an item
-	// or artifact with no such evidence may pass it as is.
+	// or artifact with no such evidence may pass it as is. It may be empty
+	// when projectAuthority is set (requireRecipeAuthority).
 	operatorRecipes         map[domain.Digest]bool
 	newRoom                 func(domain.ProjectImage, ward.ContainerSize) (ProductionVerificationRoom, error)
 	newBoundRoom            func(domain.ProjectImage, ward.ContainerSize, domain.Run, domain.InvocationID) (ProductionVerificationRoom, error)
@@ -503,9 +506,6 @@ func newProductionPublicationWorkflow(
 	if err != nil {
 		return nil, err
 	}
-	if len(cfg.ApprovedRecipes) == 0 && !cfg.HoldOnly {
-		return nil, errors.New("approved recipe set is empty")
-	}
 	if cfg.RebuildProjectImage != nil {
 		if cfg.RebuildProjectImage.Builder == nil {
 			return nil, errors.New("project-image rebuild needs a builder")
@@ -620,6 +620,21 @@ func (w *productionPublicationWorkflow) recipes(ctx context.Context, runID domai
 		return nil
 	})
 	return recipes, err
+}
+
+// requireRecipeAuthority refuses an active (non-hold-only) lane that has
+// no source of recipe approval: an empty operator recipe set and no
+// project authority source, so recipes would approve nothing and every task
+// would hold at its recipe gate. It re-checks only that some source exists;
+// each task's recipe is still gated per decision by recipes. engine.New
+// calls it after setting projectAuthority, because the
+// WithProductionPublication option builds the lane before that field is
+// set, whatever order the options run in (#3973).
+func (w *productionPublicationWorkflow) requireRecipeAuthority() error {
+	if !w.holdOnly && len(w.operatorRecipes) == 0 && w.projectAuthority == nil {
+		return errors.New("approved recipe set is empty")
+	}
+	return nil
 }
 
 func mapsClone[K comparable, V any](in map[K]V) map[K]V {
