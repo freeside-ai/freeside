@@ -40,8 +40,11 @@
 # loopback. The daemon checks at start that Tailscale reports the address; if
 # Tailscale has not connected yet it waits up to a minute, then serves on
 # loopback with a card rather than exit. The dev tier always listens on
-# loopback. The LaunchAgent gives the daemon a PATH (daemon_path_env) that
-# finds git and the tailscale CLI, which launchd's default PATH lacks.
+# loopback. The daemon asks a root tailscaled over its socket (Homebrew's
+# system daemon), else runs the Tailscale app's CLI or a root-owned
+# /usr/local/bin/tailscale by path; it never runs Homebrew's tailscale binary.
+# The LaunchAgent gives the daemon a PATH (daemon_path_env) of system
+# directories only.
 #
 # The installer builds freesided from this checkout with
 # `go build -trimpath -buildvcs=false`, so the same sources give the same
@@ -172,12 +175,14 @@ json_string() {
     printf '%s' "$out"
 }
 
-# The PATH the daemon's LaunchAgent sets: launchd's default holds /usr/bin
-# (git) but not the tailscale CLI, which the daemon runs by bare name to check
-# its listen address. These are where the Tailscale app, its standalone CLI
-# install, and Homebrew put it. The plist template carries it; the installer
-# verifies it.
-daemon_path_env="/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin:/Applications/Tailscale.app/Contents/MacOS"
+# The PATH the daemon's LaunchAgent sets: system directories only, so git
+# resolves to /usr/bin/git and no name the daemon or its children look up
+# comes from a directory a cordoned run on this host could write, such as
+# /opt/homebrew/bin (#3664). The daemon reads Tailscale's addresses from a
+# root tailscaled's socket or a root-owned Tailscale CLI, never from PATH.
+# The plist template carries it; the installer verifies it, rather than
+# relying on launchd's default.
+daemon_path_env="/usr/bin:/bin:/usr/sbin:/sbin"
 
 # A prod listen address the installer accepts: loopback, or a Tailscale IPv4
 # address (100.64.0.0/10), at prod's port. The iOS app permits cleartext HTTP
