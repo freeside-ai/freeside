@@ -3666,6 +3666,17 @@ the decision record is `devlog/2026-11-28-1037-prod-onboard-command.md`.
 | The owner's `freesided onboard ... -approve` | The onboarding review needs approval | `<dir>/onboard-review.json`; the command writes `<dir>/onboard-approved.json` |
 | `FreesideMac daemon start --timeout 30`, or `freesided execution resume -db "$DB"` when `prod` runs | The settings and switches are stored | Nothing |
 
+**Until the settings are imported, each run first checks the writer's
+Claude credential volume**, `settings.agent_tree.auth_volume` and
+`settings.agent_tree.second_writer.auth_volume` when set, with `freesided
+auth check-volume` (Enroll An Agent Credential), before it fetches the base
+ref or runs `auth prepare`. A volume that is absent or holds no valid setup
+token exits 1 with the command's error; its output is under `<dir>/logs`.
+`auth prepare` reuses an existing enrollment without reading its volume, so
+an empty one would otherwise surface late in onboarding. `freesided auth
+add` creates the volume and refuses one that already exists, so an existing
+unusable volume is yours to resolve before you enroll.
+
 The config is `scripts/prod-onboard/config.example.json` filled in:
 
 - **`settings`** is a deputy settings file (the Settings table under Run An
@@ -3682,7 +3693,8 @@ The config is `scripts/prod-onboard/config.example.json` filled in:
   refused before the script changes anything.
 - **`prod_onboard.container_bin`**, optional, is the container CLI's
   absolute path when `container` isn't on `PATH`. `settings import` stores
-  it, and `auth prepare` runs with its directory first on `PATH`.
+  it, `auth check-volume` gets it as `-container-bin`, and `auth prepare`
+  runs with its directory first on `PATH`.
 - **`prod_onboard.app`** is the installed `Freeside.app`. The prompt packages
   are copied from `prompts/phase-1a` at its `FreesideBuildCommit`; a `-dirty`
   build needs `prompt_commit` instead.
@@ -4252,6 +4264,25 @@ model, or effort override. Its host-only network admits only
 mint a new one with `claude setup-token`; an unreachable provider or another
 provider error tells you to rerun. Both refuse enrollment and delete the
 new volume, as does a runtime failure that prevents the probe from running.
+
+**Check a Claude volume.** `freesided auth check-volume` checks, read-only,
+that a Claude credential volume exists and holds a token file that passes
+the same setup-token validation `auth add` applies. It reads the token
+through the same digest-pinned exporter observer a judgment call uses, then
+discards it; it calls no provider API, so a token that passes may still be
+revoked (the probe above, and `probe-lineup`, test that). It takes no `-db`
+and no daemon lock, so it runs beside a running daemon. On success it prints
+`{"volume":"<name>","ok":true}` and exits 0; otherwise it exits 1 with an
+error naming the volume and whether it is absent or holds no valid token.
+`auth add` creates the volume and refuses one that exists, so an existing
+unusable volume is yours to replace before you enroll again.
+
+```sh
+freesided auth check-volume \
+  -auth-volume freeside-claude-main-auth \
+  -exporter-image <digest-pinned-exporter-image> \
+  [-container-bin /path/to/container]
+```
 
 **When the probe's export runs out of time.** The probe reads its answer by
 exporting its stopped container, within an eight-minute budget. Apple
