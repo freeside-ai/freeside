@@ -24,11 +24,15 @@ func rewindAdmittedAgentBases(t *testing.T, ctx context.Context, db *sql.DB) {
 }
 
 // rewindAgentBaseBumpSchedule returns a migrated store to the schema 0154
-// leaves: it rewinds 0159, 0158, 0157, and 0156, then rebuilds schedules back
-// to the baseline's kind CHECK list, keeping its rows, and forgets 0155.
+// leaves: it rewinds 0160, 0159, 0158, 0157, and 0156, then rebuilds
+// schedules back to the baseline's kind CHECK list, keeping its rows, and
+// forgets 0155. 0160 is only forgotten, as 0139's rewind does: its rerun
+// rebuilds client_enrollment_generations again, and the nullable digest it
+// leaves admits every row an older schema could hold.
 func rewindAgentBaseBumpSchedule(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	execAll(t, ctx, db,
+		`DELETE FROM schema_migrations WHERE name = '0160_enrollment_generation_optional_digest.sql'`,
 		`DROP TABLE enrolled_hosts`,
 		`DROP TABLE control_plane`,
 		`DELETE FROM schema_migrations WHERE name = '0159_control_plane.sql'`,

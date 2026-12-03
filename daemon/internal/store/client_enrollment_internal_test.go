@@ -553,6 +553,136 @@ func TestAppendEnrollmentGeneration(t *testing.T) {
 	})
 }
 
+// recordCLIHeldFixtures records a Google identity and an Antigravity
+// enrollment whose sign-in the CLI holds, under the ids the Codex fixtures
+// use, so the lease helpers apply unchanged.
+func recordCLIHeldFixtures(t *testing.T, s *Store) {
+	t.Helper()
+	ctx := context.Background()
+	identity := enrollmentIdentity()
+	identity.Provider = domain.AuthProviderGoogle
+	enrollment := codexEnrollment()
+	enrollment.HarnessClient = domain.HarnessClientAntigravityCLI
+	enrollment.Route = "google_antigravity"
+	enrollment.AuthMethod = domain.AuthMethodCLIHeld
+	enrollment.RefreshStrategy = domain.RefreshExternal
+	if err := s.Write(ctx, func(tx *WriteTx) error {
+		if err := tx.RecordAuthIdentity(ctx, identity,
+			time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)); err != nil {
+			return err
+		}
+		return tx.RecordClientEnrollment(ctx, enrollment,
+			time.Date(2026, 1, 2, 3, 1, 0, 0, time.UTC))
+	}); err != nil {
+		t.Fatalf("record cli-held fixtures: %v", err)
+	}
+}
+
+// TestAppendEnrollmentGenerationDigestByMethod pins the store's digest rule:
+// a CLI-held enrollment appends and reads back generations that record no
+// store manifest digest, and a lease binding whose digest presence
+// disagrees with the enrollment's method refuses the append in both
+// directions, the bootstrap append included.
+func TestAppendEnrollmentGenerationDigestByMethod(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	leaseStart := time.Date(2026, 1, 2, 3, 2, 0, 0, time.UTC)
+	leaseEnd := leaseStart.Add(10 * time.Minute)
+	inWindow := leaseStart.Add(time.Minute)
+
+	acquire := func(t *testing.T, s *Store, binding *domain.LeaseGenerationBinding, at time.Time) {
+		t.Helper()
+		if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
+			_, err := tx.AcquireAuthStoreMutationLeaseBound(
+				ctx, "auth-1", "inv-refresh", binding, at, leaseEnd)
+			return err
+		}); err != nil {
+			t.Fatalf("acquire lease: %v", err)
+		}
+	}
+	undigestedEntry := func(fence int64) domain.EnrollmentGeneration {
+		entry := enrollmentEntry(fence)
+		entry.StoreManifestDigest, entry.TokenExpiry = nil, nil
+		return entry
+	}
+	appendEntry := func(s *Store, entry domain.EnrollmentGeneration, at time.Time) error {
+		return s.WriteInternal(ctx, func(tx *InternalTx) error {
+			_, err := tx.AppendEnrollmentGeneration(ctx, entry, at)
+			return err
+		})
+	}
+
+	t.Run("cli-held generations record and read back no digest", func(t *testing.T) {
+		s := openEnrollmentStore(t)
+		recordCLIHeldFixtures(t, s)
+		acquire(t, s, &domain.LeaseGenerationBinding{
+			EnrollmentID: "enroll-1", Generation: 0, AuthStoreVolume: "codex-store",
+		}, leaseStart)
+		if err := appendEntry(s, undigestedEntry(1), inWindow); err != nil {
+			t.Fatalf("bootstrap append: %v", err)
+		}
+		if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
+			return tx.ReleaseAuthStoreMutationLease(
+				ctx, "auth-1", "inv-refresh", 1, inWindow.Add(time.Minute))
+		}); err != nil {
+			t.Fatalf("release lease: %v", err)
+		}
+		acquire(t, s, &domain.LeaseGenerationBinding{
+			EnrollmentID: "enroll-1", Generation: 1, AuthStoreVolume: "codex-store",
+		}, inWindow.Add(2*time.Minute))
+		if err := appendEntry(s, undigestedEntry(2), inWindow.Add(3*time.Minute)); err != nil {
+			t.Fatalf("second append: %v", err)
+		}
+
+		var current, first domain.EnrollmentGeneration
+		if err := s.Read(ctx, func(tx *ReadTx) error {
+			var err error
+			if current, err = tx.CurrentEnrollmentGeneration(ctx, "enroll-1"); err != nil {
+				return err
+			}
+			first, err = tx.GetEnrollmentGeneration(ctx, "enroll-1", 1)
+			return err
+		}); err != nil {
+			t.Fatalf("read generations: %v", err)
+		}
+		if current.Ordinal != 2 || current.StoreManifestDigest != nil {
+			t.Fatalf("current generation = ordinal %d, digest %v; want 2, none",
+				current.Ordinal, current.StoreManifestDigest)
+		}
+		if first.Ordinal != 1 || first.StoreManifestDigest != nil {
+			t.Fatalf("generation 1 = ordinal %d, digest %v; want 1, none",
+				first.Ordinal, first.StoreManifestDigest)
+		}
+	})
+
+	t.Run("cli-held binding with a digest refuses", func(t *testing.T) {
+		s := openEnrollmentStore(t)
+		recordCLIHeldFixtures(t, s)
+		acquire(t, s, &domain.LeaseGenerationBinding{
+			EnrollmentID: "enroll-1", Generation: 0,
+			AuthStoreVolume: "codex-store", StoreManifestDigest: new(enrollmentManifest),
+		}, leaseStart)
+		err := appendEntry(s, undigestedEntry(1), inWindow)
+		if !errors.Is(err, ErrEnrollmentLeaseBindingMismatch) {
+			t.Fatalf("append under a digested cli-held binding = %v, want %v",
+				err, ErrEnrollmentLeaseBindingMismatch)
+		}
+	})
+
+	t.Run("store-read binding without a digest refuses", func(t *testing.T) {
+		s := openEnrollmentStore(t)
+		recordEnrollmentFixtures(t, s)
+		acquire(t, s, &domain.LeaseGenerationBinding{
+			EnrollmentID: "enroll-1", Generation: 0, AuthStoreVolume: "codex-store",
+		}, leaseStart)
+		err := appendEntry(s, enrollmentEntry(1), inWindow)
+		if !errors.Is(err, ErrEnrollmentLeaseBindingMismatch) {
+			t.Fatalf("append under an undigested oauth binding = %v, want %v",
+				err, ErrEnrollmentLeaseBindingMismatch)
+		}
+	})
+}
+
 // TestBoundLeaseSurvivesRenewal pins that a renewal extends the window
 // without dropping or rewriting the fence's generation binding.
 func TestBoundLeaseSurvivesRenewal(t *testing.T) {
