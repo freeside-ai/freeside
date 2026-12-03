@@ -72,7 +72,7 @@ func inspectRecovered(t *testing.T, ctx context.Context, d *Driver, id domain.In
 	if err != nil {
 		return exec.Inspection{}, err
 	}
-	if checking {
+	if checking != nil {
 		// Launching recovery consumed the check's mark, so this read started
 		// the next check; wait for it so it outlives no test step.
 		d.recoveries.Wait()

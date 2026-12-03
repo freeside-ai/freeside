@@ -1215,10 +1215,10 @@ func (d *Driver) Inspect(ctx context.Context, id domain.InvocationID) (exec.Insp
 		}
 		return exec.Inspection{}, err
 	}
-	if checking {
+	if checking != nil {
 		// Recovery waits for the current-policy check, which runs outside
 		// this pass as recovery does; a later Inspect reads its answer.
-		return d.runningUnlessRefused(id)
+		return checking.got, checking.err
 	}
 	switch in.Phase {
 	case phaseCommitted:
@@ -1248,8 +1248,7 @@ func (d *Driver) Inspect(ctx context.Context, id domain.InvocationID) (exec.Insp
 	case phaseSeeding, phaseRunning, phaseExported, phaseImportPending:
 		// A hold the passed check ended is resolved before recovery can begin a deferral.
 		d.resolveRecoveryNotices(ctx)
-		d.startRecovery(ctx, in)
-		return d.runningUnlessRefused(id)
+		return d.startRecovery(ctx, in)
 	case phaseCommitted, phaseLost:
 	}
 	return exec.Inspection{}, fmt.Errorf("invocation %s: phase %q: %w", id, in.Phase, exec.ErrInvalidStatus)
@@ -1260,6 +1259,15 @@ func (d *Driver) Inspect(ctx context.Context, id domain.InvocationID) (exec.Insp
 func (d *Driver) runningUnlessRefused(id domain.InvocationID) (exec.Inspection, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return d.runningUnlessRefusedLocked(id)
+}
+
+// runningUnlessRefusedLocked is runningUnlessRefused for a caller that holds
+// mu. A call that starts a check or recovery answers with it in the hold that
+// starts the goroutine, so nothing the goroutine writes can change that
+// call's answer: it is running or the refusal kept before the start, and a
+// later Inspect reads what the goroutine found. Callers hold mu.
+func (d *Driver) runningUnlessRefusedLocked(id domain.InvocationID) (exec.Inspection, error) {
 	if refusal, kept := d.checkRefusals[id]; kept {
 		return exec.Inspection{}, refusal.err
 	}
@@ -1308,11 +1316,14 @@ func (d *Driver) dropRelaunchRefusal(id domain.InvocationID) {
 // retryable error changes no inspection. A refused relaunch is kept in
 // relaunchRefusals, replacing an earlier one; any other error is kept for the
 // next Inspect, which returns it once, as the inline recovery did.
-func (d *Driver) startRecovery(ctx context.Context, in intent) {
+//
+// It returns the calling Inspect's answer, chosen in the hold that starts the
+// recovery (runningUnlessRefusedLocked), so the recovery can't change it.
+func (d *Driver) startRecovery(ctx context.Context, in intent) (exec.Inspection, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
-		return
+		return d.runningUnlessRefusedLocked(in.InvocationID)
 	}
 	// Recovery can drop the authority's cached commit-author answer (import
 	// forgets it), so the next recovery waits for another check off the
@@ -1339,6 +1350,7 @@ func (d *Driver) startRecovery(ctx context.Context, in intent) {
 			d.mu.Unlock()
 		}
 	})
+	return d.runningUnlessRefusedLocked(in.InvocationID)
 }
 
 // startCurrentCheckLocked runs the full current-policy reconstruction of in
@@ -1488,9 +1500,13 @@ func (d *Driver) raiseCurrentCheckNotice(
 // relaunch refusal a recovery left is returned here first, without starting
 // anything. A live session needs no detour: Start or recovery ran the full
 // check before creating it.
+//
+// While the check runs, checking carries Inspect's answer, chosen in the hold
+// that found or started the check (runningUnlessRefusedLocked), so the check
+// can't change it; checking is nil otherwise.
 func (d *Driver) inspectIntent(
 	ctx context.Context, id domain.InvocationID,
-) (in intent, live, checking bool, err error) {
+) (in intent, live bool, checking *checkAnswer, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	// Dropped before the retries below: a session that can't save what it
@@ -1499,10 +1515,10 @@ func (d *Driver) inspectIntent(
 		d.dropRefusalsLocked(id)
 	}
 	if err := d.retryPendingIntentLocked(id); err != nil {
-		return intent{}, false, false, err
+		return intent{}, false, nil, err
 	}
 	if err := d.retryPendingResultLocked(id); err != nil {
-		return intent{}, false, false, fmt.Errorf("invocation %s terminal commit: %w", id, err)
+		return intent{}, false, nil, fmt.Errorf("invocation %s terminal commit: %w", id, err)
 	}
 	_, live = d.running[id]
 	var checkedPhase phase
@@ -1514,7 +1530,7 @@ func (d *Driver) inspectIntent(
 			if recorded, readErr := d.recordedPhase(id); readErr == nil {
 				d.dropMovedRefusalsLocked(id, recorded)
 			}
-			return intent{}, false, false, err
+			return intent{}, false, nil, err
 		}
 		// Before anything below can fail for an intent that moved or ended.
 		d.dropMovedRefusalsLocked(id, admitted.Phase)
@@ -1524,31 +1540,31 @@ func (d *Driver) inspectIntent(
 			if lost {
 				d.dropRefusalsLocked(id)
 			}
-			return admitted, false, false, err
+			return admitted, false, nil, err
 		}
 		switch admitted.Phase {
 		case phaseSeeding, phaseRunning, phaseExported, phaseImportPending:
 			if refusal, kept := d.relaunchRefusals[id]; kept && !refusal.reported {
 				refusal.reported = true
 				d.relaunchRefusals[id] = refusal
-				return intent{}, false, false, relaunchRefusalError(id, refusal.err)
+				return intent{}, false, nil, relaunchRefusalError(id, refusal.err)
 			}
 			check, found := d.currentChecks[id]
 			switch {
 			case !found:
 				d.startCurrentCheckLocked(ctx, admitted)
-				return admitted, false, true, nil
+				return admitted, false, d.checkAnswerLocked(id), nil
 			case check.state == currentCheckRunning:
-				return admitted, false, true, nil
+				return admitted, false, d.checkAnswerLocked(id), nil
 			case check.phase != admitted.Phase:
 				// The phase moved since the check (a cancellation, say), so
 				// its answer covers another gate: check the intent as it is.
 				d.startCurrentCheckLocked(ctx, admitted)
-				return admitted, false, true, nil
+				return admitted, false, d.checkAnswerLocked(id), nil
 			case check.state == currentCheckFailed:
 				delete(d.currentChecks, id)
 				d.checkRefusals[id] = checkRefusal{phase: check.phase, err: check.err}
-				return intent{}, false, false, check.err
+				return intent{}, false, nil, check.err
 			}
 			// A check passed for this phase: take the locked path below.
 			checkedPhase = admitted.Phase
@@ -1562,7 +1578,7 @@ func (d *Driver) inspectIntent(
 		if checkedPhase != "" && ctx.Err() == nil && !errors.Is(err, ErrRecoveryRetryable) {
 			d.checkRefusals[id] = checkRefusal{phase: checkedPhase, err: err}
 		}
-		return intent{}, false, false, err
+		return intent{}, false, nil, err
 	}
 	// This re-check passed too, or the intent is terminal or live.
 	delete(d.checkRefusals, id)
@@ -1583,7 +1599,19 @@ func (d *Driver) inspectIntent(
 		}
 		d.reportTerminalSeedCleanup(in)
 	}
-	return in, live, false, nil
+	return in, live, nil, nil
+}
+
+// checkAnswer is Inspect's answer while a current-policy check runs.
+type checkAnswer struct {
+	got exec.Inspection
+	err error
+}
+
+// checkAnswerLocked chooses the checkAnswer for id. Callers hold mu.
+func (d *Driver) checkAnswerLocked(id domain.InvocationID) *checkAnswer {
+	got, err := d.runningUnlessRefusedLocked(id)
+	return &checkAnswer{got: got, err: err}
 }
 
 // Stream returns an empty transcript for a known invocation. The writer's
