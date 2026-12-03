@@ -51,6 +51,30 @@ var ruleCases = map[string]struct {
 		match:   []string{`"private_key_id": "` + strings.Repeat("a", 40) + `"`},
 		noMatch: []string{`"private_key_id": "` + strings.Repeat("a", 39) + `"`, `private_key_id = "abc"`},
 	},
+	"google_oauth_access_token": {
+		match: []string{
+			"ya29." + strings.Repeat("A", 40),
+			"ya29." + strings.Repeat("a", 20),
+			"prefixya29." + strings.Repeat("A", 40),
+		},
+		noMatch: []string{"ya29.", "ya29." + strings.Repeat("A", 19), "ya29-" + strings.Repeat("A", 40)},
+	},
+	"google_oauth_refresh_token": {
+		match: []string{
+			"1//" + "0" + strings.Repeat("B", 60),
+			"1//" + strings.Repeat("B", 40),
+			"token1//" + "0" + strings.Repeat("B", 60),
+			"1//" + "0" + strings.Repeat("B", 60) + `"`,
+			"1//" + "0" + strings.Repeat("B", 60) + "\n",
+		},
+		noMatch: []string{
+			"1//" + strings.Repeat("C", 40) + "/x",
+			"1//" + strings.Repeat("C", 40) + "+x",
+			"1//" + strings.Repeat("C", 40) + "=",
+			"1//" + strings.Repeat("C", 39),
+			"total1//2",
+		},
+	},
 }
 
 func TestRules(t *testing.T) {
@@ -101,13 +125,15 @@ func TestEveryRuleHasCases(t *testing.T) {
 func TestRuleNames(t *testing.T) {
 	t.Parallel()
 	want := map[string]string{ //nolint:gosec // G101: rule ids and refusal names, not credentials
-		"anthropic_token":         "an Anthropic key or token",
-		"github_token":            "a GitHub token",
-		"github_pat":              "a GitHub token",
-		"aws_access_key_id":       "an AWS access key id",
-		"slack_token":             "a Slack token",
-		"pem_private_key":         "a PEM private key",
-		"gcp_service_account_key": "a GCP service-account key id",
+		"anthropic_token":            "an Anthropic key or token",
+		"github_token":               "a GitHub token",
+		"github_pat":                 "a GitHub token",
+		"aws_access_key_id":          "an AWS access key id",
+		"slack_token":                "a Slack token",
+		"pem_private_key":            "a PEM private key",
+		"gcp_service_account_key":    "a GCP service-account key id",
+		"google_oauth_access_token":  "a Google OAuth access token",
+		"google_oauth_refresh_token": "a Google OAuth refresh token",
 	}
 	got := make(map[string]string)
 	for _, rule := range credentialpattern.All() {

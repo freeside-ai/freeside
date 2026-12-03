@@ -31,6 +31,20 @@ var rules = []Rule{
 	// PEM private keys of any flavour.
 	{"pem_private_key", "a PEM private key", regexp.MustCompile(`-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----`)},
 	{"gcp_service_account_key", "a GCP service-account key id", regexp.MustCompile(`"private_key_id"\s*:\s*"[0-9a-f]{40}"`)},
+	// Google OAuth tokens. Google publishes no format and treats both as
+	// opaque, so each rule keys on the form Google's own sample responses
+	// show. Neither has a leading boundary, so a token glued to a word
+	// character still matches.
+	//
+	// Access tokens: the sample responses in the DPoP adoption guide,
+	// developers.google.com/identity/protocols/oauth2/resources/dpop-adoption.
+	{"google_oauth_access_token", "a Google OAuth access token", regexp.MustCompile(`ya29\.[0-9A-Za-z_.-]{20,}`)},
+	// Refresh tokens: the sample response in "Using OAuth 2.0 for Web Server
+	// Applications", developers.google.com/identity/protocols/oauth2/web-server.
+	// Standard base64 contains a "1//" run too, so the token must end at a
+	// character outside the standard base64 alphabet, or at the end of the
+	// scanned text: a base64 run goes on with "+", "/", or "=".
+	{"google_oauth_refresh_token", "a Google OAuth refresh token", regexp.MustCompile(`1//[0-9A-Za-z_-]{40,}(?:[^0-9A-Za-z_+/=-]|$)`)},
 }
 
 // All returns every rule. The slice is a copy, so a caller can't add, drop,

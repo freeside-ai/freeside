@@ -236,6 +236,28 @@ func TestLiveTranscriptStaysWithheldAfterAMatch(t *testing.T) {
 	}
 }
 
+// TestLiveTranscriptWithholdsGoogleTokens: the live view applies the
+// shared rules, so a Google OAuth token withholds the transcript too.
+func TestLiveTranscriptWithholdsGoogleTokens(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		token string
+	}{
+		{"access token", "ya29." + strings.Repeat("R", 40)},
+		{"refresh token", "1//" + "0" + strings.Repeat("S", 60)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newLiveHarness(t)
+			h.write(`{"ok":1}` + "\n" + `{"t":"` + tc.token + `"}` + "\n")
+			if got := h.read(t, 0); got.State != LiveTranscriptWithheld || got.Records != nil {
+				t.Fatalf("read = %+v, want withheld with no records", got)
+			}
+		})
+	}
+}
+
 // TestLiveTranscriptWindowTrimsItsFront: past the window's bound whole
 // records leave from the front, and a client behind the window is told
 // earlier records were left out.
