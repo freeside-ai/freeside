@@ -24,8 +24,9 @@
 # reviewer-enrollment stop, the installation-intent stop and its resume, a
 # review that carries the approval forward, the writer class set on a
 # directory onboarded before the script set it, the resume approval for a
-# driverless prod, the failure that names each blocking card, and the
-# refusals that create nothing.
+# driverless prod, the failure that names each blocking card, a resume
+# refused because the agent tree no longer holds its recorded commit, and
+# the refusals that create nothing.
 #
 # Exit code: 0 when every assertion passes, 1 otherwise.
 set -euo pipefail
@@ -625,6 +626,74 @@ begin_case 'a project that is not a ref segment is refused'
 edit_config '.settings.repository.project = "a/b"'
 onboard_run
 assert_refused
+
+begin_case 'a missing agent-tree checkout is refused'
+edit_config '.settings.agent_tree.checkout = "'"$CASE_DIR"'/no-such-tree"'
+onboard_run
+assert_refused
+assert_contains 'settings.agent_tree.checkout'
+
+begin_case 'an agent-tree checkout with no commit is refused'
+rm -rf "$CASE_DIR/agent-tree"
+git_quiet init -q "$CASE_DIR/agent-tree"
+onboard_run
+assert_refused
+assert_contains 'has no commit'
+
+begin_case 'a resume whose recorded tree commit the checkout lacks is refused'
+onboard_run
+assert_rc 3
+rm -rf "$CASE_DIR/agent-tree"
+git_quiet init -q "$CASE_DIR/agent-tree"
+git_quiet -C "$CASE_DIR/agent-tree" commit -q --allow-empty -m 'another tree'
+recorded_tree=$(jq -r .tree_commit "$DIR/prod-onboard.json")
+rm "$FAKE/calls.log"
+onboard_run
+assert_rc 2
+assert_contains "$recorded_tree"
+assert_eq "$(calls .)" 0 'freesided calls'
+assert_eq "$(jq -r .tree_commit "$DIR/prod-onboard.json")" "$recorded_tree" 'recorded tree commit'
+
+begin_case 'a template placeholder image is refused'
+edit_config '.prod_onboard.placeholder.image = "<any digest-pinned agent image; the onboarding approval replaces it>"'
+onboard_run
+assert_refused
+assert_contains 'prod_onboard.placeholder.image'
+
+begin_case 'a template placeholder recipe is refused'
+edit_config '.prod_onboard.placeholder.recipe = "<any sha256 recipe digest; the onboarding approval replaces it>"'
+onboard_run
+assert_refused
+assert_contains 'prod_onboard.placeholder.recipe'
+
+# Each malformed placeholder: a short digest, uppercase hex, a tag with no
+# digest, template brackets around a valid digest, a space or tab in the
+# name, and a trailing newline; for the recipe a short digest, uppercase
+# hex, and a trailing newline; and a placeholder that isn't an object.
+for filter in \
+  '.prod_onboard.placeholder.image = "registry.test/a\tb@sha256:\("e" * 64)"' \
+  '.prod_onboard.placeholder.image = "registry.test/a@sha256:\("e" * 64)\n"' \
+  '.prod_onboard.placeholder = "registry.test/a@sha256:\("e" * 64)"' \
+  '.prod_onboard.placeholder.image = "registry.test/a@sha256:\("e" * 63)"' \
+  '.prod_onboard.placeholder.image = "registry.test/a@sha256:\("E" * 64)"' \
+  '.prod_onboard.placeholder.image = "registry.test/a:latest"' \
+  '.prod_onboard.placeholder.image = "<registry>/a@sha256:\("e" * 64)"' \
+  '.prod_onboard.placeholder.image = "registry.test/a b@sha256:\("e" * 64)"' \
+  '.prod_onboard.placeholder.recipe = "sha256:\("f" * 63)"' \
+  '.prod_onboard.placeholder.recipe = "sha256:\("F" * 64)"' \
+  '.prod_onboard.placeholder.recipe = "sha256:\("f" * 64)\n"'; do
+  begin_case "a malformed placeholder is refused: $filter"
+  edit_config "$filter"
+  onboard_run
+  assert_refused
+  assert_contains 'prod_onboard.placeholder'
+done
+
+begin_case 'a digest-pinned placeholder image with a registry port and path is accepted'
+edit_config '.prod_onboard.placeholder.image = "registry.test:5000/team/agent@sha256:\("e" * 64)"'
+onboard_run
+assert_rc 3
+assert_contains "-approve $APPROVAL_DIGEST"
 
 begin_case 'a -dirty app build is refused without prompt_commit'
 onboard_run FAKE_PLIST_COMMIT="$BUILD_COMMIT-dirty"
