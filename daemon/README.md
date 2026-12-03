@@ -4180,8 +4180,8 @@ either path.
 
 ### Enroll An Agent Credential
 
-`freesided auth add` enrolls one harness client (`codex_cli` or
-`claude_code`) for a new or existing auth identity. It records the identity,
+`freesided auth add` enrolls one harness client (`codex_cli`,
+`claude_code`, or `antigravity_cli`) for a new or existing auth identity. It records the identity,
 binds it to one subscription account, records a client enrollment for the
 route, authors the credential store, and appends the enrollment's first store
 generation, all under the identity's mutation lease. Stop `freesided` first;
@@ -4389,6 +4389,74 @@ records the identity over that volume at start, and adopts it with no new
 token. Running
 `auth add` on the deputy's own root before its first start works too, since
 it records the same interim facts the deputy checks.
+
+**Antigravity.** The Antigravity CLI (`agy`) holds its own Google sign-in in
+a home volume Freeside creates and mounts at the guest's `HOME`. Freeside
+never reads, copies, or refreshes what the CLI writes there: no file of the
+home leaves its guests, and the enrollment's generations carry no store
+digest and no expiry (method `cli_held`). An installation enrolls one
+Antigravity account; a second refuses. Stop `freesided` first, and run the
+command from a terminal: it attaches that terminal to the sign-in guest and
+refuses without one, before it opens the database.
+
+```sh
+freesided auth add \
+  -db /path/to/freeside.db -client antigravity_cli \
+  -auth-identity google-main -route google-antigravity -cost-owner <owner> \
+  -account <label-for-the-google-account> -home-volume freeside-google-main-home \
+  -agent-image <digest-pinned-agent-agy-image>
+```
+
+`-account` is your label for the Google account, since the CLI exposes no
+account identity to read; `auth list` shows its last four characters. The
+command creates `-home-volume` (512 MB), which must not exist yet, then runs
+`agy acp --login` in a guest of `-agent-image` with the home writable and
+your terminal attached. Open the URL it prints, sign in, and paste the
+authorization code or the full URL the browser lands on. If the CLI keeps
+waiting after it reports the sign-in, press Ctrl-D. The sign-in guest has
+20 minutes, and its network admits only `oauth2.googleapis.com`,
+`daily-cloudcode-pa.googleapis.com`, and `www.googleapis.com` on 443
+through the ward proxy.
+
+Three more guests then check the home, each mounting it read-only. A
+networkless one refuses a home whose `settings.json` names
+`trustedWorkspaces`, which would trust every later workspace: it appears
+when the full-screen interface runs on the home, so sign in only through
+this command. `agy models` proves the CLI is signed in. A last ACP session
+reads the plan tier, which the command prints on stderr and in its JSON;
+a tier it can't read is left empty, reported on stderr, and doesn't fail
+the enrollment, unless its guest couldn't be removed, in which case the
+command fails and names the `container delete` to run. Any
+failure after the volume is created deletes it, even after a sign-in that
+succeeded; the recorded enrollment stays, and rerunning the same command
+retries it with a new sign-in.
+
+**Sign in again.** When the CLI's sign-in lapses, `freesided auth
+re-enroll` signs the same account in again on the same home and records the
+next generation. It takes the identity's mutation lease, so it refuses while
+anything reads the home, and refuses a `-account` other than the one the
+enrollment is bound to: a different Google account is a new identity. A
+failed sign-in leaves the previous generation current, though the CLI may
+already have changed the home, so rerun the command until it succeeds.
+
+```sh
+freesided auth re-enroll \
+  -db /path/to/freeside.db -client antigravity_cli \
+  -auth-identity google-main -account <label-for-the-google-account> \
+  -agent-image <digest-pinned-agent-agy-image>
+```
+
+**Adopt a signed-in home.** `freesided auth adopt` records an Antigravity
+home that already exists, alongside the identities it adopts, when all five
+of `-antigravity-auth-identity`, `-antigravity-cost-owner`,
+`-antigravity-account`, `-antigravity-home-volume`, and
+`-antigravity-route` are set. It checks that the volume exists, refuses a
+volume another identity records as its credential store, and runs no
+guest, so it proves nothing about the sign-in or the trust list. The credential-integrity
+probe has a sign-in check for these homes, but the daemon doesn't run it
+until #3946 wires it in. The identity is a new Google identity unless one is
+already recorded, and the tree patch gains no line for it. A home it can't
+adopt fails the run with no patch.
 
 ### Select Agents Through The Lineup
 

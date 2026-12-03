@@ -280,6 +280,10 @@
 //     enrollment (§5.4)
 //   - auth_adoption.go adopting a flag-era identity's existing store as an
 //     enrollment
+//   - antigravity_sign_in.go, antigravity_auth_enrollment.go
+//     the Antigravity guests (sign-in, trust, sign-in check, tier) that run
+//     the CLI on its home volume without the daemon reading it, and
+//     enrollment and re-sign-in over them
 //   - claude_auth_enrollment.go, claude_auth_probe.go
 //     the redacting Claude SetupToken and the enrollment probe's verdict
 //   - codex_auth_enrollment.go, codex_auth_refresh.go, codex_auth_renewal.go

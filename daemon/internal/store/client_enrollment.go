@@ -31,6 +31,12 @@ import (
 var ErrEnrollmentOrdinalSupplied = errors.New(
 	"enrollment generation ordinal is store-assigned; an entry must arrive with ordinal zero")
 
+// ErrAntigravityEnrollmentExists refuses a second Antigravity enrollment:
+// Freeside enrolls one Antigravity account per installation, and only the
+// count can enforce that (RecordClientEnrollment).
+var ErrAntigravityEnrollmentExists = errors.New(
+	"an Antigravity enrollment is already recorded; this installation enrolls one Antigravity account")
+
 // ErrEnrollmentLeaseNotHeld is returned when a generation append is not
 // covered by the identity's live mutation lease at the caller's instant, or
 // names a fence the lease has left behind. §5.4: the one lease fences every
@@ -112,6 +118,8 @@ SELECT ordinal, auth_store_volume, store_manifest_digest, lease_fence,
        account_binding, token_expiry, recorded_at, body
 FROM client_enrollment_generations
 WHERE enrollment_id = ? AND ordinal = ?`
+	countOtherAntigravityEnrollmentsSQL = `
+SELECT COUNT(*) FROM client_enrollments WHERE harness_client = ? AND id <> ?`
 	latestEnrollmentGenerationSQL = `
 SELECT ordinal, auth_store_volume, store_manifest_digest, lease_fence,
        account_binding, token_expiry, recorded_at, body
@@ -124,6 +132,14 @@ WHERE enrollment_id = ? ORDER BY ordinal DESC LIMIT 1`
 // binding is gated on the write — the identity must exist, carry an account
 // binding, and the enrollment must carry exactly that one — so an enrollment
 // can never create the second-identity-per-account state §5.4 forbids.
+//
+// It is also the one-account gate for Antigravity (#3945): an
+// antigravity_cli enrollment refuses with ErrAntigravityEnrollmentExists
+// while any other antigravity_cli enrollment is recorded, under any
+// identity. Its account label is only the operator's attestation (no
+// supported interface names a Google account), so the label can't tell two
+// accounts apart, and the count stands in for the per-account rule. A replay
+// of the same enrollment still converges.
 //
 // Clients sync a pool's enrollments through the bootstrap's usage_pools (plan
 // §5.14), so the enrollment is written only in a revision-bumping transaction.
@@ -139,6 +155,16 @@ func (tx *WriteTx) RecordClientEnrollment(
 	}
 	if err := domain.ValidateEnrollmentIdentityBinding(identity, enrollment); err != nil {
 		return fmt.Errorf("record client enrollment %q: %w", enrollment.ID, err)
+	}
+	if enrollment.HarnessClient == domain.HarnessClientAntigravityCLI {
+		var others int
+		if err := tx.tx.QueryRowContext(ctx, countOtherAntigravityEnrollmentsSQL,
+			domain.HarnessClientAntigravityCLI, enrollment.ID).Scan(&others); err != nil {
+			return fmt.Errorf("record client enrollment %q: count Antigravity enrollments: %w", enrollment.ID, err)
+		}
+		if others > 0 {
+			return fmt.Errorf("record client enrollment %q: %w", enrollment.ID, ErrAntigravityEnrollmentExists)
+		}
 	}
 	body, err := encode(clientEnrollmentRecord{Enrollment: enrollment, RecordedAt: recordedAt.UTC()})
 	if err != nil {

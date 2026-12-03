@@ -34,10 +34,41 @@ func (unavailableRuntime) CreateVolume(context.Context, string, int64, []ward.La
 	return errors.New("runtime unavailable")
 }
 
+// unavailableAttachedRuntime is unavailableRuntime for the Antigravity
+// guests; it starts nothing, and enrollment fails before it would.
+type unavailableAttachedRuntime struct{ unavailableRuntime }
+
+func (unavailableAttachedRuntime) StartAttached(context.Context, string, io.Reader, io.Writer, io.Writer) (int, error) {
+	return 0, errors.New("runtime unavailable")
+}
+
+// fakeTerminal stands in for the operator's terminal and counts restores.
+type fakeTerminal struct{ restored int }
+
+func (f *fakeTerminal) claim(stdin io.Reader, stdout, stderr io.Writer) (ward.AntigravityTerminal, func() error, error) {
+	return ward.AntigravityTerminal{Stdin: stdin, Stdout: stdout, Stderr: stderr},
+		func() error { f.restored++; return nil }, nil
+}
+
+func noTerminal(io.Reader, io.Writer, io.Writer) (ward.AntigravityTerminal, func() error, error) {
+	return ward.AntigravityTerminal{}, nil, errAntigravityNeedsTerminal
+}
+
 func authAddTestDeps() authAddDeps {
 	return authAddDeps{
-		codexRefresher: &commandCodexAuthRefresher{},
-		runtime:        func(string) ward.Runtime { return unavailableRuntime{} },
+		codexRefresher:  &commandCodexAuthRefresher{},
+		runtime:         func(string) ward.Runtime { return unavailableRuntime{} },
+		attachedRuntime: func(string) ward.AttachedRuntime { return unavailableAttachedRuntime{} },
+		terminal:        (&fakeTerminal{}).claim,
+	}
+}
+
+func antigravityAuthAddArgs(dbPath string) []string {
+	return []string{
+		"-db", dbPath, "-client", "antigravity_cli", "-auth-identity", "google-main",
+		"-route", "google-antigravity", "-cost-owner", "operator",
+		"-account", "acct-fixture-0003", "-home-volume", "freeside-google-main-home",
+		"-agent-image", "example.test/agy@sha256:" + strings.Repeat("2", 64),
 	}
 }
 
@@ -265,6 +296,54 @@ func TestAuthAddClaudeFailureLeavesARetryableEnrollment(t *testing.T) {
 	}
 }
 
+// A failed Antigravity enrollment leaves the identity and an enrollment with
+// no generation, which auth list shows with its masked label, and the
+// operator's terminal is restored.
+func TestAuthAddAntigravityFailureLeavesARetryableEnrollment(t *testing.T) {
+	t.Parallel()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	seedTemplateStore(t, dbPath)
+	deps := authAddTestDeps()
+	terminal := &fakeTerminal{}
+	deps.terminal = terminal.claim
+	var stderr bytes.Buffer
+	err := runAuthAddCommand(context.Background(), antigravityAuthAddArgs(dbPath), strings.NewReader(""),
+		io.Discard, &stderr, deps)
+	if err == nil || !strings.Contains(err.Error(), "runtime unavailable") {
+		t.Fatalf("auth add = %v, want the runtime failure", err)
+	}
+	if terminal.restored != 1 || !strings.Contains(stderr.String(), "sign in") {
+		t.Fatalf("restored %d times; stderr = %q", terminal.restored, stderr.String())
+	}
+	listed := runAuthListForTest(t, dbPath)
+	if len(listed.Identities) != 1 || len(listed.Identities[0].Enrollments) != 1 {
+		t.Fatalf("listed = %+v", listed)
+	}
+	identity := listed.Identities[0]
+	enrollment := identity.Enrollments[0]
+	if identity.Provider != "google" || identity.Label != "****0003" ||
+		enrollment.HarnessClient != domain.HarnessClientAntigravityCLI ||
+		enrollment.AuthMethod != domain.AuthMethodCLIHeld || enrollment.Generation != nil {
+		t.Fatalf("listed identity = %+v, enrollment = %+v", identity, enrollment)
+	}
+}
+
+// Without a terminal the command refuses before it opens the store.
+func TestAuthAddAntigravityRequiresATerminal(t *testing.T) {
+	t.Parallel()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	deps := authAddTestDeps()
+	deps.terminal = noTerminal
+	err := runAuthAddCommand(context.Background(), antigravityAuthAddArgs(dbPath), strings.NewReader(""),
+		io.Discard, io.Discard, deps)
+	if !errors.Is(err, errAntigravityNeedsTerminal) {
+		t.Fatalf("auth add = %v, want %v", err, errAntigravityNeedsTerminal)
+	}
+	if _, statErr := os.Stat(dbPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("refused run still created the store: %v", statErr)
+	}
+}
+
 func TestAuthAddClaudeRefusesABadTokenBeforeTouchingTheStore(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
@@ -287,20 +366,20 @@ func TestAuthAddRequiresEachClientsFlags(t *testing.T) {
 		return append(append([]string{}, args[:i]...), args[i+2:]...)
 	}
 	claude := claudeAuthAddArgs(dbPath)
+	antigravity := antigravityAuthAddArgs(dbPath)
 	for name, tc := range map[string]struct {
 		args []string
 		want string
 	}{
-		"no client":      {without(claude, "-client"), "-client is required"},
-		"unknown client": {append(without(claude, "-client"), "-client", "gemini"), `"gemini" is not`},
-		"antigravity client": {
-			append(without(claude, "-client"), "-client", "antigravity_cli"),
-			"-client antigravity_cli: enrollment for this harness client is not supported yet",
-		},
-		"no route":       {without(claude, "-route"), "-route is required"},
-		"claude account": {without(claude, "-account"), "-account is required"},
-		"claude volume":  {without(claude, "-auth-volume"), "-auth-volume is required"},
-		"claude agent":   {without(claude, "-agent-image"), "-agent-image is required"},
+		"no client":           {without(claude, "-client"), "-client is required"},
+		"unknown client":      {append(without(claude, "-client"), "-client", "gemini"), `"gemini" is not`},
+		"antigravity account": {without(antigravity, "-account"), "-account is required"},
+		"antigravity home":    {without(antigravity, "-home-volume"), "-home-volume is required"},
+		"antigravity agent":   {without(antigravity, "-agent-image"), "-agent-image is required"},
+		"no route":            {without(claude, "-route"), "-route is required"},
+		"claude account":      {without(claude, "-account"), "-account is required"},
+		"claude volume":       {without(claude, "-auth-volume"), "-auth-volume is required"},
+		"claude agent":        {without(claude, "-agent-image"), "-agent-image is required"},
 		"tag-only claude agent": {
 			append(without(claude, "-agent-image"), "-agent-image", "example.test/agent-claude:latest"),
 			"-agent-image must be digest-pinned",

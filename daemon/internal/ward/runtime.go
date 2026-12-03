@@ -110,6 +110,11 @@ type ContainerSpec struct {
 	// Size is the declared CPU cap and memory limit; the runtime refuses a
 	// spec without one.
 	Size ContainerSize `json:"size"`
+	// Terminal gives the init process a pseudo-terminal, for a guest whose
+	// operator types into it through AttachedRuntime.StartAttached. Only the
+	// Antigravity sign-in guest sets it; omitempty keeps every other role's
+	// spec golden unchanged.
+	Terminal bool `json:"terminal,omitempty"`
 }
 
 // InspectReport is the runtime's observed configuration and state for one
@@ -163,6 +168,26 @@ type InspectReport struct {
 	CPUs              int
 	MemoryBytes       int64
 	ResourcesObserved bool
+	// Terminal is whether the init process has a pseudo-terminal.
+	// TerminalObserved distinguishes a reported false from an omitted field.
+	Terminal         bool
+	TerminalObserved bool
+}
+
+// AttachedRuntime is a Runtime that can start a created container with the
+// caller's streams attached to its init process. It sits beside Runtime, not
+// in it, so the many runtimes that never attach don't grow a method; only the
+// Antigravity guests use it.
+type AttachedRuntime interface {
+	Runtime
+	// StartAttached starts a created container, relays stdin to its init
+	// process when stdin is non-nil, and relays its output to stdout and
+	// stderr until it exits. A nil writer discards that stream. It returns
+	// the init process's exit status; an error means no status was observed,
+	// so the caller must not read one. When a stream is an *os.File the
+	// runtime CLI receives the descriptor itself, so an operator's terminal
+	// reaches the guest with no Freeside code reading what is typed.
+	StartAttached(ctx context.Context, id string, stdin io.Reader, stdout, stderr io.Writer) (int, error)
 }
 
 // NetworkMode is the runtime-observed reachability class of a managed

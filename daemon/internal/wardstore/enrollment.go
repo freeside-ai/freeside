@@ -176,6 +176,52 @@ func (a *ClaudeEnrollment) Begin(
 	return lease, err
 }
 
+// BeginReSignIn takes the identity's lease for a re-sign-in of a CLI-held
+// enrollment, bound to its current generation with no store digest, and
+// returns the lease with the enrollment and that generation. It is the
+// first writer of a digestless binding, so it gates on the method itself:
+// any enrollment whose method lets the daemon read its store refuses, and
+// such a store is re-enrolled through its own path. A live read hold
+// refuses the lease, which keeps a sign-in away from every reader of the
+// home. The lease is daemon-internal, so no revision is bumped.
+func (a *ClaudeEnrollment) BeginReSignIn(
+	ctx context.Context, enrollmentID domain.ClientEnrollmentID, holder domain.InvocationID, now, expiresAt time.Time,
+) (domain.AuthStoreMutationLease, domain.ClientEnrollment, domain.EnrollmentGeneration, error) {
+	var (
+		lease      domain.AuthStoreMutationLease
+		enrollment domain.ClientEnrollment
+		current    domain.EnrollmentGeneration
+	)
+	err := a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		var err error
+		if enrollment, err = tx.GetClientEnrollment(ctx, enrollmentID); err != nil {
+			return err
+		}
+		if enrollment.AuthMethod != domain.AuthMethodCLIHeld {
+			return fmt.Errorf("client enrollment %s uses auth method %s; only a cli_held sign-in is re-signed in",
+				enrollment.ID, enrollment.AuthMethod)
+		}
+		if current, err = tx.CurrentEnrollmentGeneration(ctx, enrollment.ID); err != nil {
+			return fmt.Errorf("client enrollment %s has no generation to sign in again: %w", enrollment.ID, err)
+		}
+		lease, err = tx.AcquireAuthStoreMutationLeaseBound(ctx, enrollment.AuthIdentityID, holder,
+			&domain.LeaseGenerationBinding{
+				EnrollmentID: enrollment.ID, Generation: current.Ordinal, AuthStoreVolume: current.AuthStoreVolume,
+			}, now, expiresAt)
+		if err != nil {
+			return err
+		}
+		if !lease.AcquiredAt.Equal(now) || !lease.ExpiresAt.Equal(expiresAt) {
+			return errors.New("begin Antigravity re-sign-in: acquisition converged on an existing lease window")
+		}
+		return nil
+	})
+	if err != nil {
+		return domain.AuthStoreMutationLease{}, domain.ClientEnrollment{}, domain.EnrollmentGeneration{}, err
+	}
+	return lease, enrollment, current, nil
+}
+
 // AppendGeneration records the authored store under the live bound lease.
 func (a *ClaudeEnrollment) AppendGeneration(
 	ctx context.Context, generation domain.EnrollmentGeneration, now time.Time,

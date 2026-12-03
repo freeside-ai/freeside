@@ -13,6 +13,7 @@ const (
 	ConformancePrefix         = "freeside-ward-conf-"
 	PreflightCredentialPrefix = "freeside-preflight-credential-" //nolint:gosec // G101 false positive: a container name prefix, not a credential.
 	LineupProbePrefix         = "freeside-lineup-probe-"
+	AntigravityGuestPrefix    = "freeside-agy-"
 )
 
 // Handoff roles. A conformance handoff and a review's workspace preparation
@@ -81,6 +82,15 @@ const (
 	ExclWS     = "excl-ws"
 	NetLiveWS  = "net-live-ws"
 	InxWS      = "inx-ws"
+)
+
+// Antigravity guest roles: the guests that run the Antigravity CLI against
+// its own sign-in home, one per job, under a fresh owner slice.
+const (
+	AgySignIn = "sign-in"
+	AgyCheck  = "check"
+	AgyTier   = "tier"
+	AgyTrust  = "trust"
 )
 
 // Name is a role's runtime name under prefix and id.
@@ -194,6 +204,11 @@ func RigShapes() []Shape {
 		},
 		{Prefix: PreflightCredentialPrefix, RunID: ownerSlice, BareContainer: true},
 		{Prefix: LineupProbePrefix, RunID: ownerSlice, BareContainer: true, Networks: []string{Egress}},
+		{
+			Prefix: AntigravityGuestPrefix, RunID: ownerSlice,
+			Containers: []string{AgySignIn, AgyCheck, AgyTier, AgyTrust},
+			Networks:   []string{Egress},
+		},
 	}
 }
 

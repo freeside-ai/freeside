@@ -45,6 +45,9 @@ const (
 	// IntegritySkipGenerationChanged: the enrollment's current generation
 	// moved during the observation.
 	IntegritySkipGenerationChanged IntegritySkipReason = "generation_changed"
+	// IntegritySkipSignInCheckOff: an Antigravity enrollment, whose store the
+	// daemon never reads, met a probe with no sign-in check.
+	IntegritySkipSignInCheckOff IntegritySkipReason = "sign_in_check_off"
 )
 
 // AllIntegritySkipReasons is the single registration point for skip reasons.
@@ -56,6 +59,7 @@ var AllIntegritySkipReasons = []IntegritySkipReason{
 	IntegritySkipObservationUnstable,
 	IntegritySkipReadHoldEnded,
 	IntegritySkipGenerationChanged,
+	IntegritySkipSignInCheckOff,
 }
 
 func (r IntegritySkipReason) valid() bool {
@@ -63,7 +67,8 @@ func (r IntegritySkipReason) valid() bool {
 	case IntegritySkipMutationLeaseLive, IntegritySkipReadHoldUnavailable,
 		IntegritySkipStoreAbsent, IntegritySkipObservationFailed,
 		IntegritySkipObservationUnstable,
-		IntegritySkipReadHoldEnded, IntegritySkipGenerationChanged:
+		IntegritySkipReadHoldEnded, IntegritySkipGenerationChanged,
+		IntegritySkipSignInCheckOff:
 		return true
 	default:
 		return false
@@ -96,6 +101,12 @@ type IntegrityProbeResult struct {
 	// Marks are the marks this pass recorded, each as the store holds it:
 	// the first observation of that finding, which may predate this pass.
 	Marks []domain.GenerationIntegrityMark
+	// SignInChecked reports whether an Antigravity enrollment's sign-in was
+	// checked to completion, and SignedOut what the check found. The pass
+	// records no mark for either: the home is the CLI's, and signing in
+	// again is the operator's (auth re-enroll).
+	SignInChecked bool
+	SignedOut     bool
 }
 
 // IntegrityProbe is the scheduled credential-integrity probe (plan §10,
@@ -114,6 +125,12 @@ type IntegrityProbe struct {
 	// ObserveCodexStore observes a Codex host auth store; production binds
 	// ward.ObserveCodexStoreIntegrity to the daemon's private root.
 	ObserveCodexStore func(path string) (ward.CodexStoreIntegrity, error)
+	// CheckAntigravitySignIn asks the Antigravity CLI whether the home on
+	// volume is signed in; production binds ward.CheckAntigravitySignIn.
+	// Unlike the observers it may be nil, which skips every Antigravity
+	// enrollment with IntegritySkipSignInCheckOff: no other path reads a
+	// CLI-held home.
+	CheckAntigravitySignIn func(ctx context.Context, volume string) (ward.AntigravitySignIn, error)
 	// Now returns UTC instants. The hold window is judged on this clock.
 	Now func() time.Time
 	// HoldDuration bounds each identity's read hold and the observations
@@ -266,6 +283,9 @@ func (p IntegrityProbe) probeEnrollment(
 		return skip(IntegritySkipObservationFailed, err)
 	}
 	result.Ordinal = generation.Ordinal
+	if enrollment.HarnessClient == domain.HarnessClientAntigravityCLI {
+		return p.checkSignIn(ctx, enrollment, generation, holder, result)
+	}
 
 	observe := func() (storeObservation, IntegritySkipReason, error) {
 		seen, err := p.observe(ctx, enrollment, generation)
@@ -305,29 +325,11 @@ func (p IntegrityProbe) probeEnrollment(
 		}
 	}
 
-	// One transaction decides whether the observation counts and records
-	// what it found: the hold must still be live and the generation must be
-	// the one observed, or nothing is recorded.
 	var marks []domain.GenerationIntegrityMark
-	err = p.Store.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		reason, marks = "", nil
-		observedAt := p.Now().UTC()
-		hold, err := tx.GetAuthStoreReadHold(ctx, enrollment.AuthIdentityID, holder)
-		if err != nil {
-			return err
-		}
-		if !hold.HeldAt(observedAt) {
-			reason = IntegritySkipReadHoldEnded
-			return nil
-		}
-		current, err := tx.CurrentEnrollmentGeneration(ctx, enrollment.ID)
-		if err != nil {
-			return err
-		}
-		if current.Ordinal != generation.Ordinal {
-			reason = IntegritySkipGenerationChanged
-			return nil
-		}
+	reason, err = p.confirmUnderHold(ctx, enrollment, holder, generation.Ordinal, func(
+		tx *store.InternalTx, observedAt time.Time,
+	) error {
+		marks = nil
 		for _, finding := range findings {
 			mark, err := tx.RecordGenerationIntegrityMark(ctx, domain.GenerationIntegrityMark{
 				EnrollmentID: enrollment.ID, Ordinal: generation.Ordinal,
@@ -350,6 +352,87 @@ func (p IntegrityProbe) probeEnrollment(
 	result.CorruptionUnconfirmed = corruptionUnconfirmed
 	result.Marks = marks
 	return result
+}
+
+// confirmUnderHold is the one transaction that decides whether an
+// observation counts, and runs record in it when it does: the hold must
+// still be live and the generation must be the one observed, or nothing is
+// recorded and the reason says which.
+func (p IntegrityProbe) confirmUnderHold(
+	ctx context.Context, enrollment domain.ClientEnrollment, holder domain.InvocationID, ordinal int,
+	record func(tx *store.InternalTx, observedAt time.Time) error,
+) (IntegritySkipReason, error) {
+	var reason IntegritySkipReason
+	err := p.Store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		reason = ""
+		observedAt := p.Now().UTC()
+		hold, err := tx.GetAuthStoreReadHold(ctx, enrollment.AuthIdentityID, holder)
+		if err != nil {
+			return err
+		}
+		if !hold.HeldAt(observedAt) {
+			reason = IntegritySkipReadHoldEnded
+			return nil
+		}
+		current, err := tx.CurrentEnrollmentGeneration(ctx, enrollment.ID)
+		if err != nil {
+			return err
+		}
+		if current.Ordinal != ordinal {
+			reason = IntegritySkipGenerationChanged
+			return nil
+		}
+		return record(tx, observedAt)
+	})
+	return reason, err
+}
+
+// checkSignIn asks the CLI whether an Antigravity home is signed in, under
+// the identity's read hold, so no sign-in can rewrite the home while the
+// check runs. It records nothing; the answer counts only when the hold was
+// still live and the generation unchanged at the end. An inconclusive check
+// is an observation that failed.
+func (p IntegrityProbe) checkSignIn(
+	ctx context.Context, enrollment domain.ClientEnrollment, generation domain.EnrollmentGeneration,
+	holder domain.InvocationID, result IntegrityProbeResult,
+) IntegrityProbeResult {
+	skip := func(reason IntegritySkipReason, err error) IntegrityProbeResult {
+		result.Skipped, result.Err = reason, err
+		return result
+	}
+	if p.CheckAntigravitySignIn == nil {
+		return skip(IntegritySkipSignInCheckOff, nil)
+	}
+	answer, err := p.CheckAntigravitySignIn(ctx, generation.AuthStoreVolume)
+	if err != nil {
+		return skip(IntegritySkipObservationFailed, err)
+	}
+	signedOut, ok := signedOutOf(answer)
+	if !ok {
+		return skip(IntegritySkipObservationFailed, fmt.Errorf("sign-in check answered %q", answer))
+	}
+	reason, err := p.confirmUnderHold(ctx, enrollment, holder, generation.Ordinal,
+		func(*store.InternalTx, time.Time) error { return nil })
+	if err != nil {
+		return skip(IntegritySkipObservationFailed, err)
+	}
+	if reason != "" {
+		return skip(reason, nil)
+	}
+	result.SignInChecked, result.SignedOut = true, signedOut
+	return result
+}
+
+// signedOutOf reads a sign-in check's answer; ok is false for the invalid
+// zero value.
+func signedOutOf(answer ward.AntigravitySignIn) (signedOut, ok bool) {
+	switch answer {
+	case ward.AntigravitySignedIn:
+		return false, true
+	case ward.AntigravitySignedOut:
+		return true, true
+	}
+	return false, false
 }
 
 func (p IntegrityProbe) observe(

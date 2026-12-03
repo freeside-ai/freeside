@@ -19,19 +19,17 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
-// errAuthAddClientUnsupported refuses a harness client the vocabulary names
-// but nothing can enroll yet: the Antigravity CLI, whose enrollment is a
-// later unit on #3937.
-var errAuthAddClientUnsupported = errors.New("enrollment for this harness client is not supported yet")
-
 // authAddDeps are the side-effecting collaborators a test replaces: the Codex
-// token endpoint, the container runtime, and the model discoveries that run on
-// it.
+// token endpoint, the container runtime, the model discoveries that run on
+// it, and, for Antigravity, the runtime that attaches a terminal and the
+// terminal itself.
 type authAddDeps struct {
 	codexRefresher      ward.CodexAuthRefresher
 	runtime             func(containerBin string) ward.Runtime
 	modelDiscovery      func(runtime ward.Runtime) daemoncompose.ClaudeModelDiscoverer
 	codexModelDiscovery func(runtime ward.Runtime) daemoncompose.CodexModelDiscoverer
+	attachedRuntime     func(containerBin string) ward.AttachedRuntime
+	terminal            antigravityTerminalFunc
 }
 
 func productionAuthAddDeps() authAddDeps {
@@ -45,6 +43,8 @@ func productionAuthAddDeps() authAddDeps {
 		codexModelDiscovery: func(runtime ward.Runtime) daemoncompose.CodexModelDiscoverer {
 			return daemoncompose.ProductionCodexModelDiscoverer(runtime, nil)
 		},
+		attachedRuntime: func(bin string) ward.AttachedRuntime { return ward.NewCLIRuntime(bin) },
+		terminal:        operatorTerminal,
 	}
 }
 
@@ -62,8 +62,12 @@ type authAddConfig struct {
 
 	// Claude: the attested account, the volume to author, and the images
 	// that author it and probe the token. Codex takes AgentImage and
-	// ContainerBin too, optionally, for model discovery.
+	// ContainerBin too, optionally, for model discovery. Antigravity takes
+	// Account, ContainerBin, and AgentImage (the agy image its guests run).
 	Account, AuthVolume, ContainerBin, ExporterImage, AgentImage string
+
+	// Antigravity: the home volume to create.
+	HomeVolume string
 }
 
 // runAuthAddCommand enrolls one harness client for a new or existing
@@ -83,6 +87,16 @@ func runAuthAddCommand(
 		if token, err = readSetupToken(stdin, stderr); err != nil {
 			return err
 		}
+	}
+	var terminal ward.AntigravityTerminal
+	if cfg.Client == domain.HarnessClientAntigravityCLI {
+		// Claim the terminal before opening anything, so a run without one
+		// costs no lock and no store write.
+		var restore func() error
+		if terminal, restore, err = deps.terminal(stdin, stdout, stderr); err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, restore()) }()
 	}
 	lock, err := requireNoDaemon("auth add", cfg.DBPath)
 	if err != nil {
@@ -136,9 +150,18 @@ func runAuthAddCommand(
 			discoverAfterEnrollment(ctx, st, deps.modelDiscovery(runtime), cfg.AgentImage, token, enrollmentID, stderr)
 		}
 	case domain.HarnessClientAntigravityCLI:
-		// parseAuthAddArgs refuses this client before a run gets here;
-		// enrollment for it is a later unit on #3937.
-		err = fmt.Errorf("-client %s: %w", cfg.Client, errAuthAddClientUnsupported)
+		_, _ = fmt.Fprint(stderr, antigravitySignInGuidance)
+		var enrolled ward.AntigravityEnrollmentResult
+		enrolled, err = ward.EnrollAntigravity(ctx, ward.AntigravityEnrollmentConfig{
+			AuthIdentityID: identityID, EnrollmentID: enrollmentID,
+			Route: cfg.Route, CostOwner: cfg.CostOwner, AccountBinding: cfg.Account,
+			Volume: cfg.HomeVolume, Runtime: deps.attachedRuntime(cfg.ContainerBin),
+			AgentImage: cfg.AgentImage, Terminal: terminal,
+			Store: adapters.Claude, AuthStoreLeaser: adapters.Leaser,
+		})
+		if err == nil {
+			return reportAntigravityResult(stdout, stderr, enrolled)
+		}
 	}
 	if err != nil {
 		if errors.Is(err, domain.ErrUnapprovedRecipe) {
@@ -228,7 +251,7 @@ func parseAuthAddConfig(args []string, stderr io.Writer) (authAddConfig, error) 
 	flags := flag.NewFlagSet("freesided auth add", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&cfg.DBPath, "db", "", "SQLite database path (required)")
-	flags.StringVar(&client, "client", "", "harness client: codex_cli or claude_code (required)")
+	flags.StringVar(&client, "client", "", "harness client: codex_cli, claude_code, or antigravity_cli (required)")
 	flags.StringVar(&cfg.AuthIdentityID, "auth-identity", "", "auth identity id, new or existing (required)")
 	flags.StringVar(&cfg.Route, "route", "", "route fragment id the credential is valid for (required)")
 	flags.StringVar(&cfg.CostOwner, "cost-owner", "",
@@ -242,13 +265,16 @@ func parseAuthAddConfig(args []string, stderr io.Writer) (authAddConfig, error) 
 	flags.StringVar(&cfg.AuthStoreRoot, "auth-store-root", "", "codex_cli: separate private root containing live Codex auth stores")
 	flags.StringVar(&cfg.AuthStorePath, "auth-store", "", "codex_cli: live auth.json path under auth-store-root")
 	flags.StringVar(&cfg.Account, "account", "",
-		"claude_code: operator-attested subscription account the token belongs to")
+		"claude_code: operator-attested subscription account the token belongs to; "+
+			"antigravity_cli: operator's label for the Google account that signs in")
 	flags.StringVar(&cfg.AuthVolume, "auth-volume", "", "claude_code: credential volume to create")
+	flags.StringVar(&cfg.HomeVolume, "home-volume", "", "antigravity_cli: home volume to create for the CLI's sign-in")
 	flags.StringVar(&cfg.ContainerBin, "container-bin", "container", "Apple container CLI path")
 	flags.StringVar(&cfg.ExporterImage, "exporter-image", "", "claude_code: digest-pinned exporter image")
 	flags.StringVar(&cfg.AgentImage, "agent-image", "",
 		"claude_code: digest-pinned Claude agent image the provider probe runs; "+
-			"codex_cli: optional digest-pinned Codex image model discovery runs in")
+			"codex_cli: optional digest-pinned Codex image model discovery runs in; "+
+			"antigravity_cli: digest-pinned agy image the sign-in and its checks run in")
 	if err := flags.Parse(args); err != nil {
 		return authAddConfig{}, err
 	}
@@ -276,10 +302,14 @@ func parseAuthAddConfig(args []string, stderr io.Writer) (authAddConfig, error) 
 			{"agent-image", cfg.AgentImage},
 		}...)
 	case domain.HarnessClientAntigravityCLI:
-		return authAddConfig{}, fmt.Errorf("-client %s: %w", client, errAuthAddClientUnsupported)
+		required = append(required, []struct{ name, value string }{
+			{"account", cfg.Account},
+			{"home-volume", cfg.HomeVolume},
+			{"agent-image", cfg.AgentImage},
+		}...)
 	default:
 		if client != "" {
-			return authAddConfig{}, fmt.Errorf("-client %q is not codex_cli or claude_code", client)
+			return authAddConfig{}, fmt.Errorf("-client %q is not codex_cli, claude_code, or antigravity_cli", client)
 		}
 	}
 	for _, flag := range required {

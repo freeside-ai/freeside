@@ -31,6 +31,12 @@ type helperRole struct {
 	// afterStart, when set, runs once the container has started, before the
 	// stopped wait; seeders copy their staged input here.
 	afterStart func(context.Context) error
+	// startAttached, when set, replaces the plain start: it starts the
+	// container with streams attached and returns once the init process has
+	// exited, so the stopped wait that follows observes a stop that already
+	// happened. The role reads the exit status it captures; an error here is
+	// a failed start.
+	startAttached func(context.Context) error
 	// readProof, when set, reads the stopped container's proof; checkProof,
 	// when set, judges it. Both run before the delete, so a refused proof
 	// leaves the container for teardown.
@@ -55,10 +61,10 @@ type helperRole struct {
 }
 
 // runHelperRole runs one helper role: mark attempted, create, mark owned,
-// inspect, verify, fingerprint, journal, start, afterStart, wait for stop,
-// helperStopped, re-inspect and recheckStopped, readProof, checkProof,
-// delete, verify absent, clear the claim. The optional steps run only when
-// the role sets them.
+// inspect, verify, fingerprint, journal, start (or startAttached),
+// afterStart, wait for stop, helperStopped, re-inspect and recheckStopped,
+// readProof, checkProof, delete, verify absent, clear the claim. The
+// optional steps run only when the role sets them.
 //
 // Every failure of a runtime step is a ConformanceFailure for the role's
 // check, built with failw so the cause stays reachable, and passed through
@@ -99,7 +105,11 @@ func (o runtimeOps) runHelperRole(ctx context.Context, r helperRole) error {
 			return err
 		}
 	}
-	if err := o.rt.StartContainer(ctx, name); err != nil {
+	start := func(ctx context.Context) error { return o.rt.StartContainer(ctx, name) }
+	if r.startAttached != nil {
+		start = r.startAttached
+	}
+	if err := start(ctx); err != nil {
 		return runtimeFailure(failw(r.check, err, "start %s: %v", r.label, err))
 	}
 	if r.afterStart != nil {

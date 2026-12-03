@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	osexec "os/exec"
 	"slices"
 	"sort"
@@ -353,6 +354,13 @@ func createContainerArgs(spec ContainerSpec) ([]string, error) {
 	// methods take only gate-generated identifiers (validated RunID-derived
 	// names, internal temp paths), so this is the one argv site fed
 	// caller-supplied positionals.
+	if spec.Terminal {
+		// Only the pseudo-terminal is part of the created container: Apple
+		// container 1.1.0 stores it as initProcess.terminal, which inspect
+		// reports back for the allowlist. Whether stdin is relayed is a
+		// property of the start (StartAttached), not of the container.
+		args = append(args, "--tty")
+	}
 	args = append(args, "--", spec.Image)
 	args = append(args, spec.Command...)
 	return args, nil
@@ -375,6 +383,63 @@ func validateRuntimeResourceName(name string) error {
 
 func (c *CLIRuntime) StartContainer(ctx context.Context, id string) error {
 	return c.runDiscard(ctx, true, "start", id)
+}
+
+var _ AttachedRuntime = (*CLIRuntime)(nil)
+
+// StartAttached runs `container start --attach`, adding `--interactive` when
+// stdin is set. On Apple container 1.1.0 an attached start relays the init
+// process's streams and then exits with that process's exit status, so the
+// status is the CLI's own: exit 0 can only come from the guest. A nonzero
+// status is ambiguous, because the CLI's own failures also exit nonzero, so
+// a caller gives no nonzero status a meaning that grants anything.
+//
+// The streams go to the CLI child as given: an *os.File (the operator's
+// terminal) is handed over as a descriptor and never read by Freeside, and
+// the CLI puts a terminal in raw mode for a container created with Terminal.
+// No stderr is buffered into the error, since it is the caller's stream.
+func (c *CLIRuntime) StartAttached(
+	ctx context.Context, id string, stdin io.Reader, stdout, stderr io.Writer,
+) (int, error) {
+	args := []string{"start", "--attach"}
+	if stdin != nil {
+		args = append(args, "--interactive")
+	}
+	args = append(args, id)
+	cmd := osexec.CommandContext(ctx, c.bin, args...) //nolint:gosec // bin is operator-configured; id is a gate-generated name
+	if stdin != nil {
+		cmd.Stdin = stdin
+	}
+	cmd.Stdout, cmd.Stderr = discardIfNil(stdout), discardIfNil(stderr)
+	started := time.Now()
+	var err error
+	if _, terminal := stdin.(*os.File); terminal {
+		// A child reading the terminal must stay in the terminal's foreground
+		// process group, or its first read stops it (SIGTTIN). So this start
+		// keeps the caller's group instead of procbound's own one, and
+		// cancellation kills the CLI child alone. That is enough: the guest
+		// runs in its VM, not under this child, and the ward's teardown stops
+		// and deletes the container whatever the child left.
+		cmd.WaitDelay = procbound.DefaultWaitDelay
+		err = cmd.Run()
+	} else {
+		err = procbound.Run(cmd, procbound.DefaultWaitDelay)
+	}
+	if err == nil {
+		return 0, nil
+	}
+	var exit *osexec.ExitError
+	if ctx.Err() == nil && errors.As(err, &exit) && exit.Exited() {
+		return exit.ExitCode(), nil
+	}
+	return 0, fmt.Errorf("container %s: %w", contextEndedOperation(ctx, "start", started), err)
+}
+
+func discardIfNil(w io.Writer) io.Writer {
+	if w == nil {
+		return io.Discard
+	}
+	return w
 }
 
 func (c *CLIRuntime) StopContainer(ctx context.Context, id string) error {
@@ -486,6 +551,9 @@ type cliInitProcess struct {
 	// explicitly empty one: the allowlist must observe the field, not
 	// assume clean when the CLI shape drifts.
 	Environment *[]string `json:"environment"`
+	// Terminal is a pointer for the same reason: a role that requires a
+	// pseudo-terminal, or its absence, must see the field reported.
+	Terminal *bool `json:"terminal"`
 }
 
 type cliNetworkAttachment struct {
@@ -723,6 +791,10 @@ func (c cliContainer) toReport() InspectReport {
 	}
 	if c.Configuration.InitProcess.Environment != nil {
 		rep.Env = append(rep.Env, (*c.Configuration.InitProcess.Environment)...)
+	}
+	if c.Configuration.InitProcess.Terminal != nil {
+		rep.Terminal = *c.Configuration.InitProcess.Terminal
+		rep.TerminalObserved = true
 	}
 	if c.Configuration.SSH != nil {
 		rep.SSH = *c.Configuration.SSH
