@@ -70,6 +70,8 @@ func TestDecodeInspectVolume(t *testing.T) {
 		CPUs:              4,
 		MemoryBytes:       1 << 30,
 		ResourcesObserved: true,
+		// The fixture's init process reports "terminal": false.
+		TerminalObserved: true,
 	}
 	if !reflect.DeepEqual(rep, want) {
 		t.Errorf("decoded report = %+v, want %+v", rep, want)
@@ -1031,5 +1033,89 @@ func TestExecReadRefusesOutputPastItsCap(t *testing.T) {
 	out, err = rt.ExecRead(context.Background(), "writer-name", []string{"true"}, 4096)
 	if err != nil || len(out) != 4096 {
 		t.Fatalf("ExecRead at the cap = %d bytes, %v; want 4096", len(out), err)
+	}
+}
+
+// TestCreateContainerArgsTerminal: a Terminal spec adds --tty, the one
+// create flag the sign-in guest needs, before the option terminator.
+func TestCreateContainerArgsTerminal(t *testing.T) {
+	t.Parallel()
+	spec := ContainerSpec{Name: "x", Image: "img", NetworkDisabled: true, Size: testContainerSize, Command: []string{"agy"}}
+	plain, err := createContainerArgs(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(plain, "--tty") {
+		t.Errorf("args without Terminal = %q carry --tty", plain)
+	}
+	spec.Terminal = true
+	args, err := createContainerArgs(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tty, end := slices.Index(args, "--tty"), slices.Index(args, "--")
+	if tty < 0 || tty > end || slices.Contains(args, "--interactive") {
+		t.Errorf("args with Terminal = %q, want --tty alone before --", args)
+	}
+}
+
+// TestDecodeInspectTerminal: the terminal setting is observed only when the
+// report carries it.
+func TestDecodeInspectTerminal(t *testing.T) {
+	t.Parallel()
+	report := func(initProcess string) string {
+		return `[{"id":"c","configuration":{"id":"c","initProcess":{"environment":[]` + initProcess +
+			`},"ssh":false,"publishedPorts":[],"publishedSockets":[]},"status":{"state":"stopped"}}]`
+	}
+	for name, tc := range map[string]struct {
+		initProcess        string
+		terminal, observed bool
+	}{
+		"absent": {"", false, false},
+		"false":  {`,"terminal":false`, false, true},
+		"true":   {`,"terminal":true`, true, true},
+	} {
+		rep, err := decodeInspect([]byte(report(tc.initProcess)), "c")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if rep.Terminal != tc.terminal || rep.TerminalObserved != tc.observed {
+			t.Errorf("%s: terminal %v observed %v, want %v %v", name, rep.Terminal, rep.TerminalObserved, tc.terminal, tc.observed)
+		}
+	}
+}
+
+// TestStartAttached runs the CLI's attached start against a fixture that
+// echoes its arguments, relays stdin, and exits with a chosen status.
+func TestStartAttached(t *testing.T) {
+	t.Parallel()
+	bin := filepath.Join(t.TempDir(), "container-fixture")
+	execfixture.Write(t, bin, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" >&2\ncat\nexit 5\n"), 0o700)
+	rt := NewCLIRuntime(bin)
+
+	var stdout, stderr bytes.Buffer
+	status, err := rt.StartAttached(t.Context(), "guest", strings.NewReader("pasted-code\n"), &stdout, &stderr)
+	if err != nil || status != 5 {
+		t.Fatalf("StartAttached = %d, %v; want the CLI's status 5", status, err)
+	}
+	if got := stderr.String(); got != "start\n--attach\n--interactive\nguest\n" {
+		t.Errorf("argv = %q", got)
+	}
+	if stdout.String() != "pasted-code\n" {
+		t.Errorf("stdout = %q, want stdin relayed", stdout.String())
+	}
+
+	stderr.Reset()
+	if status, err := rt.StartAttached(t.Context(), "guest", nil, nil, &stderr); err != nil || status != 5 {
+		t.Fatalf("StartAttached without stdin = %d, %v", status, err)
+	}
+	if got := stderr.String(); got != "start\n--attach\nguest\n" {
+		t.Errorf("argv without stdin = %q, want no --interactive", got)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := rt.StartAttached(ctx, "guest", nil, nil, nil); err == nil {
+		t.Error("StartAttached under an ended context returned a status")
 	}
 }
