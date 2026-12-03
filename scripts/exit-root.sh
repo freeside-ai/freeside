@@ -142,7 +142,15 @@
 # configuration surface without the operator. It shares step 1's refusals
 # and fetch, step 3's build (which also builds freeside-project-image), and
 # step 4's render, then:
-#   a. Reads .freeside/verify.json at the fetched tip, the bytes
+#   a. Stops before the image build, so neither stop spends an attempt
+#      (#3967), when a Codex reviewer's store is missing, with
+#      approval=codex_enrollment (exit 3) as step 5 does, or when its access
+#      token has under an hour left (`freesided probe-lineup
+#      -review-credential-only`), with approval=codex_renewal (exit 3): the
+#      renew-codex command, whose <root> and <approved_recipe> are the root
+#      whose database enrolled the reviewer. Any other failure of that check
+#      exits 1 before the build.
+#   b. Reads .freeside/verify.json at the fetched tip, the bytes
 #      `freesided onboard` reads, and builds the project image with
 #      freeside-project-image, which runs the recipe's project_image
 #      commands that don't ask for history in the image.
@@ -152,11 +160,11 @@
 #      registry no onboarding pushes to. It has no token source, so it
 #      clones anonymously and a private repository's build fails; that
 #      project's recipe is proven at onboarding instead.
-#   b. Renders the settings again with images.agent set to the built image,
-#      stops with approval=codex_enrollment (exit 3) as step 5 does when a
-#      Codex reviewer's store is missing, and runs `freesided probe-lineup`
-#      with no rig token, whose writer calls take the probe path
-#      `auth add` takes.
+#   c. Renders the settings again with images.agent set to the built image
+#      and runs `freesided probe-lineup` with no rig token, whose writer
+#      calls take the probe path `auth add` takes, and whose reviewer call
+#      still refuses a token that aged under its ten-minute floor during
+#      the build.
 # It never runs onboard, prelaunch, deputy, submit, routing, set-pool-limit,
 # or auth add, needs no App credential, reads or writes nothing under the
 # prod root, and reads no rig lease, since it takes none; a scenario pass
@@ -170,7 +178,8 @@
 # before submit, and, on a ready root, submit=<command>, which submits the
 # pass's inputs once the deputy is started. A scenario pass prints its
 # approval= line, then dev-instance.sh's own root= (the instance), api_url=,
-# and task= lines. A rehearsal prints root=, then image=<ref> once the
+# and task= lines. A rehearsal prints root=, then its one approval= line
+# when a reviewer stop comes before the build, or image=<ref> once the
 # image builds, probe=<root>/daemon/lineup-probe.json once the probe
 # passes, and rehearsal=passed last.
 # Progress goes to stderr; logs go to <root>/logs.
@@ -179,7 +188,8 @@
 # 2 on a usage error or refusal, 1 on any other failure, including a failed
 # fetch of the base ref and a tip no recorded image serves yet. A scenario
 # pass exits with dev-instance.sh's code. A rehearsal exits 0 only when both
-# the image build and the probe passed, and 1 when either failed.
+# the image build and the probe passed, 3 when a reviewer stop came before
+# the build, and 1 when the reviewer check, the build, or the probe failed.
 #
 # Bash 3.2 compatible (macOS /bin/bash). Needs jq, git, go, and lsof.
 set -euo pipefail
@@ -890,6 +900,35 @@ require_review_store() {
   exit 3
 }
 
+# require_review_lifetime: a rehearsal's Codex reviewer token outlasts the
+# image build, or this stops with the renewal command before the build;
+# exit 3 (#3967). probe-lineup -review-credential-only holds it to the
+# one-hour floor renew-codex guarantees, reading only the store. The
+# lineup probe's own ten-minute floor still applies after the build. The
+# rehearsal root's database never enrolled the reviewer, so the command
+# leaves <root> and <approved_recipe> for the root whose database did. Any
+# other failure of the check exits 1 with its log tail.
+require_review_lifetime() {
+  local command
+  [[ "$(setting '.agent_tree.review_harness // "codex_cli"')" == codex_cli ]] || return 0
+  say "checking that the reviewer's access token outlasts the image build (log: $logs/review-credential.err)"
+  "$freesided" probe-lineup -root "$root" -review-credential-only \
+    >"$logs/review-credential.json" 2>"$logs/review-credential.err" && return 0
+  tail -n 20 "$logs/review-credential.err" >&2
+  grep -q 'under the lifetime floor' "$logs/review-credential.err" ||
+    die "the reviewer's credential check failed before the image build; see $logs/review-credential.err"
+  command="freesided renew-codex -db <root>/daemon/freeside.db"
+  command+=" $(printf '%q ' -auth-identity "$(setting .agent_tree.review_auth_identity)" \
+    -auth-store-root "$(setting .review.input_root)" -auth-store "$(setting .review.auth_snapshot)")"
+  command+="-approved-recipe <approved_recipe>"
+  emit_head
+  say "the reviewer's access token must outlast the image build; renew it against the root whose database enrolled it"
+  say "(<root> and <approved_recipe> are that root's, which may be an earlier rehearsal root;" \
+    "docs/production-walkthrough.md, Recover Expired Reviewer Credentials), then rehearse again on a new root"
+  printf 'approval=codex_renewal: %s\n' "$command"
+  exit 3
+}
+
 approved_complete() {
   local approved="$root/daemon/onboard-approved.json"
   [[ -s "$approved" && "$(jq -r '.status // empty' "$approved" 2>/dev/null)" == complete ]]
@@ -1027,6 +1066,12 @@ if [[ "$rehearse" == true ]]; then
     tail -n 20 "$logs/verify-recipe.err" >&2
     die "$base_ref's tip $base_tip in $repo_checkout has no readable .freeside/verify.json, which onboarding would refuse too"
   }
+  # Both reviewer stops come before the build, so neither spends the
+  # attempt the build costs. This render pins the placeholder image, which
+  # neither check reads.
+  render_settings
+  require_review_store
+  require_review_lifetime
   say "building the project image at $base_tip and running its recipe proof (log: $logs/project-image.err)"
   "$build_dir/freeside-project-image" -db "$root/daemon/freeside.db" -repository "$repo" \
     -repository-id "$(jq -r '.repository.repository_id // empty' "$work/sources.json")" -commit "$base_tip" \
@@ -1043,7 +1088,6 @@ if [[ "$rehearse" == true ]]; then
   # images.agent is the built image; approved_recipe keeps the placeholder,
   # which probe-lineup doesn't read.
   render_settings
-  require_review_store
   say "probing the lineup on $image (one short call per launch; log: $logs/probe-lineup.err)"
   "$freesided" probe-lineup -root "$root" >"$logs/probe-lineup.json" 2>"$logs/probe-lineup.err" || {
     tail -n 20 "$logs/probe-lineup.err" >&2

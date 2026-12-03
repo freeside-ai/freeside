@@ -545,7 +545,8 @@ bash scripts/exit-root.sh --rehearse --pass <label> --template <real-run templat
 
 on the SHA the fixture pass and the real run use, with the real run's
 template. On a new root it fetches the template's `repository.base_ref`,
-builds `freesided` and `freeside-project-image` at `<sha>`, reads
+builds `freesided` and `freeside-project-image` at `<sha>`, checks the
+reviewer's credential (below), reads
 `.freeside/verify.json` at the fetched tip, and builds the project image
 with the same builder `freesided onboard -approve` runs, which runs the
 recipe's `project_image` commands that don't ask for history in the image
@@ -556,9 +557,25 @@ call copies the setup token into a probe container and exports it, the
 path `auth add` probes a new token on. Stdout carries `root=`, `image=`,
 `probe=` (the path of `lineup-probe.json`), and `rehearsal=passed` last;
 it exits 0 only when the build and the probe both pass, and 1 when either
-fails, with the failure's log tail. A Codex reviewer whose
-`review.auth_snapshot` doesn't exist stops it before the probe with
-`approval=codex_enrollment` and exit 3, as the other passes do.
+fails, with the failure's log tail.
+
+**The reviewer's credential.** A Codex reviewer's checks run before the
+image build, so neither stop spends the attempt the build costs (#3967).
+A reviewer whose `review.auth_snapshot` doesn't exist stops with
+`approval=codex_enrollment` and exit 3, as the other passes do. A reviewer
+whose access token has less than an hour left, checked by `freesided
+probe-lineup -review-credential-only`, stops with `approval=codex_renewal`
+and exit 3. Its `renew-codex` command leaves `<root>` and
+`<approved_recipe>` to fill in, because the rehearsal root never enrolled
+the reviewer: they are the root whose database did (an earlier rehearsal
+root, when the reviewer was enrolled from a rehearsal's
+`approval=codex_enrollment` stop) and that root's `approved_recipe`. Any
+other failure of the check, such as an input root that isn't private,
+exits 1 before the build with its log tail. Renew as
+[Recover Expired Reviewer Credentials](#recover-expired-reviewer-credentials)
+says, then rehearse again on a new root. An hour covers a long build and
+the probe's own ten-minute floor, which still refuses a token that aged
+during the build.
 
 - **The machine key.** The build pushes into its own loopback registry,
   `exit_root.rehearsal.local_registry_port` in the machine file, so it

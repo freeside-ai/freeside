@@ -397,8 +397,17 @@ func TestParseProbeLineupConfig(t *testing.T) {
 		t.Fatal("accepted a positional argument")
 	}
 	cfg, err := parseProbeLineupConfig([]string{"-root", "/r"}, &bytes.Buffer{})
-	if err != nil || cfg.ContainerBin != "container" || cfg.RigTokenFile != "" {
+	if err != nil || cfg.ContainerBin != "container" || cfg.RigTokenFile != "" || cfg.ReviewCredentialOnly {
 		t.Fatalf("cfg = %+v, err = %v", cfg, err)
+	}
+	cfg, err = parseProbeLineupConfig([]string{"-root", "/r", "-review-credential-only"}, &bytes.Buffer{})
+	if err != nil || !cfg.ReviewCredentialOnly {
+		t.Fatalf("cfg = %+v, err = %v", cfg, err)
+	}
+	if _, err := parseProbeLineupConfig(
+		[]string{"-root", "/r", "-review-credential-only", "-rig-token-file", "/r/rig"}, &bytes.Buffer{},
+	); err == nil || !strings.Contains(err.Error(), "-rig-token-file") {
+		t.Fatalf("err = %v; want the -rig-token-file refusal", err)
 	}
 }
 
@@ -543,5 +552,104 @@ func TestProbeLineupRefusesWhileADaemonHoldsTheRoot(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(stateRoot, lineupProbeRecordName)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a refused probe wrote %s: %v", lineupProbeRecordName, err)
+	}
+}
+
+// TestProbeLineupReviewCredentialOnly checks the rehearsal's early reviewer
+// check (#3967) through the command: it holds a Codex subscription token to
+// the one-hour floor, skips a Claude reviewer, starts no container (the
+// container CLI doesn't exist), writes no record, and never prints a token.
+func TestProbeLineupReviewCredentialOnly(t *testing.T) {
+	t.Parallel()
+	const refreshToken = "synthetic-refresh-token-3967"
+	for _, tc := range []struct {
+		name        string
+		claude      bool
+		expiresIn   time.Duration // zero writes no snapshot
+		wantErr     string
+		wantChecked bool
+	}{
+		{name: "an hour short", expiresIn: 30 * time.Minute, wantErr: "under the lifetime floor of 1h0m0s"},
+		{name: "enough lifetime", expiresIn: 3 * time.Hour, wantChecked: true},
+		{name: "missing snapshot", wantErr: "is not usable: input is not a regular file"},
+		{name: "claude reviewer", claude: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			stateRoot := filepath.Join(root, "daemon")
+			reviewRoot := filepath.Join(root, "review")
+			for _, dir := range []string{stateRoot, reviewRoot} {
+				if err := os.Mkdir(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			snapshot := filepath.Join(reviewRoot, "auth.json")
+			var accessToken string
+			if tc.expiresIn != 0 {
+				accessToken = commandCodexJWT(time.Now().UTC().Add(tc.expiresIn))
+				body, err := json.Marshal(map[string]any{
+					"OPENAI_API_KEY": nil,
+					"tokens": map[string]any{
+						"id_token": "operator-id", "access_token": accessToken, "refresh_token": refreshToken,
+					},
+					"last_refresh": time.Now().UTC().Format(time.RFC3339Nano),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(snapshot, body, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			settings := deputySettingsFixture(t)
+			review := settings["review"].(map[string]any)
+			review["input_root"], review["auth_snapshot"] = reviewRoot, snapshot
+			if tc.claude {
+				settings["agent_tree"].(map[string]any)["review_harness"] = "claude_code"
+				review["auth_mode"] = "setup_token"
+			}
+			_, body := writeDeputySettings(t, settings, 0o600)
+			if err := os.WriteFile(newDeputyPaths(stateRoot).Settings, body, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var stdout, stderr bytes.Buffer
+			err = runProbeLineupCommand(t.Context(), []string{
+				"-root", root, "-review-credential-only", "-container-bin", "/nonexistent/container",
+			}, &stdout, &stderr)
+			printed := stdout.String() + stderr.String()
+			if err != nil {
+				printed += err.Error()
+			}
+			for _, secret := range []string{accessToken, refreshToken} {
+				if secret != "" && strings.Contains(printed, secret) {
+					t.Fatalf("output carries a token: %s", printed)
+				}
+			}
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) ||
+					!strings.Contains(err.Error(), "freesided renew-codex") {
+					t.Fatalf("err = %v; want one naming %q and renew-codex", err, tc.wantErr)
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				var verdict reviewCredentialVerdict
+				if err := json.Unmarshal(stdout.Bytes(), &verdict); err != nil {
+					t.Fatalf("stdout %q: %v", stdout.String(), err)
+				}
+				if verdict.Checked != tc.wantChecked || verdict.LifetimeFloor != "1h0m0s" ||
+					(verdict.ExpiresAt != nil) != tc.wantChecked {
+					t.Fatalf("verdict = %+v", verdict)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(stateRoot, lineupProbeRecordName)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the credential check wrote %s: %v", lineupProbeRecordName, err)
+			}
+		})
 	}
 }

@@ -6758,6 +6758,7 @@ refusal surfaces only after a writer or reviewer has launched.
 
 ```sh
 freesided probe-lineup -root <state-root> [-rig-token-file <state-root>/daemon/rig-acquisition.json]
+freesided probe-lineup -root <state-root> -review-credential-only
 ```
 
 **What it runs.** It reads `<state-root>/daemon/settings.json` and makes one
@@ -6805,6 +6806,24 @@ few tokens plus whatever context the CLI adds, and a one-word answer plus
 any thinking at the probed effort. Per-call input and output tokens, and Claude's reported
 cost, are in each call's `usage`. The per-role cost has not been measured
 on a real lineup yet; `TestLiveProbeLineup` (opt-in, below) logs it.
+
+**Check only the reviewer credential.** `freesided probe-lineup -root
+<state-root> -review-credential-only` checks, without probing, that a Codex
+reviewer's access token outlasts an exit rehearsal's image build (#3967).
+It reads `review.auth_snapshot` through the derivation the deputy
+preflight's `codex_credentials` check uses and refuses an access token
+with less than one hour left, the floor `renew-codex` guarantees. It starts
+no container, makes no provider call, takes no lock, writes no
+`lineup-probe.json`, and refuses `-rig-token-file`. Stdout is one JSON
+object: `checked`, `harness`, `auth_mode`, `expires_at`, and
+`lifetime_floor`; it never carries a token. A reviewer on another harness
+has no expiry to check, so it prints `checked: false` and exits 0. A
+subscription token with less than the floor left exits 1 with an error
+naming the snapshot, its expiry, `under the lifetime floor`, and
+`renew-codex`; a missing or unreadable snapshot exits 1 with one naming the
+snapshot, `renew-codex`, and `enroll-codex`. The
+full probe's ten-minute floor still applies afterwards, to a token that
+aged in between.
 
 **Live test.** `FREESIDE_WARD_LIVE_TEST=1 go test ./cmd/freesided -run
 TestLiveProbeLineup -v` runs one probe per shape and logs its usage. It

@@ -620,9 +620,10 @@ A fix of Freeside itself is its own unit and starts by the owner's word.
 
 **Stops.** The session stops for these, because only a person can clear
 them: the budget is reached with no current ready record, an
-`approval=codex_enrollment` stop (after the image build, so it spent an
-attempt), a host that stays short of memory, a host without the `container`
-CLI or the machine file when there is no unit (a unit doesn't start there),
+`approval=codex_enrollment` or `approval=codex_renewal` stop (before the
+image build, so it spends no attempt), a host that stays short of memory,
+a host without the `container` CLI or the machine file when there is no
+unit (a unit doesn't start there),
 an input only the operator can change (a machine file `exit-root.sh`
 refuses, a credential the probe finds expired), a proof whose clauses the
 clause check refuses (it spends no attempt, and filling a field in is
@@ -954,8 +955,9 @@ machine key.
   the probe reads the token inside its container.
 - **A failure:** Prepare Without The Owner says what to file, record, and
   ask. Each root is single-use, so each attempt keeps its own record. An
-  `approval=codex_enrollment` stop is one of preparation's stops: its one
-  ask is the enrollment command the script prints.
+  `approval=codex_enrollment` or `approval=codex_renewal` stop is one of
+  preparation's stops: its one ask is the enrollment or renewal command
+  the script prints.
 - **Record it** in the ready record, which the Configuration rehearsal row
   of the run record links (`references/tracker-comment.md`). It screens
   the SHA before booking; it isn't a proof at the run's tip. When `main`
