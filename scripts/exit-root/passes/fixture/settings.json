@@ -5,7 +5,8 @@
     "base_ref": "main",
     "base_sha": "584dba6120ee6e126460438032c3189762603306",
     "allowed_paths": ["src/**", "test/**", "README.md"],
-    "project": "fixture"
+    "project": "fixture",
+    "writer_class": "fresh_vm_read_only_volume_handoff"
   },
   "manual_submission_config": "",
   "writers": {
