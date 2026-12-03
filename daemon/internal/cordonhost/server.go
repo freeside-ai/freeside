@@ -34,6 +34,7 @@ type served interface {
 	DeviceHold(context.Context, string) (*cordon.DeviceHold, error)
 	Leftovers(context.Context) (cordon.Leftovers, error)
 	RequestCancellation(context.Context, string) error
+	SendMessage(context.Context, string, int64, string, string) error
 	Recover(context.Context, cordon.RecoverRequest) (cordon.RecoveryResult, error)
 	Export(context.Context, cordon.ExportRequest) (cordon.ExportResult, error)
 	RecoverCheck(context.Context, cordon.CheckRecoverRequest) (cordon.CheckResult, error)
@@ -82,7 +83,8 @@ type ServedClass struct {
 // reports a run's end only once the backend proved it, and streams an
 // export only once the backend's Export, which refuses a run with no end
 // record, wrote it. A client that disconnects leaves its launch or check
-// running; only a cancel frame cancels it.
+// running; only a cancel frame cancels it. An operator's message goes to
+// the backend alone, and its text is never logged.
 type Server struct {
 	build string
 	// launcher is the name every hello gives this process (Hello.Launcher).
@@ -417,7 +419,7 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 		staged, refusal = s.receiveCheck(c.conn, req.Check)
 	case kindHello, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation, kindRecover,
 		kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold,
-		kindLeftovers, kindReply:
+		kindLeftovers, kindMessage, kindReply:
 		// No seed follows these.
 	}
 	if refusal != nil {
@@ -462,6 +464,8 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 		return s.leftovers(ctx), ""
 	case kindRequestCancellation:
 		return refuse(s.backend.RequestCancellation(ctx, req.RunID)), ""
+	case kindMessage:
+		return refuse(s.message(ctx, req.Message)), ""
 	case kindReleaseFinished:
 		return refuse(s.backend.ReleaseFinished(ctx, req.RunIDs)), ""
 	case kindFull:
@@ -471,6 +475,17 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 	case kindHello, kindCancel, kindRecord, kindRecorded, kindReply:
 	}
 	return refuse(fmt.Errorf("%w: a %s frame is not a request", ErrProtocol, req.Kind)), ""
+}
+
+// message hands an operator's message to the cordoned backend, which keeps
+// every class's inbox: they share one runs root. The backend checks the
+// command ID only for being there, so the daemon's bound is checked here.
+// The client leaving cancels ctx, which leaves a waiting message waiting.
+func (s *Server) message(ctx context.Context, m *messageBody) error {
+	if len(m.CommandID) > domain.MaxOperatorMessageCommandIDBytes {
+		return fmt.Errorf("%w: a command id of %d bytes", ErrProtocol, len(m.CommandID))
+	}
+	return s.backend.SendMessage(ctx, m.RunID, m.Ordinal, m.CommandID, m.Text)
 }
 
 // serving returns the backend that launches class, or the refusal of a

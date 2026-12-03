@@ -52,10 +52,19 @@
 //     tail of the command's output, the command's own untrusted bytes, at
 //     most the request's bound, which is at most MaxCheckOutputBytes so it
 //     fits the end's one frame. A check's recovery never exports.
+//   - A message frame carries an operator's message to a run (its run,
+//     ordinal, command ID, and text) to the cordoned backend's inbox, which
+//     every class's runs share. The reply is empty once the run took it.
+//     The client refuses, without dialing, a message the backend would
+//     refuse for its shape, text that isn't valid UTF-8 among them, since
+//     JSON would cross it rewritten. Neither side logs the text or puts it
+//     in an error.
 //   - A refusal crosses as a code, and the client rebuilds the backend's
 //     error from it: ErrDetached, ErrRunEndUnproven, ErrNoRun, ErrCanceled,
 //     ErrWorktreeReplaced, export.ErrLinkedFile, ErrNotExportable,
-//     ErrNoEndRecord, ErrBinaryReplaced, a *ScanRefusalError with a
+//     ErrNoEndRecord, ErrBinaryReplaced, a message's ErrRunEnded,
+//     ErrInputClosed, ErrNotStreamed, ErrNotTaken, and ErrNotStarted, a
+//     *ScanRefusalError with a
 //     reason of the client's own (the host's names an item of the export),
 //     a *BlockedError for the run requested, and a *ConformanceFailure
 //     with its check and reason, joined with ErrConformanceRecord when its
@@ -111,7 +120,9 @@
 // A client that leaves mid-launch or mid-check, as a daemon shutting down
 // does, leaves the run running: only a cancel frame cancels a launch or a
 // check, and a restarted daemon recovers the run. Every other operation ends when its client
-// leaves. The suite's records cross on the connection whose operation runs
+// leaves. A message is one: its client leaving leaves the message waiting
+// for the next offer, and the client's error wraps none of the refusals,
+// so the daemon keeps the message to offer again. The suite's records cross on the connection whose operation runs
 // the pass (ConnectionRecorder), found through the context the suite keeps
 // values from, so a pre-job probe's withdrawal crosses on its launch's
 // connection. The client checks a record against the hello's digest for

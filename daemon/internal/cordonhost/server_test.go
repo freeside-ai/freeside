@@ -63,6 +63,7 @@ type fakeServed struct {
 	full         func(context.Context) error
 	hold         func(context.Context, string) (*cordon.DeviceHold, error)
 	leftovers    func(context.Context) (cordon.Leftovers, error)
+	message      func(ctx context.Context, runID string, ordinal int64, commandID, text string) error
 	// facts, when set, replace a host's that holds no approval.
 	facts func() (cordon.HostFacts, error)
 
@@ -99,6 +100,10 @@ func (f *fakeServed) Leftovers(ctx context.Context) (cordon.Leftovers, error) {
 	return f.leftovers(ctx)
 }
 func (f *fakeServed) RequestCancellation(context.Context, string) error { return nil }
+func (f *fakeServed) SendMessage(ctx context.Context, runID string, ordinal int64, commandID, text string) error {
+	return f.message(ctx, runID, ordinal, commandID, text)
+}
+
 func (f *fakeServed) Recover(ctx context.Context, req cordon.RecoverRequest) (cordon.RecoveryResult, error) {
 	return f.recover(ctx, req)
 }
@@ -1053,14 +1058,156 @@ func TestAwakeHolderHoldsWhileAnyWorkRuns(t *testing.T) {
 	}
 }
 
-// TestClientRefusesAMessageAsNotStreamed: until the protocol carries a
-// message (#3702), the client refuses one without dialing, as a refusal
-// the gate settles not_streamed rather than an error it would retry.
-func TestClientRefusesAMessageAsNotStreamed(t *testing.T) {
+// TestServedMessageReachesTheBackend shows a client's message reaches the
+// launcher's backend unchanged and returns once it is taken, and a refusal
+// returns as the backend's sentinel (TestRefusalsCrossAsTheBackendsErrors
+// covers each one). The text stays out of the launcher's log and the
+// client's error.
+func TestServedMessageReachesTheBackend(t *testing.T) {
 	t.Parallel()
-	err := (&Client{}).SendMessage(t.Context(), "run-1", 1, "cmd-1", "steer")
-	if !errors.Is(err, ErrMessageUnsupported) || !errors.Is(err, cordon.ErrNotStreamed) {
-		t.Fatalf("SendMessage = %v, want ErrMessageUnsupported wrapping cordon.ErrNotStreamed", err)
+	const text = "keep going, but leave the tests alone"
+	type sent struct {
+		runID     string
+		ordinal   int64
+		commandID string
+		text      string
+	}
+	var mu sync.Mutex
+	var got []sent
+	refuse := false
+	backend := &fakeServed{digest: digestOf("config"), message: func(_ context.Context, runID string, ordinal int64, commandID, text string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, sent{runID, ordinal, commandID, text})
+		if refuse {
+			return fmt.Errorf("%w: %s", cordon.ErrNotTaken, runID)
+		}
+		return nil
+	}}
+	s := serve(t, "build", backend)
+	c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	if err := c.SendMessage(t.Context(), "run-1", 2, "cmd-2", text); err != nil {
+		t.Fatalf("SendMessage = %v", err)
+	}
+	mu.Lock()
+	refuse = true
+	mu.Unlock()
+	err := c.SendMessage(t.Context(), "run-1", 3, "cmd-3", text)
+	if !errors.Is(err, cordon.ErrNotTaken) {
+		t.Fatalf("a refused SendMessage = %v, want cordon.ErrNotTaken", err)
+	}
+	if strings.Contains(err.Error(), text) {
+		t.Fatalf("the refusal names the text: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	want := []sent{{"run-1", 2, "cmd-2", text}, {"run-1", 3, "cmd-3", text}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("the backend got %+v, want %+v", got, want)
+	}
+	if strings.Contains(s.log.String(), text) {
+		t.Fatal("the launcher logged a message's text")
+	}
+}
+
+// TestALeftMessageEndsOnTheLauncher shows a client that leaves before the
+// reply returns an error that settles nothing, so the daemon keeps the
+// message to offer again, and the launcher's backend sees its context end,
+// which leaves a waiting message waiting.
+func TestALeftMessageEndsOnTheLauncher(t *testing.T) {
+	t.Parallel()
+	waiting, ended := make(chan struct{}), make(chan struct{})
+	backend := &fakeServed{digest: digestOf("config"), message: func(ctx context.Context, _ string, _ int64, _, _ string) error {
+		close(waiting)
+		<-ctx.Done()
+		close(ended)
+		return ctx.Err()
+	}}
+	s := serve(t, "build", backend)
+	c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		<-waiting
+		cancel()
+	}()
+	err := c.SendMessage(ctx, "run-1", 1, "cmd-1", "steer here")
+	if err == nil {
+		t.Fatal("SendMessage returned nil for a client that left")
+	}
+	for _, refusal := range messageRefusals {
+		if errors.Is(err, refusal) {
+			t.Fatalf("SendMessage = %v, which settles the message", err)
+		}
+	}
+	select {
+	case <-ended:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the launcher's backend never saw the client leave")
+	}
+}
+
+// TestClientRefusesAMalformedMessageWithoutDialing shows the client refuses
+// what the backend would refuse for its shape before it connects, with an
+// error the daemon leaves recorded, and the launcher refuses a command ID
+// over the daemon's bound that a client let past.
+func TestClientRefusesAMalformedMessageWithoutDialing(t *testing.T) {
+	t.Parallel()
+	backend := &fakeServed{digest: digestOf("config"), message: func(context.Context, string, int64, string, string) error {
+		t.Error("a malformed message reached the backend")
+		return nil
+	}}
+	s := serve(t, "build", backend)
+	c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	longID := strings.Repeat("c", domain.MaxOperatorMessageCommandIDBytes+1)
+	for name, m := range map[string]messageBody{
+		"run id":           {RunID: "../run-1", Ordinal: 1, CommandID: "cmd-1", Text: "steer here"},
+		"zero ordinal":     {RunID: "run-1", Ordinal: 0, CommandID: "cmd-1", Text: "steer here"},
+		"empty command id": {RunID: "run-1", Ordinal: 1, CommandID: "", Text: "steer here"},
+		"long command id":  {RunID: "run-1", Ordinal: 1, CommandID: longID, Text: "steer here"},
+		"empty text":       {RunID: "run-1", Ordinal: 1, CommandID: "cmd-1", Text: ""},
+		"long text":        {RunID: "run-1", Ordinal: 1, CommandID: "cmd-1", Text: strings.Repeat("steer here", cordon.MaxMessageBytes/10+1)},
+		"invalid utf-8":    {RunID: "run-1", Ordinal: 1, CommandID: "cmd-1", Text: "keep \xff going"},
+	} {
+		err := c.SendMessage(t.Context(), m.RunID, m.Ordinal, m.CommandID, m.Text)
+		if err == nil {
+			t.Errorf("%s: SendMessage was accepted", name)
+			continue
+		}
+		for _, refusal := range messageRefusals {
+			if errors.Is(err, refusal) {
+				t.Errorf("%s: SendMessage = %v, which settles the message", name, err)
+			}
+		}
+		if m.Text != "" && strings.Contains(err.Error(), m.Text) {
+			t.Errorf("%s: the refusal names the text", name)
+		}
+	}
+	if got := s.kinds(); len(got) != 0 {
+		t.Fatalf("the client sent %v for a malformed message", got)
+	}
+
+	conn, err := net.Dial("unix", s.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if err := conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []frame{
+		{Kind: kindHello, Hello: &helloBody{Build: "build"}},
+		{Kind: kindMessage, Message: &messageBody{RunID: "run-1", Ordinal: 1, CommandID: longID, Text: "t"}},
+	} {
+		if err := writeFrame(conn, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := readFrame(conn, true); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := readFrame(conn, false)
+	if err != nil || reply.Reply == nil || reply.Reply.Error == nil || reply.Reply.Error.Code != codeInternal {
+		t.Fatalf("the launcher's reply = %+v, %v, want an internal refusal", reply.Reply, err)
 	}
 }
 

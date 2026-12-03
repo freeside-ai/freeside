@@ -23,12 +23,6 @@ var (
 	// refusing each other at the hello. The protocol's version is the
 	// build's, so neither reads anything the other sends after it.
 	ErrBuildMismatch = errors.New("cordonhost: the client and the launcher are different builds")
-	// ErrMessageUnsupported is the client's refusal of an operator's
-	// message: the protocol carries none yet (#3702). It wraps
-	// cordon.ErrNotStreamed, so the gate settles the message refused as
-	// not_streamed rather than leaving it to be offered again at every
-	// start.
-	ErrMessageUnsupported = fmt.Errorf("cordonhost: the launcher takes no message yet: %w", cordon.ErrNotStreamed)
 	// ErrNoAnswer is a suite the launcher didn't answer for: the connection
 	// failed before its reply, so the pass or probe may not have ended.
 	ErrNoAnswer = errors.New("cordonhost: the launcher gave no answer")
@@ -95,19 +89,22 @@ const (
 	kindProbeBeforeJob      kind = "probe_before_job"
 	kindDeviceHold          kind = "device_hold"
 	kindLeftovers           kind = "leftovers"
+	kindMessage             kind = "message"
 	kindReply               kind = "reply"
 )
 
 // allKinds is the single registration point for kind.
 var allKinds = []kind{
 	kindHello, kindLaunch, kindCheck, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation,
-	kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold, kindLeftovers, kindReply,
+	kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold, kindLeftovers, kindMessage,
+	kindReply,
 }
 
 func (k kind) valid() bool {
 	switch k {
 	case kindHello, kindLaunch, kindCheck, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation,
-		kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold, kindLeftovers, kindReply:
+		kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold, kindLeftovers,
+		kindMessage, kindReply:
 		return true
 	default:
 		return false
@@ -131,6 +128,7 @@ type frame struct {
 	RunnerClass domain.RunnerBackendClass `json:"runner_class,omitempty"`
 	Record      *recordBody               `json:"record,omitempty"`
 	Recorded    *recordedBody             `json:"recorded,omitempty"`
+	Message     *messageBody              `json:"message,omitempty"`
 	Reply       *replyBody                `json:"reply,omitempty"`
 }
 
@@ -224,6 +222,17 @@ func requestClass(wire domain.RunnerBackendClass) domain.RunnerBackendClass {
 type recoverCheckBody struct {
 	RunID          string `json:"run_id"`
 	MaxOutputBytes int64  `json:"max_output_bytes"`
+}
+
+// messageBody is an operator's message to a run's agent: the request
+// cordon.Backend.SendMessage takes. The launcher answers with an empty
+// reply once the run took it, or with the backend's refusal. Text is the
+// operator's own words; neither side logs it or puts it in an error.
+type messageBody struct {
+	RunID     string `json:"run_id"`
+	Ordinal   int64  `json:"ordinal"`
+	CommandID string `json:"command_id"`
+	Text      string `json:"text"`
 }
 
 // exportRequestBody is an export's request, and a recovery's, which
@@ -346,6 +355,8 @@ func fieldsOf(k kind) []string {
 		return []string{"reply"}
 	case kindFull, kindProbeBeforeJob:
 		return []string{"runner_class"}
+	case kindMessage:
+		return []string{"message"}
 	case kindCancel, kindLeftovers:
 		return nil
 	}
@@ -369,6 +380,7 @@ func (f frame) present() []string {
 		{"runner_class", f.RunnerClass != ""},
 		{"record", f.Record != nil},
 		{"recorded", f.Recorded != nil},
+		{"message", f.Message != nil},
 		{"reply", f.Reply != nil},
 	} {
 		if field.set {
@@ -467,6 +479,11 @@ const (
 	codeBuildMismatch    errorCode = "build_mismatch"
 	codeDesktopBusy      errorCode = "desktop_busy"
 	codeBinaryReplaced   errorCode = "binary_replaced"
+	codeRunEnded         errorCode = "run_ended"
+	codeInputClosed      errorCode = "input_closed"
+	codeNotStreamed      errorCode = "not_streamed"
+	codeNotTaken         errorCode = "not_taken"
+	codeNotStarted       errorCode = "not_started"
 	codeInternal         errorCode = "internal"
 )
 
@@ -474,14 +491,16 @@ const (
 var allErrorCodes = []errorCode{
 	codeDetached, codeBlocked, codeRunEndUnproven, codeNoRun, codeConformance, codeCanceled,
 	codeWorktreeReplaced, codeLinkedFile, codeNotExportable, codeNoEndRecord, codeScanRefused,
-	codeBuildMismatch, codeDesktopBusy, codeBinaryReplaced, codeInternal,
+	codeBuildMismatch, codeDesktopBusy, codeBinaryReplaced, codeRunEnded, codeInputClosed, codeNotStreamed,
+	codeNotTaken, codeNotStarted, codeInternal,
 }
 
 func (c errorCode) valid() bool {
 	switch c {
 	case codeDetached, codeBlocked, codeRunEndUnproven, codeNoRun, codeConformance, codeCanceled,
 		codeWorktreeReplaced, codeLinkedFile, codeNotExportable, codeNoEndRecord, codeScanRefused,
-		codeBuildMismatch, codeDesktopBusy, codeBinaryReplaced, codeInternal:
+		codeBuildMismatch, codeDesktopBusy, codeBinaryReplaced, codeRunEnded, codeInputClosed, codeNotStreamed,
+		codeNotTaken, codeNotStarted, codeInternal:
 		return true
 	default:
 		return false
@@ -540,6 +559,16 @@ func encodeError(err error) *wireError {
 		w.Code = codeDesktopBusy
 	case errors.Is(err, cordon.ErrBinaryReplaced):
 		w.Code = codeBinaryReplaced
+	case errors.Is(err, cordon.ErrRunEnded):
+		w.Code = codeRunEnded
+	case errors.Is(err, cordon.ErrInputClosed):
+		w.Code = codeInputClosed
+	case errors.Is(err, cordon.ErrNotStreamed):
+		w.Code = codeNotStreamed
+	case errors.Is(err, cordon.ErrNotTaken):
+		w.Code = codeNotTaken
+	case errors.Is(err, cordon.ErrNotStarted):
+		w.Code = codeNotStarted
 	}
 	w.RecordNotWritten = errors.Is(err, cordon.ErrConformanceRecord)
 	return w
@@ -594,6 +623,16 @@ func decodeError(w *wireError, runID string) error {
 		err = fmt.Errorf("%w: %w", ErrDesktopBusy, host)
 	case codeBinaryReplaced:
 		err = fmt.Errorf("%w: %w", cordon.ErrBinaryReplaced, host)
+	case codeRunEnded:
+		err = fmt.Errorf("%w: %w", cordon.ErrRunEnded, host)
+	case codeInputClosed:
+		err = fmt.Errorf("%w: %w", cordon.ErrInputClosed, host)
+	case codeNotStreamed:
+		err = fmt.Errorf("%w: %w", cordon.ErrNotStreamed, host)
+	case codeNotTaken:
+		err = fmt.Errorf("%w: %w", cordon.ErrNotTaken, host)
+	case codeNotStarted:
+		err = fmt.Errorf("%w: %w", cordon.ErrNotStarted, host)
 	case codeInternal:
 		err = host
 	}

@@ -54,6 +54,7 @@ type seam interface {
 	Export(context.Context, cordon.ExportRequest) (cordon.ExportResult, error)
 	AuthenticateReleasedExport(ctx context.Context, runID, dir string) error
 	RecoverCheck(context.Context, cordon.CheckRecoverRequest) (cordon.CheckResult, error)
+	SendMessage(ctx context.Context, runID string, ordinal int64, commandID, text string) error
 	Detach()
 }
 
@@ -216,6 +217,50 @@ func TestTheSeamsKeepOneContract(t *testing.T) {
 					t.Fatalf("AuthenticateReleasedExport: %v", err)
 				}
 				requireSurvivorsDead(t, cfg, "detached")
+			})
+			t.Run("message", func(t *testing.T) {
+				t.Parallel()
+				cfg := cordon.HostConfig(t)
+				seams := open(t, cfg, moduleSeeder{})
+				first := seams()
+				type outcome struct {
+					got cordon.LaunchResult
+					err error
+				}
+				done := make(chan outcome, 1)
+				go func() {
+					got, err := first.Launch(t.Context(), cordon.HostRequest("steer", "the prompt", "steer"))
+					done <- outcome{got, err}
+				}()
+				awaitContent(t, cordon.Transcript(cfg, "steer"), `got "the prompt"`)
+				// The second seam is a restarted daemon offering the same
+				// message again, which settles from the run's files.
+				for _, s := range []seam{first, seams()} {
+					if err := s.SendMessage(t.Context(), "steer", 1, "cmd-1", "keep going"); err != nil {
+						t.Fatalf("SendMessage 1: %v", err)
+					}
+				}
+				if err := first.SendMessage(t.Context(), "steer", 2, "cmd-2", "end turn"); err != nil {
+					t.Fatalf("SendMessage 2: %v", err)
+				}
+				r := <-done
+				if r.err != nil || r.got.EndedBy != cordon.EndedByExited || r.got.ExitCode != 0 {
+					t.Fatalf("Launch = %+v, %v; want a clean exit", r.got, r.err)
+				}
+				// A clean run's transcript stays on the launcher's side, so
+				// it's read from the runs root both seams share.
+				transcript, err := os.ReadFile(cordon.Transcript(cfg, "steer"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := "got \"the prompt\"\ngot \"keep going\"\ngot \"end turn\"\n" +
+					`{"subtype":"success","type":"result","is_error":false}` + "\neof\n"
+				if string(transcript) != want {
+					t.Fatalf("transcript = %q, want %q", transcript, want)
+				}
+				if err := first.SendMessage(t.Context(), "steer", 3, "cmd-3", "too late"); !errors.Is(err, cordon.ErrRunEnded) {
+					t.Fatalf("SendMessage after the end = %v, want ErrRunEnded", err)
+				}
 			})
 			t.Run("check output", func(t *testing.T) {
 				t.Parallel()
@@ -872,6 +917,19 @@ func readPids(t *testing.T, path string) []int {
 		pids = append(pids, pid)
 	}
 	return pids
+}
+
+// awaitContent waits for the file at path to hold want.
+func awaitContent(t *testing.T, path, want string) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		if body, err := os.ReadFile(path); err == nil && strings.Contains(string(body), want) { //nolint:gosec // G304: a file under the test's own runs root
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("%s never held %q", path, want)
 }
 
 func awaitFile(t *testing.T, path string) {
