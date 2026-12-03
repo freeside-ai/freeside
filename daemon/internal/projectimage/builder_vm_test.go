@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -68,7 +69,7 @@ func TestAnOperatorsBuildLeavesTheBuilderAlone(t *testing.T) {
 	runner := &recordingRunner{builder: builderVM{state: "running"}}
 	spec := testBuildSpec()
 	spec.BuildProxy = "http://192.168.64.1:53536"
-	if err := (appleBackend{containerPath: "container", runner: runner}).Build(t.Context(), spec); err != nil {
+	if err := (appleBackend{containerPath: "container", runner: runner, registryLockDir: t.TempDir()}).Build(t.Context(), spec); err != nil {
 		t.Fatal(err)
 	}
 	if len(runner.builder.calls) != 0 || runner.builder.state != "running" {
@@ -226,30 +227,34 @@ func (r builderActor) Run(_ context.Context, spec commandSpec) (commandOutput, e
 	return commandOutput{}, nil
 }
 
-// TestBuildsAndRecoveryTakeTurnsOnTheBuilder: two builds and a recovery at
-// once each run their builder commands, from the builder's start to its
-// proved stop and recovery's stop, in one run of the log that no other
-// actor's command interrupts, so no stop ever ends another build's builder.
+// TestBuildsAndRecoveryTakeTurnsOnTheBuilder: two managed builds, an
+// operator's build, and a recovery at once each run their builder commands,
+// from a managed build's start to its proved stop, an operator's whole
+// `container build`, and recovery's stop, in one run of the log that no
+// other actor's command interrupts, so no stop ever ends another build.
 func TestBuildsAndRecoveryTakeTurnsOnTheBuilder(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		shared := &sharedBuilderRunner{}
 		lockDir := t.TempDir()
-		backend := func(name string) appleBackend {
+		backend := func(name string, manage bool) appleBackend {
 			return appleBackend{
 				containerPath: "container", runner: builderActor{shared: shared, name: name},
-				registryLockDir: lockDir, manageBuilder: true,
+				registryLockDir: lockDir, manageBuilder: manage,
 			}
 		}
 		spec := testBuildSpec()
 		spec.BuildProxy = "http://192.168.64.1:53536"
 		var wg sync.WaitGroup
-		errs := make(chan error, 6)
+		errs := make(chan error, 8)
 		for round := range 2 {
 			for _, name := range []string{"build-a", "build-b"} {
-				wg.Go(func() { errs <- backend(fmt.Sprint(name, round)).Build(t.Context(), spec) })
+				wg.Go(func() { errs <- backend(fmt.Sprint(name, round), true).Build(t.Context(), spec) })
 			}
-			wg.Go(func() { errs <- backend(fmt.Sprint("recovery", round)).recoverBuild(t.Context(), "image-build-1") })
+			wg.Go(func() { errs <- backend(fmt.Sprint("operator", round), false).Build(t.Context(), spec) })
+			wg.Go(func() {
+				errs <- backend(fmt.Sprint("recovery", round), true).recoverBuild(t.Context(), "image-build-1")
+			})
 		}
 		wg.Wait()
 		close(errs)
@@ -268,10 +273,124 @@ func TestBuildsAndRecoveryTakeTurnsOnTheBuilder(t *testing.T) {
 			}
 			seen[name] = true
 		}
-		if len(seen) != 6 {
-			t.Fatalf("actors in the log = %v, want all six", seen)
+		if len(seen) != 8 {
+			t.Fatalf("actors in the log = %v, want all eight", seen)
 		}
 	})
+}
+
+// TestAnOperatorsBuildHoldsTheTurnForItsBuild: while an operator's build
+// runs its `container build`, it holds the builder's turn, so a managed
+// build whose TurnBusy gives up fails at once and touches no builder. Once
+// the operator's build returns, the managed build starts, builds, and proves
+// its stop.
+func TestAnOperatorsBuildHoldsTheTurnForItsBuild(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		lockDir := t.TempDir()
+		spec := testBuildSpec()
+		spec.BuildProxy = "http://192.168.64.1:53536"
+		building, finish := make(chan struct{}), make(chan struct{})
+		operator := appleBackend{containerPath: "container", registryLockDir: lockDir, runner: &recordingRunner{
+			run: func(commandSpec) (commandOutput, error) {
+				close(building)
+				<-finish
+				return commandOutput{}, nil
+			},
+		}}
+		operatorDone := make(chan error, 1)
+		go func() { operatorDone <- operator.Build(t.Context(), spec) }()
+		<-building
+
+		giveUp := errors.New("the lane never waits")
+		daemonRunner := &recordingRunner{builder: builderVM{state: "running"}}
+		daemon := appleBackend{containerPath: "container", runner: daemonRunner, registryLockDir: lockDir, manageBuilder: true}
+		ctx := WithTurnBusy(t.Context(), func() (func(), error) { return nil, giveUp })
+		if err := daemon.Build(ctx, spec); !errors.Is(err, giveUp) {
+			t.Fatalf("Build beside an operator's build = %v, want %v", err, giveUp)
+		}
+		if len(daemonRunner.builder.calls) != 0 || len(daemonRunner.specs) != 0 {
+			t.Fatalf("a build that gave up ran builder calls %q and commands %q", daemonRunner.builder.calls, daemonRunner.specs)
+		}
+
+		close(finish)
+		if err := <-operatorDone; err != nil {
+			t.Fatal(err)
+		}
+		if err := daemon.Build(ctx, spec); err != nil {
+			t.Fatalf("Build after the operator's build = %v", err)
+		}
+		if daemonRunner.builder.state != "stopped" || len(daemonRunner.specs) != 1 {
+			t.Fatalf("builder %q, commands %q; want one build and a proved stop", daemonRunner.builder.state, daemonRunner.specs)
+		}
+	})
+}
+
+// TestAWaitingOperatorsBuildSaysSo: an operator's build that meets a held
+// builder turn writes one line saying it waits to its step's output and runs
+// nothing until the turn is free, then builds. A build whose TurnBusy gives
+// up writes nothing.
+func TestAWaitingOperatorsBuildSaysSo(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		lockDir := t.TempDir()
+		holder := appleBackend{containerPath: "container", runner: &recordingRunner{}, registryLockDir: lockDir}
+		release, err := holder.acquireBuilderTurn(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		shared := &sharedBuilderRunner{}
+		backend := appleBackend{
+			containerPath: "container", runner: builderActor{shared: shared, name: "operator"}, registryLockDir: lockDir,
+		}
+		spec := testBuildSpec()
+		spec.BuildProxy = "http://192.168.64.1:53536"
+
+		gaveUp := make(lineWriter, 4)
+		spec.Output = gaveUp
+		giveUp := errors.New("give up")
+		ctx := WithTurnBusy(t.Context(), func() (func(), error) { return nil, giveUp })
+		if err := backend.Build(ctx, spec); !errors.Is(err, giveUp) {
+			t.Fatalf("Build beside a held turn = %v, want %v", err, giveUp)
+		}
+		if len(gaveUp) != 0 {
+			t.Fatalf("a build that gave up wrote %d lines", len(gaveUp))
+		}
+
+		waited := make(lineWriter, 4)
+		spec.Output = waited
+		done := make(chan error, 1)
+		go func() { done <- backend.Build(t.Context(), spec) }()
+		time.Sleep(60 * time.Millisecond)
+		synctest.Wait()
+		shared.mu.Lock()
+		early := len(shared.log)
+		shared.mu.Unlock()
+		if len(waited) != 1 || early != 0 {
+			t.Fatalf("a waiting build wrote %d lines and ran %d builder commands; want one line and none", len(waited), early)
+		}
+		if line := <-waited; !strings.Contains(line, "waiting for another build") {
+			t.Fatalf("waiting line = %q", line)
+		}
+		if err := release(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if len(waited) != 0 || len(shared.log) != 2 {
+			t.Fatalf("after the wait: %d more lines, builder log %q; want none and one build", len(waited), shared.log)
+		}
+	})
+}
+
+// lineWriter hands each write to a channel, so a test reads a build's
+// output without racing the goroutine that writes it.
+type lineWriter chan string
+
+func (w lineWriter) Write(p []byte) (int, error) {
+	w <- string(p)
+	return len(p), nil
 }
 
 // TestABusyBuilderTurnIsAnsweredByTheCaller: while another holds the

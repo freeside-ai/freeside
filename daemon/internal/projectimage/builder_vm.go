@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -72,16 +73,30 @@ func turnBusy(ctx context.Context) TurnBusy {
 	return waitForLease
 }
 
+// announceTurnWait wraps busy so a build that is about to wait for the
+// builder's turn first writes one line saying so to output, its build step's
+// log. A busy answer that gives up passes through and writes nothing.
+func announceTurnWait(busy TurnBusy, output io.Writer) TurnBusy {
+	return func() (func(), error) {
+		resume, err := busy()
+		if err == nil && output != nil {
+			_, _ = fmt.Fprintln(output, "waiting for another build on this host to finish with the image builder")
+		}
+		return resume, err
+	}
+}
+
 // acquireBuilderTurn takes the builder VM's turn, a host file lease every
-// build that manages the builder (ManageBuilder: the daemon's and the
-// deputy's) takes from before its `container builder start` until its stop
-// is proved, and recovery takes around its stop. Apple container runs one
-// builder VM per host user, and a managed build stops it once it returns, so
-// without the turn the first of two builds to finish would stop the other's
-// builder. A build that leaves the VM alone (`onboard`,
-// freeside-project-image, a hand-run `container build`) takes no turn, so a
-// managed build's stop can still end that build's builder, as it could
-// before the turn. The returned func releases the turn.
+// build takes for its `container build`, and recovery takes around its stop.
+// Apple container runs one builder VM per host user, and a managed build
+// (ManageBuilder: the daemon's, the deputy's, and in-daemon onboarding's)
+// stops it once it returns, so without the turn a managed build's stop would
+// end whatever build was running in it. A managed build holds the turn from
+// before its `container builder start` until its stop is proved. An
+// operator's build (standalone `freesided onboard`, freeside-project-image)
+// holds it for its `container build` alone and never starts or stops the VM.
+// A hand-run `container build` takes no turn, so a managed build's stop can
+// still end it. The returned func releases the turn.
 func (a appleBackend) acquireBuilderTurn(ctx context.Context) (func() error, error) {
 	dir, err := a.leaseDir()
 	if err != nil {

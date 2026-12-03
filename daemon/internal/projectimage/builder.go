@@ -164,7 +164,9 @@ type Options struct {
 	// and stops it, proved stopped, after, so a daemon build's reservation
 	// names the builder's memory and no VM outlives the build. The daemon
 	// sets it; an operator's build leaves the builder to `container build`,
-	// so it never stops a builder a daemon build is using.
+	// so it never stops a builder a daemon build is using. Every build takes
+	// the builder's turn, so a daemon build's stop never ends an operator's
+	// build either.
 	ManageBuilder bool
 	// LogDir, when set, turns on full logs: each build writes every command
 	// step's whole output and a timing record to its own directory under
