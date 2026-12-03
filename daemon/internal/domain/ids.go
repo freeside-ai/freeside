@@ -31,6 +31,8 @@ type (
 	WaiverID            string
 	IntakeOccurrenceID  string
 	ExecutionHostID     string
+	ControlPlaneID      string
+	EnrolledHostID      string
 )
 
 // DaemonHostID names the execution host the daemon itself runs on, whichever

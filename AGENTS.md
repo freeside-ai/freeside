@@ -951,6 +951,11 @@ lists only the names resolved against it. All under `daemon/`:
   repair refusal, or a recorded bump occurrence and, on write, the fixed
   text), and `internal/engine/task_submission.go` (lets only the
   image-repair task past the writer-image readiness check).
+- **Control-plane seat:** `internal/domain/control_plane_seat.go`
+  (validates the untrusted remote head and decides whether this host holds
+  the control plane's one seat, at which epoch, and what is durable:
+  implicitly in `standalone`, and only against a freshly observed remote
+  head in `portable`).
 - **Client authority:** `internal/signet/device.go` (the paired-device
   bearer check), `internal/signet/http.go` (where requests meet it),
   `internal/signet/pairing.go`, `internal/signet/secret.go`,

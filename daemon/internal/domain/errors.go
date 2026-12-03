@@ -716,6 +716,25 @@ var (
 	ErrInvalidCordonedLaunchHold     = errors.New("cordoned launch hold names no host, or repeats or misorders one")
 )
 
+// Control-plane record errors (issue #265).
+var (
+	ErrInvalidControlPlane = errors.New("control plane record is invalid")
+	ErrInvalidEnrolledHost = errors.New("enrolled host record is invalid")
+	ErrEnrolledHostExists  = errors.New("an enrolled host with this id or public key already exists")
+)
+
+// Control-plane seat errors (issue #265): an invalid remote head, and each
+// reason ControlPlane.Seat grants no seat.
+var (
+	ErrInvalidRemoteHead     = errors.New("remote head is invalid")
+	ErrSeatHeadInStandalone  = errors.New("a standalone control plane takes no remote head")
+	ErrSeatNoLocalHost       = errors.New("a portable seat needs this machine's enrolled host id")
+	ErrSeatNoObservedHead    = errors.New("a portable seat needs a freshly observed remote head")
+	ErrSeatOtherControlPlane = errors.New("the remote head names another control plane")
+	ErrSeatHeadNotPortable   = errors.New("only a portable remote head grants the seat")
+	ErrSeatHeldByOtherHost   = errors.New("the remote head names another active host")
+)
+
 // ErrInvalidWorkHoursPeriod refuses a work-hours period outside 1 to
 // MaxWorkHoursDays days or without a time zone (issue #3241).
 var ErrInvalidWorkHoursPeriod = errors.New("invalid work hours period")
