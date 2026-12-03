@@ -192,6 +192,11 @@ type Daemon struct {
 	Workflow  *engine.Engine
 	Driver    *fake.StageDriver
 	Usage     *usagecollect.Coordinator
+	// ProjectReadinessGate answers whether a project may take new work
+	// now: the late-bound gate the control routes apply, which checks
+	// nothing without a Claude composition. A caller outside the daemon
+	// reads it for display only; it grants nothing.
+	ProjectReadinessGate engine.ProjectReadinessGate
 }
 
 // Start acquires and composes everything a daemon runs, and starts it. A
@@ -600,6 +605,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 			Cancel: cancel, Logger: logger, Now: cfg.Now,
 		}),
 		Store: st, Attention: attention, Workflow: workflow, Driver: driver, Usage: usage,
+		ProjectReadinessGate: late.ProjectReadinessGate,
 	}
 	// A stored configuration's commands approve the recipes adopted for the
 	// repositories the composed driver serves or, driverless, for those its
