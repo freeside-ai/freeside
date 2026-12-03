@@ -276,6 +276,9 @@ type productionPublicationHarness struct {
 	// engineOptions are added to every engine the harness builds after its
 	// own, such as the host verification executor.
 	engineOptions []engine.Option
+	// withoutProjectAuthority builds engines with no project authority
+	// source, the composition whose only recipes are the operator's.
+	withoutProjectAuthority bool
 	// checks, when set, is the cordon's check port a project with no image
 	// verifies through (newNoImageHarness).
 	checks *checkPort
@@ -957,6 +960,27 @@ func (p *productionPublicationHarness) newEngineForMode(
 	extraOptions ...engine.Option,
 ) *engine.Engine {
 	t.Helper()
+	workflow, err := p.tryNewEngineForMode(
+		t, seams, withPublication, approvedRecipes, mode, holdOnly, extraOptions...,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return workflow
+}
+
+// tryNewEngineForMode is newEngineForMode returning engine.New's error, for
+// a test of a refused composition.
+func (p *productionPublicationHarness) tryNewEngineForMode(
+	t *testing.T,
+	seams productionCrashSeams,
+	withPublication bool,
+	approvedRecipes map[domain.Digest]bool,
+	mode domain.OperatingMode,
+	holdOnly bool,
+	extraOptions ...engine.Option,
+) (*engine.Engine, error) {
+	t.Helper()
 	identity := testIdentity.ID
 	environment := engine.AdmissionEnvironment{
 		OperatingMode:  mode,
@@ -980,7 +1004,13 @@ func (p *productionPublicationHarness) newEngineForMode(
 			productionPublicationBackend(t), nil,
 			environment, func() time.Time { return fakePublicationTime },
 		),
-		wardedProject(domain.BaseRevision{Repo: fakePublicationRepo, RepositoryID: p.profile.RepositoryID, BaseRef: "main"}),
+	}
+	if !p.withoutProjectAuthority {
+		options = append(options, wardedProject(domain.BaseRevision{
+			Repo: fakePublicationRepo, RepositoryID: p.profile.RepositoryID, BaseRef: "main",
+		}))
+	}
+	options = append(options,
 		engine.WithAdmissionDerivation(func(
 			_ context.Context, _ domain.InvocationID, _ engine.ProjectAuthority,
 		) (string, domain.BaseRevision, error) {
@@ -989,7 +1019,7 @@ func (p *productionPublicationHarness) newEngineForMode(
 				BaseRef: "main", BaseSHA: p.baseSHA,
 			}, nil
 		}),
-	}
+	)
 	productionDelivery := p.productionDelivery
 	if p.logger != nil {
 		options = append(options, engine.WithLogger(p.logger))
@@ -1055,11 +1085,7 @@ func (p *productionPublicationHarness) newEngineForMode(
 	}
 	options = append(options, p.engineOptions...)
 	options = append(options, extraOptions...)
-	workflow, err := engine.New(p.store, p.attention, p.driver, options...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return workflow
+	return engine.New(p.store, p.attention, p.driver, options...)
 }
 
 func (p *productionPublicationHarness) startAndRecordExport(t *testing.T) {
