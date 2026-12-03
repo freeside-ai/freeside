@@ -806,7 +806,7 @@ func (s *Suite) prejob(ctx context.Context) error {
 		return err
 	}
 	defer t.close()
-	return s.probeLaunch(ctx, nonce, func(l layout) (probeSpec, error) {
+	return s.b.probeLaunch(ctx, nonce, func(l layout) (probeSpec, error) {
 		spec := t.spec
 		s.b.addApprovalChecks(&spec, l)
 		return spec, nil
@@ -835,7 +835,7 @@ func (s *Suite) full(ctx context.Context) error {
 	var stand launchStandIns
 	var desktop *desktopPass
 	var reach *reachPass
-	return s.probeLaunch(ctx, nonce, func(l layout) (probeSpec, error) {
+	return s.b.probeLaunch(ctx, nonce, func(l layout) (probeSpec, error) {
 		spec := t.spec
 		spec.Detach = true
 		var err error
@@ -1122,10 +1122,9 @@ const probeRunPrefix = "conformance-"
 // launch's directory is gone. It removes the launch's directory, the one
 // path it deletes, only when this call claimed it and nothing from the
 // launch can be alive: the run-end proof passed, or no supervisor started.
-func (s *Suite) probeLaunch(ctx context.Context, nonce string, build func(layout) (probeSpec, error),
+func (b *Backend) probeLaunch(ctx context.Context, nonce string, build func(layout) (probeSpec, error),
 	ended func(probeFound, error) error,
 ) (err error) {
-	b := s.b
 	runID := probeRunPrefix + nonce
 	if !plainRunID(runID) {
 		return fmt.Errorf("cordon: probe run id %q", runID)
@@ -1152,31 +1151,31 @@ func (s *Suite) probeLaunch(ctx context.Context, nonce string, build func(layout
 	if err := stageProbe(b.daemonPath, b.daemonDigest, probe); err != nil {
 		return fmt.Errorf("cordon: open the probe launch: %w", err)
 	}
-	found, err := s.runProbe(ctx, l, probe, build)
+	found, err := b.runProbe(ctx, l, probe, build)
 	if ended == nil {
 		return err
 	}
 	return ended(found, err)
 }
 
-func (s *Suite) runProbe(ctx context.Context, l layout, probe string, build func(layout) (probeSpec, error)) (probeFound, error) {
+func (b *Backend) runProbe(ctx context.Context, l layout, probe string, build func(layout) (probeSpec, error)) (probeFound, error) {
 	spec, err := build(l)
 	if err != nil {
 		return probeFound{}, err
 	}
 	rules, err := os.ReadFile(l.rules)
-	if err != nil || !bytes.Equal(rules, s.b.rules) {
+	if err != nil || !bytes.Equal(rules, b.rules) {
 		return probeFound{}, failure("rule file", "the probe launch's rule file is not the backend's: %v", err)
 	}
 	args := append(slices.Clone(probeVerb), spec.arg())
 	// The supervisor starts from the executable on disk, which may have been
 	// replaced since the probe's copy was taken, and an ending by another
 	// build's supervisor proves nothing about this one.
-	if err := s.b.binaryReplaced(); err != nil {
+	if err := b.binaryReplaced(); err != nil {
 		return probeFound{}, err
 	}
 	program := probe
-	if s.b.held != nil {
+	if b.held != nil {
 		// macOS asks the owner about a refused program once and remembers the
 		// answer by its path, and the probe's is new each pass. It charges a
 		// shell's children to the shell, whose path stays. Every probe runs so,
@@ -1185,12 +1184,12 @@ func (s *Suite) runProbe(ctx context.Context, l layout, probe string, build func
 	}
 	// The probe gets the launch's environment, not the agent's: it
 	// receives no token, so it names no token descriptor.
-	res, err := s.b.supervise(ctx, l, supervisorRequest{
+	res, err := b.supervise(ctx, l, supervisorRequest{
 		RunID: filepath.Base(l.dir), Kind: kindProbe,
 		Program: supervisedProcess{
-			Argv: s.b.programArgv(l, program, args...),
+			Argv: b.programArgv(l, program, args...),
 			Dir:  l.runRoot,
-			Env:  launchEnv(s.b.cfg, l),
+			Env:  launchEnv(b.cfg, l),
 		},
 	}, nil)
 	if err != nil || res.EndedBy == EndedByCanceled && ctx.Err() != nil {
@@ -1204,7 +1203,7 @@ func (s *Suite) runProbe(ctx context.Context, l layout, probe string, build func
 		case err == nil:
 			err = cutShort(ctx, "probe report")
 		case failed == nil && !errors.Is(err, ErrRunEndUnproven):
-			if replaced := s.b.binaryReplaced(); replaced != nil {
+			if replaced := b.binaryReplaced(); replaced != nil {
 				// Another build's supervisor, or none, is what failed.
 				err = errors.Join(replaced, err)
 			}
