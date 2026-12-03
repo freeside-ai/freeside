@@ -599,6 +599,17 @@ during the build.
   before the real root onboards, onboarding's recipe proof checks the new
   tip at preflight.
 
+The rehearsal's evidence outlives a moved `main` by surface: the image and
+its recipe proof, the lineup probe, and each `macos_host` command each lapse
+on their own. `bash scripts/runtime-diff.sh --surfaces <record sha> <run
+sha>` reports which surfaces a change reaches, without building anything:
+`image: changed` with each builder, recipe, or manifest path it touched, and
+a `macos: rerun` line for each `macos_host` command whose selector a changed
+path matches. A `daemon/` change outside the image's sources and the files
+the `app` commands select leaves the image alone and reruns only
+`convergence run`. The exit-run skill (Prepare Without The Owner, When it
+lapses) owns the rules.
+
 The exit-run skill (Prepare Without The Owner) says who runs it for a
 proof, an owner-run proof such as #3208 included, how many attempts it may
 take, what a failure stops, and how it is recorded.
@@ -692,7 +703,9 @@ checkout of the SHA the real run will use, with the version flag in
 only when `bash scripts/runtime-diff.sh <pass-sha> <run-sha>` exits 0 (both
 SHAs build the same `freesided`, and the diff touches no image, `prompts/`,
 or `policy/` source) and the run record names both SHAs and the verdict;
-otherwise the pass runs again on the new tip.
+otherwise the pass runs again on the new tip. This rule governs the fixture
+pass only; the ready record lapses by surface, as **The real configuration**
+says.
 
 **The fixture.** The repository is `freeasinbird/freeside-review-challenge`
 (private) and its canonical issue is
