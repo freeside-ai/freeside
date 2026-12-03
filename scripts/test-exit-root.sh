@@ -44,7 +44,9 @@
 # moved review configuration, the re-pin of a newer approval's image, the
 # withheld ready while no recorded image serves the tip, the submit line,
 # port selection, the seeded-routing overlay, the scenario pass, the
-# refusals that create nothing, and the rehearsal (--rehearse): its exact
+# refusals that create nothing, the production rig lease another root holds
+# refused before the fetch while this root's own lease, a rehearsal, and a
+# scenario go on, and the rehearsal (--rehearse): its exact
 # call sequence, the builder's allowlisted flags and own registry port, the
 # tip's recipe, the built image in the probed settings, its single-use
 # root, a failed build, a failed probe, the reviewer-enrollment stop before
@@ -57,6 +59,8 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+# No case reads the real account's production rig lease.
+export EXIT_ROOT_RIG_LEASE_ROOT=$TMP/rig-locks
 
 pass=0
 fail=0
@@ -1193,6 +1197,74 @@ assert_contains 'missing.git'
 assert_not_exists "$CASE_DIR/roots"
 assert_not_exists "$CASE_DIR/go.log"
 
+# write_rig_manifest <state_root>: a production rig manifest, as the daemon
+# writes it, for the root at <state_root>.
+RIG_MANIFEST=$EXIT_ROOT_RIG_LEASE_ROOT/production-rig.json
+write_rig_manifest() {
+  mkdir -p "$EXIT_ROOT_RIG_LEASE_ROOT"
+  jq -n --arg s "$1" '{version: 3, owner: {user: "operator", host: "mini", pid: 4242},
+    acquired_at: "2026-11-30T09:15:00Z", resources: {state_root: $s}, token_sha256: "secret-digest"}' >"$RIG_MANIFEST"
+}
+
+begin_case "a rig lease another root holds is refused before the fetch, and nothing is created"
+write_rig_manifest /elsewhere/daemon
+BROKEN=$CASE_DIR/broken-clone
+git clone -q "$UPSTREAM" "$BROKEN" 2>/dev/null
+git -C "$BROKEN" remote set-url origin "$CASE_DIR/missing.git"
+M=$CASE_DIR/machine.json
+make_machine "$M" "$CASE_DIR/roots" ".exit_root.repositories[\"$REPO_SLUG\"].checkout = \"$BROKEN\""
+run_exit_root --pass fixture --build "$SHA1" --machine "$M" leased
+assert_rc 2
+assert_contains "production rig lease at $RIG_MANIFEST belongs to /elsewhere/daemon"
+assert_contains 'operator@mini pid=4242'
+assert_contains 'freesided rig recover -state-root /elsewhere/daemon'
+assert_not_contains 'could not fetch'
+assert_not_contains 'secret-digest'
+assert_not_exists "$CASE_DIR/roots"
+assert_not_exists "$CASE_DIR/go.log"
+rm -f "$RIG_MANIFEST"
+
+begin_case "an unreadable rig manifest is refused, naming its path, and nothing is created"
+M=$CASE_DIR/machine.json
+make_machine "$M" "$CASE_DIR/roots"
+mkdir -p "$EXIT_ROOT_RIG_LEASE_ROOT"
+for body in 'not json' '{}' '{"resources":{"state_root":7}}' dangling; do
+  rm -f "$RIG_MANIFEST"
+  if [[ "$body" == dangling ]]; then
+    ln -s "$CASE_DIR/gone.json" "$RIG_MANIFEST"
+  else
+    printf '%s\n' "$body" >"$RIG_MANIFEST"
+  fi
+  run_exit_root --pass fixture --build "$SHA1" --machine "$M" unreadable
+  assert_rc 2
+  assert_contains "the production rig manifest at $RIG_MANIFEST can't be read"
+done
+assert_not_exists "$CASE_DIR/roots"
+assert_not_exists "$CASE_DIR/go.log"
+rm -f "$RIG_MANIFEST"
+
+begin_case "this root's own rig lease goes on, for the deputy to recover"
+M=$CASE_DIR/machine.json
+make_machine "$M" "$CASE_DIR/roots"
+# The daemon records the state root with symlinks resolved, as macOS's
+# /var -> /private/var temp paths are.
+write_rig_manifest "$(cd -P "$CASE_DIR" && pwd -P)/roots/own/daemon"
+run_exit_root --pass fixture --build "$SHA1" --machine "$M" own
+assert_rc 3
+assert_contains 'this root holds the production rig lease'
+assert_line "$CASE_DIR/stdout" "root=$CASE_DIR/roots/own"
+rm -f "$RIG_MANIFEST"
+
+begin_case "a scenario pass ignores another root's rig lease"
+M=$CASE_DIR/machine.json
+make_machine "$M" "$CASE_DIR/roots"
+write_rig_manifest /elsewhere/daemon
+run_exit_root --pass scenario:quota-park --build "$SHA1" --machine "$M" park
+assert_rc 0
+assert_line "$CASE_DIR/dev-instance.args" 'quota-park'
+assert_not_contains 'rig lease'
+rm -f "$RIG_MANIFEST"
+
 begin_case "a tip no recorded image serves withholds ready, and a rerun once it does is ready"
 FAKE_PRELAUNCH_MODE=image-pending run_exit_root --pass fixture --build "$SHA2" --machine "$MACHINE" fix
 assert_rc 1
@@ -1273,6 +1345,14 @@ assert_eq "$(jq -r '.writers.implementer.model, .review.model, .repository.base_
   "claude-haiku-5-5 gpt-6-luna $(upstream_tip) " 'the template lineup at the fetched tip'
 assert_eq "$(jq -r '.rehearsal, .image' "$RH/exit-root.json" | tr '\n' ' ')" "true $FAKE_REHEARSAL_IMAGE " 'state records the rehearsal'
 if grep -q '/cmd/freeside-project-image' "$CASE_DIR/go.log"; then ok; else report_failure "freeside-project-image was not built"; fi
+
+begin_case "a rehearsal ignores another root's rig lease"
+write_rig_manifest /elsewhere/daemon
+run_rehearsal rh-leased
+assert_rc 0
+assert_line "$CASE_DIR/stdout" 'rehearsal=passed'
+assert_not_contains 'rig lease'
+rm -f "$RIG_MANIFEST"
 
 begin_case "a rehearsal root is single-use, and no deputy pass resumes it"
 cp "$RH/exit-root.json" "$CASE_DIR/state-before.json"
