@@ -578,6 +578,77 @@ func recordCLIHeldFixtures(t *testing.T, s *Store) {
 	}
 }
 
+// TestRecordClientEnrollmentOneAntigravityAccount pins the one-account
+// gate: a second Antigravity enrollment refuses under any identity and
+// label, a replay of the first converges, and the gate leaves other clients'
+// enrollments alone.
+func TestRecordClientEnrollmentOneAntigravityAccount(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	recordedAt := time.Date(2026, 1, 2, 3, 5, 0, 0, time.UTC)
+	s := openEnrollmentStore(t)
+	recordCLIHeldFixtures(t, s)
+
+	second := domain.AuthIdentity{
+		ID: "auth-2", Provider: domain.AuthProviderGoogle, AccountBinding: "acct-2",
+		AuthStoreMutationLease: true, Enabled: true,
+	}
+	secondEnrollment := domain.ClientEnrollment{
+		ID: "enroll-2", AuthIdentityID: "auth-2", HarnessClient: domain.HarnessClientAntigravityCLI,
+		Route: "google_antigravity", AuthMethod: domain.AuthMethodCLIHeld,
+		CredentialMode:  domain.CredentialSubscriptionContained,
+		RefreshStrategy: domain.RefreshExternal, SupportsReadOnlyAuthSnapshot: true,
+		AccountBinding: "acct-2",
+	}
+	err := s.Write(ctx, func(tx *WriteTx) error {
+		if err := tx.RecordAuthIdentity(ctx, second, recordedAt); err != nil {
+			return err
+		}
+		return tx.RecordClientEnrollment(ctx, secondEnrollment, recordedAt)
+	})
+	if !errors.Is(err, ErrAntigravityEnrollmentExists) {
+		t.Fatalf("second Antigravity enrollment = %v, want %v", err, ErrAntigravityEnrollmentExists)
+	}
+
+	if err := s.Write(ctx, func(tx *WriteTx) error {
+		first, err := tx.GetClientEnrollment(ctx, "enroll-1")
+		if err != nil {
+			return err
+		}
+		return tx.RecordClientEnrollment(ctx, first, time.Date(2026, 1, 2, 3, 1, 0, 0, time.UTC))
+	}); err != nil {
+		t.Fatalf("replay of the recorded Antigravity enrollment = %v, want nil", err)
+	}
+
+	claude := domain.AuthIdentity{
+		ID: "auth-3", Provider: domain.AuthProviderClaude, AccountBinding: "acct-3",
+		AuthStoreMutationLease: true, Enabled: true,
+	}
+	codex := enrollmentIdentity()
+	codex.ID, codex.AccountBinding, codex.UsagePool = "auth-4", "acct-4", "pool-4"
+	codexBeside := codexEnrollment()
+	codexBeside.ID, codexBeside.AuthIdentityID, codexBeside.AccountBinding = "enroll-4", "auth-4", "acct-4"
+	if err := s.Write(ctx, func(tx *WriteTx) error {
+		for _, identity := range []domain.AuthIdentity{claude, codex} {
+			if err := tx.RecordAuthIdentity(ctx, identity, recordedAt); err != nil {
+				return err
+			}
+		}
+		if err := tx.RecordClientEnrollment(ctx, domain.ClientEnrollment{
+			ID: "enroll-3", AuthIdentityID: "auth-3", HarnessClient: domain.HarnessClientClaudeCode,
+			Route: "anthropic_claude_code", AuthMethod: domain.AuthMethodSetupToken,
+			CredentialMode:  domain.CredentialSubscriptionContained,
+			RefreshStrategy: domain.RefreshExternal, SupportsReadOnlyAuthSnapshot: true,
+			AccountBinding: "acct-3",
+		}, recordedAt); err != nil {
+			return err
+		}
+		return tx.RecordClientEnrollment(ctx, codexBeside, recordedAt)
+	}); err != nil {
+		t.Fatalf("Claude and Codex enrollments beside an Antigravity one = %v, want nil", err)
+	}
+}
+
 // TestAppendEnrollmentGenerationDigestByMethod pins the store's digest rule:
 // a CLI-held enrollment appends and reads back generations that record no
 // store manifest digest, and a lease binding whose digest presence
