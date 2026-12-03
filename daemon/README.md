@@ -5659,11 +5659,12 @@ env GOFLAGS=-p=2 GOMEMLIMIT=768MiB bash scripts/check.sh daemon build test vet l
 `-p=2` halves the compile, vet, and test-package parallelism Go runs on 4
 CPUs, and `GOMEMLIMIT` sets each Go process's heap target, golangci-lint's
 included. Without them, lint's heap reaches the room's limit and the step
-slows under reclaim. Freeside's `.freeside/verify.json` now runs this
-command as two, `daemon vet lint` and `daemon build test`, each with the
-same limits, and its `scripts` steps as three commands with them, because
+slows under reclaim. Freeside's `.freeside/verify.json` runs this as one
+command with the same limits, ordered `daemon vet lint build test` so the
+cheaper checks fail first, and its `scripts` steps as three commands with
+them, because
 `trackercollect` runs `go build`, `test`, and `vet` (Onboard Freeside lists
-the order). Measured on 2026-11-10, before that split, with this recipe on
+the order). Measured on 2026-11-10 with this recipe on
 `main` at `c40bf92b7`, in Freeside's mixed Go and Swift image
 (`-go-module-dir daemon -swift-package-dir app`), one container per step,
 each prepared as the proof prepares it:
@@ -6165,7 +6166,7 @@ origin main && freesided onboard ... -approve <digest>`), and it applies
 at the new head when nothing it covers changed there.
 
 - **Recipe:** `.freeside/verify.json`, detected with `-source`. It runs
-  up to sixteen commands. Eleven run in the project image. The first two are the
+  up to fifteen commands. Ten run in the project image. The first two are the
   history commands, `bash scripts/verify-range-check.sh
   scripts/check-commit-messages.sh` and the same wrapper over
   `scripts/check-migration-history.sh`, each with `"history": true` (A
@@ -6175,8 +6176,8 @@ at the new head when nothing it covers changed there.
   which added the field; an older daemon refuses the whole recipe. The
   operator approves the new recipe digest before it runs. Then come
   `check.sh scripts tier-a-paths credential-literals recipe-selectors`,
-  then `docs`, `api lint digest policy`, `daemon vet lint`,
-  `daemon build test`, `scripts vocabulary`, `scripts syntax shellcheck
+  then `docs`, `api lint digest policy`, `daemon vet lint build test`,
+  `scripts vocabulary`, `scripts syntax shellcheck
   suites skill-mirrors trackercollect` (the Go and scripts commands sized
   above), then `bash scripts/check.sh app generate` and
   `bash scripts/check.sh app linux`. The `api` command names its steps,
@@ -7672,8 +7673,8 @@ four newest caches and removes the older ones, and it removes at start what a
 stopped daemon left half written or half removed. It removes only a cache
 directory's two files and then the directory. A directory that holds anything
 else, but for macOS's `.DS_Store`, stays whole, and so does one whose record
-can't be read, which each listing logs. A cache filled from Freeside's two
-daemon commands measured 982 MB, and a seeded command holds a copy that size
+can't be read, which each listing logs. A cache filled from Freeside's
+daemon checks measured 982 MB, and a seeded command holds a copy that size
 while it runs. Caches of a repository the daemon no longer serves stay.
 Deleting a cache directory by hand while the daemon is stopped is safe.
 
