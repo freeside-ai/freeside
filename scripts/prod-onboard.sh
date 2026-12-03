@@ -21,8 +21,11 @@
 # stops, starts, pauses, or resumes prod (docs/plan.md §10): it prints those.
 # In order, each skipped once the state file records it:
 #   1. Refuse a bad DIR, a config that sets a key or flag this script sets
-#      or a writer class the installed daemon can't launch, and a missing
-#      tool, before anything is created.
+#      or a writer class the installed daemon can't launch, a placeholder
+#      image or recipe that isn't a digest, an agent-tree checkout that
+#      isn't a repository holding the commit the run starts from (or, on a
+#      resume, the recorded one), and a missing tool, before anything is
+#      created.
 #   2. Copy prompts/phase-1a from the commit the installed app was built
 #      from (its Info.plist's FreesideBuildCommit; a -dirty or unknown
 #      commit is refused unless prod_onboard.prompt_commit names one) into
@@ -221,8 +224,26 @@ app_state_dir=$(cval .settings.prod.app_state_dir)
 [[ -n "$base_build_ref" ]] || refuse 'prod_onboard.base_build_ref is required (the local tag matching onboard -base-image)'
 [[ -z "$container_bin" || ("$container_bin" == /* && "${container_bin##*/}" == container) ]] ||
   refuse 'prod_onboard.container_bin must be the absolute path of a file named container'
-[[ -n "$(cval .prod_onboard.placeholder.image)" && -n "$(cval .prod_onboard.placeholder.recipe)" ]] ||
-  refuse 'prod_onboard.placeholder needs image and recipe'
+# The placeholders reach the rendered settings as they are, and the daemon
+# refuses either unless it is a digest. The image pattern is
+# domain.ImageRef.Validate's plus '<' and '>', which no OCI reference holds,
+# so the example's <...> text is refused; its whitespace set is RE2's \s,
+# not the wider [:space:]. The recipe's is contentaddr.Valid. Each is read
+# with a sentinel, because command substitution would strip a trailing
+# newline the daemon refuses. Patterns sit in variables, which bash 3.2
+# needs for some regex quoting.
+jq -e '.prod_onboard.placeholder | type == "object"' "$config" >/dev/null ||
+  refuse 'prod_onboard.placeholder must be an object with image and recipe'
+placeholder_image_pattern=$'^[^ \t\n\f\r@<>]+@sha256:[0-9a-f]{64}$'
+placeholder_recipe_pattern='^sha256:[0-9a-f]{64}$'
+placeholder_image=$(jq -j '.prod_onboard.placeholder.image // empty' "$config" && printf .)
+placeholder_image=${placeholder_image%.}
+placeholder_recipe=$(jq -j '.prod_onboard.placeholder.recipe // empty' "$config" && printf .)
+placeholder_recipe=${placeholder_recipe%.}
+[[ "$placeholder_image" =~ $placeholder_image_pattern ]] ||
+  refuse 'prod_onboard.placeholder.image must be a digest-pinned image reference (name@sha256:<64 lowercase hex>), not the example'"'"'s <...> text'
+[[ "$placeholder_recipe" =~ $placeholder_recipe_pattern ]] ||
+  refuse 'prod_onboard.placeholder.recipe must be a recipe digest (sha256:<64 lowercase hex>), not the example'"'"'s <...> text'
 [[ -n "$repo" && -n "$repository_id" && -n "$base_ref" ]] ||
   refuse 'settings.repository needs repo, repository_id, and base_ref'
 [[ "$repo_checkout" == /* ]] || refuse 'settings.repository.checkout must be an absolute path'
@@ -230,6 +251,26 @@ app_state_dir=$(cval .settings.prod.app_state_dir)
 # The project names the agent-tree branch, so it must be a plain ref segment.
 [[ "$project" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] ||
   refuse "settings.repository.project \"$project\" must be letters, digits, '.', '_', or '-'"
+# The agent tree must hold the commit a run starts from, or on a resume the
+# one already recorded, which the rendered settings and the running daemon
+# read; nothing below would find out until after DIR and the prompts exist.
+[[ -d "$tree_checkout" ]] ||
+  refuse "settings.agent_tree.checkout $tree_checkout is not a directory (docs/production-walkthrough.md, Where The Agent Tree Lives)"
+recorded_tree=''
+if [[ -f "$dir/prod-onboard.json" ]]; then
+  recorded_tree=$(jq -r '.tree_commit // empty' "$dir/prod-onboard.json")
+fi
+tree_start=''
+if [[ -n "$recorded_tree" ]]; then
+  git -C "$tree_checkout" cat-file -e "$recorded_tree^{commit}" 2>/dev/null ||
+    refuse "the agent-tree checkout $tree_checkout (settings.agent_tree.checkout) does not hold the recorded tree commit $recorded_tree; restore that checkout (docs/production-walkthrough.md, Where The Agent Tree Lives)"
+else
+  # Start from the branch's last adopted tree, else the checkout's HEAD;
+  # auth prepare says whether it matches.
+  tree_start=$(git -C "$tree_checkout" rev-parse --verify --quiet "refs/heads/prod-onboard/$project^{commit}") ||
+    tree_start=$(git -C "$tree_checkout" rev-parse --verify --quiet 'HEAD^{commit}') ||
+    refuse "the agent-tree checkout $tree_checkout (settings.agent_tree.checkout) has no commit (docs/production-walkthrough.md, Where The Agent Tree Lives)"
+fi
 [[ "$app_state_dir" == /* ]] || refuse 'settings.prod.app_state_dir must be an absolute path'
 [[ -x "$freesided" ]] || refuse "settings.prod.installed_daemon $freesided is not an executable file"
 db="$app_state_dir/freeside.db"
@@ -309,12 +350,8 @@ settings="$dir/settings.json"
 approved="$dir/onboard-approved.json"
 setting() { jq -r "$1" "$settings"; }
 
+# Step 1 resolved tree_start whenever the state file records no tree commit.
 if [[ -z "$(state_get .tree_commit)" ]]; then
-  # Start from the branch's last adopted tree, else the checkout's HEAD;
-  # auth prepare says whether it matches.
-  tree_start=$(git -C "$tree_checkout" rev-parse --verify --quiet "refs/heads/prod-onboard/$project") ||
-    tree_start=$(git -C "$tree_checkout" rev-parse --verify --quiet HEAD) ||
-    die "the agent-tree checkout $tree_checkout has no commit (docs/production-walkthrough.md, Where The Agent Tree Lives)"
   state_set tree_commit "\"$tree_start\""
 fi
 
