@@ -49,8 +49,9 @@
 # scenario go on, and the rehearsal (--rehearse): its exact
 # call sequence, the builder's allowlisted flags and own registry port, the
 # tip's recipe, the built image in the probed settings, its single-use
-# root, a failed build, a failed probe, the reviewer-enrollment stop before
-# the probe, and its refusals that create nothing.
+# root, a failed build, a failed probe, the reviewer-enrollment and
+# reviewer-renewal stops before the image build, a reviewer check that
+# fails otherwise, and its refusals that create nothing.
 #
 # Exit code: 0 when every assertion passes, 1 otherwise.
 set -euo pipefail
@@ -421,6 +422,22 @@ set-pool-limit)
   echo '{"recorded":true}'
   ;;
 probe-lineup)
+  # The rehearsal's credential check (#3967) reads only the reviewer's
+  # store: it writes nothing under daemon/, and its arguments go to their
+  # own file so probe.args stays the full probe's.
+  if printf '%s\n' "$@" | grep -qx -- -review-credential-only; then
+    printf '%s\n' "$@" >"$STUB_DIR/review-credential.args"
+    if [[ -n "${FAKE_REVIEW_CREDENTIAL_SHORT:-}" ]]; then
+      echo 'freesided probe-lineup: reviewer access token in /review/auth.json expires at 2026-11-20T12:30:00Z, under the lifetime floor of 1h0m0s: fake; run freesided renew-codex first (fake)' >&2
+      exit 1
+    fi
+    if [[ -n "${FAKE_REVIEW_CREDENTIAL_BROKEN:-}" ]]; then
+      echo 'freesided probe-lineup: reviewer credential /review/auth.json is not usable: input root is not a private directory (fake)' >&2
+      exit 1
+    fi
+    echo '{"checked":true}'
+    exit 0
+  fi
   printf '%s\n' "$@" >"$STUB_DIR/probe.args"
   # The images the probe ran on, as the real record names them.
   jq -n --arg i "$(jq -r '.images.agent' "$(flag -root "$@")/daemon/settings.json")" \
@@ -1327,7 +1344,9 @@ probe=$RH/daemon/lineup-probe.json
 rehearsal=passed" 'rehearsal stdout'
 # The exact sequence: no onboard, prelaunch, deputy, submit, routing,
 # set-pool-limit, or auth call.
-assert_eq "$(tr '\n' ' ' <"$CASE_DIR/calls.log")" 'freeside-project-image probe-lineup ' 'rehearsal calls'
+assert_eq "$(tr '\n' ' ' <"$CASE_DIR/calls.log")" 'probe-lineup freeside-project-image probe-lineup ' 'rehearsal calls'
+assert_eq "$(tr '\n' ' ' <"$CASE_DIR/review-credential.args")" "-root $RH -review-credential-only " \
+  'the reviewer credential check comes first'
 assert_eq "$(tr '\n' ' ' <"$CASE_DIR/probe.args")" "-root $RH " 'probe args, with no rig token'
 assert_eq "$(tr '\n' ' ' <"$CASE_DIR/project-image.args")" "-db $RH/daemon/freeside.db -repository $REPO_SLUG \
 -repository-id 1363494422 -commit $(upstream_tip) -recipe $RH/rehearsal/verify.json -local-registry-port 5099 \
@@ -1371,7 +1390,7 @@ FAKE_BUILD_FAILS=1 run_rehearsal rh-build-fails
 assert_rc 1
 assert_contains 'failed as root: fake HOME-dependent test'
 assert_contains "if $REPO_SLUG is private, its image can't build without the App's token"
-assert_eq "$(tr '\n' ' ' <"$CASE_DIR/calls.log")" 'freeside-project-image ' 'calls after a failed build'
+assert_eq "$(tr '\n' ' ' <"$CASE_DIR/calls.log")" 'probe-lineup freeside-project-image ' 'calls after a failed build'
 assert_not_exists "$CASE_DIR/probe.args"
 assert_eq "$(grep -c '^image=\|^rehearsal=' "$CASE_DIR/stdout" || true)" 0 'image= and rehearsal= lines after a failed build'
 assert_line "$CASE_DIR/stdout" "root=$RROOTS/rh-build-fails"
@@ -1384,7 +1403,7 @@ assert_contains "see $RROOTS/rh-probe-fails/logs/probe-lineup.err"
 assert_not_contains 'rehearsal=passed'
 assert_not_contains 'probe='
 
-begin_case "a missing Codex reviewer store stops before the probe with the enrollment commands"
+begin_case "a missing Codex reviewer store stops before the image build with the enrollment commands"
 M=$CASE_DIR/machine.json
 # shellcheck disable=SC2016 # $r and $review are jq's
 make_machine "$M" "$RROOTS" '.exit_root.rehearsal.local_registry_port = "5099"
@@ -1395,7 +1414,35 @@ assert_contains 'approval=codex_enrollment: '
 assert_contains 'rehearse again on a new root'
 assert_not_contains 'rehearsal=passed'
 assert_eq "$(grep -c '^root=' "$CASE_DIR/stdout" || true)" 1 'root= lines'
+assert_not_exists "$CASE_DIR/calls.log"
+assert_not_exists "$RROOTS/rh-no-review/logs/project-image.err"
+
+begin_case "a reviewer token under an hour from expiry stops before the image build with the renewal command"
+FAKE_REVIEW_CREDENTIAL_SHORT=1 run_rehearsal rh-short-review
+assert_rc 3
+assert_contains 'under the lifetime floor of 1h0m0s: fake; run freesided renew-codex first (fake)'
+assert_contains 'rehearse again on a new root'
+assert_contains 'Recover Expired Reviewer Credentials'
+# The script shell-quotes each value the settings give.
+rh_setting() { printf '%q' "$(jq -r "$1" "$RROOTS/rh-short-review/daemon/settings.json")"; }
+assert_eq "$(grep '^approval=' "$CASE_DIR/stdout")" \
+  "approval=codex_renewal: freesided renew-codex -db <root>/daemon/freeside.db \
+-auth-identity $(rh_setting .agent_tree.review_auth_identity) -auth-store-root $(rh_setting .review.input_root) \
+-auth-store $(rh_setting .review.auth_snapshot) -approved-recipe <approved_recipe>" 'the renewal command'
+assert_not_contains 'rehearsal=passed'
+assert_eq "$(grep -c '^root=\|^image=' "$CASE_DIR/stdout" || true)" 1 'root= and image= lines'
+assert_eq "$(tr '\n' ' ' <"$CASE_DIR/calls.log")" 'probe-lineup ' 'calls after the renewal stop'
 assert_not_exists "$CASE_DIR/probe.args"
+assert_not_exists "$RROOTS/rh-short-review/logs/project-image.err"
+
+begin_case "a reviewer credential the check can't read fails before the image build with no renewal line"
+FAKE_REVIEW_CREDENTIAL_BROKEN=1 run_rehearsal rh-broken-review
+assert_rc 1
+assert_contains 'input root is not a private directory (fake)'
+assert_contains "see $RROOTS/rh-broken-review/logs/review-credential.err"
+assert_not_contains 'approval='
+assert_eq "$(tr '\n' ' ' <"$CASE_DIR/calls.log")" 'probe-lineup ' 'calls after the failed check'
+assert_not_exists "$RROOTS/rh-broken-review/logs/project-image.err"
 
 begin_case "rehearsal refusals exit 2 and create nothing"
 run_exit_root --rehearse --pass real --build "$SHA1" --machine "$RMACHINE" rh-no-template
