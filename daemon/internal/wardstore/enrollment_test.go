@@ -603,3 +603,78 @@ func assertNoIdentity(t *testing.T, st *store.Store, id domain.AuthIdentityID) {
 		t.Fatal(err)
 	}
 }
+
+// TestBeginReSignIn runs the re-sign-in port on a real store: it binds the
+// lease to the current generation with no digest, the next append lands
+// under it, and it refuses a method whose store the daemon reads and an
+// identity whose store is being read.
+func TestBeginReSignIn(t *testing.T) {
+	ctx := context.Background()
+	t.Run("binds the current generation and appends the next", func(t *testing.T) {
+		r := newProbeRig(t)
+		id := r.enrollAntigravity("agy-main", "agy-main-home")
+		lease, enrollment, current, err := r.adapters.Claude.BeginReSignIn(ctx, id, "re-sign-in", r.clock, r.clock.Add(time.Minute))
+		if err != nil {
+			t.Fatalf("BeginReSignIn: %v", err)
+		}
+		if enrollment.ID != id || current.Ordinal != 1 || current.AuthStoreVolume != "agy-main-home" {
+			t.Fatalf("enrollment = %+v, current = %+v", enrollment, current)
+		}
+		if b := lease.GenerationBinding; b == nil || b.EnrollmentID != id || b.Generation != 1 ||
+			b.AuthStoreVolume != "agy-main-home" || b.StoreManifestDigest != nil {
+			t.Fatalf("lease binding = %+v", lease.GenerationBinding)
+		}
+		next, err := r.adapters.Claude.AppendGeneration(ctx, domain.EnrollmentGeneration{
+			EnrollmentID: id, AuthStoreVolume: "agy-main-home", LeaseFence: lease.Fence,
+			AccountBinding: enrollment.AccountBinding, RecordedAt: r.clock,
+		}, r.clock)
+		if err != nil || next.Ordinal != 2 || next.StoreManifestDigest != nil {
+			t.Fatalf("append = %+v, %v", next, err)
+		}
+	})
+	t.Run("refuses a setup-token enrollment", func(t *testing.T) {
+		r := newProbeRig(t)
+		id := r.enrollClaude("claude-main", probeDigest("token bytes"))
+		_, _, _, err := r.adapters.Claude.BeginReSignIn(ctx, id, "re-sign-in", r.clock, r.clock.Add(time.Minute))
+		if err == nil || !strings.Contains(err.Error(), "only a cli_held sign-in is re-signed in") {
+			t.Fatalf("BeginReSignIn = %v", err)
+		}
+		if lease, err := r.adapters.Leaser.Get(ctx, "claude-main"); err != nil || lease.HeldAt(r.clock) {
+			t.Fatalf("a refused re-sign-in left lease %+v, %v", lease, err)
+		}
+	})
+	t.Run("refuses while the home is read", func(t *testing.T) {
+		r := newProbeRig(t)
+		id := r.enrollAntigravity("agy-main", "agy-main-home")
+		if _, err := r.adapters.Leaser.AcquireRead(ctx, "agy-main", "reader", r.clock, r.clock.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		_, _, _, err := r.adapters.Claude.BeginReSignIn(ctx, id, "re-sign-in", r.clock, r.clock.Add(time.Minute))
+		var held *store.ReadHeldError
+		if !errors.As(err, &held) {
+			t.Fatalf("BeginReSignIn = %v, want %T", err, held)
+		}
+	})
+}
+
+// enrollAntigravity records an Antigravity enrollment whose home lives on
+// volume. Its generation carries no digest: the daemon never reads the home.
+func (r *probeRig) enrollAntigravity(id domain.AuthIdentityID, volume string) domain.ClientEnrollmentID {
+	r.t.Helper()
+	enrollmentID := domain.ClientEnrollmentID(string(id) + "/antigravity_cli")
+	account := "acct-" + string(id)
+	r.bootstrap(domain.AuthIdentity{
+		ID: id, Provider: domain.AuthProviderGoogle, AccountBinding: account,
+		AuthStoreMutationLease: true, Enabled: true, CostOwner: "operator",
+	}, ward.EnrollmentBootstrap{
+		Enrollment: domain.ClientEnrollment{
+			ID: enrollmentID, AuthIdentityID: id, HarnessClient: domain.HarnessClientAntigravityCLI,
+			Route: "google_antigravity", AuthMethod: domain.AuthMethodCLIHeld,
+			CredentialMode:  domain.CredentialSubscriptionContained,
+			RefreshStrategy: domain.RefreshExternal, SupportsReadOnlyAuthSnapshot: true,
+			AccountBinding: account,
+		},
+		Binding: domain.LeaseGenerationBinding{EnrollmentID: enrollmentID, AuthStoreVolume: volume},
+	}, nil)
+	return enrollmentID
+}

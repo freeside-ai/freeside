@@ -135,7 +135,7 @@ func AdoptClaudeAuth(ctx context.Context, cfg ClaudeAuthAdoptionConfig) (AuthAdo
 		CredentialMode:  domain.CredentialSubscriptionContained,
 		RefreshStrategy: domain.RefreshExternal, SupportsReadOnlyAuthSnapshot: true,
 		AccountBinding: cfg.AccountBinding,
-	}, volume, digest, nil, "claude-auth-adoption-")
+	}, volume, &digest, nil, "claude-auth-adoption-")
 }
 
 // CodexAuthAdoptionConfig adopts a flag-era Codex identity's live store.
@@ -194,7 +194,64 @@ func AdoptCodexAuth(ctx context.Context, cfg CodexAuthAdoptionConfig) (AuthAdopt
 		CredentialMode:  domain.CredentialSubscriptionContained,
 		RefreshStrategy: interim.RefreshStrategy, SupportsReadOnlyAuthSnapshot: interim.SupportsReadOnlyAuthSnapshot,
 		AccountBinding: *auth.Tokens.AccountID,
-	}, storePath, domain.Digest(contentaddr.Sum(body)), &expiry, "codex-auth-adoption-")
+	}, storePath, new(domain.Digest(contentaddr.Sum(body))), &expiry, "codex-auth-adoption-")
+}
+
+// AntigravityAuthAdoptionConfig adopts an Antigravity home volume an operator
+// already signed in, such as one prepared by hand before `auth add` could.
+type AntigravityAuthAdoptionConfig struct {
+	AuthAdoptionConfig
+	// AccountBinding is the operator's label for the Google account: the
+	// daemon never reads the home, so nothing else can name it.
+	AccountBinding string
+	// Volume is the existing home volume.
+	Volume string
+	// Runtime confirms the volume exists; it reads metadata only.
+	Runtime Runtime
+}
+
+// AdoptAntigravityAuth enrolls the Antigravity CLI over an existing home
+// volume. It runs no guest and reads no byte of the home: generation one
+// records the volume with no digest and no expiry, as a sign-in through
+// EnrollAntigravity does. Whether the home is signed in is the probe's
+// sign-in check to report, not adoption's to prove.
+//
+// Antigravity has no flag-era identity, so the identity is a new Google one
+// with no interim facts, in place of the leased identity with an interim
+// store the Claude and Codex paths require.
+func AdoptAntigravityAuth(ctx context.Context, cfg AntigravityAuthAdoptionConfig) (AuthAdoptionResult, error) {
+	if err := normalizeAuthAdoptionConfig(&cfg.AuthAdoptionConfig); err != nil {
+		return AuthAdoptionResult{}, err
+	}
+	if cfg.Runtime == nil {
+		return AuthAdoptionResult{}, errors.New("antigravity auth adoption needs a runtime")
+	}
+	if cfg.Identity.Provider != domain.AuthProviderGoogle || !cfg.Identity.AuthStoreMutationLease ||
+		cfg.Identity.Interim != (domain.InterimClientFacts{}) {
+		return AuthAdoptionResult{}, fmt.Errorf(
+			"auth identity %s is not a leased Google identity without interim facts", cfg.Identity.ID)
+	}
+	if reused, found, err := reuseEnrollment(ctx, cfg.AuthAdoptionConfig, domain.HarnessClientAntigravityCLI); err != nil || found {
+		return reused, err
+	}
+	if cfg.AccountBinding == "" {
+		return AuthAdoptionResult{}, fmt.Errorf(
+			"auth identity %s: an Antigravity home is never read and no account was attested: %w",
+			cfg.Identity.ID, ErrUnadoptable)
+	}
+	if err := validateHomeVolumeName(cfg.Volume); err != nil {
+		return AuthAdoptionResult{}, err
+	}
+	view, err := cfg.Runtime.InspectVolume(ctx, cfg.Volume)
+	if err != nil {
+		return AuthAdoptionResult{}, fmt.Errorf("inspect Antigravity home volume %q: %w", cfg.Volume, err)
+	}
+	if view.Name != cfg.Volume {
+		return AuthAdoptionResult{}, fmt.Errorf("inspect Antigravity home volume %q: the runtime reported another volume", cfg.Volume)
+	}
+	return adoptStore(ctx, cfg.AuthAdoptionConfig,
+		antigravityEnrollment(cfg.EnrollmentID, cfg.Identity.ID, cfg.Route, cfg.AccountBinding),
+		cfg.Volume, nil, nil, "antigravity-auth-adoption-")
 }
 
 // reuseEnrollment returns the enrollment the identity already holds for the
@@ -223,7 +280,7 @@ func reuseEnrollment(
 // bit, because a disable recorded after that is deliberate.
 func adoptStore(
 	ctx context.Context, cfg AuthAdoptionConfig, enrollment domain.ClientEnrollment,
-	volume string, digest domain.Digest, expiry *time.Time, holderPrefix string,
+	volume string, digest *domain.Digest, expiry *time.Time, holderPrefix string,
 ) (_ AuthAdoptionResult, retErr error) {
 	identity := cfg.Identity
 	identity.AccountBinding = enrollment.AccountBinding
@@ -237,7 +294,7 @@ func adoptStore(
 	lease, err := cfg.Store.Begin(ctx, identity, EnrollmentBootstrap{
 		Enrollment: enrollment,
 		Binding: domain.LeaseGenerationBinding{
-			EnrollmentID: enrollment.ID, AuthStoreVolume: volume, StoreManifestDigest: &digest,
+			EnrollmentID: enrollment.ID, AuthStoreVolume: volume, StoreManifestDigest: digest,
 		},
 		EnableIdentity: true,
 	}, holder, now, now.Add(cfg.LeaseDuration))
@@ -260,7 +317,7 @@ func adoptStore(
 	}()
 	generation, err := cfg.Store.AppendGeneration(ctx, domain.EnrollmentGeneration{
 		EnrollmentID: enrollment.ID, AuthStoreVolume: volume,
-		StoreManifestDigest: &digest, LeaseFence: lease.Fence,
+		StoreManifestDigest: digest, LeaseFence: lease.Fence,
 		AccountBinding: enrollment.AccountBinding, TokenExpiry: expiry, RecordedAt: cfg.Now(),
 	}, cfg.Now())
 	if err != nil {

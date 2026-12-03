@@ -54,6 +54,13 @@ func wardRigNameSources(t *testing.T) []wardRigNameSource {
 			Networks:   []string{lineupProbeNetworkName(slice)},
 		}},
 	}
+	for _, guest := range []antigravityGuest{
+		antigravitySignInGuest, antigravityTrustGuest, antigravityCheckGuest, antigravityTierGuest,
+	} {
+		sources = append(sources, wardRigNameSource{
+			"antigravityGuestNames/" + guest.role, antigravityGuestNames(slice, guest),
+		})
+	}
 	for _, provider := range allReviewProviders() {
 		sources = append(sources, wardRigNameSource{
 			"reviewRuntimeResourceNamesFor/" + provider.sourceLabel(),
