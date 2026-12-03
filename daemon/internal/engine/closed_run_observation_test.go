@@ -204,6 +204,25 @@ func (f failedImplementationFixture) assertRunReads(t *testing.T, outcome domain
 	}
 }
 
+func (f failedImplementationFixture) assertClosedCollectionKeepsRevision(t *testing.T, e *Engine) {
+	t.Helper()
+	ctx := t.Context()
+	before, err := f.store.ServerState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.collectClosedRun(ctx, f.run); err != nil {
+		t.Fatal(err)
+	}
+	after, err := f.store.ServerState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Revision != before.Revision {
+		t.Errorf("closed-run collection moved sync revision from %d to %d", before.Revision, after.Revision)
+	}
+}
+
 // observeRunningThenClose runs one open pass that observes the attempt
 // running, then abandons the task and closes its workflow.
 func observeRunningThenClose(t *testing.T) failedImplementationFixture {
@@ -227,13 +246,15 @@ func observeRunningThenClose(t *testing.T) failedImplementationFixture {
 func TestClosedRunUnknownAfterRunningSettlesGone(t *testing.T) {
 	t.Parallel()
 	f := observeRunningThenClose(t)
-	if _, err := f.newEngine(t, unknownInvocationDriver{f.driver}).Reconcile(t.Context()); err != nil {
+	e := f.newEngine(t, unknownInvocationDriver{f.driver})
+	if _, err := e.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if o, ok := f.attemptObservation(t); !ok || o.Status != domain.ObservedStatusGone || o.Live {
 		t.Fatalf("observation = %+v (found %t), want gone and not live", o, ok)
 	}
 	f.assertRunReads(t, domain.RunOutcomeAbandoned, domain.RunLifecycleFinished)
+	f.assertClosedCollectionKeepsRevision(t, e)
 }
 
 // TestClosedRunStillRunningStaysPending: a closed run's attempt the driver
@@ -271,9 +292,7 @@ func TestClosedRunUnknownWithoutRowRecordsNothing(t *testing.T) {
 	t.Parallel()
 	f := newFailedImplementationFixture(t, execfake.OutcomeComplete, "")
 	closeWorkflowForTest(t, f.store, f.run.ID, false)
-	if _, err := f.newEngine(t, unknownInvocationDriver{f.driver}).Reconcile(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	f.assertClosedCollectionKeepsRevision(t, f.newEngine(t, unknownInvocationDriver{f.driver}))
 	if o, ok := f.attemptObservation(t); ok {
 		t.Fatalf("observation = %+v, want none", o)
 	}

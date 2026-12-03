@@ -444,7 +444,7 @@ func (e *Engine) collectClosedRun(ctx context.Context, run domain.Run) (int, err
 // observed, and any other status already ends the attempt's flight, so
 // either way it writes nothing.
 func (e *Engine) recordClosedAttemptGone(ctx context.Context, runID domain.RunID, invocationID domain.InvocationID) error {
-	return e.store.Write(ctx, func(tx *store.WriteTx) error {
+	err := e.store.Write(ctx, func(tx *store.WriteTx) error {
 		observations, err := tx.ListInvocationObservations(ctx, runID)
 		if err != nil {
 			return err
@@ -454,15 +454,19 @@ func (e *Engine) recordClosedAttemptGone(ctx context.Context, runID domain.RunID
 				continue
 			}
 			if o.Status != domain.ObservedStatusPending && o.Status != domain.ObservedStatusRunning {
-				return nil
+				return errReplay
 			}
 			return tx.RecordInvocationObservation(ctx, domain.InvocationObservation{
 				InvocationID: invocationID, RunID: runID,
 				Status: domain.ObservedStatusGone, Live: false, ObservedAt: time.Now().UTC(),
 			})
 		}
-		return nil
+		return errReplay
 	})
+	if errors.Is(err, errReplay) {
+		return nil
+	}
+	return err
 }
 
 func (e *Engine) acceptClosedConversationReply(ctx context.Context, run domain.Run, attempt domain.Attempt, result exec.StageResult) error {
