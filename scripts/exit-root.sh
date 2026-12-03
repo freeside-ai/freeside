@@ -153,7 +153,23 @@
 #   b. Reads .freeside/verify.json at the fetched tip, the bytes
 #      `freesided onboard` reads, and builds the project image with
 #      freeside-project-image, which runs the recipe's project_image
-#      commands that don't ask for history in the image.
+#      commands that don't ask for history in the image. It first reuses an
+#      image an earlier rehearsal on this host recorded, when one is still
+#      admissible at the tip (-reuse-if-admissible -source <checkout>, on
+#      the terms onboarding reuses an admitted image, and with the image
+#      still in the local container store); --rebuild-image skips that and
+#      always builds. Images are recorded in a rehearsal-only catalog,
+#      <roots_dir>/.rehearsal-images/<fingerprint>/freeside.db, where the
+#      fingerprint is `git hash-object` of `git ls-tree -r <sha>` over the
+#      builder and proof sources and the database's migrations at --build
+#      (builder_sources), so a build whose builder or migration history
+#      differs gets an empty catalog and builds fresh, and never opens a
+#      database another build's migrations moved past it. Rehearsals with
+#      the same builder sources share that database; SQLite orders their
+#      writes and the builder turn their builds, though two that create a
+#      new catalog at once can race, and the loser fails and is rerun.
+#      A reused image's recipe proof ran at its own build commit, not at
+#      the tip.
 #      The builder gets only the image flags from the machine file's
 #      onboard_args lists (see builder_flags) and
 #      -local-registry-port exit_root.rehearsal.local_registry_port, a
@@ -180,8 +196,9 @@
 # approval= line, then dev-instance.sh's own root= (the instance), api_url=,
 # and task= lines. A rehearsal prints root=, then its one approval= line
 # when a reviewer stop comes before the build, or image=<ref> once the
-# image builds, probe=<root>/daemon/lineup-probe.json once the probe
-# passes, and rehearsal=passed last.
+# image builds, image_source=reused or image_source=built right after it,
+# probe=<root>/daemon/lineup-probe.json once the probe passes, and
+# rehearsal=passed last.
 # Progress goes to stderr; logs go to <root>/logs.
 #
 # Exit codes: 0 when the root is ready, 3 when it stopped for an approval,
@@ -196,7 +213,7 @@ set -euo pipefail
 
 usage() {
   echo 'usage: exit-root.sh --pass PASS --build SHA [--machine FILE] [--template DIR] [--replace-intent] NAME' >&2
-  echo '       exit-root.sh --rehearse --pass LABEL --template DIR --build SHA [--machine FILE] NAME' >&2
+  echo '       exit-root.sh --rehearse --pass LABEL --template DIR --build SHA [--machine FILE] [--rebuild-image] NAME' >&2
   exit 2
 }
 say() { echo "exit-root: $*" >&2; }
@@ -215,11 +232,13 @@ machine="${HOME:-}/.config/freeside/exit-root-machine.json"
 template=''
 replace_intent=false
 rehearse=false
+rebuild_image=false
 name=''
 while [[ $# -gt 0 ]]; do
   case $1 in
   --replace-intent) replace_intent=true ;;
   --rehearse) rehearse=true ;;
+  --rebuild-image) rebuild_image=true ;;
   --pass | --build | --machine | --template)
     [[ $# -ge 2 && -n "$2" ]] || usage
     case $1 in
@@ -253,6 +272,7 @@ done
 
 [[ "$name" =~ ^[A-Za-z0-9._-]+$ && "$name" != . && "$name" != .. ]] ||
   refuse "root name \"$name\" must be letters, digits, '.', '_', or '-'"
+[[ "$name" != .rehearsal-images ]] || refuse 'a root may not be named .rehearsal-images, the rehearsal image catalog'
 scenario=''
 case $pass in
 scenario:*)
@@ -270,6 +290,7 @@ if [[ "$rehearse" == true ]]; then
   [[ -n "$template" ]] || refuse "--rehearse needs --template, the real run's template"
   [[ "$replace_intent" == false ]] || refuse '--rehearse runs no onboarding review, so --replace-intent does not apply'
 fi
+[[ "$rebuild_image" == false || "$rehearse" == true ]] || refuse '--rebuild-image applies only to --rehearse'
 
 [[ -f "$machine" ]] || refuse "no machine file at $machine (copy scripts/exit-root/machine.example.json there and fill it in)"
 jq -e 'type == "object" and (.exit_root | type == "object") and ((.settings // {}) | type == "object")' \
@@ -447,6 +468,16 @@ if [[ -z "$scenario" ]]; then
     while IFS= read -r arg; do builder_flags+=("$arg"); done < <(jq -r --arg r "$repo" "$jq_flags"'
       pairs($r) | select(.[0] | IN("base-image", "base-build-ref", "dns", "build-proxy", "image-name",
         "go-module-dir", "swift-package-dir", "ref-tag", "git", "container", "temp-dir")) | "-" + .[0], .[1]' "$machine")
+    # builder_sources: what the build's builder and offline proof are made
+    # of, and the migrations its store opens the catalog with. Their tree at
+    # --build names the image catalog, so an image is reused only by a
+    # builder built from the same sources as the one that built it, and a
+    # build never meets a catalog whose migration history it would refuse.
+    builder_sources=(daemon/internal/projectimage daemon/cmd/freeside-project-image daemon/internal/verify
+      daemon/internal/ward/verification_room.go daemon/internal/domain/project_image.go images daemon/migrations)
+    fingerprint=$(git -C "$repo_root" ls-tree -r "$build_sha" -- "${builder_sources[@]}" | git -C "$repo_root" hash-object --stdin) ||
+      die "could not read the builder sources at $build_sha in $repo_root"
+    catalog="$roots_dir/.rehearsal-images/$fingerprint"
   fi
 
   if [[ "$rehearse" == false ]]; then
@@ -490,6 +521,7 @@ fi
 
 # --------------------------------------------------------- refuse and create
 refuse_supervised_path "exit root" "$root" || exit 2
+[[ "$rehearse" == false ]] || refuse_supervised_path "rehearsal image catalog" "$catalog" || exit 2
 
 state_get() { jq -r "$1 // empty" "$state"; }
 # state_set <key> <json value>
@@ -1072,19 +1104,39 @@ if [[ "$rehearse" == true ]]; then
   render_settings
   require_review_store
   require_review_lifetime
-  say "building the project image at $base_tip and running its recipe proof (log: $logs/project-image.err)"
-  "$build_dir/freeside-project-image" -db "$root/daemon/freeside.db" -repository "$repo" \
+  # The catalog outlives this root, so it sits beside the roots, never in
+  # one; each mkdir makes one level so both get mode 0700.
+  for dir in "$roots_dir/.rehearsal-images" "$catalog"; do
+    mkdir -m 0700 "$dir" 2>/dev/null || [[ -d "$dir" ]] || die "could not create the rehearsal image catalog $dir"
+  done
+  reuse_flags=(-reuse-if-admissible -source "$repo_checkout")
+  if [[ "$rebuild_image" == true ]]; then
+    reuse_flags=()
+    say "building the project image at $base_tip and running its recipe proof (log: $logs/project-image.err)"
+  else
+    say "reusing an admissible project image from $catalog, or building one at $base_tip and running its recipe proof (log: $logs/project-image.err)"
+  fi
+  "$build_dir/freeside-project-image" -db "$catalog/freeside.db" -repository "$repo" \
     -repository-id "$(jq -r '.repository.repository_id // empty' "$work/sources.json")" -commit "$base_tip" \
     -recipe "$recipe_file" -local-registry-port "$rehearsal_port" ${builder_flags[@]+"${builder_flags[@]}"} \
-    >"$logs/project-image.json" 2>"$logs/project-image.err" || {
+    ${reuse_flags[@]+"${reuse_flags[@]}"} >"$logs/project-image.json" 2>"$logs/project-image.err" || {
     tail -n 20 "$logs/project-image.err" >&2
     say "if $repo is private, its image can't build without the App's token, and its recipe is proven at onboarding instead"
     die "the project image build or its recipe proof failed at $base_tip; see $logs/project-image.err"
   }
   image=$(jq -r '.image_ref // empty' "$logs/project-image.json")
   [[ -n "$image" ]] || die "freeside-project-image printed no image_ref; see $logs/project-image.json"
+  image_source=built
+  if [[ "$rebuild_image" == false ]]; then
+    image_source=$(tail -n 1 "$logs/project-image.err")
+    [[ "$image_source" =~ ^image_source=(reused|built)$ ]] ||
+      die "freeside-project-image did not end with image_source=reused or image_source=built; see $logs/project-image.err"
+    image_source=${image_source#image_source=}
+  fi
   state_set image "\"$image\""
+  state_set image_source "\"$image_source\""
   printf 'image=%s\n' "$image"
+  printf 'image_source=%s\n' "$image_source"
   # images.agent is the built image; approved_recipe keeps the placeholder,
   # which probe-lineup doesn't read.
   render_settings
