@@ -4253,6 +4253,25 @@ mint a new one with `claude setup-token`; an unreachable provider or another
 provider error tells you to rerun. Both refuse enrollment and delete the
 new volume, as does a runtime failure that prevents the probe from running.
 
+**Check a Claude volume.** `freesided auth check-volume` checks, read-only,
+that a Claude credential volume exists and holds a token file that passes
+the same setup-token validation `auth add` applies. It reads the token
+through the same digest-pinned exporter observer a judgment call uses, then
+discards it; it calls no provider API, so a token that passes may still be
+revoked (the probe above, and `probe-lineup`, test that). It takes no `-db`
+and no daemon lock, so it runs beside a running daemon. On success it prints
+`{"volume":"<name>","ok":true}` and exits 0; otherwise it exits 1 with an
+error naming the volume and whether it is absent or holds no valid token.
+`auth add` creates the volume and refuses one that exists, so an existing
+unusable volume is yours to replace before you enroll again.
+
+```sh
+freesided auth check-volume \
+  -auth-volume freeside-claude-main-auth \
+  -exporter-image <digest-pinned-exporter-image> \
+  [-container-bin /path/to/container]
+```
+
 **When the probe's export runs out of time.** The probe reads its answer by
 exporting its stopped container, within an eight-minute budget. Apple
 `container` 1.1.0 builds the whole archive before it writes, and on a

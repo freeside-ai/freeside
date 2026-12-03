@@ -17,6 +17,8 @@ import (
 // `auth prepare` records the identities a deputy settings file binds over
 // their existing stores on a stopped daemon, adopts the tree, and prints the
 // review configuration digest prod's start requires (#3711).
+// `auth check-volume` checks, read-only, that a Claude credential volume
+// holds a valid setup token (#3984).
 // `auth migrate-tree` prints the patch that moves a committed tree off agent
 // and offer documents (#2599). `auth refresh-usage` refreshes a pool's usage
 // record through the running daemon, and `auth set-collector` reassigns the
@@ -34,13 +36,15 @@ func runAuthMain(args []string) {
 
 func runAuthCommand(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: freesided auth add|adopt|list|migrate-tree|prepare|refresh-usage|seed-exhausted|set-collector [flags]")
+		return errors.New("usage: freesided auth add|adopt|check-volume|list|migrate-tree|prepare|refresh-usage|seed-exhausted|set-collector [flags]")
 	}
 	switch args[0] {
 	case "add":
 		return runAuthAddCommand(ctx, args[1:], stdin, stdout, stderr, productionAuthAddDeps())
 	case "adopt":
 		return runAuthAdoptCommand(ctx, args[1:], stdout, stderr, productionAuthAdoptDeps())
+	case "check-volume":
+		return runAuthCheckVolumeCommand(ctx, args[1:], stdout, stderr, productionAuthCheckVolumeDeps())
 	case "list":
 		return runAuthListCommand(ctx, args[1:], stdout, stderr)
 	case "migrate-tree":
@@ -54,5 +58,5 @@ func runAuthCommand(ctx context.Context, args []string, stdin io.Reader, stdout,
 	case "set-collector":
 		return runAuthSetCollectorCommand(ctx, args[1:], stdout, stderr)
 	}
-	return fmt.Errorf("unknown auth command %q (want add, adopt, list, migrate-tree, prepare, refresh-usage, seed-exhausted, or set-collector)", args[0])
+	return fmt.Errorf("unknown auth command %q (want add, adopt, check-volume, list, migrate-tree, prepare, refresh-usage, seed-exhausted, or set-collector)", args[0])
 }
