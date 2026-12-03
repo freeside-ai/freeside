@@ -3005,8 +3005,9 @@ lane's build runs under its task's verification reservation.
 A daemon build starts the builder (`container builder start`) at 4 CPUs and
 2048 MiB when it is not running, and stops it and proves it stopped after the
 build, before the probes run. The builder is one VM per host user, so that
-stop can end a build someone else is running in it, which then retries. An
-operator's build leaves the builder to `container build` and never stops it. A
+stop could end a build someone else is running in it; every project-image
+build takes the builder's turn (Builder VM) so it doesn't. An operator's
+build leaves the builder to `container build` and never stops it. A
 registry the daemon starts runs at 4 CPUs and 1024 MiB under the standing
 reservation `image-registry-<port>`, held while it runs and released once
 none runs for that port. The start refuses a budget too small for a proof
@@ -7395,12 +7396,16 @@ re-checks the pointer a tip pass advanced instead of building the same image
 again.
 
 **Builder VM.** The host has one builder VM, so builds take turns on it
-through a host file lease that every daemon and deputy build of the host
-user shares. A build holds the turn from the builder's start until its stop
-is proved, so one such build's stop never ends another's builder. An
-`onboard` or hand-run build leaves the VM alone and takes no turn, so a
-daemon build's stop can still end its builder, as it could before the turn;
-don't run one while the daemon builds.
+through a host file lease that every project-image build of the host user
+shares: the daemon's, the deputy's, standalone `onboard`, and
+`freeside-project-image`. A daemon or deputy build holds the turn from the
+builder's start until its stop is proved; an `onboard` or
+`freeside-project-image` build leaves the VM alone and holds the turn only
+for its `container build`, writing one line to that step's output when it
+has to wait. So no build's stop ends another's builder. A hand-run
+`container build`, including the `scripts/build-*-image.sh` image builders,
+takes no turn, so a daemon build's stop can still end it; don't run one
+while the daemon builds.
 Upkeep waits for the turn with its one-hour bound paused. A publication
 rebuild that finds the turn held stays queued, as one that finds every slot
 held does. Under a raised limit, builds therefore overlap in their recipe

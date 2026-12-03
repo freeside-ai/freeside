@@ -196,21 +196,26 @@ func (a appleBackend) Build(ctx context.Context, spec buildSpec) (err error) {
 		)
 	}
 	args = append(args, "--tag", spec.LocalRef, spec.ContextDir)
+	// Every build holds the builder's turn for its `container build`, so a
+	// managed build's stop never ends it. A build that waits for the turn
+	// says so in its step's output, since an operator's build has no TurnBusy
+	// of its own and would otherwise wait silently.
+	turnCtx := WithTurnBusy(ctx, announceTurnWait(turnBusy(ctx), spec.Output))
+	releaseTurn, turnErr := a.acquireBuilderTurn(turnCtx)
+	if turnErr != nil {
+		return turnErr
+	}
+	defer func() {
+		if releaseErr := releaseTurn(); releaseErr != nil {
+			err = errors.Join(err, fmt.Errorf("release the image builder turn: %w", releaseErr))
+		}
+	}()
 	// A daemon build runs in the builder VM, started here at a declared size
 	// and stopped once the build returns, so no VM outlives the build and its
-	// probes boot theirs only after the builder's is gone. The build holds
-	// the builder's turn from before the start until the stop is proved, so
-	// its stop never ends another build's builder.
+	// probes boot theirs only after the builder's is gone. The stop is
+	// deferred after the turn's release, so it runs first and is proved
+	// before the turn is let go.
 	if a.manageBuilder {
-		releaseTurn, turnErr := a.acquireBuilderTurn(ctx)
-		if turnErr != nil {
-			return turnErr
-		}
-		defer func() {
-			if releaseErr := releaseTurn(); releaseErr != nil {
-				err = errors.Join(err, fmt.Errorf("release the image builder turn: %w", releaseErr))
-			}
-		}()
 		if err := a.startBuilder(ctx); err != nil {
 			return err
 		}

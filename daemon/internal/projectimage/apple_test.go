@@ -262,7 +262,7 @@ func TestAppleBuildAndRunForwardTheStepOutputWriter(t *testing.T) {
 	spec := testBuildSpec()
 	spec.BuildProxy = "http://192.168.64.1:53536"
 	spec.Output = &bytes.Buffer{}
-	if err := (appleBackend{containerPath: "container", runner: build}).Build(t.Context(), spec); err != nil {
+	if err := (appleBackend{containerPath: "container", runner: build, registryLockDir: t.TempDir()}).Build(t.Context(), spec); err != nil {
 		t.Fatal(err)
 	}
 	if len(build.specs) != 1 || build.specs[0].Output != spec.Output {
@@ -303,7 +303,7 @@ func TestAppleBuildPrefersAnOperatorProxyOverTheManagedOne(t *testing.T) {
 	t.Parallel()
 	runner := &recordingRunner{}
 	backend := appleBackend{
-		containerPath: "container", runner: runner,
+		containerPath: "container", runner: runner, registryLockDir: t.TempDir(),
 		inspectNetwork: func(context.Context, string) (ward.NetworkReport, error) {
 			t.Error("an operator proxy must not start the managed proxy")
 			return ward.NetworkReport{}, nil
@@ -346,7 +346,7 @@ func TestAppleBuildRunsBehindAManagedProxyForExactlyTheBuild(t *testing.T) {
 		return commandOutput{}, nil
 	}}
 	backend := appleBackend{
-		containerPath: "container", runner: runner,
+		containerPath: "container", runner: runner, registryLockDir: t.TempDir(),
 		inspectNetwork: func(_ context.Context, name string) (ward.NetworkReport, error) {
 			inspected = name
 			return defaultBuildNetwork(), nil
@@ -382,7 +382,7 @@ func TestAppleBuildFailsClosedWithoutATrustworthyBuildNetwork(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			runner := &recordingRunner{}
-			backend := appleBackend{containerPath: "container", runner: runner, inspectNetwork: inspect}
+			backend := appleBackend{containerPath: "container", runner: runner, registryLockDir: t.TempDir(), inspectNetwork: inspect}
 			if err := backend.Build(t.Context(), testBuildSpec()); err == nil {
 				t.Fatal("build succeeded without a managed proxy")
 			}
@@ -608,7 +608,7 @@ func TestAppleBuildClassesCandidateInstallFailures(t *testing.T) {
 			}}
 			spec := testBuildSpec()
 			spec.BuildProxy = "http://192.168.64.1:53536"
-			err := appleBackend{containerPath: "container", runner: runner}.Build(t.Context(), spec)
+			err := appleBackend{containerPath: "container", runner: runner, registryLockDir: t.TempDir()}.Build(t.Context(), spec)
 			if err == nil {
 				t.Fatal("Build accepted a failed container build")
 			}
