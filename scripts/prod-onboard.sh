@@ -56,10 +56,14 @@
 #      approval forward completes with no stop.
 #   8. Pin the approval's image and recipe, render the final settings, and
 #      run `freesided settings import` once.
-#   9. `freesided settings set` each prod_onboard.instance_sections entry,
-#      then the project's writer_class, warded, then the instance's execution
-#      and the project's enabled switches. A directory onboarded before this
-#      script set writer_class gets it on its next run.
+#   9. `freesided settings set` each prod_onboard.instance_sections entry
+#      (cordon and execution_host_launcher among them), then the project's
+#      writer_class, warded, when the config names no class, then the
+#      instance's execution and the project's enabled switches. A directory
+#      onboarded before this script set writer_class gets it on its next
+#      run. A class the config names is imported, or set once when the
+#      directory was imported without it; cordoned_host_process needs
+#      instance_sections.cordon.
 #  10. Stop once with approval=FreesideMac daemon start --timeout 30 when
 #      prod is stopped, or `freesided execution resume` when it runs driverless.
 #  11. Every later run confirms: `freesided execution status` prints
@@ -169,19 +173,36 @@ jq -e '(.prod_onboard.onboard_args // []) | type == "array" and all(type == "str
     . != "-review-config-digest" and . != "-approve" and . != "-resume" and . != "-replace-intent" and
     . != "-base-build-ref" and . != "-dns")' "$config" >/dev/null ||
   refuse 'prod_onboard.onboard_args must be an array of strings without a flag the script sets or -approve'
-# Only sections the settings file has no key for; the script sets the
+# The sections the script sets after the import. The script sets the
 # execution switch itself, and a pause is the operator's. The retired
 # cordoned_launches is refused here, because `settings set` would refuse it
 # only after the import.
+# Each value is an object, because `settings set -value null` clears a
+# section rather than setting it.
 jq -e '.prod_onboard.instance_sections | type == "object" and
-  (keys | all(. == "image_builds" or . == "agent_base"))' "$config" >/dev/null ||
-  refuse 'prod_onboard.instance_sections must be an object with only image_builds or agent_base; cordoned_launches is retired (set a count per host with freesided execution-host-count)'
-# The installed daemon composes no cordon (#3850), so a writer of any other
-# class would wait at admission.
+  (keys | all(. == "image_builds" or . == "agent_base" or . == "cordon" or . == "execution_host_launcher")) and
+  all(.[]; type == "object")' \
+  "$config" >/dev/null ||
+  refuse 'prod_onboard.instance_sections must be an object with only image_builds, agent_base, cordon, or execution_host_launcher, each an object; cordoned_launches is retired (set a count per host with freesided execution-host-count)'
+# The settings file takes cordon and execution_host_launcher too, but a
+# rendered key would neither reach a directory already imported nor leave
+# its prepared fingerprint alone; a set after the import does both.
+for key in cordon execution_host_launcher; do
+  jq -e --arg k "$key" '.settings | has($k) | not' "$config" >/dev/null ||
+    refuse "settings.$key is set: name it under prod_onboard.instance_sections.$key, which the script sets after the import"
+done
+# The installed daemon composes a cordon only from the stored cordon section
+# (#3850), so a cordoned writer would wait at admission without it.
 warded_class=fresh_vm_read_only_volume_handoff
-jq -e --arg warded "$warded_class" '[.settings.repository | objects | select(has("writer_class")) | .writer_class] |
-  all(. == "" or . == $warded)' "$config" >/dev/null ||
-  refuse "settings.repository.writer_class must be unset or $warded_class: the installed daemon composes no cordon, so it launches only warded writers"
+cordoned_class=cordoned_host_process
+jq -e --arg warded "$warded_class" --arg cordoned "$cordoned_class" '
+  (.prod_onboard.instance_sections | has("cordon")) as $cordon |
+  [.settings.repository | objects | select(has("writer_class")) | .writer_class] |
+  all(. == "" or . == $warded or (. == $cordoned and $cordon))' "$config" >/dev/null ||
+  refuse "settings.repository.writer_class must be unset or $warded_class, or $cordoned_class with prod_onboard.instance_sections.cordon set: the installed daemon composes a cordon only from that section"
+# A class the config names reaches the store through the import, or one
+# set after it (step 9).
+config_class=$(jq -r '.settings.repository.writer_class // ""' "$config")
 jq -e '(.prod_onboard.dns // []) | type == "array" and all(type == "string")' "$config" >/dev/null ||
   refuse 'prod_onboard.dns must be an array of strings'
 
@@ -598,6 +619,7 @@ if [[ "$(state_get .imported)" != true ]]; then
     die "settings import failed; see $logs/settings-import.err"
   }
   state_set imported true
+  state_set config_class "$(jq -n --arg c "$config_class" '$c')"
 fi
 
 while IFS= read -r section; do
@@ -605,13 +627,22 @@ while IFS= read -r section; do
   settings_set "$section" -section "$section" -value "$(jq -c --arg s "$section" '.prod_onboard.instance_sections[$s]' "$config")"
   state_set sections "$(jq -c --arg s "$section" '(.sections // {}) + {($s): true}' "$state")"
 done < <(jq -r '.prod_onboard.instance_sections | keys[]' "$config")
-# Unset, the project's class is the cordoned default, which the installed
-# daemon can't launch. This is a set rather than a rendered settings key so it
-# reaches a directory already imported and moves no prepared fingerprint, and
-# it runs once so an operator's later change stands.
-if [[ "$(state_get .writer_class)" != true ]]; then
+# When the config names no class, the project's class would be the cordoned
+# default, which the installed daemon launches only with a cordon section.
+# The script sets warded instead. This is a set rather than a rendered
+# settings key so it reaches a directory already imported and moves no
+# prepared fingerprint, and it runs once so an operator's later change
+# stands. A class the config names was imported; one the import didn't
+# carry, because the directory was imported before the config named it or
+# named another, is set once, so an operator's later set stands until the
+# config names another class.
+if [[ -z "$config_class" && "$(state_get .writer_class)" != true ]]; then
   settings_set writer_class -project "$project" -section writer_class -value "\"$warded_class\""
   state_set writer_class true
+fi
+if [[ -n "$config_class" && "$(state_get .config_class)" != "$config_class" ]]; then
+  settings_set writer_class -project "$project" -section writer_class -value "\"$config_class\""
+  state_set config_class "$(jq -n --arg c "$config_class" '$c')"
 fi
 if [[ "$(state_get .switches)" != true ]]; then
   settings_set execution -section execution -value '{"enabled":true}'

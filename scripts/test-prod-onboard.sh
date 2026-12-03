@@ -540,12 +540,63 @@ onboard_run
 assert_refused
 assert_contains 'execution-host-count'
 
-begin_case 'a writer class the installed daemon cannot launch is refused'
+begin_case 'a cordoned writer class without a cordon section is refused'
 edit_config '.settings.repository.writer_class = "cordoned_host_process"'
 onboard_run
 assert_refused
 assert_contains 'settings.repository.writer_class'
-assert_contains 'the installed daemon composes no cordon'
+assert_contains 'prod_onboard.instance_sections.cordon'
+
+begin_case 'a cordon in the settings file is refused, pointing at instance_sections'
+edit_config '.settings.cordon = {agent_cli: "/opt/claude", agent_cli_sha256: ("c" * 64), projects: "/projects"}'
+onboard_run
+assert_refused
+assert_contains 'settings.cordon is set: name it under prod_onboard.instance_sections.cordon'
+
+begin_case 'a cordoned writer class with a cordon section is imported and not set warded'
+edit_config '.settings.repository.writer_class = "cordoned_host_process" |
+  .prod_onboard.instance_sections.cordon = {agent_cli: "/opt/claude", agent_cli_sha256: ("c" * 64), projects: "/projects"} |
+  .prod_onboard.instance_sections.execution_host_launcher = {socket: "/var/run/launcher.sock"}'
+onboard_run
+assert_rc 3
+assert_contains "-approve $APPROVAL_DIGEST"
+(cd "$CASE_DIR" && PATH="$STUB_BIN:$PATH" bash -c "$(approval)")
+onboard_run
+assert_rc 3
+assert_contains "FreesideMac daemon start --timeout 30"
+assert_eq "$(jq -r .repository.writer_class "$FAKE/imported")" cordoned_host_process 'imported writer class'
+assert_eq "$(calls '^settings set .* -section writer_class')" 0 'writer class sets'
+assert_eq "$(calls '^settings set .* -section cordon -value \{"agent_cli":"/opt/claude",')" 1 'cordon set'
+assert_eq "$(calls '^settings set .* -section execution_host_launcher -value \{"socket":"/var/run/launcher.sock"\}$')" 1 \
+  'execution_host_launcher set'
+assert_eq "$(jq 'has("cordon") or has("execution_host_launcher")' "$DIR/settings.json")" false 'cordon keys in the rendered settings'
+onboard_run
+assert_rc 3
+assert_eq "$(calls '^settings set .* -section cordon ')" 1 'cordon sets after another run'
+
+begin_case 'a null instance section, which a set would clear, is refused'
+edit_config '.settings.repository.writer_class = "cordoned_host_process" | .prod_onboard.instance_sections.cordon = null'
+onboard_run
+assert_refused
+assert_contains 'prod_onboard.instance_sections must be an object'
+
+begin_case 'a class the config names after the import is set once'
+touch "$FAKE/forward"
+onboard_run
+assert_rc 3
+touch "$FAKE/running"
+echo true >"$FAKE/executes"
+edit_config '.settings.repository.writer_class = "cordoned_host_process" |
+  .prod_onboard.instance_sections.cordon = {agent_cli: "/opt/claude", agent_cli_sha256: ("c" * 64), projects: "/projects"}'
+rm "$FAKE/calls.log"
+onboard_run
+assert_rc 0
+assert_eq "$(calls '^settings set .* -project fixture -section writer_class -value "cordoned_host_process"$')" 1 'cordoned class set'
+assert_eq "$(calls '^settings set .* -section cordon ')" 1 'cordon set'
+assert_eq "$(calls '^(auth prepare|onboard|settings import)')" 0 'repeated onboarding steps'
+onboard_run
+assert_rc 0
+assert_eq "$(calls '^settings set .* -section writer_class')" 1 'writer class sets after another run'
 
 begin_case 'a null writer class, which the settings file cannot hold, is refused'
 edit_config '.settings.repository.writer_class = null'

@@ -41,8 +41,10 @@ const (
 // writers.specifier_escalated, whose absence means no escalated line;
 // macos_verification, whose absence configures no macOS verification
 // executor; retained_recipes, whose absence means the root approved no
-// recipe before approved_recipe; and images.agent_base, whose absence names
-// no agent base for a no-image project's specifier.
+// recipe before approved_recipe; images.agent_base, whose absence names
+// no agent base for a no-image project's specifier; cordon, whose absence
+// composes no cordon on the daemon's host; and execution_host_launcher,
+// whose absence reaches no named host.
 type deputySettings struct {
 	Version string `json:"version"`
 	// Listen is the leased listener paired clients reach the run at.
@@ -172,6 +174,14 @@ type deputySettings struct {
 	// recipe commands run on (#2978); every key is required when the object
 	// is present. Absent, the run configures none.
 	MacosVerification *deputyMacverify `json:"macos_verification,omitempty"`
+	// Cordon configures the cordon on the deputy's host (#3850), as the
+	// instance cordon section does; every key but protected_roots is
+	// required when the object is present. Absent, the run composes none.
+	Cordon *domain.CordonSettings `json:"cordon,omitempty"`
+	// ExecutionHostLauncher names the socket named hosts' launchers serve
+	// on, as the instance execution_host_launcher section does. Absent, the
+	// run reaches no named host.
+	ExecutionHostLauncher *domain.ExecutionHostLauncherSettings `json:"execution_host_launcher,omitempty"`
 }
 
 // loadedDeputySettings is the decoded file and the digest of its exact bytes,
@@ -476,6 +486,16 @@ func (s *loadedDeputySettings) validate() error {
 	if err := validateDeputyMacverify(s.MacosVerification); err != nil {
 		return err
 	}
+	if s.Cordon != nil {
+		if err := s.Cordon.Validate(); err != nil {
+			return err
+		}
+	}
+	if s.ExecutionHostLauncher != nil {
+		if err := s.ExecutionHostLauncher.Validate(); err != nil {
+			return err
+		}
+	}
 	// As in the script: without a base ref the proxy still names preflight's
 	// build egress, but there is no rebuild for DNS servers to serve.
 	if s.Build.BaseBuildRef == "" {
@@ -538,6 +558,15 @@ func (s *loadedDeputySettings) runSettings(containerBin string) daemoncompose.Ru
 		section := *s.MacosVerification
 		section.Slots = slices.Clone(section.Slots)
 		instance.MacosVerification = &section
+	}
+	if s.Cordon != nil {
+		section := *s.Cordon
+		section.ProtectedRoots = slices.Clone(section.ProtectedRoots)
+		instance.Cordon = &section
+	}
+	if s.ExecutionHostLauncher != nil {
+		section := *s.ExecutionHostLauncher
+		instance.ExecutionHostLauncher = &section
 	}
 	project := domain.ProjectSettings{
 		Repository: domain.ProjectRepositorySettings{

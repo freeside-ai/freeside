@@ -116,6 +116,20 @@
         "set_by": null,
         "set_at": null,
         "set_revision": null
+      },
+      {
+        "section": "cordon",
+        "value": null,
+        "set_by": null,
+        "set_at": null,
+        "set_revision": null
+      },
+      {
+        "section": "execution_host_launcher",
+        "value": null,
+        "set_by": null,
+        "set_at": null,
+        "set_revision": null
       }
     ]
   },

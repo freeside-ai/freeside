@@ -3,6 +3,7 @@ package daemoncompose
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	osexec "os/exec"
 	"os/user"
@@ -39,6 +40,17 @@ type CordonBackendConfig struct {
 	// inside a protected root, or no backend composes.
 	Database string
 }
+
+// The cordon's default bounds on each launch: the -cordon-* duration flags'
+// defaults, and the bounds a cordon composed from the cordon settings
+// section runs with, since the section stores no durations (#3850).
+// cordon.Config refuses a zero bound, so a configuration from settings
+// must carry these.
+const (
+	DefaultCordonStallLimit      = 10 * time.Minute
+	DefaultCordonEndGrace        = 10 * time.Second
+	DefaultCordonEndProofTimeout = time.Minute
+)
 
 // CordonAccount is what the backend reads of the daemon's own account
 // rather than from flags: its home, and its per-user temporary and cache
@@ -127,11 +139,11 @@ func CordonConfig(
 	if err != nil {
 		return cordon.Config{}, err
 	}
-	projects, err := resolveExisting("-cordon-projects", cfg.Projects)
+	projects, err := resolveExisting("-cordon-projects (cordon.projects)", cfg.Projects)
 	if err != nil {
 		return cordon.Config{}, err
 	}
-	cli, err := resolveExisting("-cordon-agent-cli", cfg.AgentCLI)
+	cli, err := resolveExisting("-cordon-agent-cli (cordon.agent_cli)", cfg.AgentCLI)
 	if err != nil {
 		return cordon.Config{}, err
 	}
@@ -144,7 +156,7 @@ func CordonConfig(
 		roots = append(roots, resolved)
 	}
 	for _, root := range cfg.ProtectedRoots {
-		resolved, err := resolveExisting("-cordon-protected-root", root)
+		resolved, err := resolveExisting("-cordon-protected-root (cordon.protected_roots)", root)
 		if err != nil {
 			return cordon.Config{}, err
 		}
@@ -276,7 +288,7 @@ func composeConfiguredCordon(
 	}
 	account, err := LookupCordonAccount()
 	if err != nil {
-		return nil, fmt.Errorf("configure the cordon: %w", err)
+		return nil, cordonCheckError(fmt.Errorf("configure the cordon: %w", err))
 	}
 	var ports []int
 	if cfg.HostVerification.Root != "" {
@@ -284,13 +296,34 @@ func composeConfiguredCordon(
 	}
 	config, err := CordonConfig(cfg.Cordon, account, cfg.StateDir, cordonDaemonDirs(cfg), ports)
 	if err != nil {
-		return nil, err
+		return nil, cordonCheckError(err)
 	}
 	secrets, err := daemonSecrets(cfg.StateDir)
 	if err != nil {
 		return nil, fmt.Errorf("configure the cordon: %w", err)
 	}
-	return ComposeCordonBackend(ctx, proofs, config, seeder, proveCordon, cordon.WithDaemonSecrets(secrets))
+	composed, err := ComposeCordonBackend(ctx, proofs, config, seeder, proveCordon, cordon.WithDaemonSecrets(secrets))
+	if errors.Is(err, cordon.ErrInvalidConfig) {
+		// The backend's own rules refuse what the section's shape allows,
+		// such as a protected root inside the runs root.
+		return nil, cordonCheckError(err)
+	}
+	return composed, err
+}
+
+// cordonCheckError names a cordon the host can't configure as the cordon
+// check, so a daemon composed from stored settings serves driverless with a
+// card naming the section to fix (namedCompositionFailure). The evidence
+// names the path at fault, which may be a daemon directory the cordon
+// protects rather than a cordon field. The suite's own failures are not
+// named here: an unwritten conformance record is not a settings fault.
+func cordonCheckError(err error) *HostCheckError {
+	return &HostCheckError{
+		Check: "cordon", Evidence: err.Error(),
+		Fix: "correct the path the evidence names: a cordon field with freesided settings set -section cordon " +
+			"(the -cordon-* flags on a daemon started by hand), or the daemon directory it names",
+		Err: err,
+	}
 }
 
 // cordonDaemonDirs are the daemon's configured directories besides its

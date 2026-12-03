@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -150,6 +151,43 @@ func TestNewClaudeDriverConfigCarriesTheImageBuildLimit(t *testing.T) {
 	}
 }
 
+// TestNewClaudeDriverConfigComposesTheCordonFromSettings maps the cordon
+// and execution_host_launcher sections: unset, each half configures
+// nothing, as the empty flags do; set, the cordon carries the stored values
+// and the flags' default durations, and the named hosts the launch's build.
+func TestNewClaudeDriverConfigComposesTheCordonFromSettings(t *testing.T) {
+	t.Parallel()
+	var settings daemoncompose.RunSettings
+	launch := daemoncompose.RunLaunch{Build: "build-1"}
+	cfg := daemoncompose.NewClaudeDriverConfig(settings, launch)
+	if !reflect.DeepEqual(cfg.Cordon, daemoncompose.CordonBackendConfig{}) ||
+		cfg.ExecutionHosts != (daemoncompose.ExecutionHostsConfig{}) {
+		t.Fatalf("unset sections composed cordon %+v and hosts %+v, want neither", cfg.Cordon, cfg.ExecutionHosts)
+	}
+	roots := []string{"/Users/owner/.freeside-deputy"}
+	settings.Instance.Cordon = &domain.CordonSettings{
+		AgentCLI: "/opt/claude", AgentCLISHA256: strings.Repeat("f", 64), Projects: "/projects", ProtectedRoots: roots,
+	}
+	settings.Instance.ExecutionHostLauncher = &domain.ExecutionHostLauncherSettings{Socket: "/run/launcher.sock"}
+	cfg = daemoncompose.NewClaudeDriverConfig(settings, launch)
+	want := daemoncompose.CordonBackendConfig{
+		AgentCLI: "/opt/claude", AgentCLISHA256: strings.Repeat("f", 64), Projects: "/projects",
+		ProtectedRoots: []string{"/Users/owner/.freeside-deputy"},
+		StallLimit:     daemoncompose.DefaultCordonStallLimit, EndGrace: daemoncompose.DefaultCordonEndGrace,
+		EndProofTimeout: daemoncompose.DefaultCordonEndProofTimeout,
+	}
+	if !reflect.DeepEqual(cfg.Cordon, want) {
+		t.Fatalf("cordon %+v, want %+v", cfg.Cordon, want)
+	}
+	if want := (daemoncompose.ExecutionHostsConfig{LauncherSocket: "/run/launcher.sock", Build: "build-1"}); cfg.ExecutionHosts != want {
+		t.Fatalf("execution hosts %+v, want %+v", cfg.ExecutionHosts, want)
+	}
+	roots[0] = "/elsewhere"
+	if cfg.Cordon.ProtectedRoots[0] != "/Users/owner/.freeside-deputy" {
+		t.Fatal("the composed cordon shares the settings' protected roots")
+	}
+}
+
 // TestNewClaudeDriverConfigCarriesTheAgentBaseImage stores images with and
 // without agent_base and loads each through the store: a set key reaches
 // AgentBaseImage, and a value without it, as one stored before the key
@@ -262,6 +300,36 @@ func TestLoadRunSettingsRefusesAStoredWriterClassNoWriterRunsOn(t *testing.T) {
 	if _, err := daemoncompose.LoadRunSettings(ctx, st, runSettingsProject); err == nil ||
 		!strings.Contains(err.Error(), "writer_class") {
 		t.Fatalf("error %v, want the stored writer_class refused", err)
+	}
+}
+
+// TestLoadRunSettingsRefusesAStoredCordonCurrentRulesRefuse rewrites a
+// stored cordon section's digest to one no set accepts: the loader re-checks
+// the stored value before a run composes a cordon from it.
+func TestLoadRunSettingsRefusesAStoredCordonCurrentRulesRefuse(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "freeside.db")
+	instance := storedInstanceSections()
+	instance[domain.InstanceSectionCordon] = `{"agent_cli":"/opt/claude","agent_cli_sha256":"` + strings.Repeat("f", 64) +
+		`","projects":"/projects"}`
+	st := seedRunSettingsAt(t, path, instance, storedProjectSections())
+	if settings, err := daemoncompose.LoadRunSettings(ctx, st, runSettingsProject); err != nil || settings.Instance.Cordon == nil {
+		t.Fatalf("LoadRunSettings: %v, cordon %v; want the stored cordon", err, settings.Instance.Cordon)
+	}
+	raw, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	if _, err := raw.ExecContext(ctx, `UPDATE instance_settings_revisions
+		SET body = json_set(body, '$.value.agent_cli_sha256', ?)
+		WHERE section = 'cordon'`, strings.Repeat("F", 64)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := daemoncompose.LoadRunSettings(ctx, st, runSettingsProject); err == nil ||
+		!strings.Contains(err.Error(), "cordon.agent_cli_sha256") {
+		t.Fatalf("error %v, want the stored cordon refused", err)
 	}
 }
 

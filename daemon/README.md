@@ -3440,8 +3440,10 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   `seed_root`, `prompts`, `agent_tree`, `review`, `judgment`, `timeouts`,
   `manual_submission_config`, `build`, `macos_verification`,
   `cordoned_launches` (`max_concurrent`, retired), `image_builds`
-  (`max_concurrent`), `execution`, and `agent_base` (`repository_id`,
-  `repository`; Keep Project Images Current); a project holds `repository`
+  (`max_concurrent`), `execution`, `agent_base` (`repository_id`,
+  `repository`; Keep Project Images Current), `cordon` (`agent_cli`,
+  `agent_cli_sha256`, `projects`, `protected_roots`), and
+  `execution_host_launcher` (`socket`); a project holds `repository`
   (`repo`, `repository_id`, `base_ref`), `allowed_paths`,
   `approved_recipe`, `agent_image`, `recipe_binding`, `hand_back_label`,
   `writer_class`, `simulator`, `desktop_control`, `slot_verification`, and
@@ -3486,6 +3488,32 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   replaces the whole `images` value, so it repeats `exporter` and `review`;
   a value without the key leaves it unset. `import` copies the file's
   `images.agent_base` when it has one.
+- **`cordon` and `execution_host_launcher` hold the cordon's flags.**
+  `cordon` holds what `-cordon-agent-cli`, `-cordon-agent-cli-sha256`,
+  `-cordon-projects`, and the repeatable `-cordon-protected-root` hold,
+  so the installed daemon composes the cordon on its own host from it, as
+  a deputy does from its settings file's key of the same name (Cordoned
+  Launches, Composition):
+
+  ```sh
+  freesided settings set -db "$DB" -section cordon -value \
+    '{"agent_cli":"/Users/run/.local/bin/claude","agent_cli_sha256":"<64 lowercase hex>","projects":"/Users/run/projects","protected_roots":["/Users/owner/.freeside-deputy"]}'
+  freesided settings set -db "$DB" -section execution_host_launcher \
+    -value '{"socket":"/var/run/freeside/launcher.sock"}'
+  ```
+
+  Every path is absolute and clean, the digest is 64 lowercase hex digits,
+  and no protected root is named twice. `protected_roots` may be omitted,
+  but name every other instance root on the Mac there, such as a deputy's
+  beside `prod`'s: it is the only way to deny a cordoned launch that root.
+  The section stores no durations; a cordon composed from it runs with the
+  flags' defaults (10m stall limit, 10s end grace, 1m end proof).
+  `execution_host_launcher` holds what `-execution-host-launcher-socket`
+  holds, and is its own section because the daemon reaches named hosts
+  whether or not it composes a cordon on its own host. A set checks only
+  the shape: a path that doesn't exist fails the installed daemon's next
+  start, which serves driverless under the `cordon` host check. Unset, each composes nothing.
+  Each takes effect at the daemon's next start.
 - **Two switches start real work.** The instance's `execution` section
   and a project's `enabled` section each take `{"enabled": true}` or
   `{"enabled": false}`, and an unset section reads as off. With both on,
@@ -3506,7 +3534,8 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   differs from the project's `projects` row is refused.
 - **Only an optional section clears.** `-clear` records a revision that
   clears `judgment`, `manual_submission_config`, `macos_verification`,
-  `cordoned_launches`, `image_builds`, `execution`, or a project's
+  `cordoned_launches`, `image_builds`, `execution`, `cordon`,
+  `execution_host_launcher`, or a project's
   `agent_image`, `recipe_binding`, `hand_back_label`, `writer_class`,
   `simulator`, `desktop_control`, `slot_verification`, or `enabled`;
   clearing any other section
@@ -3646,9 +3675,10 @@ The config is `scripts/prod-onboard/config.example.json` filled in:
   refused. Editing it before the import is safe: settings that differ from
   the ones `auth prepare` read are prepared and reviewed again, since the
   approval binds their digest.
-- **`settings.repository.writer_class`** may be left out. Any class but
-  `fresh_vm_read_only_volume_handoff` (warded) is refused before the script
-  changes anything, because the installed daemon composes no cordon.
+- **`settings.repository.writer_class`** may be left out. It may be
+  `fresh_vm_read_only_volume_handoff` (warded), or `cordoned_host_process`
+  when `prod_onboard.instance_sections.cordon` is set; any other class is
+  refused before the script changes anything.
 - **`prod_onboard.container_bin`**, optional, is the container CLI's
   absolute path when `container` isn't on `PATH`. `settings import` stores
   it, and `auth prepare` runs with its directory first on `PATH`.
@@ -3661,19 +3691,26 @@ The config is `scripts/prod-onboard/config.example.json` filled in:
   `onboard` flags (Onboard Freeside for this repository). The script passes
   the first two to `onboard` and writes the same values into `build`.
 - **`prod_onboard.instance_sections`** are the instance sections the
-  settings file has no key for (Store Instance And Project Settings):
-  `image_builds` and `agent_base`, each optional. The retired
+  script sets after the import (Store Instance And Project Settings):
+  `image_builds`, `agent_base`, `cordon`, and `execution_host_launcher`,
+  each optional and each an object. `cordon` and `execution_host_launcher` go here rather
+  than in `settings`, which refuses them: a set reaches a directory
+  already imported and leaves its prepared fingerprint alone. The retired
   `cordoned_launches` is refused before the script changes anything.
 
-**The script sets the project's `writer_class` to warded**, once for each
-directory, after the import and before the switches. The installed daemon
-launches only warded writers: it composes no cordon until #3850, and a
-writer of the default class, `cordoned_host_process`, would wait under
-`backend_not_conformant` (Cordoned Launches). A directory that finished
-before the script did this gets the class on its next run, with no new
-approval, import, or restart. A later `settings set` of yours stands. A
-warded project opens no agent-base bump tasks, whose writers must run
-cordoned (Keep Project Images Current).
+**Without a class in the config, the script sets the project's
+`writer_class` to warded**, once for each directory, after the import and
+before the switches. The installed daemon composes a cordon only from the
+stored `cordon` section, and without one a writer of the default class,
+`cordoned_host_process`, would wait under `backend_not_conformant`
+(Cordoned Launches). A directory that finished before the script did this
+gets the class on its next run, with no new approval, import, or restart.
+A later `settings set` of yours stands. A warded project opens no
+agent-base bump tasks, whose writers must run cordoned (Keep Project
+Images Current). A class `settings.repository.writer_class` names is
+imported, or, for a directory imported before the config named it, set
+once on the next run, so a later `settings set` of yours stands until the
+config names another class.
 
 The script commits the agent tree `auth prepare` emits (Enroll An Agent
 Credential) on branch `prod-onboard/<project>` of `agent_tree.checkout`
@@ -3701,12 +3738,14 @@ By hand, the same steps are:
    -settings <absolute settings.json>` once, from a deputy settings file, or
    `freesided settings set` for each section (Store Instance And Project
    Settings). Both work on the running daemon.
-3. **Set the writer class, then turn the switches on** (Store Instance And
-   Project Settings). An import sets no class unless the settings file names
-   one, and the installed daemon launches only warded writers: it composes no
-   cordon (#3850), so a writer of the default class would wait under
-   `backend_not_conformant`. Skip this set for a project with no project
-   image: it is refused there, and that project's writers wait until #3850.
+3. **Set the writer class or the cordon, then turn the switches on** (Store
+   Instance And Project Settings). An import sets no class unless the
+   settings file names one, and the installed daemon composes a cordon only
+   from the stored `cordon` section, so without it a writer of the default
+   class waits under `backend_not_conformant`. Set warded, as below, or set
+   the `cordon` section to run cordoned writers. A project with no project
+   image refuses the warded set: its writers run only on the cordon, so set
+   `cordon` for it.
 
    ```sh
    freesided settings set -db "$DB" -project <project> -section writer_class \
@@ -5082,9 +5121,10 @@ and verifies its candidates as cordoned checks (Verify A Cordoned
 Candidate). With another project enabled it leaves this one out with a
 `project_left_out` card under the `project_image` host check; disable the
 others or give it an image (#3825). Its writers can run only on the cordon,
-which the installed daemon doesn't compose, so they wait under
-`backend_not_conformant` until #3850. A deputy can't serve such a project:
-its settings file requires a project image.
+which the installed daemon composes from the instance's `cordon` section
+(Store Instance And Project Settings); without it they wait under
+`backend_not_conformant`. A deputy can't serve such a project: its
+settings file requires a project image.
 
 **Watch an onboarding build on stderr; read its whole output on disk.** The
 build can take most of an hour. As each step starts (source
@@ -5674,7 +5714,7 @@ doctor does not check it. The cordoned host process
 `supports_cordoned_*` capabilities under `unattended` (secret denial, launch
 denial, daemon protection, and run-end proof) and none under
 `attended_dev`, and it can claim no other class's capability. A daemon
-with `-cordon-agent-cli` writes its conformance record at every start and
+with a cordon configured writes its conformance record at every start and
 on every scheduled doctor pass (Cordoned Launches). Every conformance record
 names the execution host it proved, and doctor reports one
 `cordoned_conformance` finding per host in `execution_hosts`, each naming
@@ -6205,7 +6245,9 @@ at the new head when nothing it covers changed there.
   whose CLI disagrees with the daemon's pin. A Claude CLI bump also needs
   the new bundle's built-in plugins measured from the binary, which a
   writer's room under `provider_only` egress can't fetch, so the weekly
-  bump task opens only for a cordoned writer.
+  bump task opens only for a cordoned writer, which the deputy composes
+  from its settings file's `cordon` key and the installed daemon from its
+  stored `cordon` section (Store Instance And Project Settings).
 
 ### Run An Unreleased Build With The Deputy
 
@@ -6309,6 +6351,8 @@ container volume, not a host path.
 | `timeouts` | `writer_stop`, `writer_stall`: Go durations |
 | `build` | `proxy`, `base_build_ref`, `dns` |
 | `macos_verification` | Optional: `root`, `slots`, `xcode_build`, `swift`, all required when present; `port_base`, optional, defaults to 47000 |
+| `cordon` | Optional: `agent_cli`, `agent_cli_sha256`, `projects`, and the optional `protected_roots`, as the `cordon` instance section holds them |
+| `execution_host_launcher` | Optional: `socket`, as the `execution_host_launcher` instance section holds it |
 
 `retained_recipes` lists the recipes the root approved before
 `approved_recipe` replaced them, as sha256 digests, none repeated and none
@@ -6340,9 +6384,20 @@ the `fixture` its settings table fixes
 stored `writer_class` section holds it (Store Instance And Project
 Settings): `cordoned_host_process`, the default when it is absent, or
 `fresh_vm_read_only_volume_handoff`. The deputy refuses any other value and
-`settings import` stores it. Set it to `fresh_vm_read_only_volume_handoff`
-for a run with writers: a deputy composes no cordon (#3850), so a writer of
-the default class waits under `backend_not_conformant`.
+`settings import` stores it. A deputy composes a cordon only from the
+file's `cordon` key, so for a run with writers either set `cordon` or set
+the class to `fresh_vm_read_only_volume_handoff`; otherwise a writer of the
+default class waits under `backend_not_conformant`.
+
+`cordon` and `execution_host_launcher` are optional and take the values
+the instance sections of the same names hold (Store Instance And Project
+Settings): with `cordon` the deputy composes the cordon on its own host
+with the flags' default durations, and with `execution_host_launcher` it
+reaches named hosts' launchers on that socket. A deputy beside `prod` on
+one Mac names `prod`'s root in `cordon.protected_roots`, and `prod`'s
+section names the deputy's, so neither instance's launches can reach the
+other's root. A file without either key stays valid and keeps its digest,
+and `settings import` stores each as its section.
 
 `repository.hand_back_label` is the label the landing batch puts on a pull
 request it hands back for rework (`needs-rework` for a repository whose
@@ -8399,11 +8454,13 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   ward. A host whose cordon's proof failed is closed to every cordoned launch, so an
   attended one whose only host is so closed waits under
   `cordoned_launch_cap` until the proof passes, though attended needs no
-  proof. So a daemon with no `-cordon-agent-cli` holds every writer until a
-  project sets `writer_class` to warded. The installed daemon and a deputy
-  are both such daemons: no stored setting or settings key configures their
-  cordon (#3850). `scripts/prod-onboard.sh` sets the class on `prod`, and
-  `repository.writer_class` sets it for a deputy.
+  proof. So a daemon with no cordon holds every writer until its cordon
+  is configured or a project sets `writer_class` to warded. A daemon
+  started by hand takes the cordon from `-cordon-agent-cli`, the installed
+  daemon from its stored `cordon` section, and a deputy from its settings
+  file's `cordon` key (Store Instance And Project Settings).
+  `scripts/prod-onboard.sh` sets either the section or the warded class on
+  `prod`.
 - **Attachments refuse a cordoned writer.** The cordoned driver can't
   deliver attached files yet (#3593), so an attempt whose stage inputs
   carry any stops before it starts, as any undeliverable writer input does, with a
@@ -8580,7 +8637,11 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   `-cordon-agent-cli-sha256` configure the backend (empty configures none),
   with `-cordon-projects`, a repeatable `-cordon-protected-root`, and
   `-cordon-stall-limit`, `-cordon-end-grace`, and
-  `-cordon-end-proof-timeout`. The state directory is always protected and
+  `-cordon-end-proof-timeout`. The installed daemon and a deputy take the
+  first four from the `cordon` section or key instead, and the three
+  durations at the flags' defaults. A path that doesn't exist or can't
+  serve the cordon stops the installed daemon's start under the `cordon`
+  host check, and a deputy's start with the same error. The state directory is always protected and
   holds the launches under `cordon-runs/`. The daemon's other configured
   directories (`-seed-root`, `-publication-state-dir`,
   `-publication-credentials-dir`, `-review-input-root`, and
@@ -9053,8 +9114,10 @@ steps, and the host joins at the daemon's next start:
    as.
 3. **Start the daemon with the launcher's socket.**
    `-execution-host-launcher-socket <path>` is the launcher's socket path,
-   the same on every host. Without it no named host is composed, and each
-   stays `unreachable` while the daemon's own host carries on.
+   the same on every host; the installed daemon and a deputy take it from
+   the `execution_host_launcher` section or key instead. Without it no
+   named host is composed, and each stays `unreachable` while the daemon's
+   own host carries on.
 
 `execution-host list` prints every host record; none holds a secret.
 `execution-host remove -name mini` refuses the daemon's own host and a

@@ -25,6 +25,11 @@ func deputySettingsFixtureWithEveryOption(t *testing.T) map[string]any {
 	settings["manual_submission_config"] = "/config/manual.json"
 	settings["build"] = map[string]any{"proxy": "", "base_build_ref": "base:local", "dns": []string{"1.1.1.1"}}
 	settings["macos_verification"] = macosVerificationFixture()
+	settings["cordon"] = map[string]any{
+		"agent_cli": "/opt/claude/bin/claude", "agent_cli_sha256": strings.Repeat("c", 64),
+		"projects": "/Users/run/projects", "protected_roots": []string{"/prod"},
+	}
+	settings["execution_host_launcher"] = map[string]any{"socket": "/var/run/freeside/launcher.sock"}
 	settings["images"].(map[string]any)["agent_base"] = deputyAgentBaseFixture
 	settings["repository"].(map[string]any)["hand_back_label"] = "needs-rework"
 	settings["repository"].(map[string]any)["writer_class"] = "fresh_vm_read_only_volume_handoff"
@@ -82,6 +87,17 @@ func TestDeputyClaudeDriverConfigForTheFixture(t *testing.T) {
 	everyOption.HostVerification = daemoncompose.MacverifyExecutorConfig{
 		Root: "/Library/Freeside/macverify", Slots: []string{"fvslot2", "fvslot1"},
 		XcodeBuild: "17F42", Swift: "swiftlang-6.1.2.1.2", PortBase: macverify.DefaultPortBase, ListenPort: 7340,
+	}
+	// The file's cordon composes one with the flags' default durations, and
+	// its launcher socket reaches named hosts on this build (#3850).
+	everyOption.Cordon = daemoncompose.CordonBackendConfig{
+		AgentCLI: "/opt/claude/bin/claude", AgentCLISHA256: strings.Repeat("c", 64),
+		Projects: "/Users/run/projects", ProtectedRoots: []string{"/prod"},
+		StallLimit: daemoncompose.DefaultCordonStallLimit, EndGrace: daemoncompose.DefaultCordonEndGrace,
+		EndProofTimeout: daemoncompose.DefaultCordonEndProofTimeout,
+	}
+	everyOption.ExecutionHosts = daemoncompose.ExecutionHostsConfig{
+		LauncherSocket: "/var/run/freeside/launcher.sock", Build: buildVersion(),
 	}
 	for name, tc := range map[string]struct {
 		settings map[string]any

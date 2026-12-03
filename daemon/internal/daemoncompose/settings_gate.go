@@ -21,7 +21,11 @@ import (
 // path), then the rules domain cannot hold: review.auth_mode is one of
 // ReviewAuthModes, and the build section passes projectimage's proxy and
 // rebuild-input checks, and agent_base.repository is a repository the
-// forge transport accepts. Each refusal names the field.
+// forge transport accepts. The cordon and execution_host_launcher sections
+// have no rule beyond domain's shape: whether their paths exist and the
+// cordon's account can use them is checked when the daemon composes from
+// them, which refuses a value the host can't configure. Each refusal names
+// the field.
 func CheckInstanceSettingsSection(settings domain.InstanceSettings, section domain.InstanceSettingsSection) error {
 	if err := settings.ValidateSection(section); err != nil {
 		return err
@@ -44,7 +48,8 @@ func CheckInstanceSettingsSection(settings domain.InstanceSettings, section doma
 		domain.InstanceSectionTimeouts, domain.InstanceSectionManualSubmissionConfig,
 		domain.InstanceSectionMacosVerification, domain.InstanceSectionExecutionPause,
 		domain.InstanceSectionCordonedLaunches, domain.InstanceSectionExecution,
-		domain.InstanceSectionImageBuilds:
+		domain.InstanceSectionImageBuilds, domain.InstanceSectionCordon,
+		domain.InstanceSectionExecutionHostLauncher:
 	}
 	return nil
 }
