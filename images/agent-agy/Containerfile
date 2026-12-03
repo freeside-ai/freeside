@@ -1,0 +1,115 @@
+# Freeside review image for the Antigravity CLI, `agy` (issue #3944).
+#
+# The digest-pinned image the review provider, the sign-in guest, model
+# discovery, and the usage reading launch. It carries one pinned, unmodified
+# `agy` on the ward's Debian base with `git` and CA certificates, the guest the
+# spike built by hand (docs/spikes/antigravity-harness.md, header and item 2).
+# Plan §5.7 requires golden images to pin CLI versions, so the version and both
+# sha256 digests are build inputs held here, recorded in labels and in the
+# in-image manifest, and asserted from the built image by
+# scripts/build-agent-agy-image.sh and scripts/check-agy-image.sh.
+#
+# Instructions this image must NOT carry (ward check 2,
+# daemon/internal/ward/conformance.go verifyAgentAllowlist):
+#
+#   ENV        - Apple container 1.1.0 merges image environment into the
+#                created container's initProcess.environment (measured), and
+#                the gate compares that list against exactly the fixed PATH
+#                plus the daemon-supplied Env. Any image variable fails it.
+#                This is why AGY_CLI_DISABLE_AUTO_UPDATE=true is not set here:
+#                every launch supplies it (README, Contract for the Daemon).
+#   WORKDIR    - honored by the runtime (measured); the gate requires "/".
+#   ENTRYPOINT
+#   CMD        - the command is daemon-owned and inspect-verified before the
+#                container starts, exactly as in images/exporter/Containerfile.
+#   USER       - ward passes no user; the workspace volume is root-owned.
+#   VOLUME     - would add an anonymous mount to a topology the gate compares
+#                mount-for-mount.
+#
+# LABEL is not inspected by the gate and is the safe place for provenance.
+#
+# The image is linux/arm64 only: Apple container on Apple silicon is the
+# Phase 1A runtime.
+
+# The pins are declared before the first FROM so both stages, and the labels in
+# the final one, see the same values. The URL is the versioned release path the
+# spike fetched; the release manifest's "latest" pointer is never read, so a
+# new upstream release changes nothing here. A newer pin needs upstream's terms
+# re-read for it and the spike's facts re-proved (plan §5.4, Antigravity: A
+# Sign-In the CLI Holds), not just new digests.
+ARG BASE_IMAGE=docker.io/library/debian:trixie-slim@sha256:020c0d20b9880058cbe785a9db107156c3c75c2ac944a6aa7ab59f2add76a7bd
+ARG AGY_VERSION=1.5.22
+ARG AGY_RELEASE=1.5.22-5241614164164608
+ARG AGY_TARBALL_SHA256=e30a9c3967d83cbd133db82270f2f594cecf2d69b015d233687c0b9554478df1
+ARG AGY_BINARY_SHA256=7168f58a1793e4aa793206aef3b5b250b4d0db22f145a631235f71953d4723bf
+
+FROM ${BASE_IMAGE} AS build
+
+ARG AGY_RELEASE
+ARG AGY_TARBALL_SHA256
+ARG AGY_BINARY_SHA256
+
+# curl is build-only.
+RUN set -eux; \
+	apt-get update; \
+	apt-get install -y --no-install-recommends ca-certificates curl; \
+	rm -rf /var/lib/apt/lists/*
+
+# The tarball is verified before it is opened, and the one member taken from it
+# is verified again, so the binary that ships is the one the spike tested
+# whatever else a tarball with this digest could hold. The binary is copied
+# as released and only renamed: nothing patches, wraps, or shims it.
+RUN set -eux; \
+	curl -fsSLo /tmp/agy.tar.gz \
+		"https://storage.googleapis.com/antigravity-public/antigravity-cli/${AGY_RELEASE}/linux-arm/cli_linux_arm64.tar.gz"; \
+	echo "${AGY_TARBALL_SHA256}  /tmp/agy.tar.gz" | sha256sum -c -; \
+	mkdir -p /tmp/agy /out; \
+	tar -xzf /tmp/agy.tar.gz -C /tmp/agy antigravity; \
+	echo "${AGY_BINARY_SHA256}  /tmp/agy/antigravity" | sha256sum -c -; \
+	install -m 0755 /tmp/agy/antigravity /out/agy; \
+	rm -r /tmp/agy.tar.gz /tmp/agy
+
+FROM ${BASE_IMAGE}
+
+ARG BASE_IMAGE
+ARG AGY_VERSION
+ARG AGY_BINARY_SHA256
+
+# git is here because a review reads the repository's history. ca-certificates
+# serves the provider hosts through ward's allowlisting proxy. Nothing else is
+# installed, and in particular no D-Bus and no secret-service provider: without
+# them the CLI keeps its sign-in in a file under $HOME (spike item 2), which is
+# the home volume Freeside owns. scripts/check-agy-image.sh fails when either
+# is present. Package versions are recorded in the manifest below rather than
+# pinned: Debian drops superseded versions from the mirror, so an exact pin
+# turns into an unbuildable image.
+RUN set -eux; \
+	apt-get update; \
+	apt-get install -y --no-install-recommends ca-certificates git; \
+	rm -rf /var/lib/apt/lists/*
+
+COPY --from=build /out/agy /usr/local/bin/agy
+
+# The manifest records what the pinned inputs actually resolved to. Running the
+# CLI here also proves it starts in this image. The variables are set for this
+# one command, which is not image ENV, and the throwaway home is removed in the
+# same step so no CLI state lands in a layer.
+RUN set -eux; \
+	echo "${AGY_BINARY_SHA256}  /usr/local/bin/agy" | sha256sum -c -; \
+	mkdir -p /usr/local/share/freeside; \
+	agy_reported=$(AGY_CLI_DISABLE_AUTO_UPDATE=true HOME=/tmp/agy-home agy --version); \
+	rm -rf /tmp/agy-home; \
+	{ \
+		echo "base_image ${BASE_IMAGE}"; \
+		echo "agy ${agy_reported}"; \
+		echo "agy sha256:$(sha256sum /usr/local/bin/agy | cut -d' ' -f1)"; \
+		git --version; \
+		echo "--- dpkg ---"; \
+		dpkg-query -W -f='${binary:Package} ${Version}\n'; \
+	} > /usr/local/share/freeside/image-manifest.txt
+
+LABEL org.opencontainers.image.title="freeside-agent-agy" \
+	org.opencontainers.image.description="Freeside review image: pinned, unmodified Antigravity CLI (agy) on a pinned Debian slim base" \
+	org.opencontainers.image.base.name="${BASE_IMAGE}" \
+	ai.freeside.agy.version="${AGY_VERSION}" \
+	ai.freeside.agy.sha256="${AGY_BINARY_SHA256}"

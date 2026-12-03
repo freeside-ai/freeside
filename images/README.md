@@ -1,7 +1,7 @@
 # Images
 
 Golden container image definitions: the agent bases (`agent-claude`,
-`agent-codex`) and the exporter. The canonical agent-base and project-image
+`agent-codex`), the Antigravity review image (`agent-agy`), and the exporter. The canonical agent-base and project-image
 shape is `docs/plan.md` §5.7, **Golden Agent and Project Images**; §5.4 defines
 egress and credentials, §5.6 defines clean verification, and §11 orders the
 work.
@@ -31,7 +31,7 @@ This directory may split to its own repo later if vendor-CLI version churn pollu
 
 - **Toolchain:** OCI image definitions (devcontainer-spec shaped), pinned CLI + adapter versions.
 - **Scope boundary:** image definitions only.
-- **Status:** `exporter/` (issue #170), `agent-claude/` (issue #304), and `agent-codex/` (issue #404) are initialized.
+- **Status:** `exporter/` (issue #170), `agent-claude/` (issue #304), `agent-codex/` (issue #404), and `agent-agy/` (issue #3944) are initialized.
 
 Every image here is built and pinned the same way: a `scripts/build-*-image.sh`
 that requires either `--registry HOST[/PATH]` or `--local-registry-port PORT`,
@@ -173,3 +173,15 @@ tool shells out to. The pin is 0.162.1, whose contract re-proof
 (`devlog/2026-08-09-1925-codex-0147-contract-reproof.md`) and carries forward
 the #401 gate closures. Its README records the pins, the daemon-side contract those
 probes fixed, and the in-image behavior measured here.
+
+## Agent Agy
+
+The review image for the Antigravity CLI, `agy`: one pinned, unmodified
+release binary with `git` and CA certificates on the same pinned Debian base,
+built by `scripts/build-agent-agy-image.sh` and checked by
+`scripts/check-agy-image.sh`, which runs `scripts/check-agent-image.sh` first.
+It carries no D-Bus or keyring, so the CLI keeps its sign-in in a file on the
+home volume Freeside owns, and no ward egress witnesses, since no review launch
+runs the writer conformance suite. Nothing launches it until the daemon units
+that use it land. Its README records the pins, what each launch must supply,
+and which spike items measured each fact.
