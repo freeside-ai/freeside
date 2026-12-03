@@ -249,8 +249,25 @@ func runDeputy(
 		return errors.Join(err, h.Close())
 	}
 	reportDeputyPairing(stderr, stateRoot, h.Readiness())
-	announceDeputyReady(stderr, check, paths.DB)
-	if err := daemonshell.Serve(ctx, stop, h.Shell); err != nil {
+	// The watch only reads the gate, so nothing above or in serving waits
+	// on it. Serve calls its stop before it closes the store, so stopping
+	// the watch there keeps it from reading a closed store.
+	watchCtx, cancelWatch := context.WithCancel(ctx)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		watchDeputyReadiness(watchCtx, stderr, check, paths.DB, deputyReadinessPoll, func(ctx context.Context) error {
+			return h.Store.Read(ctx, func(tx *store.ReadTx) error {
+				return h.ProjectReadinessGate(ctx, tx, settings.Repository.Project)
+			})
+		})
+	}()
+	stopServing := func() {
+		stop()
+		cancelWatch()
+		<-watched
+	}
+	if err := daemonshell.Serve(ctx, stopServing, h.Shell); err != nil {
 		return err
 	}
 	end.ok = true
@@ -586,14 +603,50 @@ type deputySelfCheckResult struct {
 
 func (r deputySelfCheckResult) passed() bool { return len(r.Failed) == 0 }
 
-// announceDeputyReady logs the line an operator waits for before submitting,
-// once the run serves with a passing composition. By then the self-check has
-// written the composition manifest and the daemon has published its control
-// address, which submit -require-composition both need. A failed check logs
-// nothing here, since execution stays disabled.
-func announceDeputyReady(stderr io.Writer, check deputySelfCheckResult, db string) {
-	if check.passed() {
-		_, _ = fmt.Fprintf(stderr, "freesided deputy: ready for submissions on %s\n", db)
+// deputyReadinessPoll is how often the deputy re-reads its project's
+// readiness gate while it waits to announce it is ready for submissions.
+const deputyReadinessPoll = time.Second
+
+// watchDeputyReadiness logs the line an operator waits for before
+// submitting. It means the self-check wrote the composition manifest, the
+// daemon published its control address (both of which
+// submit -require-composition needs), and the readiness gate admits new
+// work for the deputy's project. The project's first readiness
+// observation runs after the daemon serves, and until it commits the gate
+// refuses new work as not yet evaluated (#3969), so the watch reads gate
+// at once and then on each tick of interval. While gate refuses, it logs
+// why, once for each distinct refusal; a store error is logged the same
+// way and doesn't end the watch. It returns after the ready line or when
+// ctx ends. A failed check logs nothing and never reads gate, since
+// execution stays disabled.
+func watchDeputyReadiness(
+	ctx context.Context, stderr io.Writer, check deputySelfCheckResult, db string, interval time.Duration,
+	gate func(context.Context) error,
+) {
+	if !check.passed() {
+		return
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	var last string
+	for {
+		err := gate(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil {
+			_, _ = fmt.Fprintf(stderr, "freesided deputy: ready for submissions on %s\n", db)
+			return
+		}
+		if line := fmt.Sprintf("freesided deputy: not ready for submissions on %s yet: %v\n", db, err); line != last {
+			_, _ = io.WriteString(stderr, line)
+			last = line
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
 }
 

@@ -6521,9 +6521,14 @@ an 8 GiB review workspace. The supervision deadline stays a `submit` flag.
 The readiness line goes to stdout once the daemon serves; progress lines go
 to stderr, including the startup code's expiry and the exact `pairing-code
 -state-dir` command that mints a new one. A start whose self-check passed
-then logs one `freesided deputy: ready for submissions on <db>` line, once
-its composition manifest and control address both exist; a start whose
-self-check failed logs none. SIGINT or SIGTERM tears the daemon down. The lease is then
+then watches its project's readiness gate, which refuses new work as not
+yet evaluated until the project's first readiness observation commits.
+While the gate refuses, it logs `freesided deputy: not ready for
+submissions on <db> yet: <reason>`, once for each distinct reason; once
+the gate admits new work, it logs one `freesided deputy: ready for
+submissions on <db>` line and stops watching. A start whose self-check
+failed logs neither. Neither serving, the readiness line, nor the control
+address waits on the watch. SIGINT or SIGTERM tears the daemon down. The lease is then
 released only after the containers its manifest records are deleted and
 every recorded container, volume, and network is proven absent, as `rig
 cleanup` proves. A failed proof, or a daemon that served with the Claude
@@ -6557,7 +6562,10 @@ attests a running deputy, not a database. A deputy still starting on `-db`
 (its `rig-acquisition.json` exists, but its control address doesn't yet)
 makes `--require-composition` wait for it, up to
 `-deputy-start-wait` (default `15m`; `0` doesn't wait), then fail as still
-starting; with no deputy starting, it doesn't wait. The wait only delays
+starting; with no deputy starting, it doesn't wait. The wait ends at the
+control address, not at the deputy's ready line, so a submit sent before
+that line can be refused as not yet evaluated; retry it with
+`--retry-submission-id` under the same identity. The wait only delays
 the read: the manifest is checked as before. The deputy checks the same
 binding again when the submission reaches it, so new work submitted without
 `--require-composition`, or by any other control client, is refused unless it

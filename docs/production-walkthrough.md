@@ -201,7 +201,11 @@ on stderr, then the self-check's result: `composition passed; manifest <path>`,
 or the failed checks and their remediation with execution left disabled. Once
 the daemon serves, its readiness line on stdout gives the `api_url`, a
 pairing code, and the code's `expires_at`, and stderr names the
-`pairing-code` command that mints a new one. Everything under `<root>/daemon`
+`pairing-code` command that mints a new one. After a passing self-check it
+logs `freesided deputy: not ready for submissions on <db> yet: <reason>`
+while the project's readiness gate still refuses new work, once for each
+distinct reason, then `freesided deputy: ready for submissions on <db>`
+once the gate admits it; a failed self-check logs neither. Everything under `<root>/daemon`
 is private: the database, the adoption report and log, the agent-tree patch,
 and the attached app's credential. Do not upload it.
 
@@ -248,7 +252,8 @@ without it clears one. Compare `show`'s orders, and its
 `drain_first_account`, with the exit contract and record its `revision`. A mismatch, or `null`, stops the run
 before the submit.
 
-Submit the task from a second terminal. `--require-composition` binds it to
+Submit the task from a second terminal once the deputy logs `ready for
+submissions`. `--require-composition` binds it to
 this launch's passing manifest, `<root>/daemon/composition-manifest.json`:
 
 ```sh
@@ -837,9 +842,11 @@ one; it resumes where it stopped. In order:
    `root=`, `api_url=`, `client=`, and a `submit=` line, the exact
    `freesided submit ...
    -require-composition` command for the pass's inputs. Start the deputy,
-   attach the client, then run that command from a second terminal; it
-   waits while the deputy is still starting, and the deputy logs `ready for
-   submissions` once it can take one.
+   attach the client, then run that command from a second terminal once the
+   deputy logs `ready for submissions`. The command waits only while the
+   deputy is still starting, until it serves, not until its project's
+   readiness is evaluated, so one sent earlier can be refused as not yet
+   evaluated; retry it with `--retry-submission-id` under the same identity.
 
 The first start writes `<root>/daemon/composition-manifest.json`, whose
 `review_configuration_digest` the onboarding takes; until onboarding
