@@ -31,6 +31,15 @@ What it reads:
   (Prepare Without The Owner), not this script's.
 - Whether the exit-root machine file exists and parses as a JSON object.
   It prints no value from the file.
+- The production rig lease manifest,
+  <home>/.freeside/rig-locks/production-rig.json (rigGlobalStateName under
+  the lease root in daemon/internal/daemonlock/rig.go), read as a plain file
+  with no lock. It prints only the holder's state root, owner (user, host,
+  pid, and note), and acquired_at, picked field by field, so the token
+  digest, the amendment key, and any field a later manifest adds never
+  print. A manifest that exists, live or stale, is a lease the exit run
+  must account for; its presence alone can't tell a live holder from a
+  stale one (`freesided rig recover` decides that).
 - The whole scripts/read-prod.py report, from running that script with the
   same --home, --health-url, --repo, and --main. That script stays the one
   place that knows prod's surfaces; its credential section names identities
@@ -41,7 +50,7 @@ changes `prod`, or read the host's own logins (`gh`, Claude, Codex). It
 writes nothing.
 
 Output: one JSON object with `read_at`, `platform`, `container`,
-`memory`, `exit_root_machine`, and `prod`. Each section is an object of
+`memory`, `exit_root_machine`, `rig_lease`, and `prod`. Each section is an object of
 facts, or a string `not read: <reason>` when its source is missing or
 answered in a shape this script doesn't recognize; one section failing
 never hides the others.
@@ -152,6 +161,47 @@ def read_machine(path: Path) -> dict | str:
     return {'path': str(path), 'present': True, 'json_object': is_object}
 
 
+def read_rig_lease(home: Path) -> dict | str:
+    path = home / '.freeside' / 'rig-locks' / 'production-rig.json'
+    # Absent only when lstat finds nothing, as daemonlock.RigManifestPresent
+    # decides, so a dangling symlink or an unreadable file is not read.
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return {'present': False, 'path': str(path)}
+    except OSError as error:
+        return f'not read: {path}: {error.strerror or type(error).__name__}'
+    try:
+        manifest = json.loads(path.read_text(encoding='utf-8'))
+    except OSError as error:
+        return f'not read: {path}: {error.strerror or type(error).__name__}'
+    except UnicodeDecodeError:
+        return f'not read: {path}: not UTF-8'
+    except ValueError:
+        return f'not read: {path}: not JSON'
+    if not isinstance(manifest, dict):
+        return f'not read: {path}: not a JSON object'
+    owner = manifest.get('owner')
+    resources = manifest.get('resources')
+    if not isinstance(owner, dict) or not isinstance(resources, dict):
+        return f'not read: {path}: no owner or resources object'
+    note = owner.get('note')
+    pid = owner.get('pid')
+    fields = (resources.get('state_root'), owner.get('user'), owner.get('host'), manifest.get('acquired_at'))
+    if (not all(isinstance(field, str) for field in fields) or type(pid) is not int
+            or not (note is None or isinstance(note, str))):
+        return f'not read: {path}: a field is missing or of the wrong type'
+    state_root, user, host, acquired_at = fields
+    # Built from an allowlist, never by deleting keys from the manifest.
+    return {
+        'present': True,
+        'path': str(path),
+        'state_root': state_root,
+        'owner': {'user': user, 'host': host, 'pid': pid, 'note': note},
+        'acquired_at': acquired_at,
+    }
+
+
 def read_prod(args: argparse.Namespace) -> dict | str:
     script = Path(__file__).resolve().parent / 'read-prod.py'
     command = [sys.executable, '-I', str(script), '--home', args.home]
@@ -197,6 +247,7 @@ def main() -> int:
         'container': read_container(),
         'memory': read_memory(),
         'exit_root_machine': read_machine(machine),
+        'rig_lease': read_rig_lease(Path(args.home)),
         'prod': read_prod(args),
     }
     json.dump(report, sys.stdout, indent=2)

@@ -42,7 +42,14 @@
 #   1. Refuse a root under a supervised state root (supervised-paths.sh), a
 #      root another pass made, and settings that a template and the machine
 #      file both set, or that set a key this script computes, all before
-#      anything is created. Fetch repository.base_ref from origin into the
+#      anything is created. Refuse (exit 2) a production rig lease another
+#      root holds, before the fetch: a manifest at
+#      <passwd home>/.freeside/rig-locks/production-rig.json (the lease
+#      directory EXIT_ROOT_RIG_LEASE_ROOT replaces, for tests) whose
+#      resources.state_root isn't this root's daemon directory, or one that
+#      can't be read. This root's own lease goes on, since the deputy
+#      recovers an interrupted run's lease on its own root. Fetch
+#      repository.base_ref from origin into the
 #      repository checkout the machine file names; a failed fetch stops the
 #      run (exit 1) before anything is created. A template or machine file
 #      that sets repository.base_sha names the base the pass requires, and
@@ -151,8 +158,9 @@
 #      with no rig token, whose writer calls take the probe path
 #      `auth add` takes.
 # It never runs onboard, prelaunch, deputy, submit, routing, set-pool-limit,
-# or auth add, needs no App credential, and reads or writes nothing under
-# the prod root. Its root is single-use: a rerun names a new root, and no
+# or auth add, needs no App credential, reads or writes nothing under the
+# prod root, and reads no rig lease, since it takes none; a scenario pass
+# reads none either. Its root is single-use: a rerun names a new root, and no
 # deputy pass resumes one.
 #
 # Stdout: root=<root>, api_url=<url> once known, client=<command> (attaches
@@ -429,6 +437,35 @@ if [[ -z "$scenario" ]]; then
     while IFS= read -r arg; do builder_flags+=("$arg"); done < <(jq -r --arg r "$repo" "$jq_flags"'
       pairs($r) | select(.[0] | IN("base-image", "base-build-ref", "dns", "build-proxy", "image-name",
         "go-module-dir", "swift-package-dir", "ref-tag", "git", "container", "temp-dir")) | "-" + .[0], .[1]' "$machine")
+  fi
+
+  if [[ "$rehearse" == false ]]; then
+    # A deputy start on this root would refuse a lease another root holds,
+    # so refuse it here, before the fetch and anything this run creates.
+    # The lease directory is the passwd home's, as the daemon's is, not
+    # $HOME's.
+    if [[ -n "${EXIT_ROOT_RIG_LEASE_ROOT:-}" ]]; then
+      rig_lease_root=$EXIT_ROOT_RIG_LEASE_ROOT
+    else
+      account_home=$(supervised_account_home) ||
+        refuse 'no passwd home to find the production rig lease in; set EXIT_ROOT_RIG_LEASE_ROOT'
+      rig_lease_root=$account_home/.freeside/rig-locks
+    fi
+    rig_manifest=$rig_lease_root/production-rig.json
+    if [[ -e "$rig_manifest" || -L "$rig_manifest" ]]; then
+      rig_holder=$(jq -er '.resources.state_root | strings' "$rig_manifest" 2>/dev/null) ||
+        refuse "the production rig manifest at $rig_manifest can't be read; inspect it before running a deputy pass"
+      # The daemon records the state root with symlinks resolved.
+      own_state_root=$(supervised_physical_path "$root/daemon") ||
+        refuse "can't resolve $root/daemon to compare with the production rig lease at $rig_manifest"
+      if [[ "$rig_holder" == "$own_state_root" ]]; then
+        say "this root holds the production rig lease at $rig_manifest; going on, since this root's next deputy start recovers it"
+      else
+        rig_owner=$(jq -r '"\(.owner.user // "?")@\(.owner.host // "?") pid=\(.owner.pid // "?") since \(.acquired_at // "?")"' \
+          "$rig_manifest" 2>/dev/null || echo 'an unreadable owner')
+        refuse "the production rig lease at $rig_manifest belongs to $rig_holder, not this root: held by $rig_owner. If that run is over, recover it with \`freesided rig recover -state-root $rig_holder\`, then rerun"
+      fi
+    fi
   fi
 
   # Every pass renders the deputy at the base ref's tip, so it fetches that

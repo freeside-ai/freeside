@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # read-host.py against stand-ins: a temporary home with or without an
-# exit-root machine file, a PATH holding only a git wrapper and, per case, a
+# exit-root machine file and a production rig manifest, a PATH holding only a git wrapper and, per case, a
 # `container` or `sysctl` stand-in that logs its arguments, a temporary git
 # repository, and a closed loopback port as prod's /health. Proves each
-# section, that nothing from the machine file is printed, that the home is
+# section, that nothing from the machine file is printed, that the rig
+# lease section prints only its allowlisted fields, that the home is
 # unchanged, and that the prod section is read-prod.py's report as it prints
 # it. No network beyond loopback.
 set -euo pipefail
@@ -27,7 +28,8 @@ read_prod = root / 'scripts/read-prod.py'
 
 SENTINEL = 'MACHINE-FILE-SENTINEL'
 VERSION_OUTPUT = 'container CLI version 1.1.0 (build: release, commit: 5973b9c)'
-SECTIONS = ['read_at', 'platform', 'container', 'memory', 'exit_root_machine', 'prod']
+SECTIONS = ['read_at', 'platform', 'container', 'memory', 'exit_root_machine', 'rig_lease', 'prod']
+RIG_SECRET = 'RIG-SECRET-SENTINEL'
 
 
 def git(repo, *args):
@@ -70,6 +72,7 @@ class ReadHost(unittest.TestCase):
         self.home = self.tmp / 'home'
         self.home.mkdir()
         self.machine = self.home / '.config/freeside/exit-root-machine.json'
+        self.rig_manifest = self.home / '.freeside/rig-locks/production-rig.json'
         self.repo = self.tmp / 'repo'
         self.repo.mkdir()
         git(self.repo, 'init', '-q', '-b', 'main')
@@ -182,6 +185,78 @@ class ReadHost(unittest.TestCase):
                 self.assertEqual(report['exit_root_machine'],
                                  {'path': str(other), 'present': True, 'json_object': False})
                 self.assertNotIn(SENTINEL, done.stdout + done.stderr)
+
+    def rig_manifest_body(self, **owner):
+        """A manifest shaped like daemonlock.RigManifest, with its secrets and
+        a field a later version might add set to a sentinel."""
+        return {
+            'version': 3,
+            'owner': {'user': 'operator', 'host': 'mini', 'pid': 4242, **owner},
+            'acquired_at': '2026-11-30T09:15:00Z',
+            'resources': {
+                'state_root': '/roots/fixture/daemon', 'database_path': '/roots/fixture/daemon/freeside.db',
+                'listen_address': '100.64.0.9:9100', 'seed_root': '/roots/fixture/seed',
+                'lease_root': str(self.rig_manifest.parent), 'containers': [], 'volumes': [], 'networks': [],
+            },
+            'token_sha256': RIG_SECRET,
+            'amendment_ed25519_public_key': RIG_SECRET,
+            'future_field': RIG_SECRET,
+        }
+
+    def write_rig_manifest(self, body):
+        self.rig_manifest.parent.mkdir(parents=True, exist_ok=True)
+        self.rig_manifest.write_text(body if isinstance(body, str) else json.dumps(body))
+
+    def test_missing_rig_manifest(self):
+        report, _ = self.read()
+        self.assertEqual(report['rig_lease'], {'present': False, 'path': str(self.rig_manifest)})
+
+    def test_rig_manifest_prints_only_allowlisted_fields(self):
+        self.write_rig_manifest(self.rig_manifest_body(note='exit run'))
+        report, done = self.read()
+        self.assertEqual(report['rig_lease'], {
+            'present': True, 'path': str(self.rig_manifest), 'state_root': '/roots/fixture/daemon',
+            'owner': {'user': 'operator', 'host': 'mini', 'pid': 4242, 'note': 'exit run'},
+            'acquired_at': '2026-11-30T09:15:00Z',
+        })
+        self.assertNotIn(RIG_SECRET, done.stdout + done.stderr)
+
+    def test_rig_manifest_without_note(self):
+        self.write_rig_manifest(self.rig_manifest_body())
+        report, _ = self.read()
+        self.assertIsNone(report['rig_lease']['owner']['note'])
+
+    def test_unread_rig_manifest(self):
+        no_state_root = self.rig_manifest_body()
+        del no_state_root['resources']['state_root']
+        string_pid = self.rig_manifest_body(pid='4242')
+        cases = {
+            'not JSON': f'{RIG_SECRET} is not JSON',
+            'a JSON array': json.dumps([RIG_SECRET]),
+            'no state root': json.dumps(no_state_root),
+            'a string pid': json.dumps(string_pid),
+            'not UTF-8': b'\xff',
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                self.rig_manifest.parent.mkdir(parents=True, exist_ok=True)
+                if isinstance(body, bytes):
+                    self.rig_manifest.write_bytes(body)
+                else:
+                    self.write_rig_manifest(body)
+                report, done = self.read()
+                self.assertTrue(report['rig_lease'].startswith(f'not read: {self.rig_manifest}: '),
+                                report['rig_lease'])
+                self.assertNotIn(RIG_SECRET, done.stdout + done.stderr)
+                self.assertIsInstance(report['exit_root_machine'], dict)
+                self.assertIsInstance(report['prod'], dict)
+
+    def test_dangling_rig_manifest_symlink_is_not_read(self):
+        self.rig_manifest.parent.mkdir(parents=True)
+        self.rig_manifest.symlink_to(self.tmp / 'gone.json')
+        report, _ = self.read()
+        self.assertTrue(report['rig_lease'].startswith(f'not read: {self.rig_manifest}: '), report['rig_lease'])
+        self.assertIsInstance(report['prod'], dict)
 
     def test_prod_is_read_prod_report(self):
         report, _ = self.read()

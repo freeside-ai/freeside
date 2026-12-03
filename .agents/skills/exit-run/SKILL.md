@@ -517,7 +517,9 @@ template is the one above. The lineup is the tracker's, or
 docs/production-walkthrough.md's default (Choose The Real Run's Writers).
 
 1. **The host:** `python3 -I scripts/read-host.py`. Keep its output for
-   the record.
+   the record. A present `rig_lease` doesn't stop a rehearsal, which takes
+   no lease, but it will stop the fixture pass before its reset (Rehearse
+   Before The Operator, item 2).
 2. **Headroom:** rehearse only when the report's `memory.pressure_level`
    is exactly 1, the daemon's own test for normal, and free memory
    (`physical_bytes` × `free_percent` / 100) is at least the rehearsal's
@@ -851,7 +853,18 @@ bold; this section says what makes a pass count. Decision record:
    tip, and it lapses the ready record too, so nothing goes to the operator
    until the gate is open again (Prepare Without The Owner).
    An in-run fix keeps its own rule (Run the Deputy).
-2. **The fixture reset** (**The fixture**) ran before onboarding. A pass
+2. **The fixture reset** (**The fixture**) ran before onboarding. Before
+   the reset's force-push or the issue's reopen, run `python3 -I
+   scripts/read-host.py` and read its `rig_lease`. Stop without resetting
+   when it reads `not read: ...`, or when `present` is true and its
+   `state_root` isn't this pass's `<roots_dir>/<NAME>/daemon` with
+   symlinks resolved (`realpath` the deepest part that exists), since the
+   daemon records it that way: the stop
+   names the holder (`owner` and `acquired_at`) and asks the operator to
+   run `freesided rig recover -state-root <state_root>`, which stays
+   theirs (Close Out). A lease on this pass's own root goes on, since the
+   deputy recovers it. exit-root refuses the same foreign lease before its
+   fetch, but by then the fixture would already be reset. A pass
    from another base or issue is not comparable with the last one and
    doesn't count. exit-root checks the base: the fixture's
    `repository.base_sha` is the base the pass requires, and the script
