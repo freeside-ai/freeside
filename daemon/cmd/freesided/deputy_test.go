@@ -917,6 +917,9 @@ func deputyDaemonSettingsFixture(t *testing.T) loadedDeputySettings {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The map fixture configures no cordon or launcher, so it names the
+	// warded class to pass checkDeputyWriterBackend.
+	settings.Repository.WriterClass = domain.BackendFreshVMReadOnlyVolumeHandoff
 	prompts, _ := promptPackagesFixture(t)
 	settings.Prompts.PromptPackage = prompts.PromptPackageFile
 	settings.Prompts.SpecificationPromptPackage = prompts.SpecificationPromptPackageFile
@@ -1066,6 +1069,59 @@ func TestDeputyDaemonSettingsAcceptsValidFiles(t *testing.T) {
 				t.Fatalf("early validation created state: %v", err)
 			}
 		}
+	}
+}
+
+func TestDeputyDaemonSettingsRefusesAnUnbackedWriterClass(t *testing.T) {
+	t.Parallel()
+	cordon := &domain.CordonSettings{
+		AgentCLI: "/opt/claude/bin/claude", AgentCLISHA256: strings.Repeat("c", 64), Projects: "/Users/run/projects",
+	}
+	launcher := &domain.ExecutionHostLauncherSettings{Socket: "/var/run/freeside/launcher.sock"}
+	cases := []struct {
+		name     string
+		class    domain.RunnerBackendClass
+		cordon   *domain.CordonSettings
+		launcher *domain.ExecutionHostLauncherSettings
+		refused  bool
+	}{
+		{name: "unset class, no backend", refused: true},
+		{name: "cordoned class, no backend", class: domain.BackendCordonedHostProcess, refused: true},
+		{name: "cordoned class, local cordon", class: domain.BackendCordonedHostProcess, cordon: cordon},
+		{name: "cordoned class, launcher only", class: domain.BackendCordonedHostProcess, launcher: launcher},
+		{name: "unset class, local cordon", cordon: cordon},
+		{name: "warded class, no backend", class: domain.BackendFreshVMReadOnlyVolumeHandoff},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			settings := deputyDaemonSettingsFixture(t)
+			settings.Repository.WriterClass = tc.class
+			settings.Cordon = tc.cordon
+			settings.ExecutionHostLauncher = tc.launcher
+			paths := newDeputyPaths(filepath.Join(t.TempDir(), "daemon"))
+			err := checkDeputyDaemonSettings(settings, paths, func() ([]netip.Addr, error) { return nil, nil })
+			if !tc.refused {
+				if err != nil {
+					t.Fatalf("backed writer class refused: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("unbacked writer class accepted")
+			}
+			if !strings.HasPrefix(err.Error(), "settings: ") {
+				t.Fatalf("refusal %q lacks the settings prefix", err)
+			}
+			for _, want := range []string{
+				"no cordoned backend is configured", "repository.writer_class",
+				string(domain.BackendFreshVMReadOnlyVolumeHandoff), "cordon", "execution_host_launcher",
+			} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("refusal %q does not name %q", err, want)
+				}
+			}
+		})
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -739,6 +740,24 @@ func TestPrelaunchRefusesARootADaemonHolds(t *testing.T) {
 	}
 	if got := findPrelaunchCheck(record, prelaunchGroupState, "state_database").Status; got != compositionFailed {
 		t.Fatalf("state_database = %q, want failed\n%s", got, body)
+	}
+}
+
+// The deputy test owns the writer-backend refusal's cases; this checks that
+// prelaunch applies it through the real pre-lease checks.
+func TestPrelaunchRefusesAnUnbackedWriterClass(t *testing.T) {
+	t.Parallel()
+	f := newPrelaunchFixture(t)
+	f.host.preLease = func(settings loadedDeputySettings, paths deputyPaths) (deputyHomes, error) {
+		return deputyPreLeaseChecks(settings, paths, func() ([]netip.Addr, error) { return nil, nil })
+	}
+	record, body, _, err := f.run(t, f.args("-no-live"))
+	if !errors.Is(err, errPrelaunchFailed) {
+		t.Fatalf("err %v, want a failed prelaunch", err)
+	}
+	check := findPrelaunchCheck(record, prelaunchGroupSettings, "settings")
+	if check.Status != compositionFailed || !strings.Contains(check.Evidence, "repository.writer_class") {
+		t.Fatalf("settings = %+v, want a writer-class refusal\n%s", check, body)
 	}
 }
 
