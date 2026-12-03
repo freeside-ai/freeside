@@ -6,7 +6,8 @@
 # prompts/phase-1a, which a stand-in `plutil` names as the installed app's
 # build commit. A fake installed freesided, whose subcommands agree with
 # each other, stands in for prod: `drain -status` answers while a case marks
-# prod running; `auth prepare` refuses a held database, emits a tree patch
+# prod running; `auth check-volume` refuses the volume a case marks empty;
+# `auth prepare` refuses a held database, emits a tree patch
 # derived from the settings' project, and prints a digest once
 # agent_tree.commit holds that tree; `onboard` refuses a -commit that isn't
 # the fetched tip of the repository checkout's origin, stops at an
@@ -22,8 +23,10 @@
 # confirmation), a rerun of a finished onboarding changing nothing, the stop
 # for a running daemon, a held-database refusal read as that stop, the
 # reviewer-enrollment stop, the installation-intent stop and its resume, a
-# review that carries the approval forward, the writer class set on a
-# directory onboarded before the script set it, the resume approval for a
+# review that carries the approval forward, the writer credential volumes
+# checked before auth prepare and an empty one stopping it, the writer
+# class set on a directory onboarded before the script set it, the resume
+# approval for a
 # driverless prod, the failure that names each blocking card, a resume
 # refused because the agent tree no longer holds its recorded commit, and
 # the refusals that create nothing.
@@ -154,6 +157,14 @@ case "$1 ${2:-}" in
   [[ ! -e "$FAKE/running" ]] || { echo '{"draining":false}'; exit 0; }
   echo "freesided: no daemon is running on $3" >&2
   exit 1
+  ;;
+'auth check-volume')
+  volume=$(flag -auth-volume "$@")
+  if [[ "$volume" == "$(cat "$FAKE/empty-volume" 2>/dev/null)" ]]; then
+    echo "freesided auth: credential volume \"$volume\" is absent or holds no token file; freesided auth add creates the volume" >&2
+    exit 1
+  fi
+  jq -nc --arg v "$volume" '{volume: $v, ok: true}'
   ;;
 'auth prepare')
   held 'auth prepare' "$@"
@@ -485,6 +496,28 @@ edit_config ".prod_onboard.container_bin = \"$CASE_DIR/tools/container\""
 onboard_run
 assert_rc 3
 assert_contains "-approve $APPROVAL_DIGEST"
+assert_eq "$(calls "^auth check-volume .* -container-bin $CASE_DIR/tools/container\$")" 1 'volume check gets the container CLI'
+
+begin_case 'an empty writer credential volume stops before auth prepare'
+jq -r .settings.agent_tree.auth_volume "$CONFIG" >"$FAKE/empty-volume"
+onboard_run
+assert_rc 1
+assert_contains 'auth add creates the volume'
+assert_contains 'Enroll An Agent Credential'
+assert_eq "$(calls '^auth prepare')" 0 'auth prepare runs'
+assert_eq "$(calls '^onboard')" 0 'onboard runs'
+assert_not_exists "$DIR/settings.json"
+
+begin_case 'a second writer volume is checked too, and stops when empty'
+edit_config '.settings.agent_tree.second_writer.auth_volume = "freeside-second-writer"'
+echo freeside-second-writer >"$FAKE/empty-volume"
+onboard_run
+assert_rc 1
+assert_contains 'refused the second-writer credential volume freeside-second-writer'
+writer_volume=$(jq -r .settings.agent_tree.auth_volume "$CONFIG")
+assert_eq "$(calls "^auth check-volume -exporter-image .* -auth-volume $writer_volume\$")" 1 'writer volume checks'
+assert_eq "$(calls '^auth check-volume .* -auth-volume freeside-second-writer$')" 1 'second writer volume checks'
+assert_eq "$(calls '^auth prepare')" 0 'auth prepare runs'
 
 begin_case 'a failure no step names exits 1'
 edit_config ".prod_onboard.prompt_commit = \"$PROMPTLESS_COMMIT\""

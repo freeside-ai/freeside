@@ -30,7 +30,11 @@
 #      from (its Info.plist's FreesideBuildCommit; a -dirty or unknown
 #      commit is refused unless prod_onboard.prompt_commit names one) into
 #      DIR/prompts/<commit>, with `git archive` from this script's checkout.
-#   3. Until the settings are imported, fetch repository.base_ref from
+#   3. Until the settings are imported, first check that the writer's
+#      Claude credential volume (agent_tree.auth_volume, and
+#      agent_tree.second_writer.auth_volume when set) holds a valid setup
+#      token with `freesided auth check-volume`, exiting 1 when one is absent
+#      or holds none. Then fetch repository.base_ref from
 #      origin in repository.checkout and render DIR/settings.json, mode
 #      0600: the config's settings plus the keys this script computes, every
 #      computed path under DIR. images.agent and approved_recipe are the
@@ -220,6 +224,9 @@ project=$(cval .settings.repository.project)
 tree_checkout=$(cval .settings.agent_tree.checkout)
 freesided=$(cval .settings.prod.installed_daemon)
 app_state_dir=$(cval .settings.prod.app_state_dir)
+exporter=$(cval .settings.images.exporter)
+auth_volume=$(cval .settings.agent_tree.auth_volume)
+second_volume=$(cval .settings.agent_tree.second_writer.auth_volume)
 [[ "$app" == /*.app ]] || refuse 'prod_onboard.app must be the absolute path of the installed Freeside.app'
 [[ -n "$base_build_ref" ]] || refuse 'prod_onboard.base_build_ref is required (the local tag matching onboard -base-image)'
 [[ -z "$container_bin" || ("$container_bin" == /* && "${container_bin##*/}" == container) ]] ||
@@ -435,6 +442,20 @@ require_review_store() {
   exit 3
 }
 
+# check_volume <label> <volume>: refuses a writer credential volume that is
+# absent or holds no valid Claude setup token, before auth prepare, whose
+# adoption reuses an enrollment without looking at its volume. The command
+# reads the token and prints only the volume's name; auth add, not this
+# script, creates a volume.
+check_volume() {
+  local args=(auth check-volume -exporter-image "$exporter" -auth-volume "$2")
+  [[ -z "$container_bin" ]] || args+=(-container-bin "$container_bin")
+  "$freesided" "${args[@]}" >"$logs/auth-check-volume-$1.json" 2>"$logs/auth-check-volume-$1.err" || {
+    tail -n 20 "$logs/auth-check-volume-$1.err" >&2
+    die "auth check-volume refused the $1 credential volume $2: it is absent, holds no valid setup token, or could not be read (the error above says which; daemon/README.md, Enroll An Agent Credential); fix it, then rerun this command"
+  }
+}
+
 # commit_tree: commits auth prepare's patch on prod-onboard/<project> with a
 # scratch index, so the checkout's HEAD, index, and working tree never change.
 commit_tree() {
@@ -622,6 +643,8 @@ confirm() {
 
 # ------------------------------------------------------------- the steps
 if [[ "$(state_get .imported)" != true ]]; then
+  check_volume writer "$auth_volume"
+  [[ -z "$second_volume" ]] || check_volume second-writer "$second_volume"
   base_tip=$(resolve_tip) || exit 1
   render_settings
   # A digest binds the settings auth prepare read, so settings the config
