@@ -65,13 +65,13 @@ type CheckRecoverRequest struct {
 
 // Check runs one check launch and returns once no process from it is
 // alive, as Launch does. It refuses while the launching program holds an
-// approval, as Launch does, before it claims anything, and a class the
-// backend doesn't launch before that. A Simulator class's check records the
-// device baseline and takes the device step, as a writer does. It seeds the
-// worktree as a writer's is seeded and starts the launch's supervisor,
-// which runs the command as programArgv starts it, with the worktree as its
-// working directory, the launch's environment, stdin on /dev/null, and no
-// descriptor 3. Every ending runs
+// approval, or a program a run can start holds one, as Launch does, before
+// it claims anything, and a class the backend doesn't launch before that. A
+// Simulator class's check records the device baseline and takes the device
+// step, as a writer does. It seeds the worktree as a writer's is seeded and
+// starts the launch's supervisor, which runs the command as programArgv
+// starts it, with the worktree as its working directory, the launch's
+// environment, stdin on /dev/null, and no descriptor 3. Every ending runs
 // the run-end proof, and a result comes back only once the end record
 // exists; a check whose end can't be proven returns a *BlockedError.
 // Canceling ctx cancels the run and keeps waiting for its end, and a command
@@ -90,10 +90,8 @@ func (b *Backend) Check(ctx context.Context, req CheckRequest) (CheckResult, err
 	if err := b.approvalRefusal(req.Class); err != nil {
 		return CheckResult{}, err
 	}
-	if req.RequireProof {
-		if err := b.probeBeforeJob(ctx); err != nil {
-			return CheckResult{}, err
-		}
+	if err := b.askBeforeJob(ctx, req.RequireProof); err != nil {
+		return CheckResult{}, err
 	}
 	l, err := b.claimLaunch(req.RunID)
 	if err != nil {

@@ -162,11 +162,13 @@ func RunDisclaimed(args []string, stderr io.Writer) int {
 	return 126
 }
 
-// addApprovalChecks adds, where the backend keeps approvals from its runs, the
-// checks that take no screen and no input: the probe holds neither approval,
-// nor does a program it starts that way itself, and it can't start, read, or
-// link the launcher's program.
+// addApprovalChecks adds the checks that take no screen and no input. On every
+// cordoned host, the programs a run can start each hold neither approval
+// (programs.go). Where the backend also keeps the launcher's approvals from
+// its runs, the probe holds neither, nor does a program it starts that way
+// itself, and it can't start, read, or link the launcher's program.
 func (b *Backend) addApprovalChecks(spec *probeSpec, l layout) {
+	spec.Programs = b.programQuestions(l)
 	if b.held == nil {
 		return
 	}

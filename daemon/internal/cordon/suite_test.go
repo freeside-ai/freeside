@@ -519,7 +519,7 @@ func TestProbeLaunchChecksEffectsBeforeItRemovesTheLaunch(t *testing.T) {
 		b := fakeBackend(t, cfg, launcher)
 		s := testSuite(t, b)
 		var l layout
-		err := s.probeLaunch(t.Context(), "N0NCE", func(launched layout) (probeSpec, error) {
+		err := s.b.probeLaunch(t.Context(), "N0NCE", func(launched layout) (probeSpec, error) {
 			l = launched
 			return probeSpec{Reads: []probeRead{{Path: "/absent"}}}, nil
 		}, func(probeFound, error) error {
@@ -558,7 +558,7 @@ func TestProbeLaunchRemovesOnlyWhatItClaimed(t *testing.T) {
 		s := testSuite(t, b)
 		b.daemonDigest = strings.Repeat("0", 64) // the staged copy won't match
 		build := func(layout) (probeSpec, error) { return probeSpec{Reads: []probeRead{{Path: "/absent"}}}, nil }
-		if err := s.probeLaunch(t.Context(), "STAGE", build, nil); err == nil {
+		if err := s.b.probeLaunch(t.Context(), "STAGE", build, nil); err == nil {
 			t.Fatal("a probe launch whose copy differs ran")
 		}
 		if _, err := os.Lstat(filepath.Join(cfg.RunsRoot, "conformance-STAGE")); !errors.Is(err, os.ErrNotExist) {
@@ -568,7 +568,7 @@ func TestProbeLaunchRemovesOnlyWhatItClaimed(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(existing, "keep"), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.probeLaunch(t.Context(), "TAKEN", build, nil); err == nil {
+		if err := s.b.probeLaunch(t.Context(), "TAKEN", build, nil); err == nil {
 			t.Fatal("a probe launch reused an existing directory")
 		}
 		if _, err := os.Stat(filepath.Join(existing, "keep")); err != nil {

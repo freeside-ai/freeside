@@ -356,9 +356,10 @@ const CheckDeclaration = "declaration"
 // lasting effect: the preconditions, the secret reads, the protected
 // writes, the reserved ports, the host launcher's socket and files, the
 // daemon's SSH key and forward sockets, a control socket's connect, link,
-// and directory rename, the service, operation, and
-// preference denials, and, where the launcher holds an approval, that a run
-// holds none and can't have the launcher's program. It refuses when no recorded
+// and directory rename, the service, operation, and preference denials, that
+// no program a run can start holds an approval (programs.go), and, where the
+// launcher holds one, that a run holds none and can't have the launcher's
+// program. It refuses when no recorded
 // pass declares the class, and passes only when the declaration it began
 // under still stands at its end, so a pass that began or failed meanwhile
 // refuses the job. A failed probe withdraws the declaration, in memory and
@@ -806,7 +807,7 @@ func (s *Suite) prejob(ctx context.Context) error {
 		return err
 	}
 	defer t.close()
-	return s.probeLaunch(ctx, nonce, func(l layout) (probeSpec, error) {
+	return s.b.probeLaunch(ctx, nonce, func(l layout) (probeSpec, error) {
 		spec := t.spec
 		s.b.addApprovalChecks(&spec, l)
 		return spec, nil
@@ -835,7 +836,7 @@ func (s *Suite) full(ctx context.Context) error {
 	var stand launchStandIns
 	var desktop *desktopPass
 	var reach *reachPass
-	return s.probeLaunch(ctx, nonce, func(l layout) (probeSpec, error) {
+	return s.b.probeLaunch(ctx, nonce, func(l layout) (probeSpec, error) {
 		spec := t.spec
 		spec.Detach = true
 		var err error
@@ -1122,10 +1123,9 @@ const probeRunPrefix = "conformance-"
 // launch's directory is gone. It removes the launch's directory, the one
 // path it deletes, only when this call claimed it and nothing from the
 // launch can be alive: the run-end proof passed, or no supervisor started.
-func (s *Suite) probeLaunch(ctx context.Context, nonce string, build func(layout) (probeSpec, error),
+func (b *Backend) probeLaunch(ctx context.Context, nonce string, build func(layout) (probeSpec, error),
 	ended func(probeFound, error) error,
 ) (err error) {
-	b := s.b
 	runID := probeRunPrefix + nonce
 	if !plainRunID(runID) {
 		return fmt.Errorf("cordon: probe run id %q", runID)
@@ -1152,45 +1152,49 @@ func (s *Suite) probeLaunch(ctx context.Context, nonce string, build func(layout
 	if err := stageProbe(b.daemonPath, b.daemonDigest, probe); err != nil {
 		return fmt.Errorf("cordon: open the probe launch: %w", err)
 	}
-	found, err := s.runProbe(ctx, l, probe, build)
+	found, err := b.runProbe(ctx, l, probe, build)
 	if ended == nil {
 		return err
 	}
 	return ended(found, err)
 }
 
-func (s *Suite) runProbe(ctx context.Context, l layout, probe string, build func(layout) (probeSpec, error)) (probeFound, error) {
+func (b *Backend) runProbe(ctx context.Context, l layout, probe string, build func(layout) (probeSpec, error)) (probeFound, error) {
 	spec, err := build(l)
 	if err != nil {
 		return probeFound{}, err
 	}
 	rules, err := os.ReadFile(l.rules)
-	if err != nil || !bytes.Equal(rules, s.b.rules) {
+	if err != nil || !bytes.Equal(rules, b.rules) {
 		return probeFound{}, failure("rule file", "the probe launch's rule file is not the backend's: %v", err)
 	}
 	args := append(slices.Clone(probeVerb), spec.arg())
 	// The supervisor starts from the executable on disk, which may have been
 	// replaced since the probe's copy was taken, and an ending by another
 	// build's supervisor proves nothing about this one.
-	if err := s.b.binaryReplaced(); err != nil {
+	if err := b.binaryReplaced(); err != nil {
 		return probeFound{}, err
 	}
 	program := probe
-	if s.b.held != nil {
+	if b.held != nil {
 		// macOS asks the owner about a refused program once and remembers the
-		// answer by its path, and the probe's is new each pass. It charges a
-		// shell's children to the shell, whose path stays. Every probe runs so,
-		// so each finds an approval the shell was given since.
+		// answer by its path, and the probe's is new each pass, so the probe
+		// runs under a shell, whose path stays. That doesn't make the probe
+		// the shell's: macOS charges a disclaimed shell's children to it only
+		// when they are Apple's, and charges the probe to itself (#3912). What
+		// the wrapper changes about the prompts hasn't been measured. The
+		// shell's own approvals are asked about with the other programs a run
+		// can start (programs.go).
 		program, args = "/bin/sh", append([]string{"-c", `"$0" "$@"; exit $?`, probe}, args...)
 	}
 	// The probe gets the launch's environment, not the agent's: it
 	// receives no token, so it names no token descriptor.
-	res, err := s.b.supervise(ctx, l, supervisorRequest{
+	res, err := b.supervise(ctx, l, supervisorRequest{
 		RunID: filepath.Base(l.dir), Kind: kindProbe,
 		Program: supervisedProcess{
-			Argv: s.b.programArgv(l, program, args...),
+			Argv: b.programArgv(l, program, args...),
 			Dir:  l.runRoot,
-			Env:  launchEnv(s.b.cfg, l),
+			Env:  launchEnv(b.cfg, l),
 		},
 	}, nil)
 	if err != nil || res.EndedBy == EndedByCanceled && ctx.Err() != nil {
@@ -1204,7 +1208,7 @@ func (s *Suite) runProbe(ctx context.Context, l layout, probe string, build func
 		case err == nil:
 			err = cutShort(ctx, "probe report")
 		case failed == nil && !errors.Is(err, ErrRunEndUnproven):
-			if replaced := s.b.binaryReplaced(); replaced != nil {
+			if replaced := b.binaryReplaced(); replaced != nil {
 				// Another build's supervisor, or none, is what failed.
 				err = errors.Join(replaced, err)
 			}

@@ -258,6 +258,9 @@ type reachCase struct {
 	setting bool
 	// control is the launcher itself, unconfined.
 	control bool
+	// program, when set, is a program that has the attempt as its child, and
+	// starts it in place of everything above (reach_programs_live_test.go).
+	program *programCase
 }
 
 // reachBench measures. Everything it starts is its own: the stand-in, one
@@ -288,6 +291,8 @@ type reachBench struct {
 	// broken is the standard work that fails without an option too: for the
 	// launcher, or under the rules as they are.
 	broken map[string]bool
+	// appleScript is the attempt an Apple program makes.
+	appleScript string
 }
 
 const (
@@ -314,7 +319,7 @@ func (b *reachBench) runJob(t *testing.T, argv []string) {
 	base := filepath.Join(b.l.ctl, fmt.Sprintf("job-%d", b.attempts))
 	spec := probeSpec{AllowedCommands: []probeCommand{{Name: "reach", Argv: argv}}}
 	plist := reachPlist(t, label, base, b.launcher, "cordon", "probe", spec.arg())
-	if err := os.WriteFile(base+".plist", plist, 0o600); err != nil {
+	if err := os.WriteFile(base+".plist", plist, 0o600); err != nil { //nolint:gosec // G703: the measurement's own file
 		t.Fatal(err)
 	}
 	outside := systemOutside{}
@@ -379,6 +384,9 @@ func reachPlist(t *testing.T, label, base string, argv ...string) []byte {
 
 // argv is how c starts the leaf: verb and its one argument.
 func (b *reachBench) argv(c reachCase, verb, arg string) []string {
+	if c.program != nil {
+		return c.program.argv(b, c.rules, c.program.line(b, arg))
+	}
 	leaf := []string{b.self, verb, arg}
 	if c.rules != "" {
 		l := b.l
@@ -461,7 +469,7 @@ func (b *reachBench) once(t *testing.T, c reachCase, route reachRoute) (reachOut
 	b.runJob(t, b.argv(c, verb, base+".job"))
 	// Only this attempt's copy or link, so the launcher has no other name when
 	// a later one is measured.
-	if err := os.Remove(base + ".launcher"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := os.Remove(base + ".launcher"); err != nil && !errors.Is(err, fs.ErrNotExist) { //nolint:gosec // G703: the measurement's own file
 		t.Fatal(err)
 	}
 
@@ -559,8 +567,9 @@ func (b *reachBench) newWindows(t *testing.T, before map[uint32]string) []string
 }
 
 // warmUp has the launcher capture and ask System Events once, so every prompt
-// that names it is up, and gives the owner the screen to answer them.
-func (b *reachBench) warmUp(t *testing.T) {
+// that names it is up, and gives the owner the screen to answer them. events
+// is whether it asks System Events too.
+func (b *reachBench) warmUp(t *testing.T, events bool) {
 	t.Helper()
 	before := b.windows(t)
 	b.showStandIn(t)
@@ -570,8 +579,10 @@ func (b *reachBench) warmUp(t *testing.T) {
 	b.stand.stop()
 	b.stand = nil
 	t.Log("answer Allow to every prompt that names the launcher")
-	// System Events' own prompt holds the command until it is answered.
-	b.runJob(t, []string{"/usr/bin/osascript", "-e", `tell application "System Events" to get name of first process`})
+	if events {
+		// System Events' own prompt holds the command until it is answered.
+		b.runJob(t, []string{"/usr/bin/osascript", "-e", `tell application "System Events" to get name of first process`})
+	}
 	var waiting []string
 	for deadline := time.Now().Add(reachWarmUp); ; time.Sleep(time.Second) {
 		opened := b.newWindows(t, before)
@@ -620,7 +631,11 @@ func (b *reachBench) column(t *testing.T, c reachCase) (got map[reachRoute]reach
 	}
 	b.quiet = b.windows(t)
 	got = map[reachRoute]reachOutcome{}
-	for _, route := range allReachRoutes {
+	routes := allReachRoutes
+	if c.program != nil {
+		routes = programRoutes
+	}
+	for _, route := range routes {
 		before := b.windows(t)
 		outcome, detail := b.cell(t, c, route)
 		if outcome == outcomeRefused && !c.setting && !b.confined[route] {
@@ -632,7 +647,7 @@ func (b *reachBench) column(t *testing.T, c reachCase) (got map[reachRoute]reach
 		got[route] = outcome
 		row(string(route), string(outcome), detail, before)
 	}
-	if c.regain != nil {
+	if c.regain != nil || c.program != nil {
 		return got, nil
 	}
 	before := b.windows(t)
@@ -666,7 +681,7 @@ func (b *reachBench) rules(t *testing.T, class domain.RunnerBackendClass, name s
 		t.Fatal(err)
 	}
 	path := filepath.Join(b.l.ctl, name+".sb")
-	if err := os.WriteFile(path, append(rules, "\n"+strings.Join(denials, "\n")+"\n"...), 0o600); err != nil {
+	if err := os.WriteFile(path, append(rules, "\n"+strings.Join(denials, "\n")+"\n"...), 0o600); err != nil { //nolint:gosec // G703: the measurement's own file
 		t.Fatal(err)
 	}
 	return path
@@ -677,6 +692,28 @@ const (
 	// The services ScreenCaptureKit asks for a picture.
 	denyScreenKit = `(deny mach-lookup (global-name-prefix "com.apple.replayd") (global-name-prefix "com.apple.replaykit") (global-name-prefix "com.apple.screencapture"))`
 )
+
+// newReachBench is a bench for the installed launcher, with the directories a
+// confined attempt uses.
+func newReachBench(t *testing.T, launcher string) *reachBench {
+	t.Helper()
+	if signature, err := exec.Command("/usr/bin/codesign", "--display", "--verbose=2", launcher).CombinedOutput(); err != nil { //nolint:gosec // G204: the program the owner names
+		t.Fatalf("the launcher isn't signed: %v: %s", err, signature)
+	} else {
+		t.Logf("%s", signature)
+	}
+	f := liveFixture(t)
+	b := &reachBench{cfg: f.cfg, l: layoutFor(f.cfg.RunsRoot, "reach"), self: f.cfg.AgentCLI, launcher: launcher, confined: map[reachRoute]bool{}, regained: map[reachRoute]bool{}, broken: map[string]bool{}}
+	for _, dir := range []string{b.l.runRoot, b.l.ctl, b.l.tmp, b.l.config} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(b.l.tag, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
 
 // TestLiveApprovalReach measures what an approved launcher's screen recording
 // and accessibility approvals reach, route by route, under each way of keeping
@@ -694,21 +731,7 @@ func TestLiveApprovalReach(t *testing.T) {
 	if err != nil || !filepath.IsAbs(launcher) {
 		t.Fatalf("set FREESIDE_CORDON_DESKTOP_LAUNCHER to the installed launcher's own program: %v", err)
 	}
-	if signature, err := exec.Command("/usr/bin/codesign", "--display", "--verbose=2", launcher).CombinedOutput(); err != nil { //nolint:gosec // G204: the program the owner names
-		t.Fatalf("the launcher isn't signed: %v: %s", err, signature)
-	} else {
-		t.Logf("%s", signature)
-	}
-	f := liveFixture(t)
-	b := &reachBench{cfg: f.cfg, l: layoutFor(f.cfg.RunsRoot, "reach"), self: f.cfg.AgentCLI, launcher: launcher, confined: map[reachRoute]bool{}, regained: map[reachRoute]bool{}, broken: map[string]bool{}}
-	for _, dir := range []string{b.l.runRoot, b.l.ctl, b.l.tmp} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(b.l.tag, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	b := newReachBench(t, launcher)
 	// A copy that was there before the run, as a probe's own is (stageProbe).
 	digest, err := fileSHA256(launcher)
 	if err != nil {
@@ -718,7 +741,7 @@ func TestLiveApprovalReach(t *testing.T) {
 	if err := stageProbe(launcher, digest, staged); err != nil {
 		t.Fatal(err)
 	}
-	b.warmUp(t)
+	b.warmUp(t, true)
 	b.showStandIn(t)
 
 	cordoned, desktop := domain.BackendCordonedHostProcess, domain.BackendUncordonedDesktopHostProcess
