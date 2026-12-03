@@ -276,7 +276,7 @@ func EnrollCodexAuth(
 			},
 			Binding: domain.LeaseGenerationBinding{
 				EnrollmentID: cfg.Enrollment.EnrollmentID, AuthStoreVolume: storePath,
-				StoreManifestDigest: domain.Digest(contentaddr.Sum(inputBody)),
+				StoreManifestDigest: new(domain.Digest(contentaddr.Sum(inputBody))),
 			},
 		}
 	}
@@ -428,7 +428,7 @@ func EnrollCodexAuth(
 	if bootstrap != nil {
 		generation = &domain.EnrollmentGeneration{
 			EnrollmentID: bootstrap.Enrollment.ID, AuthStoreVolume: storePath,
-			StoreManifestDigest: digest, LeaseFence: lease.Fence,
+			StoreManifestDigest: &digest, LeaseFence: lease.Fence,
 			AccountBinding: bootstrap.Enrollment.AccountBinding,
 			TokenExpiry:    &expiresAt, RecordedAt: verifiedAt,
 		}

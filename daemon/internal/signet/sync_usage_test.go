@@ -319,14 +319,14 @@ func seedUsageEnrollment(t *testing.T, st *store.Store, at time.Time) int {
 		lease, err := tx.AcquireAuthStoreMutationLeaseBound(ctx, identity.ID, "inv-store-usage-1",
 			&domain.LeaseGenerationBinding{
 				EnrollmentID: enrollment.ID, Generation: 0,
-				AuthStoreVolume: "codex-usage-store", StoreManifestDigest: manifest,
+				AuthStoreVolume: "codex-usage-store", StoreManifestDigest: new(manifest),
 			}, at.Add(2*time.Minute), at.Add(10*time.Minute))
 		if err != nil {
 			return err
 		}
 		generation, err = tx.AppendEnrollmentGeneration(ctx, domain.EnrollmentGeneration{
 			EnrollmentID: enrollment.ID, AuthStoreVolume: "codex-usage-store",
-			StoreManifestDigest: manifest, LeaseFence: lease.Fence,
+			StoreManifestDigest: new(manifest), LeaseFence: lease.Fence,
 			AccountBinding: identity.AccountBinding, TokenExpiry: &expiry, RecordedAt: at.Add(3 * time.Minute),
 		}, at.Add(3*time.Minute))
 		if err != nil {

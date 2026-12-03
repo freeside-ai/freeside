@@ -162,7 +162,10 @@ type AuthStoreMutationLease struct {
 
 // LeaseGenerationBinding is the store binding one lease fence names: which
 // enrollment's store the holder may mutate, the generation it mutates from,
-// the exact locator, and the manifest digest of the bytes it found there.
+// the exact locator, and the manifest digest of the bytes it found there. The
+// digest is absent where the daemon never reads the store (a CLI-held
+// sign-in); the binding doesn't carry the auth method, so the store's
+// generation append decides whether it belongs.
 type LeaseGenerationBinding struct {
 	EnrollmentID ClientEnrollmentID `json:"enrollment_id"`
 	// Generation is the ordinal of the enrollment generation the mutation
@@ -171,9 +174,9 @@ type LeaseGenerationBinding struct {
 	// and the append creates its first. The store refuses an append whose
 	// binding does not name its current state, so a fence taken against a
 	// superseded generation cannot install a rollback as the newest entry.
-	Generation          int    `json:"generation"`
-	AuthStoreVolume     string `json:"auth_store_volume"`
-	StoreManifestDigest Digest `json:"store_manifest_digest"`
+	Generation          int     `json:"generation"`
+	AuthStoreVolume     string  `json:"auth_store_volume"`
+	StoreManifestDigest *Digest `json:"store_manifest_digest"`
 }
 
 // Validate reports whether the binding is well-formed.
@@ -190,9 +193,9 @@ func (b LeaseGenerationBinding) Validate() error {
 	if b.AuthStoreVolume == "" {
 		return fmt.Errorf("lease generation binding %s auth_store_volume: %w", b.EnrollmentID, ErrEmptyField)
 	}
-	if !contentaddr.Valid(string(b.StoreManifestDigest)) {
+	if b.StoreManifestDigest != nil && !contentaddr.Valid(string(*b.StoreManifestDigest)) {
 		return fmt.Errorf("lease generation binding %s store_manifest_digest %q: %w",
-			b.EnrollmentID, b.StoreManifestDigest, ErrInvalidDigest)
+			b.EnrollmentID, *b.StoreManifestDigest, ErrInvalidDigest)
 	}
 	return nil
 }

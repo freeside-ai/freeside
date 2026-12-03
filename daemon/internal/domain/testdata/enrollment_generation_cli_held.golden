@@ -1,0 +1,10 @@
+{
+  "enrollment_id": "enroll-google-owner-agy",
+  "ordinal": 1,
+  "auth_store_volume": "agy-owner-store",
+  "store_manifest_digest": null,
+  "lease_fence": 1,
+  "account_binding": "acct-google-owner",
+  "token_expiry": null,
+  "recorded_at": "2026-01-02T03:04:05Z"
+}

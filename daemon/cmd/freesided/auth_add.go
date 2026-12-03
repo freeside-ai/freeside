@@ -19,6 +19,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
+// errAuthAddClientUnsupported refuses a harness client the vocabulary names
+// but nothing can enroll yet: the Antigravity CLI, whose enrollment is a
+// later unit on #3937.
+var errAuthAddClientUnsupported = errors.New("enrollment for this harness client is not supported yet")
+
 // authAddDeps are the side-effecting collaborators a test replaces: the Codex
 // token endpoint, the container runtime, and the model discoveries that run on
 // it.
@@ -130,6 +135,10 @@ func runAuthAddCommand(
 		if err == nil {
 			discoverAfterEnrollment(ctx, st, deps.modelDiscovery(runtime), cfg.AgentImage, token, enrollmentID, stderr)
 		}
+	case domain.HarnessClientAntigravityCLI:
+		// parseAuthAddArgs refuses this client before a run gets here;
+		// enrollment for it is a later unit on #3937.
+		err = fmt.Errorf("-client %s: %w", cfg.Client, errAuthAddClientUnsupported)
 	}
 	if err != nil {
 		if errors.Is(err, domain.ErrUnapprovedRecipe) {
@@ -198,9 +207,13 @@ func adoptEnrolledCodexStore(
 		"client enrollment %s over its live store and did not use the login at -input-file\n",
 		identityID, verb, adopted.Enrollment.ID)
 	generation := adopted.Generation
+	if generation.StoreManifestDigest == nil {
+		return ward.CodexAuthEnrollmentResult{}, fmt.Errorf("client enrollment %s generation %d: %w",
+			adopted.Enrollment.ID, generation.Ordinal, domain.ErrGenerationUndigested)
+	}
 	result := ward.CodexAuthEnrollmentResult{
 		AuthIdentityID: identityID, AuthStorePath: generation.AuthStoreVolume,
-		LeaseFence: generation.LeaseFence, AuthStoreDigest: generation.StoreManifestDigest,
+		LeaseFence: generation.LeaseFence, AuthStoreDigest: *generation.StoreManifestDigest,
 		EnrollmentID: adopted.Enrollment.ID,
 	}
 	if generation.TokenExpiry != nil {
@@ -262,6 +275,8 @@ func parseAuthAddConfig(args []string, stderr io.Writer) (authAddConfig, error) 
 			{"exporter-image", cfg.ExporterImage},
 			{"agent-image", cfg.AgentImage},
 		}...)
+	case domain.HarnessClientAntigravityCLI:
+		return authAddConfig{}, fmt.Errorf("-client %s: %w", client, errAuthAddClientUnsupported)
 	default:
 		if client != "" {
 			return authAddConfig{}, fmt.Errorf("-client %q is not codex_cli or claude_code", client)

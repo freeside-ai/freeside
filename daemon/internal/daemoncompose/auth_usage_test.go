@@ -60,14 +60,14 @@ func seedUsageEnrollmentWithMethod(
 			return err
 		}
 		binding := &domain.LeaseGenerationBinding{
-			EnrollmentID: enrollment, AuthStoreVolume: "store-" + string(enrollment), StoreManifestDigest: usageManifest,
+			EnrollmentID: enrollment, AuthStoreVolume: "store-" + string(enrollment), StoreManifestDigest: new(usageManifest),
 		}
 		lease, err := tx.AcquireAuthStoreMutationLeaseBound(ctx, identity, "seed", binding, at, at.Add(time.Minute))
 		if err != nil {
 			return err
 		}
 		entry := domain.EnrollmentGeneration{
-			EnrollmentID: enrollment, AuthStoreVolume: binding.AuthStoreVolume, StoreManifestDigest: usageManifest,
+			EnrollmentID: enrollment, AuthStoreVolume: binding.AuthStoreVolume, StoreManifestDigest: new(usageManifest),
 			LeaseFence: lease.Fence, AccountBinding: account, RecordedAt: at,
 		}
 		if record.AuthMethod == domain.AuthMethodOAuth {

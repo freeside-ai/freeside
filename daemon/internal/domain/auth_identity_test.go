@@ -304,7 +304,7 @@ func TestAuthIdentitySetOnceBindings(t *testing.T) {
 func TestLeaseGenerationBindingValidate(t *testing.T) {
 	valid := domain.LeaseGenerationBinding{
 		EnrollmentID: "enroll-1", Generation: 2, AuthStoreVolume: "store-1",
-		StoreManifestDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		StoreManifestDigest: new(domain.Digest("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")),
 	}
 	cases := []struct {
 		name    string
@@ -316,7 +316,12 @@ func TestLeaseGenerationBindingValidate(t *testing.T) {
 		{"bootstrap generation", func(b *domain.LeaseGenerationBinding) { b.Generation = 0 }, nil},
 		{"negative generation", func(b *domain.LeaseGenerationBinding) { b.Generation = -1 }, domain.ErrNonPositive},
 		{"no volume", func(b *domain.LeaseGenerationBinding) { b.AuthStoreVolume = "" }, domain.ErrEmptyField},
-		{"malformed digest", func(b *domain.LeaseGenerationBinding) { b.StoreManifestDigest = "manifest-1" }, domain.ErrInvalidDigest},
+		{"malformed digest", func(b *domain.LeaseGenerationBinding) {
+			b.StoreManifestDigest = new(domain.Digest("manifest-1"))
+		}, domain.ErrInvalidDigest},
+		// A CLI-held store has no digest; whether the enrollment's method
+		// allows that is the generation append's check, not the binding's.
+		{"no digest", func(b *domain.LeaseGenerationBinding) { b.StoreManifestDigest = nil }, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

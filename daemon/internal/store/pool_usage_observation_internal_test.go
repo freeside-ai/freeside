@@ -48,7 +48,7 @@ func appendCollectorGeneration(t *testing.T, st *Store, previous int, at time.Ti
 		lease, err := tx.AcquireAuthStoreMutationLeaseBound(ctx, "auth-1", "inv-refresh",
 			&domain.LeaseGenerationBinding{
 				EnrollmentID: "enroll-1", Generation: previous,
-				AuthStoreVolume: "codex-store", StoreManifestDigest: enrollmentManifest,
+				AuthStoreVolume: "codex-store", StoreManifestDigest: new(enrollmentManifest),
 			}, at, at.Add(10*time.Minute))
 		if err != nil {
 			return err

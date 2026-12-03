@@ -139,14 +139,14 @@ func newAgentAdmissionFixture(t *testing.T) *agentAdmissionFixture {
 		lease, err := tx.AcquireAuthStoreMutationLeaseBound(ctx, f.identity.ID, "inv-adopt",
 			&domain.LeaseGenerationBinding{
 				EnrollmentID: f.enrollment.ID, Generation: 0,
-				AuthStoreVolume: agentTestGenerationVolume, StoreManifestDigest: manifest,
+				AuthStoreVolume: agentTestGenerationVolume, StoreManifestDigest: new(manifest),
 			}, agentTestAt.Add(-2*time.Minute), agentTestAt.Add(10*time.Minute))
 		if err != nil {
 			return err
 		}
 		f.generation, err = tx.AppendEnrollmentGeneration(ctx, domain.EnrollmentGeneration{
 			EnrollmentID: f.enrollment.ID, AuthStoreVolume: agentTestGenerationVolume,
-			StoreManifestDigest: manifest, LeaseFence: lease.Fence,
+			StoreManifestDigest: new(manifest), LeaseFence: lease.Fence,
 			AccountBinding: f.identity.AccountBinding, RecordedAt: agentTestAt.Add(-time.Minute),
 		}, agentTestAt.Add(-time.Minute))
 		if err != nil {
@@ -324,7 +324,7 @@ func TestLineupAdmissionBindsTheRolesAgent(t *testing.T) {
 		binding.LaunchDigest != launch.Digest ||
 		binding.LineupRevision != f.selection.LineupRevision ||
 		binding.EnrollmentID != f.enrollment.ID || binding.EnrollmentGeneration != f.generation.Ordinal ||
-		binding.StoreManifestDigest != f.generation.StoreManifestDigest ||
+		binding.StoreManifestDigest != *f.generation.StoreManifestDigest ||
 		binding.PricingRevision != "" ||
 		!slices.Equal(binding.EffectiveEgress, agentTestEgress) {
 		t.Fatalf("agent binding = %+v", *binding)

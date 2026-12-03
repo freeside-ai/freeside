@@ -226,7 +226,7 @@ func TestAuthAddAdoptsTheStoreEnrollCodexEnrolled(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, generation, found, err := adapters.Adoption.Enrolled(ctx, "codex-primary", domain.HarnessClientCodexCLI)
-	if err != nil || !found || generation.StoreManifestDigest != liveDigest {
+	if err != nil || !found || *generation.StoreManifestDigest != liveDigest {
 		t.Fatalf("enrolled generation = %+v, %t, %v; want the live store's digest", generation, found, err)
 	}
 	if needs, err := adapters.AuthState.NeedsCodexAuthReenrollment(ctx, "codex-primary"); err != nil || needs {
@@ -293,6 +293,10 @@ func TestAuthAddRequiresEachClientsFlags(t *testing.T) {
 	}{
 		"no client":      {without(claude, "-client"), "-client is required"},
 		"unknown client": {append(without(claude, "-client"), "-client", "gemini"), `"gemini" is not`},
+		"antigravity client": {
+			append(without(claude, "-client"), "-client", "antigravity_cli"),
+			"-client antigravity_cli: enrollment for this harness client is not supported yet",
+		},
 		"no route":       {without(claude, "-route"), "-route is required"},
 		"claude account": {without(claude, "-account"), "-account is required"},
 		"claude volume":  {without(claude, "-auth-volume"), "-auth-volume is required"},

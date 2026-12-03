@@ -237,7 +237,7 @@ func adoptStore(
 	lease, err := cfg.Store.Begin(ctx, identity, EnrollmentBootstrap{
 		Enrollment: enrollment,
 		Binding: domain.LeaseGenerationBinding{
-			EnrollmentID: enrollment.ID, AuthStoreVolume: volume, StoreManifestDigest: digest,
+			EnrollmentID: enrollment.ID, AuthStoreVolume: volume, StoreManifestDigest: &digest,
 		},
 		EnableIdentity: true,
 	}, holder, now, now.Add(cfg.LeaseDuration))
@@ -260,7 +260,7 @@ func adoptStore(
 	}()
 	generation, err := cfg.Store.AppendGeneration(ctx, domain.EnrollmentGeneration{
 		EnrollmentID: enrollment.ID, AuthStoreVolume: volume,
-		StoreManifestDigest: digest, LeaseFence: lease.Fence,
+		StoreManifestDigest: &digest, LeaseFence: lease.Fence,
 		AccountBinding: enrollment.AccountBinding, TokenExpiry: expiry, RecordedAt: cfg.Now(),
 	}, cfg.Now())
 	if err != nil {

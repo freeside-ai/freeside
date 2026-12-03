@@ -413,6 +413,9 @@ func (i VendorInstructions) validate() error {
 		// Codex's append-file binding is implemented only by the dedicated
 		// read-only review topology. HandoffSpec.validate keeps it off the
 		// writable workspace/export path.
+	case domain.AgentVendorAntigravity:
+		// Unreachable: ValidateVendorInstructionBinding refuses every
+		// Antigravity delivery above.
 	}
 	if !i.Present {
 		if i.Digest != "" || len(i.Body) != 0 {
@@ -453,7 +456,7 @@ func vendorInstructionMountTarget(vendor domain.AgentVendor) string {
 	switch vendor {
 	case domain.AgentVendorClaude:
 		return claudeInstructionMountTarget
-	case domain.AgentVendorCodex:
+	case domain.AgentVendorCodex, domain.AgentVendorAntigravity:
 		return ""
 	}
 	return ""

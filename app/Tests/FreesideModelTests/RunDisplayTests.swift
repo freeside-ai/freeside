@@ -641,4 +641,12 @@ import Testing
         #expect(RunDisplay.label(Components.Schemas.RunMilestoneKind.publication_ready) == "Publication Ready")
         #expect(RunDisplay.label(Components.Schemas.RunMilestoneKind.work_unit_completed) == "Work Unit Completed")
     }
+
+    @Test func harnessLabelNamesEachClient() {
+        let cases: [(Components.Schemas.HarnessClientKind, String)] = [
+            (.claude_code, "Claude Code"), (.codex_cli, "Codex CLI"),
+            (.antigravity_cli, "Antigravity CLI"), (.unknown, "Unknown"),
+        ]
+        for (client, label) in cases { #expect(RunDisplay.label(client) == label) }
+    }
 }

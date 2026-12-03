@@ -70,6 +70,17 @@ func (e ClientEnrollment) Validate() error {
 	if e.AccountBinding == "" {
 		return fmt.Errorf("client enrollment %s account_binding: %w", e.ID, ErrEmptyField)
 	}
+	// The Antigravity CLI holds and renews its own sign-in, so it and
+	// cli_held pair only with each other, under the contained subscription
+	// mode. The Claude and Codex pairs carry no such check.
+	if (e.HarnessClient == HarnessClientAntigravityCLI) != (e.AuthMethod == AuthMethodCLIHeld) {
+		return fmt.Errorf("client enrollment %s harness_client %q with auth_method %q: %w",
+			e.ID, e.HarnessClient, e.AuthMethod, ErrEnrollmentPairing)
+	}
+	if e.AuthMethod == AuthMethodCLIHeld && e.CredentialMode != CredentialSubscriptionContained {
+		return fmt.Errorf("client enrollment %s auth_method %q with credential_mode %q: %w",
+			e.ID, e.AuthMethod, e.CredentialMode, ErrEnrollmentPairing)
+	}
 	return nil
 }
 
@@ -88,8 +99,12 @@ type EnrollmentGeneration struct {
 	// AuthStoreVolume is the exact store locator this generation's bytes live
 	// at: the fact that moved here from AuthIdentity, because each enrollment
 	// binds its own sanitized single-route store.
-	AuthStoreVolume     string `json:"auth_store_volume"`
-	StoreManifestDigest Digest `json:"store_manifest_digest"`
+	AuthStoreVolume string `json:"auth_store_volume"`
+	// StoreManifestDigest names the store bytes this generation recorded. It
+	// is present exactly where the enrollment's auth method lets the daemon
+	// read the store (AuthMethod.StoreDigested): a store the CLI holds has no
+	// digest. ValidateEnrollmentGenerationBinding holds that rule.
+	StoreManifestDigest *Digest `json:"store_manifest_digest"`
 	// LeaseFence names the identity-lease fence the mutation that produced
 	// this generation held (§5.4: the one lease fences every enrollment's
 	// store, and every fence names the exact store it guarded).
@@ -105,8 +120,9 @@ type EnrollmentGeneration struct {
 }
 
 // Validate reports whether the generation entry is well-formed. Whether an
-// expiry belongs on it depends on the enrollment's auth method, which this
-// value does not carry; ValidateEnrollmentGenerationBinding holds that rule.
+// expiry or a store manifest digest belongs on it depends on the enrollment's
+// auth method, which this value does not carry;
+// ValidateEnrollmentGenerationBinding holds those rules.
 func (g EnrollmentGeneration) Validate() error {
 	if g.EnrollmentID == "" {
 		return fmt.Errorf("enrollment generation enrollment_id: %w", ErrEmptyID)
@@ -119,9 +135,9 @@ func (g EnrollmentGeneration) Validate() error {
 	if g.AuthStoreVolume == "" {
 		return fmt.Errorf("enrollment generation %s auth_store_volume: %w", g.EnrollmentID, ErrEmptyField)
 	}
-	if !contentaddr.Valid(string(g.StoreManifestDigest)) {
+	if g.StoreManifestDigest != nil && !contentaddr.Valid(string(*g.StoreManifestDigest)) {
 		return fmt.Errorf("enrollment generation %s store_manifest_digest %q: %w",
-			g.EnrollmentID, g.StoreManifestDigest, ErrInvalidDigest)
+			g.EnrollmentID, *g.StoreManifestDigest, ErrInvalidDigest)
 	}
 	if g.LeaseFence < 1 {
 		return fmt.Errorf("enrollment generation %s lease_fence %d: %w", g.EnrollmentID, g.LeaseFence, ErrNonPositive)
@@ -151,7 +167,9 @@ func (g EnrollmentGeneration) Validate() error {
 // keeps: the identity must carry an account binding, and the enrollment must
 // carry exactly that one. Both directions fail closed — an unbound identity
 // cannot hold enrollments (adoption binds the account first), and an
-// enrollment can never re-home a credential onto a different account.
+// enrollment can never re-home a credential onto a different account. An
+// Antigravity enrollment belongs only to a Google identity, and a Google
+// identity holds no other client's enrollment.
 func ValidateEnrollmentIdentityBinding(identity AuthIdentity, e ClientEnrollment) error {
 	if e.AuthIdentityID != identity.ID {
 		return fmt.Errorf("client enrollment %s names identity %s, bound to %s: %w",
@@ -165,15 +183,22 @@ func ValidateEnrollmentIdentityBinding(identity AuthIdentity, e ClientEnrollment
 		return fmt.Errorf("client enrollment %s account %q, identity %s account %q: %w",
 			e.ID, e.AccountBinding, identity.ID, identity.AccountBinding, ErrAccountBindingMismatch)
 	}
+	if (e.HarnessClient == HarnessClientAntigravityCLI) != (identity.Provider == AuthProviderGoogle) {
+		return fmt.Errorf("client enrollment %s harness_client %q under identity %s provider %q: %w",
+			e.ID, e.HarnessClient, identity.ID, identity.Provider, ErrEnrollmentPairing)
+	}
 	return nil
 }
 
 // ValidateEnrollmentGenerationBinding reports whether a generation belongs to
-// its enrollment: the parent key, the same account binding, and an expiry
-// exactly where the enrollment's auth method exposes one. A generation
-// recording an expiry the method cannot observe would be an invented fact;
-// one omitting an observable expiry would defeat admission step 4's margin
-// check (§5.4).
+// its enrollment: the parent key, the same account binding, an expiry
+// exactly where the enrollment's auth method exposes one, and a store
+// manifest digest exactly where the method lets the daemon read the store. A
+// generation recording an expiry the method cannot observe would be an
+// invented fact; one omitting an observable expiry would defeat admission
+// step 4's margin check (§5.4). Likewise a digest of a store the daemon never
+// reads names bytes nobody saw, and a read store with no digest binds a run to
+// nothing.
 func ValidateEnrollmentGenerationBinding(e ClientEnrollment, g EnrollmentGeneration) error {
 	if g.EnrollmentID != e.ID {
 		return fmt.Errorf("enrollment generation names enrollment %s, bound to %s: %w",
@@ -191,6 +216,15 @@ func ValidateEnrollmentGenerationBinding(e ClientEnrollment, g EnrollmentGenerat
 	} else if g.TokenExpiry != nil {
 		return fmt.Errorf("enrollment generation %s ordinal %d records an expiry auth method %q cannot observe: %w",
 			g.EnrollmentID, g.Ordinal, e.AuthMethod, ErrGenerationExpiryInconsistent)
+	}
+	if e.AuthMethod.StoreDigested() {
+		if g.StoreManifestDigest == nil {
+			return fmt.Errorf("enrollment generation %s ordinal %d under auth method %q records no store manifest digest: %w",
+				g.EnrollmentID, g.Ordinal, e.AuthMethod, ErrGenerationDigestInconsistent)
+		}
+	} else if g.StoreManifestDigest != nil {
+		return fmt.Errorf("enrollment generation %s ordinal %d records a store manifest digest auth method %q never reads: %w",
+			g.EnrollmentID, g.Ordinal, e.AuthMethod, ErrGenerationDigestInconsistent)
 	}
 	return nil
 }
@@ -229,24 +263,26 @@ func ValidateGenerationExpiryMargin(
 
 // HarnessClientKind names one harness client an enrollment binds a credential
 // to (§5.4): the executable OAuth/token client, not the provider or the
-// model. The two registered members are the harnesses whose behaviour the
-// admitted-agent contract generalizes from; the pi adapter unit registers its
-// own when it lands.
+// model. Claude Code and the Codex CLI are the harnesses whose behaviour the
+// admitted-agent contract generalizes from; the Antigravity CLI (`agy`) is
+// named here before anything can enroll, admit, or launch it, and the pi
+// adapter unit registers its own when it lands.
 type HarnessClientKind string
 
 const (
-	HarnessClientClaudeCode HarnessClientKind = "claude_code"
-	HarnessClientCodexCLI   HarnessClientKind = "codex_cli"
+	HarnessClientClaudeCode     HarnessClientKind = "claude_code"
+	HarnessClientCodexCLI       HarnessClientKind = "codex_cli"
+	HarnessClientAntigravityCLI HarnessClientKind = "antigravity_cli"
 )
 
 // AllHarnessClientKinds lists every valid HarnessClientKind.
 var AllHarnessClientKinds = []HarnessClientKind{
-	HarnessClientClaudeCode, HarnessClientCodexCLI,
+	HarnessClientClaudeCode, HarnessClientCodexCLI, HarnessClientAntigravityCLI,
 }
 
 func (k HarnessClientKind) valid() bool {
 	switch k {
-	case HarnessClientClaudeCode, HarnessClientCodexCLI:
+	case HarnessClientClaudeCode, HarnessClientCodexCLI, HarnessClientAntigravityCLI:
 		return true
 	default:
 		return false
@@ -266,14 +302,19 @@ const (
 	// AuthMethodOAuth is an OAuth token pair with an observable access-token
 	// expiry and a daemon-owned refresh under the identity lease.
 	AuthMethodOAuth AuthMethod = "oauth"
+	// AuthMethodCLIHeld is a sign-in the harness CLI itself holds and renews
+	// (the Antigravity CLI): the daemon never reads the store's bytes, so a
+	// generation records no store manifest digest, and no expiry is
+	// observable.
+	AuthMethodCLIHeld AuthMethod = "cli_held"
 )
 
 // AllAuthMethods lists every valid AuthMethod.
-var AllAuthMethods = []AuthMethod{AuthMethodSetupToken, AuthMethodOAuth}
+var AllAuthMethods = []AuthMethod{AuthMethodSetupToken, AuthMethodOAuth, AuthMethodCLIHeld}
 
 func (m AuthMethod) valid() bool {
 	switch m {
-	case AuthMethodSetupToken, AuthMethodOAuth:
+	case AuthMethodSetupToken, AuthMethodOAuth, AuthMethodCLIHeld:
 		return true
 	default:
 		return false
@@ -286,10 +327,25 @@ func (m AuthMethod) valid() bool {
 // invalid zero value.
 func (m AuthMethod) ExpiryObservable() bool {
 	switch m {
-	case AuthMethodSetupToken:
+	case AuthMethodSetupToken, AuthMethodCLIHeld:
 		return false
 	case AuthMethodOAuth:
 		return true
+	}
+	return false
+}
+
+// StoreDigested reports whether generations under this method record a store
+// manifest digest: whether the daemon reads the store's bytes at all. A
+// CLI-held sign-in is read by its CLI alone. The switch dispatches behaviour
+// and omits default, so a new method has to decide here; the trailing return
+// covers the invalid zero value.
+func (m AuthMethod) StoreDigested() bool {
+	switch m {
+	case AuthMethodSetupToken, AuthMethodOAuth:
+		return true
+	case AuthMethodCLIHeld:
+		return false
 	}
 	return false
 }

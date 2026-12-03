@@ -190,7 +190,7 @@ func (f *fixture) appendGeneration(enrollment domain.ClientEnrollmentID) {
 			return err
 		}
 		binding := &domain.LeaseGenerationBinding{
-			EnrollmentID: enrollment, AuthStoreVolume: "store-" + string(enrollment), StoreManifestDigest: manifest,
+			EnrollmentID: enrollment, AuthStoreVolume: "store-" + string(enrollment), StoreManifestDigest: new(manifest),
 		}
 		if current, err := tx.CurrentEnrollmentGeneration(ctx, enrollment); err == nil {
 			binding.Generation = current.Ordinal
@@ -200,7 +200,7 @@ func (f *fixture) appendGeneration(enrollment domain.ClientEnrollmentID) {
 			return err
 		}
 		entry := domain.EnrollmentGeneration{
-			EnrollmentID: enrollment, AuthStoreVolume: binding.AuthStoreVolume, StoreManifestDigest: manifest,
+			EnrollmentID: enrollment, AuthStoreVolume: binding.AuthStoreVolume, StoreManifestDigest: new(manifest),
 			LeaseFence: lease.Fence, AccountBinding: record.AccountBinding, RecordedAt: at,
 		}
 		if record.AuthMethod == domain.AuthMethodOAuth {

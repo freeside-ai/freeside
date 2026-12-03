@@ -57,6 +57,8 @@ func ValidateVendorInstructionBinding(
 		if delivery == VendorInstructionDeliveryAppendFile {
 			return nil
 		}
+	case AgentVendorAntigravity:
+		// No delivery binding has been conformed for Antigravity yet.
 	}
 	return fmt.Errorf("vendor %q with delivery %q: %w",
 		vendor, delivery, ErrUnsupportedVendorInstructionBinding)

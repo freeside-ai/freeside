@@ -3,6 +3,7 @@ package wardstore_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -107,7 +108,7 @@ func TestClaudeAdoptionRetriesAfterAFailedAppendAndReleasesItsLease(t *testing.T
 
 	result, err := adopt()
 	if err != nil || result.Reused || result.Generation.Ordinal != 1 ||
-		result.Generation.StoreManifestDigest != digest || result.Generation.AuthStoreVolume != "claude-main-auth" {
+		*result.Generation.StoreManifestDigest != digest || result.Generation.AuthStoreVolume != "claude-main-auth" {
 		t.Fatalf("rerun = %+v, %v", result, err)
 	}
 	if leaseHeld() {
@@ -115,7 +116,7 @@ func TestClaudeAdoptionRetriesAfterAFailedAppendAndReleasesItsLease(t *testing.T
 	}
 
 	again, err := adopt()
-	if err != nil || !again.Reused || again.Generation != result.Generation || observed != 2 {
+	if err != nil || !again.Reused || !reflect.DeepEqual(again.Generation, result.Generation) || observed != 2 {
 		t.Fatalf("third run = %+v, %v (observed %d)", again, err, observed)
 	}
 	stored, err := adapters.Leaser.GetIdentity(ctx, identity.ID)

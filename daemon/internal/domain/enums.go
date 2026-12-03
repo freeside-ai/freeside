@@ -957,16 +957,17 @@ func (m InitiatorMode) valid() bool {
 type AgentVendor string
 
 const (
-	AgentVendorClaude AgentVendor = "claude"
-	AgentVendorCodex  AgentVendor = "codex"
+	AgentVendorClaude      AgentVendor = "claude"
+	AgentVendorCodex       AgentVendor = "codex"
+	AgentVendorAntigravity AgentVendor = "antigravity"
 )
 
 // AllAgentVendors lists every valid AgentVendor.
-var AllAgentVendors = []AgentVendor{AgentVendorClaude, AgentVendorCodex}
+var AllAgentVendors = []AgentVendor{AgentVendorClaude, AgentVendorCodex, AgentVendorAntigravity}
 
 func (v AgentVendor) valid() bool {
 	switch v {
-	case AgentVendorClaude, AgentVendorCodex:
+	case AgentVendorClaude, AgentVendorCodex, AgentVendorAntigravity:
 		return true
 	default:
 		return false
@@ -2386,14 +2387,15 @@ type AuthProvider string
 const (
 	AuthProviderClaude AuthProvider = "claude"
 	AuthProviderOpenAI AuthProvider = "openai"
+	AuthProviderGoogle AuthProvider = "google"
 )
 
 // AllAuthProviders lists every valid AuthProvider.
-var AllAuthProviders = []AuthProvider{AuthProviderClaude, AuthProviderOpenAI}
+var AllAuthProviders = []AuthProvider{AuthProviderClaude, AuthProviderOpenAI, AuthProviderGoogle}
 
 func (p AuthProvider) valid() bool {
 	switch p {
-	case AuthProviderClaude, AuthProviderOpenAI:
+	case AuthProviderClaude, AuthProviderOpenAI, AuthProviderGoogle:
 		return true
 	default:
 		return false

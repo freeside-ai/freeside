@@ -139,14 +139,14 @@ func bindProductionWriters(t *testing.T, p *productionPublicationHarness) {
 		lease, err := tx.AcquireAuthStoreMutationLeaseBound(p.ctx, identity.ID, "inv-adopt-writer",
 			&domain.LeaseGenerationBinding{
 				EnrollmentID: enrollment.ID, Generation: 0,
-				AuthStoreVolume: "claude-writer-auth", StoreManifestDigest: manifest,
+				AuthStoreVolume: "claude-writer-auth", StoreManifestDigest: new(manifest),
 			}, fakePublicationTime.Add(-2*time.Minute), fakePublicationTime.Add(10*time.Minute))
 		if err != nil {
 			return err
 		}
 		if _, err := tx.AppendEnrollmentGeneration(p.ctx, domain.EnrollmentGeneration{
 			EnrollmentID: enrollment.ID, AuthStoreVolume: "claude-writer-auth",
-			StoreManifestDigest: manifest, LeaseFence: lease.Fence,
+			StoreManifestDigest: new(manifest), LeaseFence: lease.Fence,
 			AccountBinding: identity.AccountBinding, RecordedAt: fakePublicationTime.Add(-time.Minute),
 		}, fakePublicationTime.Add(-time.Minute)); err != nil {
 			return err

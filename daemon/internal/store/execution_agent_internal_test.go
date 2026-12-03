@@ -79,7 +79,7 @@ func seedAgentClosure(t *testing.T, s *Store) domain.EnrollmentGeneration {
 	if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
 		binding := &domain.LeaseGenerationBinding{
 			EnrollmentID: "enroll-1", Generation: 0,
-			AuthStoreVolume: "codex-store", StoreManifestDigest: enrollmentManifest,
+			AuthStoreVolume: "codex-store", StoreManifestDigest: new(enrollmentManifest),
 		}
 		if _, err := tx.AcquireAuthStoreMutationLeaseBound(
 			ctx, "auth-1", "inv-refresh", binding, leaseStart, leaseStart.Add(10*time.Minute)); err != nil {
@@ -118,7 +118,7 @@ func agentBoundAdmission(t *testing.T, generation domain.EnrollmentGeneration) d
 			LineupRevision:       "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
 			EnrollmentID:         generation.EnrollmentID,
 			EnrollmentGeneration: generation.Ordinal,
-			StoreManifestDigest:  generation.StoreManifestDigest,
+			StoreManifestDigest:  *generation.StoreManifestDigest,
 			EffectiveEgress:      []string{"chatgpt.com"},
 		},
 		AdmittedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
@@ -190,7 +190,7 @@ func TestAgentBoundAdmissionGateFailsClosed(t *testing.T) {
 	t.Run("manifest disagrees with the generation", func(t *testing.T) {
 		s := openAgentAdmissionStore(t)
 		generation := seedAgentClosure(t, s)
-		generation.StoreManifestDigest = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+		generation.StoreManifestDigest = new(domain.Digest("sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"))
 		admission := agentBoundAdmission(t, generation)
 		err := s.Write(ctx, func(tx *WriteTx) error {
 			return tx.RecordExecutionAdmission(ctx, admission)

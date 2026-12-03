@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -195,7 +196,7 @@ func TestCodexAuthAddMatchesEnrollCodex(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if generation.Ordinal != 1 || generation.StoreManifestDigest != addedResult.AuthStoreDigest ||
+		if generation.Ordinal != 1 || *generation.StoreManifestDigest != addedResult.AuthStoreDigest ||
 			generation.TokenExpiry == nil || !generation.TokenExpiry.Equal(addedResult.AccessTokenExpiresAt) ||
 			generation.LeaseFence != addedResult.LeaseFence || generation.AuthStoreVolume != addedResult.AuthStorePath {
 			t.Fatalf("generation = %+v, result = %+v", generation, addedResult)
@@ -255,7 +256,7 @@ func TestClaudeEnrollmentBeginBindsIdentityEnrollmentAndLease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lease.GenerationBinding == nil || *lease.GenerationBinding != bootstrap.Binding {
+	if lease.GenerationBinding == nil || !reflect.DeepEqual(*lease.GenerationBinding, bootstrap.Binding) {
 		t.Fatalf("lease binding = %+v, want the bootstrap binding", lease.GenerationBinding)
 	}
 	generation, err := adapters.Claude.AppendGeneration(ctx, domain.EnrollmentGeneration{
@@ -324,7 +325,7 @@ func TestClaudeEnrollmentBeginRetriesAFailedBootstrap(t *testing.T) {
 		t.Fatal(err)
 	}
 	retry := bootstrap
-	retry.Binding.StoreManifestDigest = domain.Digest(contentaddr.Sum([]byte("retry-token")))
+	retry.Binding.StoreManifestDigest = new(domain.Digest(contentaddr.Sum([]byte("retry-token"))))
 	later := enrollmentTestAt.Add(time.Minute)
 	if _, err := adapters.Claude.Begin(ctx, identity, retry, "holder-2", later, later.Add(time.Minute)); err != nil {
 		t.Fatalf("retry after failed bootstrap: %v", err)
@@ -584,7 +585,7 @@ func claudeEnrollmentFixture(id domain.AuthIdentityID, account string) (domain.A
 		},
 		Binding: domain.LeaseGenerationBinding{
 			EnrollmentID: enrollmentID, AuthStoreVolume: "claude-main-auth",
-			StoreManifestDigest: domain.Digest(contentaddr.Sum([]byte("token"))),
+			StoreManifestDigest: new(domain.Digest(contentaddr.Sum([]byte("token")))),
 		},
 	}
 }

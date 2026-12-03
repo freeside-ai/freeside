@@ -679,6 +679,8 @@ func validateDeputyReviewHarness(s deputySettings) error {
 				"so agent_tree.review_cost_owner must equal agent_tree.cost_owner")
 		}
 		return nil
+	case domain.HarnessClientAntigravityCLI:
+		// No Antigravity reviewer exists yet; the fallback refuses it.
 	}
 	return fmt.Errorf("agent_tree.review_harness %q is not codex_cli or claude_code", s.AgentTree.ReviewHarness)
 }

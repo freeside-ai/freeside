@@ -199,7 +199,7 @@ func EnrollClaudeSetupToken(
 		},
 		Binding: domain.LeaseGenerationBinding{
 			EnrollmentID: cfg.EnrollmentID, AuthStoreVolume: cfg.Volume,
-			StoreManifestDigest: digest,
+			StoreManifestDigest: &digest,
 		},
 	}
 	owner, err := newOwnershipLabel()
@@ -259,7 +259,7 @@ func EnrollClaudeSetupToken(
 	}
 	generation, err := cfg.Store.AppendGeneration(ctx, domain.EnrollmentGeneration{
 		EnrollmentID: cfg.EnrollmentID, AuthStoreVolume: cfg.Volume,
-		StoreManifestDigest: digest, LeaseFence: lease.Fence,
+		StoreManifestDigest: &digest, LeaseFence: lease.Fence,
 		AccountBinding: cfg.AccountBinding, RecordedAt: cfg.Now(),
 	}, cfg.Now())
 	if err != nil {

@@ -217,6 +217,9 @@ func RoutedReviewEndpoints(provider ward.RoutedReviewProvider, mode ward.CodexAu
 			return []string{"api.openai.com:443"}
 		}
 		return []string{"chatgpt.com:443"}
+	case domain.AgentVendorAntigravity:
+		// No routed review provider carries this vendor yet, so it admits
+		// no endpoint.
 	}
 	return nil
 }

@@ -37,14 +37,14 @@ func (f *agentAdmissionFixture) addProofSubstitute(
 		}
 		lease, err := tx.AcquireAuthStoreMutationLeaseBound(ctx, identity.ID, domain.InvocationID("inv-adopt-"+name),
 			&domain.LeaseGenerationBinding{
-				EnrollmentID: enrollment.ID, AuthStoreVolume: name + "-generation", StoreManifestDigest: manifest,
+				EnrollmentID: enrollment.ID, AuthStoreVolume: name + "-generation", StoreManifestDigest: new(manifest),
 			}, agentTestAt.Add(-2*time.Minute), agentTestAt.Add(10*time.Minute))
 		if err != nil {
 			return err
 		}
 		_, err = tx.AppendEnrollmentGeneration(ctx, domain.EnrollmentGeneration{
 			EnrollmentID: enrollment.ID, AuthStoreVolume: name + "-generation",
-			StoreManifestDigest: manifest, LeaseFence: lease.Fence,
+			StoreManifestDigest: new(manifest), LeaseFence: lease.Fence,
 			AccountBinding: identity.AccountBinding, RecordedAt: agentTestAt.Add(-time.Minute),
 		}, agentTestAt.Add(-time.Minute))
 		return err

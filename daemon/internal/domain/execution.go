@@ -1537,9 +1537,14 @@ func validateSelectionClosure(
 	if generation.Ordinal != binding.EnrollmentGeneration {
 		return fail("generation ordinal %d, binding names %d", generation.Ordinal, binding.EnrollmentGeneration)
 	}
-	if generation.StoreManifestDigest != binding.StoreManifestDigest {
+	// The admission binding still requires a digest (#3947 decides how a
+	// CLI-held generation is admitted), so a generation with none refuses.
+	if generation.StoreManifestDigest == nil {
+		return fail("generation records no store manifest, binding names %s", binding.StoreManifestDigest)
+	}
+	if *generation.StoreManifestDigest != binding.StoreManifestDigest {
 		return fail("store manifest %s, binding names %s",
-			generation.StoreManifestDigest, binding.StoreManifestDigest)
+			*generation.StoreManifestDigest, binding.StoreManifestDigest)
 	}
 	if identity.ID != enrollment.AuthIdentityID {
 		return fail("identity %s is not the enrollment's identity %s", identity.ID, enrollment.AuthIdentityID)

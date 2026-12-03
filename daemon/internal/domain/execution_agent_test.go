@@ -395,7 +395,7 @@ func selectionClosure(t *testing.T) (
 		LineupRevision:       "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
 		EnrollmentID:         resolution.Enrollment.ID,
 		EnrollmentGeneration: generationEntry.Ordinal,
-		StoreManifestDigest:  generationEntry.StoreManifestDigest,
+		StoreManifestDigest:  *generationEntry.StoreManifestDigest,
 		EffectiveEgress:      route.InferenceAuthorities,
 		RouteModelID:         model, NativeEffort: nativeEffort,
 		SelectionDigest: selection.Digest, SelectionModelID: selection.ModelID, SelectionEffort: selection.Effort,

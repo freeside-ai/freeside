@@ -1748,6 +1748,8 @@ func newRoutedReviewSource(
 		// A setup token has no refresh, so the source takes no refresher.
 		sourceConfig.Lifecycle = claudeLifecycle
 		return ward.NewClaudeReviewSource(sourceConfig)
+	case domain.AgentVendorAntigravity:
+		// No Antigravity review source exists yet; the fallback refuses it.
 	}
 	return nil, fmt.Errorf("no routed review provider for vendor %q", provider.Vendor)
 }

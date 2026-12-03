@@ -89,7 +89,7 @@ func (r *probeRig) enrollClaude(id domain.AuthIdentityID, recorded domain.Digest
 	volume := string(id) + "-auth"
 	identity.Interim.AuthStoreVolume = volume
 	bootstrap.Binding.AuthStoreVolume = volume
-	bootstrap.Binding.StoreManifestDigest = recorded
+	bootstrap.Binding.StoreManifestDigest = &recorded
 	r.bootstrap(identity, bootstrap, nil)
 	return bootstrap.Enrollment.ID
 }
@@ -117,7 +117,7 @@ func (r *probeRig) enrollCodex(id domain.AuthIdentityID, path string, recorded d
 			AccountBinding: account,
 		},
 		Binding: domain.LeaseGenerationBinding{
-			EnrollmentID: enrollmentID, AuthStoreVolume: path, StoreManifestDigest: recorded,
+			EnrollmentID: enrollmentID, AuthStoreVolume: path, StoreManifestDigest: new(recorded),
 		},
 	}, &expiry)
 	return enrollmentID
@@ -164,7 +164,7 @@ func (r *probeRig) appendGeneration(
 		}
 		if _, err := tx.AppendEnrollmentGeneration(ctx, domain.EnrollmentGeneration{
 			EnrollmentID: enrollment, AuthStoreVolume: current.AuthStoreVolume,
-			StoreManifestDigest: digest, LeaseFence: lease.Fence,
+			StoreManifestDigest: new(digest), LeaseFence: lease.Fence,
 			AccountBinding: current.AccountBinding, TokenExpiry: current.TokenExpiry, RecordedAt: at,
 		}, at); err != nil {
 			return err
