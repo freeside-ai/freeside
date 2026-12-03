@@ -1105,7 +1105,7 @@ Keep machine-read record headings exact, including
   - **Host:** `github.com`.
   - **Slug:** `freeside-ai/freeside`. Pass `--repo freeside-ai/freeside` to
     `gh`; never derive the owner from a sibling project.
-  - **Consumers:** `await-pr-review`, `land-approved-prs`, `merge-cleanup`,
+  - **Consumers:** `babysit-pr`, `land-approved-prs`, `merge-cleanup`,
     and `visual-evidence` read this record before inferring a repository
     from a remote.
 
@@ -1117,7 +1117,7 @@ Keep machine-read record headings exact, including
 bot reviews pull requests.
 
 - **Reviewer:** `none`, an owner decision. Only the owner changes it.
-- **Review watch:** invoke `await-pr-review` as step 1 of Handing Off the
+- **Review watch:** invoke `babysit-pr` as step 1 of Handing Off the
   PR. It reads the `none` record above, starts no review watch, scans no
   past PRs, and waits on the PR's CI checks only. Keep the record here: the
   skill doesn't treat the landing record's `Reviewer: none` as one.
