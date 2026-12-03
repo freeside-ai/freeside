@@ -571,7 +571,7 @@ listen manual_submission_config memory_budget_mib prod.app_credentials_dir prod.
 prod.installed_daemon prompts.prompt_package prompts.remediation_prompt_package
 prompts.specification_prompt_package prompts.vendor_instructions repository.allowed_paths repository.base_ref
 repository.base_sha repository.checkout repository.project repository.repo repository.repository_id
-review.auth_mode review.auth_snapshot review.effort review.input_root review.instructions review.model
+repository.writer_class review.auth_mode review.auth_snapshot review.effort review.input_root review.instructions review.model
 seed_root timeouts.writer_stall timeouts.writer_stop version writers.implementer.effort
 writers.implementer.model writers.remediator.effort writers.remediator.model writers.specifier.effort
 writers.specifier.model'
@@ -632,8 +632,9 @@ expected=$(jq -S -n --slurpfile m "$MACHINE" --slurpfile t "$REPO/scripts/exit-r
     repository: {checkout: $clone, base_sha: $base}, agent_tree: {commit: $tip},
     images: {agent: $m[0].exit_root.placeholder.image}, approved_recipe: $m[0].exit_root.placeholder.recipe}')
 assert_eq "$(jq -S . "$settings")" "$expected" 'rendered settings'
-assert_eq "$(jq -r '.repository.base_sha, .writers.implementer.model, .review.model, .repository.project' "$settings" | tr '\n' ' ')" \
-  "$(upstream_tip) claude-haiku-5-5 gpt-6-luna fixture " 'fixture-table values, with the fetched tip as the base'
+assert_eq "$(jq -r '.repository.base_sha, .writers.implementer.model, .review.model, .repository.project, .repository.writer_class' "$settings" | tr '\n' ' ')" \
+  "$(upstream_tip) claude-haiku-5-5 gpt-6-luna fixture fresh_vm_read_only_volume_handoff " \
+  'fixture-table values, with the fetched tip as the base'
 keys=$(jq -r '[paths(type != "object") | select(all(.[]; type == "string")) | join(".")] | sort | join(" ")' "$settings")
 assert_eq "$keys" "$(tr -s ' \n' '\n' <<<"$SETTINGS_KEYS" | sort | tr '\n' ' ' | sed 's/ $//')" 'settings key set'
 assert_eq "$(jq -r .commit_author.app_slug "$FIX/inputs/publication.json")" '<prod App slug>' 'publication commit author'

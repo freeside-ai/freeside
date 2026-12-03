@@ -441,7 +441,7 @@ is the authority for the settings, and it changes. The pre-spend record's
 | Input | Where it lives | What refuses it |
 | --- | --- | --- |
 | Settings, every key | `<root>/daemon/settings.json`, mode `0600`: prompt packages from the approved default-branch commit, the approved recipe digest | The deputy, before it takes the lease: a missing, unknown, or repeated key (`requireEveryKey`, `daemon/cmd/freesided/deputy_settings.go`), a relative path, an invalid prompt package. A stale package passes every check; only the person preparing the run catches it (run-70 lost its publication to one). |
-| Writer class backend | The settings' `repository.writer_class`, `cordon`, and `execution_host_launcher` | The deputy, before it takes the lease, and `freesided prelaunch`'s `settings` check, when the class is unset or `cordoned_host_process` and neither `cordon` nor `execution_host_launcher` is set. Set `writer_class` to `fresh_vm_read_only_volume_handoff` or configure a backend; a configured backend's conformance proof is still checked at start. The canonical fixture (`scripts/exit-root/passes/fixture/settings.json`) omits `writer_class` and is refused until #3968 pins it. |
+| Writer class backend | The settings' `repository.writer_class`, `cordon`, and `execution_host_launcher` | The deputy, before it takes the lease, and `freesided prelaunch`'s `settings` check, when the class is unset or `cordoned_host_process` and neither `cordon` nor `execution_host_launcher` is set. Set `writer_class` to `fresh_vm_read_only_volume_handoff` or configure a backend; a configured backend's conformance proof is still checked at start. |
 | Project | `submit -project`: the settings' `repository.project`, the managed repository's name with no run suffix | `freesided submit`, which requires it; composition preflight refuses a project the launch does not admit |
 | Specification | `submit -task`: a file holding exactly the target's bare canonical issue URL, or a specification file | `freesided submit`, which requires it |
 | Policy | `submit -policy`: the base policy keys, including `paths`, `research.allowlist`, and `gates.spec_approval` (the Workflow pane's six keys resolve from the store's layers) | `freesided submit`, which validates the keys and the specification policy (`specify.ParsePolicy`, `daemon/internal/specify/policy.go`) |
@@ -717,6 +717,7 @@ change to one changes both:
 | `repository.allowed_paths` | `src/**`, `test/**`, `README.md` |
 | `repository.checkout` | A clone of the fixture of its own |
 | `repository.project` | `fixture` |
+| `repository.writer_class` | `fresh_vm_read_only_volume_handoff`: the fixture's root configures no cordon, and a writer of the default cordoned class would hold under `backend_not_conformant` after specification; the warded class runs the implementer and remediator in the fixture's project image (`images.agent`), where the specifier already runs |
 | `listen`, `seed_root` | Of its own |
 | `manual_submission_config` | `""` |
 | `writers.specifier`, `writers.implementer`, `writers.remediator` | `claude-haiku-5-5` at `low` |
