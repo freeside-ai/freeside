@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
@@ -373,8 +374,22 @@ func (e *Engine) collectClosedRun(ctx context.Context, run domain.Run) (int, err
 				continue
 			}
 			result, ready, err := e.collectWorkflowTerminal(ctx, run.ID, attempt, true)
-			if errors.Is(err, exec.ErrUnknownInvocation) || errors.Is(err, ErrInvocationLost) {
-				continue // Absence is neither successful cancellation nor completion.
+			// Absence is neither successful cancellation nor completion, so
+			// neither branch accepts a result or settles the attempt. A lost
+			// session already has its gone observation, written before
+			// Collect found no result. An unknown one gets it here when its
+			// last row still reads pending or running: such a row comes only
+			// from a successful Inspect, so the driver once held the intent
+			// and has lost it since. Gone records that the session is lost,
+			// not how it ended; its terminal class stays unrecorded.
+			if errors.Is(err, exec.ErrUnknownInvocation) {
+				if err := e.recordClosedAttemptGone(ctx, run.ID, attempt.InvocationID); err != nil {
+					return accepted, err
+				}
+				continue
+			}
+			if errors.Is(err, ErrInvocationLost) {
+				continue
 			}
 			if err != nil {
 				return accepted, err
@@ -421,6 +436,33 @@ func (e *Engine) collectClosedRun(ctx context.Context, run domain.Run) (int, err
 		}
 	}
 	return accepted, nil
+}
+
+// recordClosedAttemptGone records a closed run's attempt the driver no
+// longer knows as gone and not live, but only over a last observation that
+// reads pending or running. With no row the launch may never have been
+// observed, and any other status already ends the attempt's flight, so
+// either way it writes nothing.
+func (e *Engine) recordClosedAttemptGone(ctx context.Context, runID domain.RunID, invocationID domain.InvocationID) error {
+	return e.store.Write(ctx, func(tx *store.WriteTx) error {
+		observations, err := tx.ListInvocationObservations(ctx, runID)
+		if err != nil {
+			return err
+		}
+		for _, o := range observations {
+			if o.InvocationID != invocationID {
+				continue
+			}
+			if o.Status != domain.ObservedStatusPending && o.Status != domain.ObservedStatusRunning {
+				return nil
+			}
+			return tx.RecordInvocationObservation(ctx, domain.InvocationObservation{
+				InvocationID: invocationID, RunID: runID,
+				Status: domain.ObservedStatusGone, Live: false, ObservedAt: time.Now().UTC(),
+			})
+		}
+		return nil
+	})
 }
 
 func (e *Engine) acceptClosedConversationReply(ctx context.Context, run domain.Run, attempt domain.Attempt, result exec.StageResult) error {

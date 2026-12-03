@@ -1203,6 +1203,9 @@ func (e *Engine) collectTerminal(ctx context.Context, runID domain.RunID, attemp
 	return e.collectWorkflowTerminal(ctx, runID, attempt, false)
 }
 
+// collectWorkflowTerminal is collectTerminal for an attempt whose workflow
+// may be closed. With closed set, an unknown invocation returns an error
+// wrapping exec.ErrUnknownInvocation whatever its intent's dispatch state.
 func (e *Engine) collectWorkflowTerminal(ctx context.Context, runID domain.RunID, attempt domain.Attempt, closed bool) (exec.StageResult, bool, error) {
 	inspection, err := e.driver.Inspect(ctx, attempt.InvocationID)
 	if err != nil {
@@ -1220,7 +1223,10 @@ func (e *Engine) collectWorkflowTerminal(ctx context.Context, runID domain.RunID
 		// acceptance of work already running.
 		if errors.Is(err, exec.ErrUnknownInvocation) {
 			if closed {
-				return exec.StageResult{}, false, nil
+				// A closed workflow dispatches nothing more, so the intent's
+				// dispatch state can't make unknown a wait: the closed-run
+				// collector decides what the absence records.
+				return exec.StageResult{}, false, fmt.Errorf("inspect: %w", err)
 			}
 			var pendingDispatch, stopped bool
 			if outboxErr := e.store.Read(ctx, func(tx *store.ReadTx) error {
