@@ -36,6 +36,10 @@ case "$*" in
 "run --rm --network none freeside-agent-codex:local codex --version")
 	printf '%s\n' 'codex-cli 0.147.0'
 	;;
+"run --rm --network none --env AGY_CLI_DISABLE_AUTO_UPDATE=true --env HOME=/tmp/agy-home freeside-agent-agy:local agy --version")
+	# `agy --version` prints the bare version (measured on 1.5.22).
+	printf '%s\n' "${BUILD_IMAGE_TEST_AGY_VERSION:-1.5.22}"
+	;;
 "image inspect docker.io/library/registry@${BUILD_IMAGE_TEST_REGISTRY_HELPER_DIGEST:?}")
 	printf '{"digest":"%s"}\n' "$BUILD_IMAGE_TEST_REGISTRY_HELPER_DIGEST"
 	;;
@@ -144,6 +148,7 @@ builders=(
 	"build-exporter-image.sh:freeside-exporter"
 	"build-agent-claude-image.sh:freeside-agent-claude"
 	"build-agent-codex-image.sh:freeside-agent-codex"
+	"build-agent-agy-image.sh:freeside-agent-agy"
 )
 
 for builder in "${builders[@]}"; do
@@ -229,6 +234,19 @@ for builder in "${builders[@]}"; do
 		assert_contains "$case_name" "$ERR" "is not readable by the agent user or does not set every enabledPlugins entry to false" "plugin check error"
 		case "$(cat "$LOG")" in
 		*"image push"*) report_failure "$case_name" "an image that fails the plugin check must not be pushed" ;;
+		*) pass=$((pass + 1)) ;;
+		esac
+	fi
+
+	if [ "$script" = build-agent-agy-image.sh ]; then
+		case_name="$script reported version differs from the pin"
+		: >"$LOG"
+		BUILD_IMAGE_TEST_AGY_VERSION=1.5.220 run_builder "$script" "${args[@]}"
+		assert_equal "$case_name" 1 "$RC" "exit status"
+		assert_equal "$case_name" '' "$OUT" "stdout"
+		assert_contains "$case_name" "$ERR" "built image reports '1.5.220', expected the pinned 1.5.22" "version mismatch error"
+		case "$(cat "$LOG")" in
+		*"image push"*) report_failure "$case_name" "an image that reports another version must not be pushed" ;;
 		*) pass=$((pass + 1)) ;;
 		esac
 	fi
