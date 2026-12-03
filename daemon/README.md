@@ -8568,8 +8568,14 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
 - **Only the operator's host instructions reach a cordoned writer.** The
   Claude provider passes them with `--append-system-prompt`, refused over
   256 KiB; the repository's `CLAUDE.md` files the ward composes from the
-  trusted base aren't delivered yet. A cordoned run has no usage reading
-  and no live transcript.
+  trusted base aren't delivered yet. A cordoned run has no usage reading.
+- **A running cordoned writer has a live view.** The stage driver's tailer
+  reads the run's `ctl/transcript`, the agent's stdout its supervisor
+  writes, from just before the launch to just after it returns, through
+  the cordon's port: the daemon reads it on its own host, and a named
+  host's launcher reads it and returns the byte range
+  (`cordonhost` `read_transcript`). The launch never sees the read, and
+  the tailer scans every byte as it does a warded writer's (#3709).
 - **Composition.** With `-driver claude`, `-cordon-agent-cli` and
   `-cordon-agent-cli-sha256` configure the backend (empty configures none),
   with `-cordon-projects`, a repeatable `-cordon-protected-root`, and

@@ -177,10 +177,12 @@ type Gate interface {
 // for the next daemon's Recover. Errors wrap the sentinels below where the
 // driver must tell them apart.
 //
-// For a host the operator declared lost, PreJob, Launch, and Recover return
-// ErrCordonHostLost and send the host nothing, and ReleaseFinished keeps its
+// For a host the operator declared lost, PreJob, Launch, Recover, and
+// ReadLiveTranscript return ErrCordonHostLost and send the host nothing, and ReleaseFinished keeps its
 // runs. A call that is waiting on the host when it is declared lost returns
-// ErrCordonDetached, since the host may have taken what was sent.
+// ErrCordonDetached, since the host may have taken what was sent, except
+// ReadLiveTranscript, which changes nothing on the host and is bounded
+// instead.
 type CordonGate interface {
 	// PreJob is the pre-job probe a cordoned start runs in place of
 	// Config.PreJob. Its refusal holds the start (exec.ErrPreJobRefused).
@@ -218,6 +220,13 @@ type CordonGate interface {
 	// ErrCordonNotStreamed, ErrCordonNotTaken, ErrCordonNotStarted, or
 	// ErrCordonNoRun; any other error leaves the delivery unknown.
 	SendMessage(ctx context.Context, runID string, ordinal int64, commandID, text string) error
+	// ReadLiveTranscript returns up to maxBytes of the running writer's
+	// transcript from byte offset: empty before the run's supervisor has
+	// created it, and ErrCordonNoRun when the run has no directory. It
+	// reads only a writer's run. The bytes are untrusted and unscanned;
+	// only the live transcript tailer calls it, and it scans them before
+	// any leave the daemon (live_transcript.go).
+	ReadLiveTranscript(ctx context.Context, runID string, offset int64, maxBytes int) ([]byte, error)
 }
 
 var (
@@ -227,9 +236,9 @@ var (
 	// ErrCordonDetached is a Launch or Recover that returned because the
 	// daemon is shutting down. The run keeps running for the next Recover.
 	ErrCordonDetached = errors.New("cordon detached")
-	// ErrCordonHostLost is a PreJob, Launch, or Recover refused because the
-	// operator declared the gate's host lost. A Launch refused with it sent
-	// the host nothing.
+	// ErrCordonHostLost is a PreJob, Launch, Recover, or ReadLiveTranscript
+	// refused because the operator declared the gate's host lost. A Launch
+	// refused with it sent the host nothing.
 	ErrCordonHostLost = errors.New("cordon host declared lost")
 	// ErrCordonEndUnproven is a run whose end couldn't be proven: something
 	// it started may still be alive, so only a later Recover may end it.

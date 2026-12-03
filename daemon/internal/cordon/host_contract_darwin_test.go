@@ -55,6 +55,7 @@ type seam interface {
 	AuthenticateReleasedExport(ctx context.Context, runID, dir string) error
 	RecoverCheck(context.Context, cordon.CheckRecoverRequest) (cordon.CheckResult, error)
 	SendMessage(ctx context.Context, runID string, ordinal int64, commandID, text string) error
+	ReadLiveTranscript(ctx context.Context, runID string, offset int64, maxBytes int) ([]byte, error)
 	Detach()
 }
 
@@ -109,6 +110,43 @@ func TestTheSeamsKeepOneContract(t *testing.T) {
 					t.Fatalf("Launch = %+v, want exit 3", got)
 				}
 				requireTranscript(t, got.TranscriptPath, "the failure\n")
+			})
+			t.Run("live transcript", func(t *testing.T) {
+				t.Parallel()
+				cfg := cordon.HostConfig(t)
+				launcher := open(t, cfg, moduleSeeder{})()
+				launched := make(chan error, 1)
+				go func() {
+					_, err := launcher.Launch(t.Context(), cordon.HostRequest("live", "", "spawn", "release"))
+					launched <- err
+				}()
+				startedAgent(t, cfg, "live")
+				// The agent prints a line every 100ms until released.
+				deadline := time.Now().Add(30 * time.Second)
+				var got []byte
+				for len(got) < len("working\nworking\n") && time.Now().Before(deadline) {
+					var err error
+					if got, err = launcher.ReadLiveTranscript(t.Context(), "live", 0, 1<<20); err != nil {
+						t.Fatalf("ReadLiveTranscript of a running writer: %v", err)
+					}
+					time.Sleep(50 * time.Millisecond)
+				}
+				if !strings.HasPrefix(string(got), "working\nworking\n") {
+					t.Fatalf("the running writer's transcript = %q", got)
+				}
+				if part, err := launcher.ReadLiveTranscript(t.Context(), "live", 8, 4); err != nil || string(part) != "work" {
+					t.Fatalf("ReadLiveTranscript(8, 4) = %q, %v", part, err)
+				}
+				if _, err := launcher.ReadLiveTranscript(t.Context(), "nowhere", 0, 1); !errors.Is(err, cordon.ErrNoRun) {
+					t.Fatalf("a run with no directory = %v, want ErrNoRun", err)
+				}
+				if err := os.WriteFile(filepath.Join(cordon.Worktree(cfg, "live"), "release"), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := <-launched; err != nil {
+					t.Fatalf("Launch: %v", err)
+				}
+				requireSurvivorsDead(t, cfg, "live")
 			})
 			t.Run("cancellation", func(t *testing.T) {
 				t.Parallel()

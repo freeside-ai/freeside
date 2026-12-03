@@ -32,6 +32,7 @@ type served interface {
 	Check(context.Context, cordon.CheckRequest) (cordon.CheckResult, error)
 	Started(context.Context, string) (bool, error)
 	DeviceHold(context.Context, string) (*cordon.DeviceHold, error)
+	ReadLiveTranscript(ctx context.Context, runID string, offset int64, maxBytes int) ([]byte, error)
 	Leftovers(context.Context) (cordon.Leftovers, error)
 	RequestCancellation(context.Context, string) error
 	SendMessage(context.Context, string, int64, string, string) error
@@ -419,7 +420,7 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 		staged, refusal = s.receiveCheck(c.conn, req.Check)
 	case kindHello, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation, kindRecover,
 		kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold,
-		kindLeftovers, kindMessage, kindReply:
+		kindLeftovers, kindMessage, kindReadTranscript, kindReply:
 		// No seed follows these.
 	}
 	if refusal != nil {
@@ -462,6 +463,8 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 		return &replyBody{DeviceHold: body}, ""
 	case kindLeftovers:
 		return s.leftovers(ctx), ""
+	case kindReadTranscript:
+		return s.readTranscript(ctx, req.ReadTranscript), ""
 	case kindRequestCancellation:
 		return refuse(s.backend.RequestCancellation(ctx, req.RunID)), ""
 	case kindMessage:
@@ -486,6 +489,20 @@ func (s *Server) message(ctx context.Context, m *messageBody) error {
 		return fmt.Errorf("%w: a command id of %d bytes", ErrProtocol, len(m.CommandID))
 	}
 	return s.backend.SendMessage(ctx, m.RunID, m.Ordinal, m.CommandID, m.Text)
+}
+
+// readTranscript reads a byte range of a running writer's transcript for
+// the daemon's live view. The bytes cross unscanned: the daemon scans them
+// before any leave it.
+func (s *Server) readTranscript(ctx context.Context, req *transcriptReadBody) *replyBody {
+	if err := liveTranscriptRead(req.RunID, req.Offset, req.MaxBytes); err != nil {
+		return refuse(err)
+	}
+	data, err := s.backend.ReadLiveTranscript(ctx, req.RunID, req.Offset, req.MaxBytes)
+	if err != nil {
+		return refuse(err)
+	}
+	return &replyBody{LiveTranscript: &liveTranscriptBody{Bytes: data}}
 }
 
 // serving returns the backend that launches class, or the refusal of a

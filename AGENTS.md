@@ -804,7 +804,9 @@ lists only the names resolved against it. All under `daemon/`:
   never-launched proof may confirm a task Stop).
 - **Live writer transcript:** the display-only read of a running
   writer's transcript (#1926). `internal/ward/` reads it from the running
-  container; `internal/exec/stage/live_transcript.go` scans it as it grows
+  container, `internal/cordon/` from a cordoned run's control directory
+  (#3709), and `internal/cordonhost/` carries that read from a named
+  host; `internal/exec/stage/live_transcript.go` scans it as it grows
   and withholds it on a match, `internal/daemoncompose/live_transcript.go`
   carries what that scan passed to the API, and
   `internal/signet/invocation_transcript.go` decides which invocations it

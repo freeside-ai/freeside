@@ -29,10 +29,10 @@ import (
 //
 // A match ends the view for the invocation: the tailer drops everything it
 // holds, never pulls again, and answers withheld until the handoff returns.
-// The tailer exists only from just before the ward handoff to just after it
-// returns (handoffAndImport), holds what it serves in memory only, bounded,
-// and writes nothing anywhere. It never feeds Stream, so nothing reads it as
-// outcome or evidence.
+// The tailer exists only from just before the ward handoff or the cordoned
+// launch to just after it returns (handoffAndImport, cordonHandoff), holds
+// what it serves in memory only, bounded, and writes nothing anywhere. It
+// never feeds Stream, so nothing reads it as outcome or evidence.
 
 const (
 	// liveTranscriptPullInterval is the least time between two pulls for one
@@ -107,10 +107,35 @@ type liveRecord struct {
 	line  []byte
 }
 
+// liveTranscriptRead reads up to maxBytes of one running writer's
+// transcript from offset, through the port that runs it: Gate for a warded
+// handoff, CordonGate for a cordoned launch. The bytes are untrusted and
+// unscanned. ErrNoLiveWriter or ErrCordonNoRun means there is nothing to
+// read yet.
+type liveTranscriptRead func(ctx context.Context, offset int64, maxBytes int) ([]byte, error)
+
+// wardLiveTranscript reads a warded run's transcript through the gate.
+func (d *Driver) wardLiveTranscript(runID string) liveTranscriptRead {
+	return func(ctx context.Context, offset int64, maxBytes int) ([]byte, error) {
+		return d.gate.ReadLiveTranscript(ctx, runID, offset, maxBytes)
+	}
+}
+
+// cordonLiveTranscript reads a cordoned run's transcript through its port.
+func cordonLiveTranscript(port CordonGate, runID string) liveTranscriptRead {
+	return func(ctx context.Context, offset int64, maxBytes int) ([]byte, error) {
+		return port.ReadLiveTranscript(ctx, runID, offset, maxBytes)
+	}
+}
+
 // liveTailer is one running handoff's tail state. mu guards every field;
-// it is never held across a gate read.
+// it is never held across a read.
 type liveTailer struct {
-	runID string
+	read liveTranscriptRead
+	// ended is canceled when the tailer closes, which cancels a read still
+	// in flight, so no read outlives the handoff or launch it tails.
+	ended  context.Context
+	cancel context.CancelFunc
 
 	mu       sync.Mutex
 	closed   bool
@@ -134,12 +159,13 @@ type liveTailer struct {
 	unreadable  int
 }
 
-// openLiveTranscript registers a tailer for the invocation's handoff and
-// returns its removal, which drops everything the tailer holds. A tailer
-// already registered (a handoff restarted in this process) is replaced, so
-// a new handoff always scans its transcript from the start.
-func (d *Driver) openLiveTranscript(id domain.InvocationID, runID string) func() {
-	t := &liveTailer{runID: runID}
+// openLiveTranscript registers a tailer for the invocation's handoff, pulling
+// through read, and returns its removal, which drops everything the tailer
+// holds. A tailer already registered (a handoff restarted in this process)
+// is replaced, so a new handoff always scans its transcript from the start.
+func (d *Driver) openLiveTranscript(id domain.InvocationID, read liveTranscriptRead) func() {
+	ended, cancel := context.WithCancel(context.Background())
+	t := &liveTailer{read: read, ended: ended, cancel: cancel}
 	d.liveMu.Lock()
 	if d.live == nil {
 		d.live = map[domain.InvocationID]*liveTailer{}
@@ -160,6 +186,7 @@ func (d *Driver) openLiveTranscript(id domain.InvocationID, runID string) func()
 }
 
 func (t *liveTailer) close() {
+	t.cancel()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.closed = true
@@ -175,7 +202,7 @@ func (t *liveTailer) drop() {
 // LiveTranscript answers a client's read of a running writer's transcript
 // from byte offset after, which must be 0 or an End an earlier answer
 // carried. found is false when no handoff for the invocation runs in this
-// process. It starts pulling from the gate at most once per
+// process. It starts pulling from the writer's port at most once per
 // liveTranscriptPullInterval per invocation, and keeps pulling while each
 // pull fills its cap, up to liveTranscriptCatchUpPulls; a read that
 // arrives sooner, or while another pull is in flight, answers from what is
@@ -219,12 +246,16 @@ func (d *Driver) LiveTranscript(
 }
 
 // pullLiveTranscript runs one pull with t.mu held on entry and exit, but
-// not across the gate read. It reports whether the pull filled its cap and
+// not across the read. It reports whether the pull filled its cap and
 // the tailer can take more, so the caller pulls again.
 func (d *Driver) pullLiveTranscript(ctx context.Context, id domain.InvocationID, t *liveTailer) bool {
 	offset := t.offset
 	t.mu.Unlock()
-	data, pullErr := d.gate.ReadLiveTranscript(ctx, t.runID, offset, liveTranscriptPullBytes)
+	readCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(t.ended, cancel)
+	data, pullErr := t.read(readCtx, offset, liveTranscriptPullBytes)
+	stop()
+	cancel()
 	t.mu.Lock()
 	switch {
 	case t.closed || t.withheld:
@@ -233,11 +264,13 @@ func (d *Driver) pullLiveTranscript(ctx context.Context, id domain.InvocationID,
 		t.failing = false
 		t.ingest(data)
 		return len(data) == liveTranscriptPullBytes && !t.withheld
-	case errors.Is(pullErr, ward.ErrNoLiveWriter):
+	case errors.Is(pullErr, ward.ErrNoLiveWriter), errors.Is(pullErr, ErrCordonNoRun):
+		// A read can arrive before the writer has started.
 		return false
 	default:
-		// The error is the runtime's fixed text: ward withholds the
-		// exec's stderr, which can carry guest bytes.
+		// The error is the port's fixed text: ward withholds the exec's
+		// stderr, which can carry guest bytes, and the cordon's read names
+		// no transcript byte.
 		if !t.failing {
 			d.logger.Warn("live transcript pull failed", "invocation", string(id), "error", pullErr)
 		}
