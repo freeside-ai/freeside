@@ -32,10 +32,25 @@ var DefaultAutomationControlPatterns = []string{
 // DefaultReviewerInstructionPatterns is the §5.8 reviewer-instruction
 // path class: AGENTS.md at any depth, AGENTS.override.md, .codex/**,
 // and peers — the vendor instruction, agent-definition, and skill
-// surfaces automated reviewers and coding agents auto-load. Detection
-// is a mandatory minimum, never disableable; a match lifts as an
-// advisory finding (revision 42) because the launches that matter
-// compose these files from the trusted base, never from the candidate.
+// surfaces automated reviewers and coding agents auto-load. It includes
+// Antigravity's four workspace roots, .agents/, .agent/, _agents/, and
+// _agent/, whole: the plan lists rules, skills, agents, plugins, MCP
+// servers, and hooks among what the CLI loads from them, the spike saw
+// their hooks and MCP servers run, and settings and registries sit
+// there too, so a new file name in a root is covered without a change
+// here. The roots are matched at the repository root only, like
+// .gemini/**, because the CLI loads them from the working directory and
+// its ancestors (a nested root was untested); the directories a
+// registry names aren't followed.
+//
+// Detection is a mandatory minimum, never disableable; a match lifts as
+// an advisory finding (revision 42) because no launch runs a
+// candidate's copy of these files: Claude and Codex launches compose
+// them from the trusted base, and the plan requires an Antigravity
+// launch's working tree to carry none of them (docs/plan.md,
+// Antigravity: A Sign-In the CLI Holds; the review provider's removal
+// is #3952). Antigravity runs workspace hooks, so detection alone would
+// not contain them; the finding surfaces the change for a reader.
 var DefaultReviewerInstructionPatterns = []string{
 	"**/AGENTS.md",
 	"**/AGENTS.override.md",
@@ -53,7 +68,10 @@ var DefaultReviewerInstructionPatterns = []string{
 	".github/instructions/**",
 	".github/agents/**",
 	".github/skills/**",
-	".agents/skills/**",
+	".agents/**",
+	".agent/**",
+	"_agents/**",
+	"_agent/**",
 }
 
 // DefaultGitMetadataPatterns flags git metadata that steers downstream
