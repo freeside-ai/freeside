@@ -20,7 +20,8 @@
 # -source checkout has fetched it, naming the tip in image_request.
 # A stand-in freeside-project-image, which the `go` stand-in writes for a
 # `-o .../freeside-project-image` build, records its arguments and recipe
-# and prints a ProjectImage, or fails as a recipe command run as root does.
+# and prints a ProjectImage, or fails as a recipe command run as root does;
+# asked to reuse, it reuses when its -db already exists.
 # A stand-in `lsof` reports the ports a case lists as listening. The
 # synthetic repository's dev-instance.sh is a stand-in too, since
 # test-dev-instance.sh covers the real one.
@@ -51,7 +52,9 @@
 # tip's recipe, the built image in the probed settings, its single-use
 # root, a failed build, a failed probe, the reviewer-enrollment and
 # reviewer-renewal stops before the image build, a reviewer check that
-# fails otherwise, and its refusals that create nothing.
+# fails otherwise, image reuse from the rehearsal catalog (a second
+# rehearsal reusing, a builder-source change getting a new catalog, and
+# --rebuild-image), and its refusals that create nothing.
 #
 # Exit code: 0 when every assertion passes, 1 otherwise.
 set -euo pipefail
@@ -113,6 +116,10 @@ assert_eq() { # <actual> <expected> <what>
   if [[ "$1" == "$2" ]]; then ok; else report_failure "$3: expected '$2', got '$1'"; fi
 }
 
+assert_exists() {
+  if [ -e "$1" ]; then ok; else report_failure "missing path: $1"; fi
+}
+
 assert_not_exists() {
   if [ -e "$1" ]; then report_failure "unexpected path exists: $1"; else ok; fi
 }
@@ -169,7 +176,10 @@ FAKE_FREESIDED=$TMP/fake-freesided
 export FAKE_FREESIDED
 # A fake freeside-project-image: records its arguments and the recipe it was
 # given, fails as a recipe command run as root does when a case asks, and
-# otherwise prints a ProjectImage naming FAKE_REHEARSAL_IMAGE.
+# otherwise prints a ProjectImage naming FAKE_REHEARSAL_IMAGE. With
+# -reuse-if-admissible it ends stderr with image_source=reused when its -db
+# exists, as a catalog an earlier rehearsal recorded in, and with
+# image_source=built otherwise; every success creates the -db.
 FAKE_PROJECT_IMAGE=$TMP/fake-project-image
 FAKE_REHEARSAL_IMAGE="127.0.0.1:5099/freeside-project@sha256:$(printf '7%.0s' $(seq 1 64))"
 export FAKE_PROJECT_IMAGE FAKE_REHEARSAL_IMAGE
@@ -179,8 +189,14 @@ set -euo pipefail
 printf 'freeside-project-image\n' >>"${STUB_DIR:?}/calls.log"
 printf '%s\n' "$@" >"$STUB_DIR/project-image.args"
 recipe=''
+db=''
+reuse=false
 while [[ $# -gt 0 ]]; do
-  [[ "$1" != -recipe ]] || recipe=$2
+  case $1 in
+  -recipe) recipe=$2 ;;
+  -db) db=$2 ;;
+  -reuse-if-admissible) reuse=true ;;
+  esac
   shift
 done
 cp "$recipe" "$STUB_DIR/project-image.recipe"
@@ -189,6 +205,12 @@ if [[ -n "${FAKE_BUILD_FAILS:-}" ]]; then
   exit 1
 fi
 jq -n --arg i "$FAKE_REHEARSAL_IMAGE" '{image_ref: $i, recipe_digest: "sha256:fake"}'
+if [[ "$reuse" == true && -e "$db" ]]; then
+  echo 'image_source=reused' >&2
+  exit 0
+fi
+touch "$db"
+[[ "$reuse" == false ]] || echo 'image_source=built' >&2
 FAKE_BUILDER
 chmod +x "$FAKE_PROJECT_IMAGE"
 cat >"$FAKE_FREESIDED" <<'FAKE'
@@ -1326,12 +1348,23 @@ RMACHINE=$TMP/rehearsal-machine.json
 # shellcheck disable=SC2016 # $r and $review are jq's
 make_machine "$RMACHINE" "$RROOTS" '.exit_root.rehearsal.local_registry_port = "5099"
   | .exit_root.repositories[$r].onboard_args += ["-registry", "registry.example/shared", "-container=/opt/container"]'
-# run_rehearsal <name> [machine] [extra arg...]
+# run_rehearsal <name> [machine] [extra arg...]; REHEARSAL_BUILD overrides
+# the build.
 run_rehearsal() {
   local n=$1 m=${2:-$RMACHINE}
   shift
   [[ $# -eq 0 ]] || shift
-  run_exit_root --rehearse --pass real --template "$REAL_TPL" --build "$SHA1" --machine "$m" "$@" "$n"
+  run_exit_root --rehearse --pass real --template "$REAL_TPL" --build "${REHEARSAL_BUILD:-$SHA1}" --machine "$m" "$@" "$n"
+}
+# catalog_db <sha>: the rehearsal image catalog database exit-root.sh names
+# for a build, from the builder and proof sources' tree at it.
+catalog_db() {
+  local fp
+  fp=$(git -C "$REPO" ls-tree -r "$1" -- daemon/internal/projectimage daemon/cmd/freeside-project-image \
+    daemon/internal/verify daemon/internal/ward/verification_room.go daemon/internal/domain/project_image.go images \
+    daemon/migrations |
+    git -C "$REPO" hash-object --stdin)
+  printf '%s\n' "$RROOTS/.rehearsal-images/$fp/freeside.db"
 }
 
 begin_case "a rehearsal builds the tip's image, probes the lineup on it, and runs nothing else"
@@ -1340,6 +1373,7 @@ assert_rc 0
 RH=$RROOTS/rh
 assert_eq "$(cat "$CASE_DIR/stdout")" "root=$RH
 image=$FAKE_REHEARSAL_IMAGE
+image_source=built
 probe=$RH/daemon/lineup-probe.json
 rehearsal=passed" 'rehearsal stdout'
 # The exact sequence: no onboard, prelaunch, deputy, submit, routing,
@@ -1348,10 +1382,14 @@ assert_eq "$(tr '\n' ' ' <"$CASE_DIR/calls.log")" 'probe-lineup freeside-project
 assert_eq "$(tr '\n' ' ' <"$CASE_DIR/review-credential.args")" "-root $RH -review-credential-only " \
   'the reviewer credential check comes first'
 assert_eq "$(tr '\n' ' ' <"$CASE_DIR/probe.args")" "-root $RH " 'probe args, with no rig token'
-assert_eq "$(tr '\n' ' ' <"$CASE_DIR/project-image.args")" "-db $RH/daemon/freeside.db -repository $REPO_SLUG \
+CATALOG1=$(catalog_db "$SHA1")
+assert_eq "$(tr '\n' ' ' <"$CASE_DIR/project-image.args")" "-db $CATALOG1 -repository $REPO_SLUG \
 -repository-id 1363494422 -commit $(upstream_tip) -recipe $RH/rehearsal/verify.json -local-registry-port 5099 \
 -base-image <digest-pinned agent base image> -base-build-ref <local tag matching -base-image> -dns <build DNS server> \
--image-name freeside-project-review-challenge -container /opt/container " 'builder args: only image flags and the rehearsal port'
+-image-name freeside-project-review-challenge -container /opt/container -reuse-if-admissible -source $CLONE " \
+  'builder args: only image flags, the rehearsal port, the catalog, and reuse from the checkout'
+assert_eq "$({ stat -c %a "$RROOTS/.rehearsal-images" "$(dirname "$CATALOG1")" 2>/dev/null ||
+  stat -f %Lp "$RROOTS/.rehearsal-images" "$(dirname "$CATALOG1")"; } | tr '\n' ' ')" "700 700 " 'catalog directory modes'
 for app_flag in -state-dir -credentials-dir -registration-id -installation-id -account -account-id -registry; do
   if grep -qx -- "$app_flag" "$CASE_DIR/project-image.args"; then report_failure "the builder got $app_flag"; else ok; fi
 done
@@ -1362,7 +1400,9 @@ assert_eq "$(jq -r '.images.agent' "$RH/daemon/settings.json")" "$FAKE_REHEARSAL
 assert_eq "$(jq -r '.calls[0].image' "$RH/daemon/lineup-probe.json")" "$FAKE_REHEARSAL_IMAGE" 'the probe ran on the built image'
 assert_eq "$(jq -r '.writers.implementer.model, .review.model, .repository.base_sha' "$RH/daemon/settings.json" | tr '\n' ' ')" \
   "claude-haiku-5-5 gpt-6-luna $(upstream_tip) " 'the template lineup at the fetched tip'
-assert_eq "$(jq -r '.rehearsal, .image' "$RH/exit-root.json" | tr '\n' ' ')" "true $FAKE_REHEARSAL_IMAGE " 'state records the rehearsal'
+assert_eq "$(jq -r '.rehearsal, .image, .image_source' "$RH/exit-root.json" | tr '\n' ' ')" \
+  "true $FAKE_REHEARSAL_IMAGE built " 'state records the rehearsal'
+assert_not_exists "$RH/daemon/freeside.db"
 if grep -q '/cmd/freeside-project-image' "$CASE_DIR/go.log"; then ok; else report_failure "freeside-project-image was not built"; fi
 
 begin_case "a rehearsal ignores another root's rig lease"
@@ -1384,6 +1424,50 @@ assert_contains "$RH is a rehearsal root, which is single-use"
 if cmp -s "$RH/exit-root.json" "$CASE_DIR/state-before.json"; then ok; else report_failure "a refused run changed the rehearsal root"; fi
 assert_not_exists "$CASE_DIR/calls.log"
 assert_not_exists "$CASE_DIR/go.log"
+
+begin_case "a second rehearsal whose builder sources are unchanged reuses the catalog's image and still probes"
+# SHA2 moves only a prompt, so its builder sources match SHA1's.
+REHEARSAL_BUILD=$SHA2 run_rehearsal rh-reuse
+assert_rc 0
+RH2=$RROOTS/rh-reuse
+assert_eq "$(cat "$CASE_DIR/stdout")" "root=$RH2
+image=$FAKE_REHEARSAL_IMAGE
+image_source=reused
+probe=$RH2/daemon/lineup-probe.json
+rehearsal=passed" 'reusing rehearsal stdout'
+assert_eq "$(catalog_db "$SHA2")" "$CATALOG1" 'catalog for unchanged builder sources'
+assert_line "$CASE_DIR/project-image.args" "$CATALOG1"
+assert_line "$CASE_DIR/project-image.args" -reuse-if-admissible
+assert_eq "$(tr '\n' ' ' <"$CASE_DIR/calls.log")" 'probe-lineup freeside-project-image probe-lineup ' 'reusing rehearsal calls'
+assert_eq "$(jq -r '.image, .image_source' "$RH2/exit-root.json" | tr '\n' ' ')" "$FAKE_REHEARSAL_IMAGE reused " 'state records the reuse'
+assert_exists "$RH2/logs/project-image.err"
+
+begin_case "a build whose builder sources changed gets a new catalog and builds"
+# A side commit, so REPO's HEAD, which other cases read, stays put.
+blob=$(printf 'package projectimage\n' | git -C "$REPO" hash-object -w --stdin)
+GIT_INDEX_FILE=$CASE_DIR/index git -C "$REPO" read-tree "$SHA1"
+GIT_INDEX_FILE=$CASE_DIR/index git -C "$REPO" update-index --add --cacheinfo "100644,$blob,daemon/internal/projectimage/new.go"
+tree=$(GIT_INDEX_FILE=$CASE_DIR/index git -C "$REPO" write-tree)
+SHA_BUILDER=$(git -C "$REPO" commit-tree "$tree" -p "$SHA1" -m 'Change the builder')
+git -C "$REPO" update-ref refs/heads/builder-change "$SHA_BUILDER"
+CATALOG_BUILDER=$(catalog_db "$SHA_BUILDER")
+if [[ "$CATALOG_BUILDER" != "$CATALOG1" ]]; then ok; else report_failure "a builder-source change kept the catalog"; fi
+REHEARSAL_BUILD=$SHA_BUILDER run_rehearsal rh-builder-change
+assert_rc 0
+assert_line "$CASE_DIR/stdout" 'image_source=built'
+assert_line "$CASE_DIR/project-image.args" "$CATALOG_BUILDER"
+assert_exists "$CATALOG_BUILDER"
+
+begin_case "--rebuild-image builds without trying reuse and records in the same catalog"
+run_rehearsal rh-rebuild "$RMACHINE" --rebuild-image
+assert_rc 0
+assert_line "$CASE_DIR/stdout" 'image_source=built'
+assert_line "$CASE_DIR/project-image.args" "$CATALOG1"
+for reuse_flag in -reuse-if-admissible -source; do
+  if grep -qx -- "$reuse_flag" "$CASE_DIR/project-image.args"; then report_failure "--rebuild-image passed $reuse_flag"; else ok; fi
+done
+assert_eq "$(jq -r '.image_source' "$RROOTS/rh-rebuild/exit-root.json")" built 'state records the rebuild'
+assert_line "$CASE_DIR/stdout" 'rehearsal=passed'
 
 begin_case "a failed image build or recipe proof exits 1 with the build log's tail and runs no probe"
 FAKE_BUILD_FAILS=1 run_rehearsal rh-build-fails
@@ -1476,12 +1560,24 @@ make_machine "$M" "$RROOTS" '.exit_root.rehearsal.local_registry_port = 5000
 run_rehearsal rh-same-port "$M"
 assert_rc 2
 assert_contains "local_registry_port 5000 is onboarding's -local-registry-port"
+run_exit_root --pass real --template "$REAL_TPL" --build "$SHA1" --machine "$RMACHINE" --rebuild-image rh-rebuild-no-rehearse
+assert_rc 2
+assert_contains '--rebuild-image applies only to --rehearse'
+cp -R "$RROOTS/.rehearsal-images" "$CASE_DIR/catalog-before"
+run_rehearsal .rehearsal-images
+assert_rc 2
+assert_contains 'a root may not be named .rehearsal-images'
+if diff -r "$RROOTS/.rehearsal-images" "$CASE_DIR/catalog-before" >/dev/null; then ok; else
+  report_failure "a refused .rehearsal-images root changed the catalog"
+fi
+assert_not_exists "$RROOTS/.rehearsal-images/exit-root.json"
 M=$CASE_DIR/dangling.json
 make_machine "$M" "$RROOTS" '.exit_root.rehearsal.local_registry_port = "5099" | .exit_root.onboard_args += ["-dns"]'
 run_rehearsal rh-dangling "$M"
 assert_rc 2
 assert_contains 'must hold flags with values'
-for n in rh-no-template rh-scenario rh-replace rh-placeholder-port rh-no-port rh-string-port rh-same-port rh-dangling; do
+for n in rh-no-template rh-scenario rh-replace rh-placeholder-port rh-no-port rh-string-port rh-same-port rh-dangling \
+  rh-rebuild-no-rehearse; do
   assert_not_exists "$RROOTS/$n"
   assert_not_exists "$ROOTS/$n"
 done

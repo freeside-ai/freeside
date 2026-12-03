@@ -555,6 +555,7 @@ with that image as `images.agent` and runs `freesided probe-lineup` with
 the real writer, reviewer, and judgment lineup and no rig token. A writer
 call copies the setup token into a probe container and exports it, the
 path `auth add` probes a new token on. Stdout carries `root=`, `image=`,
+`image_source=reused` or `image_source=built` (see **Image reuse**),
 `probe=` (the path of `lineup-probe.json`), and `rehearsal=passed` last;
 it exits 0 only when the build and the probe both pass, and 1 when either
 fails, with the failure's log tail.
@@ -592,6 +593,37 @@ during the build.
   writer volume and review snapshot the machine file already names for
   fixture passes; the probe reads the token inside its container. Its root
   is single-use: a rerun names a new root, and no deputy pass resumes it.
+- **Image reuse.** A full image build and its offline proof take about 27
+  minutes, so a retry reuses an image an earlier rehearsal on this host
+  built when it still serves the tip, and still probes the lineup on it.
+  Rehearsal images are recorded in a catalog beside the roots,
+  `<roots_dir>/.rehearsal-images/<fingerprint>/freeside.db`, never in
+  `prod`'s database or onboarding's registry. The fingerprint hashes the
+  tree at `<sha>` of the builder and proof sources
+  (`daemon/internal/projectimage/`, `daemon/cmd/freeside-project-image/`,
+  `daemon/internal/verify/`, `daemon/internal/ward/verification_room.go`,
+  `daemon/internal/domain/project_image.go`, and `images/`) and the
+  database's migrations (`daemon/migrations/`), so a build whose builder
+  or migration history differs starts an empty catalog and builds fresh.
+  The
+  newest recorded image is reused only when, as onboarding reuses an
+  admitted image, it was built for the same repository, recipe, base
+  image, toolchain directories, and registry destination by this
+  builder's toolchain and preparation sources; the tip's dependency
+  manifests and `.freeside/verify.json` match what it baked; and the local
+  container store still holds it at its recorded digest. Otherwise
+  `freeside-project-image` logs why to `logs/project-image.err`, tries the
+  next older image, and builds when none serves. `--rebuild-image` skips
+  reuse and always builds, recording the result in the same catalog.
+  Rehearsals with the same builder sources share the catalog's database
+  even when they run at once; SQLite orders their writes and the builder
+  turn their builds, though two that create a new catalog at the same
+  moment can race, and the one that fails is rerun. A reused image's
+  recipe proof ran at the commit it was built at, not at the tip, so
+  `image_source=reused` means the tip's recipe wasn't proven again; use
+  `--rebuild-image` when that proof is the point. The root name
+  `.rehearsal-images` is refused, and nothing prunes old catalogs or
+  registry images.
 - **Its limits.** The builder has no token source, so it clones the
   repository anonymously and a private repository's build fails; that
   project's recipe is proven at onboarding as before. It screens the SHA
