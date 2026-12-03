@@ -140,6 +140,9 @@ type probeLineupConfig struct {
 	Root         string
 	RigTokenFile string
 	ContainerBin string
+	// ReviewCredentialOnly checks only the reviewer credential's remaining
+	// lifetime and probes nothing (#3967).
+	ReviewCredentialOnly bool
 }
 
 func parseProbeLineupConfig(args []string, stderr io.Writer) (probeLineupConfig, error) {
@@ -149,6 +152,8 @@ func parseProbeLineupConfig(args []string, stderr io.Writer) (probeLineupConfig,
 	fs.StringVar(&cfg.Root, "root", "", "standing root whose daemon/settings.json names the lineup (absolute)")
 	fs.StringVar(&cfg.RigTokenFile, "rig-token-file", "", "held rig's acquisition file; binds the probe's runtime objects into the rig")
 	fs.StringVar(&cfg.ContainerBin, "container-bin", "container", "Apple container CLI")
+	fs.BoolVar(&cfg.ReviewCredentialOnly, "review-credential-only", false,
+		"only check that a Codex reviewer's access token has an hour left; starts no container and writes no record")
 	if err := fs.Parse(args); err != nil {
 		return probeLineupConfig{}, err
 	}
@@ -158,12 +163,16 @@ func parseProbeLineupConfig(args []string, stderr io.Writer) (probeLineupConfig,
 	if !filepath.IsAbs(cfg.Root) {
 		return probeLineupConfig{}, errors.New("-root must be an absolute path")
 	}
+	if cfg.ReviewCredentialOnly && cfg.RigTokenFile != "" {
+		return probeLineupConfig{}, errors.New("-review-credential-only binds no runtime objects; drop -rig-token-file")
+	}
 	return cfg, nil
 }
 
 // runProbeLineupCommand probes every launch the root's deputy settings name
 // and writes lineup-probe.json beside the composition manifest. It refuses
 // while a daemon holds the root's database, and fails when any call does.
+// With -review-credential-only it runs checkReviewCredential instead.
 func runProbeLineupCommand(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	cfg, err := parseProbeLineupConfig(args, stderr)
 	if err != nil {
@@ -177,6 +186,9 @@ func runProbeLineupCommand(ctx context.Context, args []string, stdout, stderr io
 	settings, err := loadDeputySettings(paths.Settings)
 	if err != nil {
 		return err
+	}
+	if cfg.ReviewCredentialOnly {
+		return checkReviewCredential(&settings, time.Now().UTC(), stdout)
 	}
 	calls, err := lineupCalls(&settings)
 	if err != nil {
@@ -194,6 +206,62 @@ func runProbeLineupCommand(ctx context.Context, args []string, stdout, stderr io
 	_, _ = fmt.Fprintf(stderr, "freesided probe-lineup: build %s, %d calls\n", buildVersion(), len(calls))
 	record := probeLineup(ctx, calls, prober, settings.Digest, buildVersion(), time.Now().UTC())
 	return reportLineupProbe(stateRoot, record, stdout, stderr)
+}
+
+// reviewCredentialVerdict is what -review-credential-only prints: which
+// reviewer it read and how long its access token lasts, never token bytes.
+// Checked is false for a reviewer with no expiry to check.
+type reviewCredentialVerdict struct {
+	Checked       bool                     `json:"checked"`
+	Harness       domain.HarnessClientKind `json:"harness"`
+	AuthMode      ward.CodexAuthMode       `json:"auth_mode"`
+	ExpiresAt     *time.Time               `json:"expires_at"`
+	LifetimeFloor string                   `json:"lifetime_floor"`
+}
+
+// checkReviewCredential refuses a Codex reviewer whose access token won't
+// outlast an exit rehearsal's image build, so the rehearsal stops before it
+// spends an attempt (#3967). It holds the token to the production floor
+// (one hour), the floor renew-codex guarantees, through the same
+// derivation the deputy preflight's codex_credentials check uses. It reads
+// only the reviewer's host store: no container, no provider call, no
+// record. The lineup probe's own ten-minute floor still applies later, to
+// a token that aged during the build.
+func checkReviewCredential(settings *loadedDeputySettings, now time.Time, stdout io.Writer) error {
+	floor := ward.CodexAuthProductionLifetimeFloor
+	verdict := reviewCredentialVerdict{
+		Harness: settings.reviewHarness(), AuthMode: settings.Review.AuthMode, LifetimeFloor: floor.String(),
+	}
+	if verdict.Harness == domain.HarnessClientCodexCLI {
+		_, expiresAt, err := ward.InspectCodexAuthReadiness(
+			settings.Review.InputRoot, settings.Review.AuthSnapshot, settings.Review.AuthMode,
+			domain.AuthIdentityID(settings.AgentTree.ReviewAuthIdentity), now,
+			floor, ward.CodexAuthProductionRefreshThreshold, false,
+		)
+		// The ward's errors are fixed text; none carries credential bytes.
+		switch {
+		case err == nil:
+		case expiresAt != nil && expiresAt.Sub(now) < floor:
+			// exit-root.sh tells this refusal from the others by its
+			// "under the lifetime floor" text.
+			return fmt.Errorf("reviewer access token in %s expires at %s, under the lifetime floor of %s: %w; "+
+				"it must outlast the rehearsal's image build; run freesided renew-codex first "+
+				"(docs/production-walkthrough.md, Recover Expired Reviewer Credentials)",
+				settings.Review.AuthSnapshot, expiresAt.UTC().Format(time.RFC3339), floor, err)
+		default:
+			return fmt.Errorf("reviewer credential %s is not usable: %w; renew it with freesided renew-codex, "+
+				"or enroll it with freesided enroll-codex if it doesn't exist "+
+				"(docs/production-walkthrough.md, Recover Expired Reviewer Credentials)",
+				settings.Review.AuthSnapshot, err)
+		}
+		verdict.Checked, verdict.ExpiresAt = true, expiresAt
+	}
+	body, err := json.Marshal(verdict)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "%s\n", body)
+	return err
 }
 
 // reportLineupProbe writes the record, prints it, and names each failed
