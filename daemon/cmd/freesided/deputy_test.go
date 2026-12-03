@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
@@ -1307,17 +1308,75 @@ func TestReleaseDeputyLeaseProvesTheRigClear(t *testing.T) {
 	}
 }
 
-func TestAnnounceDeputyReadyOnlyAfterAPassingCheck(t *testing.T) {
+// TestWatchDeputyReadinessWaitsForTheGate pins #3969: the ready line waits
+// for the project readiness gate to admit new work. Until then the watch
+// logs each distinct refusal once, and it ends at the ready line.
+func TestWatchDeputyReadinessWaitsForTheGate(t *testing.T) {
 	t.Parallel()
-	var passed, failed bytes.Buffer
-	announceDeputyReady(&passed, deputySelfCheckResult{}, "/root/daemon/freeside.db")
-	announceDeputyReady(&failed, deputySelfCheckResult{Failed: []string{"agent_tree"}}, "/root/daemon/freeside.db")
-	if got := passed.String(); got != "freesided deputy: ready for submissions on /root/daemon/freeside.db\n" {
-		t.Fatalf("passing check logged %q", got)
+	const db = "/root/daemon/freeside.db"
+	notEvaluated := &domain.ProjectNotReadyError{
+		ProjectID: "fixture", Reason: "readiness is not yet evaluated under these settings",
 	}
-	if failed.Len() != 0 {
-		t.Fatalf("failed check logged %q", failed.String())
-	}
+	imageFailed := &domain.ProjectNotReadyError{ProjectID: "fixture", NotPassed: []domain.ProjectReadinessResult{{
+		Check: domain.ProjectReadinessWriterImage, Status: domain.ProjectReadinessFailed, Detail: "image upkeep pending",
+	}}}
+
+	t.Run("ready only once the gate passes", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			answers := []error{notEvaluated, notEvaluated, notEvaluated, imageFailed, nil}
+			calls := 0
+			gate := func(context.Context) error {
+				answer := answers[calls]
+				calls++
+				return answer
+			}
+			var stderr bytes.Buffer
+			start := time.Now()
+			watchDeputyReadiness(t.Context(), &stderr, deputySelfCheckResult{}, db, time.Second, gate)
+			want := "freesided deputy: not ready for submissions on " + db + " yet: " + notEvaluated.Error() + "\n" +
+				"freesided deputy: not ready for submissions on " + db + " yet: " + imageFailed.Error() + "\n" +
+				"freesided deputy: ready for submissions on " + db + "\n"
+			if got := stderr.String(); got != want {
+				t.Fatalf("watch logged\n%s\nwant\n%s", got, want)
+			}
+			if calls != len(answers) {
+				t.Fatalf("gate read %d times, want %d", calls, len(answers))
+			}
+			// The first read is immediate and each later one waits a tick.
+			if elapsed := time.Since(start); elapsed != 4*time.Second {
+				t.Fatalf("watch took %s, want 4 polls of 1s", elapsed)
+			}
+		})
+	})
+
+	t.Run("a failed check never reads the gate", func(t *testing.T) {
+		t.Parallel()
+		var stderr bytes.Buffer
+		watchDeputyReadiness(t.Context(), &stderr, deputySelfCheckResult{Failed: []string{"agent_tree"}}, db, time.Second,
+			func(context.Context) error {
+				t.Error("a failed self-check read the readiness gate")
+				return nil
+			})
+		if stderr.Len() != 0 {
+			t.Fatalf("failed check logged %q", stderr.String())
+		}
+	})
+
+	t.Run("an ended run stops waiting without a ready line", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			var stderr bytes.Buffer
+			watchDeputyReadiness(ctx, &stderr, deputySelfCheckResult{}, db, time.Second,
+				func(context.Context) error { return notEvaluated })
+			want := "freesided deputy: not ready for submissions on " + db + " yet: " + notEvaluated.Error() + "\n"
+			if got := stderr.String(); got != want {
+				t.Fatalf("watch logged %q, want %q", got, want)
+			}
+		})
+	})
 }
 
 // TestReportDeputyPairingNamesTheCommand: once the deputy serves, stderr
