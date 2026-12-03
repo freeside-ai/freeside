@@ -235,6 +235,8 @@ func lineupProbeProvider(harness domain.HarnessClientKind) (reviewProvider, erro
 		return claudeReviewProvider{}, nil
 	case domain.HarnessClientCodexCLI:
 		return codexReviewProvider{}, nil
+	case domain.HarnessClientAntigravityCLI:
+		// No Antigravity probe exists yet; the fallback refuses it.
 	}
 	return nil, fmt.Errorf("no lineup probe for harness %q", harness)
 }
@@ -301,6 +303,9 @@ func lineupProbeCommand(p LineupProbe, homeTarget, configTarget string) []string
 			shellQuote(lineupProbeStageDir) + "; set +e; " +
 			"codex --version > " + shellQuote(lineupProbeVersion) + " 2>&1; " +
 			invocation + "rm -rf " + shellQuote(configTarget) + "; "
+	case domain.HarnessClientAntigravityCLI:
+		// Unreachable: lineupProbeProvider refuses this harness before a
+		// probe builds its command.
 	}
 	return []string{
 		"sh", "-c", prologue + call +

@@ -261,6 +261,7 @@ func TestAuthMethodExpiryObservable(t *testing.T) {
 	cases := map[domain.AuthMethod]bool{
 		domain.AuthMethodSetupToken: false,
 		domain.AuthMethodOAuth:      true,
+		domain.AuthMethodCLIHeld:    false,
 	}
 	for _, method := range domain.AllAuthMethods {
 		want, ok := cases[method]

@@ -306,6 +306,9 @@ func lineupCalls(settings *loadedDeputySettings) ([]lineupCall, error) {
 		reviewer.PinnedBuild = agentbaseline.CodexHarnessBuild
 	case domain.HarnessClientClaudeCode:
 		reviewer.PinnedBuild = agentbaseline.ClaudeCodeHarnessBuild
+	case domain.HarnessClientAntigravityCLI:
+		// No pinned build: settings validation refuses an Antigravity
+		// reviewer, and the probe has no Antigravity launch.
 	}
 	if err := add(domain.RoleReviewer, reviewer); err != nil {
 		return nil, err

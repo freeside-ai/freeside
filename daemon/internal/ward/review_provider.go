@@ -303,6 +303,8 @@ func LookupRoutedReviewProvider(client domain.HarnessClientKind) (RoutedReviewPr
 			HarnessClient: client, Vendor: domain.AgentVendorClaude, CLI: "claude",
 			provider: claudeReviewProvider{},
 		}, true
+	case domain.HarnessClientAntigravityCLI:
+		// No Antigravity provider has passed the review source contract.
 	}
 	return RoutedReviewProvider{}, false
 }

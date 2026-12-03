@@ -532,6 +532,7 @@ func LineageGroupOf(client HarnessClientKind, model string) string {
 		if strings.HasPrefix(model, "gpt-") || strings.HasPrefix(model, "codex-") {
 			return LineageGroupOpenAI
 		}
+	case HarnessClientAntigravityCLI:
 	}
 	return ""
 }

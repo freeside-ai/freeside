@@ -190,6 +190,9 @@ func TestLoadDeputySettingsRefusesNamingTheField(t *testing.T) {
 		"unknown review harness": {func(s map[string]any) {
 			s["agent_tree"].(map[string]any)["review_harness"] = "gemini_cli"
 		}, `agent_tree.review_harness "gemini_cli" is not codex_cli or claude_code`},
+		"antigravity review harness": {func(s map[string]any) {
+			s["agent_tree"].(map[string]any)["review_harness"] = "antigravity_cli"
+		}, `agent_tree.review_harness "antigravity_cli" is not codex_cli or claude_code`},
 		"null review harness": {func(s map[string]any) {
 			s["agent_tree"].(map[string]any)["review_harness"] = nil
 		}, "agent_tree.review_harness is required"},

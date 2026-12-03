@@ -1337,6 +1337,10 @@ func TestAuthAdoptRefusesAClaudeReviewSelectionItCannotWrite(t *testing.T) {
 		"an unknown harness": {
 			f.args("-review-harness", "gemini_cli"), `-review-harness "gemini_cli" is not codex_cli or claude_code`,
 		},
+		"the Antigravity harness": {
+			f.args("-review-harness", "antigravity_cli"),
+			`-review-harness "antigravity_cli" is not codex_cli or claude_code`,
+		},
 		"a Codex store root": {
 			f.claudeReviewArgs("-auth-store-root", f.storeRoot), "-auth-store-root names a Codex store",
 		},

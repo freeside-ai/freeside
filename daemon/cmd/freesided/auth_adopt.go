@@ -807,6 +807,8 @@ func validateReviewHarness(cfg authAdoptConfig, oneIdentity bool) error {
 			return fmt.Errorf("-review-model %s names no model: give the exact Claude model id", cfg.ReviewModel)
 		}
 		return nil
+	case domain.HarnessClientAntigravityCLI:
+		// No Antigravity reviewer exists yet; the fallback refuses it.
 	}
 	return fmt.Errorf("-review-harness %q is not codex_cli or claude_code", cfg.ReviewHarness)
 }

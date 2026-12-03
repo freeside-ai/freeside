@@ -14797,6 +14797,7 @@ public enum Components {
         @frozen public enum HarnessClientKind: String, Codable, Hashable, Sendable, CaseIterable {
             case claude_code = "claude_code"
             case codex_cli = "codex_cli"
+            case antigravity_cli = "antigravity_cli"
             case unknown = "unknown"
         }
         /// The effort an agent requested, in Freeside's vocabulary (plan §5.4).

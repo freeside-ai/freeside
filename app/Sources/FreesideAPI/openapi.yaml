@@ -9198,7 +9198,7 @@ components:
     HarnessClientKind:
       type: string
       description: The harness client an agent or enrollment runs (mirrors domain.HarnessClientKind).
-      enum: [claude_code, codex_cli, unknown]
+      enum: [claude_code, codex_cli, antigravity_cli, unknown]
 
     EffortLevel:
       type: string

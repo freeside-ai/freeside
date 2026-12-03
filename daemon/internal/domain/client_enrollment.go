@@ -229,24 +229,26 @@ func ValidateGenerationExpiryMargin(
 
 // HarnessClientKind names one harness client an enrollment binds a credential
 // to (§5.4): the executable OAuth/token client, not the provider or the
-// model. The two registered members are the harnesses whose behaviour the
-// admitted-agent contract generalizes from; the pi adapter unit registers its
-// own when it lands.
+// model. Claude Code and the Codex CLI are the harnesses whose behaviour the
+// admitted-agent contract generalizes from; the Antigravity CLI (`agy`) is
+// named here before anything can enroll, admit, or launch it, and the pi
+// adapter unit registers its own when it lands.
 type HarnessClientKind string
 
 const (
-	HarnessClientClaudeCode HarnessClientKind = "claude_code"
-	HarnessClientCodexCLI   HarnessClientKind = "codex_cli"
+	HarnessClientClaudeCode     HarnessClientKind = "claude_code"
+	HarnessClientCodexCLI       HarnessClientKind = "codex_cli"
+	HarnessClientAntigravityCLI HarnessClientKind = "antigravity_cli"
 )
 
 // AllHarnessClientKinds lists every valid HarnessClientKind.
 var AllHarnessClientKinds = []HarnessClientKind{
-	HarnessClientClaudeCode, HarnessClientCodexCLI,
+	HarnessClientClaudeCode, HarnessClientCodexCLI, HarnessClientAntigravityCLI,
 }
 
 func (k HarnessClientKind) valid() bool {
 	switch k {
-	case HarnessClientClaudeCode, HarnessClientCodexCLI:
+	case HarnessClientClaudeCode, HarnessClientCodexCLI, HarnessClientAntigravityCLI:
 		return true
 	default:
 		return false
@@ -266,14 +268,19 @@ const (
 	// AuthMethodOAuth is an OAuth token pair with an observable access-token
 	// expiry and a daemon-owned refresh under the identity lease.
 	AuthMethodOAuth AuthMethod = "oauth"
+	// AuthMethodCLIHeld is a sign-in the harness CLI itself holds and renews
+	// (the Antigravity CLI): the daemon never reads the store's bytes, so a
+	// generation records no store manifest digest, and no expiry is
+	// observable.
+	AuthMethodCLIHeld AuthMethod = "cli_held"
 )
 
 // AllAuthMethods lists every valid AuthMethod.
-var AllAuthMethods = []AuthMethod{AuthMethodSetupToken, AuthMethodOAuth}
+var AllAuthMethods = []AuthMethod{AuthMethodSetupToken, AuthMethodOAuth, AuthMethodCLIHeld}
 
 func (m AuthMethod) valid() bool {
 	switch m {
-	case AuthMethodSetupToken, AuthMethodOAuth:
+	case AuthMethodSetupToken, AuthMethodOAuth, AuthMethodCLIHeld:
 		return true
 	default:
 		return false
@@ -286,7 +293,7 @@ func (m AuthMethod) valid() bool {
 // invalid zero value.
 func (m AuthMethod) ExpiryObservable() bool {
 	switch m {
-	case AuthMethodSetupToken:
+	case AuthMethodSetupToken, AuthMethodCLIHeld:
 		return false
 	case AuthMethodOAuth:
 		return true

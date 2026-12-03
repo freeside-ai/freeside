@@ -462,6 +462,7 @@ package enum RunDisplay {
         switch value {
         case .claude_code: "Claude Code"
         case .codex_cli: "Codex CLI"
+        case .antigravity_cli: "Antigravity CLI"
         case .unknown: "Unknown"
         }
     }

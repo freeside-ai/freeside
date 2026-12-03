@@ -59,6 +59,10 @@ func TranslateEffort(client HarnessClientKind, effort EffortLevel) (EffortTransl
 			return EffortTranslation{}, fmt.Errorf("codex_cli effort %q: %w", effort, ErrEffortUntranslatable)
 		}
 		return EffortTranslation{Requested: effort, Native: native}, nil
+	case HarnessClientAntigravityCLI:
+		// Antigravity names its effort inside the model id, and no table
+		// maps a requested level to one yet.
+		return EffortTranslation{}, fmt.Errorf("antigravity_cli effort %q: %w", effort, ErrEffortUntranslatable)
 	}
 	return EffortTranslation{}, fmt.Errorf("harness client %q: %w", client, ErrInvalidHarnessClientKind)
 }

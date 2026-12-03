@@ -373,6 +373,9 @@ func (p IntegrityProbe) observe(
 			return storeObservation{}, err
 		}
 		return storeObservation{digests: []domain.Digest{seen.ContentDigest}, truncated: seen.Truncated}, nil
+	case domain.HarnessClientAntigravityCLI:
+		// The daemon never reads a CLI-held store, so there is nothing to
+		// observe; the fallback refuses it.
 	}
 	return storeObservation{}, fmt.Errorf("harness client %q has no integrity observation", enrollment.HarnessClient)
 }

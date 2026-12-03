@@ -293,6 +293,10 @@ func TestAuthAddRequiresEachClientsFlags(t *testing.T) {
 	}{
 		"no client":      {without(claude, "-client"), "-client is required"},
 		"unknown client": {append(without(claude, "-client"), "-client", "gemini"), `"gemini" is not`},
+		"antigravity client": {
+			append(without(claude, "-client"), "-client", "antigravity_cli"),
+			"-client antigravity_cli: enrollment for this harness client is not supported yet",
+		},
 		"no route":       {without(claude, "-route"), "-route is required"},
 		"claude account": {without(claude, "-account"), "-account is required"},
 		"claude volume":  {without(claude, "-auth-volume"), "-auth-volume is required"},
