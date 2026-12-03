@@ -25,6 +25,8 @@ var fakeSecrets = []struct {
 	{"Slack token", "slack_token", "xoxb-" + strings.Repeat("1", 20)},
 	{"PEM private key", "pem_private_key", "-----BEGIN " + "OPENSSH PRIVATE KEY-----"},
 	{"GCP service account key", "gcp_service_account_key", `"private_key_id": "` + strings.Repeat("a", 40) + `"`},
+	{"Google OAuth access token", "google_oauth_access_token", "ya29." + strings.Repeat("A", 40)},
+	{"Google OAuth refresh token", "google_oauth_refresh_token", "1//" + "0" + strings.Repeat("B", 60)},
 }
 
 func TestScanTextRules(t *testing.T) {

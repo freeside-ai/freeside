@@ -418,6 +418,8 @@ func TestCordonDriverLifetimeEndsAfterDetach(t *testing.T) {
 func TestCordonGateFailureEvidence(t *testing.T) {
 	t.Parallel()
 	credential := "remote: https://ghp_" + strings.Repeat("b", 36) + "@github.com/x/y\n"
+	googleAccess := `{"access_token":"ya29.` + strings.Repeat("c", 40) + `"}` + "\n"
+	googleRefresh := `{"refresh_token":"1//` + "0" + strings.Repeat("d", 60) + `"}` + "\n"
 	for _, tc := range []struct {
 		name        string
 		transcript  *string
@@ -434,6 +436,8 @@ func TestCordonGateFailureEvidence(t *testing.T) {
 		{"stall keeps the transcript", ptr("partial\n"), "", cordon.EndedByStalled, -1, "partial\n", false},
 		{"no transcript", nil, "boom\n", cordon.EndedByExited, 1, "", true},
 		{"a credential withholds it", ptr(credential), "", cordon.EndedByExited, 1, "", true},
+		{"a Google access token withholds it", ptr(googleAccess), "", cordon.EndedByExited, 1, "", true},
+		{"a Google refresh token withholds it", ptr(googleRefresh), "", cordon.EndedByExited, 1, "", true},
 		{"invalid UTF-8", ptr("\xff\xfe"), "", cordon.EndedByExited, 1, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

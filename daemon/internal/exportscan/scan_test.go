@@ -27,6 +27,8 @@ func TestCredentialScannerBlocksLeakedMaterial(t *testing.T) {
 		{"pem private key with numeric label", "-----BEGIN " + "PKCS8 PRIVATE KEY-----\nabc\n", "pem_private_key"},
 		{"aws access key", "AWS_ACCESS_KEY_ID=AKIA" + "IOSFODNN7EXAMPLE", "aws_access_key_id"},
 		{"gcp service-account key id", `"private_key_id":"` + strings.Repeat("e", 40) + `"`, "gcp_service_account_key"},
+		{"google oauth access token", "Authorization: Bearer ya29." + strings.Repeat("f", 40), "google_oauth_access_token"},
+		{"google oauth refresh token", `{"refresh_token":"1//` + "0" + strings.Repeat("g", 60) + `"}`, "google_oauth_refresh_token"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
