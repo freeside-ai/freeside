@@ -512,16 +512,20 @@ func sendsEffort(adapter AdapterFragment, effort string) bool {
 const (
 	LineageGroupAnthropic = "anthropic"
 	LineageGroupOpenAI    = "openai"
+	LineageGroupGoogle    = "google"
 )
 
 // LineageGroupOf derives a selection's lineage group from the client that
 // launches it and the model it names (§5.4: lineage is a recorded fact,
 // never a gate). It is conservative: a group is named only when the
 // client's vendor owns the model id by its naming (a claude_code launch of a
-// "claude-" model, which covers ClaudeCodeNativeDefaultRouteModelID, or a
-// codex_cli launch of a "gpt-" or "codex-" model), and anything else, an
-// alias included, returns the empty group,
-// which CompareLineage reads as unknown, never as a difference.
+// "claude-" model, which covers ClaudeCodeNativeDefaultRouteModelID, a
+// codex_cli launch of a "gpt-" or "codex-" model, or an antigravity_cli
+// launch of a "gemini-" model), and anything else, an alias included,
+// returns the empty group, which CompareLineage reads as unknown, never as a
+// difference. Antigravity also serves other vendors' models (a Claude model
+// through agy); those take no group, so they never count as a Google
+// reviewer, nor as their maker's, in a lineup.
 func LineageGroupOf(client HarnessClientKind, model string) string {
 	switch client {
 	case HarnessClientClaudeCode:
@@ -533,6 +537,9 @@ func LineageGroupOf(client HarnessClientKind, model string) string {
 			return LineageGroupOpenAI
 		}
 	case HarnessClientAntigravityCLI:
+		if strings.HasPrefix(model, "gemini-") {
+			return LineageGroupGoogle
+		}
 	}
 	return ""
 }

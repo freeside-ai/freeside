@@ -471,10 +471,16 @@ func TestLineageGroupOf(t *testing.T) {
 		{domain.HarnessClientClaudeCode, domain.ClaudeCodeNativeDefaultRouteModelID, domain.LineageGroupAnthropic},
 		{domain.HarnessClientCodexCLI, "gpt-5.6-sol", domain.LineageGroupOpenAI},
 		{domain.HarnessClientCodexCLI, "codex-mini-latest", domain.LineageGroupOpenAI},
+		{domain.HarnessClientAntigravityCLI, "gemini-4-pro-high", domain.LineageGroupGoogle},
 		// An alias or another vendor's id stays unknown, never a guess.
 		{domain.HarnessClientClaudeCode, "opus", ""},
 		{domain.HarnessClientClaudeCode, "gpt-5.6-sol", ""},
 		{domain.HarnessClientCodexCLI, "claude-opus-4-5", ""},
+		// Antigravity serves other vendors' models; only a Gemini id is
+		// Google's.
+		{domain.HarnessClientAntigravityCLI, "claude-opus-5-5-high", ""},
+		{domain.HarnessClientAntigravityCLI, "gpt-5.6-sol", ""},
+		{domain.HarnessClientClaudeCode, "gemini-4-pro-high", ""},
 		{"", "claude-opus-4-5", ""},
 	} {
 		if got := domain.LineageGroupOf(tc.client, tc.model); got != tc.want {
