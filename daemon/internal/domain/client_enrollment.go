@@ -70,6 +70,17 @@ func (e ClientEnrollment) Validate() error {
 	if e.AccountBinding == "" {
 		return fmt.Errorf("client enrollment %s account_binding: %w", e.ID, ErrEmptyField)
 	}
+	// The Antigravity CLI holds and renews its own sign-in, so it and
+	// cli_held pair only with each other, under the contained subscription
+	// mode. The Claude and Codex pairs carry no such check.
+	if (e.HarnessClient == HarnessClientAntigravityCLI) != (e.AuthMethod == AuthMethodCLIHeld) {
+		return fmt.Errorf("client enrollment %s harness_client %q with auth_method %q: %w",
+			e.ID, e.HarnessClient, e.AuthMethod, ErrEnrollmentPairing)
+	}
+	if e.AuthMethod == AuthMethodCLIHeld && e.CredentialMode != CredentialSubscriptionContained {
+		return fmt.Errorf("client enrollment %s auth_method %q with credential_mode %q: %w",
+			e.ID, e.AuthMethod, e.CredentialMode, ErrEnrollmentPairing)
+	}
 	return nil
 }
 
@@ -151,7 +162,9 @@ func (g EnrollmentGeneration) Validate() error {
 // keeps: the identity must carry an account binding, and the enrollment must
 // carry exactly that one. Both directions fail closed — an unbound identity
 // cannot hold enrollments (adoption binds the account first), and an
-// enrollment can never re-home a credential onto a different account.
+// enrollment can never re-home a credential onto a different account. An
+// Antigravity enrollment belongs only to a Google identity, and a Google
+// identity holds no other client's enrollment.
 func ValidateEnrollmentIdentityBinding(identity AuthIdentity, e ClientEnrollment) error {
 	if e.AuthIdentityID != identity.ID {
 		return fmt.Errorf("client enrollment %s names identity %s, bound to %s: %w",
@@ -164,6 +177,10 @@ func ValidateEnrollmentIdentityBinding(identity AuthIdentity, e ClientEnrollment
 	if e.AccountBinding != identity.AccountBinding {
 		return fmt.Errorf("client enrollment %s account %q, identity %s account %q: %w",
 			e.ID, e.AccountBinding, identity.ID, identity.AccountBinding, ErrAccountBindingMismatch)
+	}
+	if (e.HarnessClient == HarnessClientAntigravityCLI) != (identity.Provider == AuthProviderGoogle) {
+		return fmt.Errorf("client enrollment %s harness_client %q under identity %s provider %q: %w",
+			e.ID, e.HarnessClient, identity.ID, identity.Provider, ErrEnrollmentPairing)
 	}
 	return nil
 }

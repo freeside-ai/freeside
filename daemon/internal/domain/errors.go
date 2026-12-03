@@ -391,6 +391,12 @@ var (
 		"credential account binding does not match its identity's")
 	ErrAccountBindingTaken = errors.New(
 		"account binding already belongs to another identity")
+	// ErrEnrollmentPairing refuses an enrollment whose harness client, auth
+	// method, credential mode, and identity provider don't belong together:
+	// the Antigravity CLI holds its own Google sign-in (cli_held), and
+	// nothing else does.
+	ErrEnrollmentPairing = errors.New(
+		"enrollment harness client, auth method, credential mode, and provider do not pair")
 	ErrGenerationExpiryInconsistent = errors.New(
 		"enrollment generation expiry is inconsistent with its auth method")
 	ErrGenerationExpiryInsufficient = errors.New(
