@@ -58,6 +58,10 @@ type Backend struct {
 	// launcher is daemonPath with its symlinks resolved, the path the rule
 	// file denies while held is set.
 	launcher string
+	// programs are the programs a run can start whose approvals each launch
+	// asks about (programs.go), and none for an uncordoned class. Only this
+	// package's tests replace them.
+	programs []string
 
 	// detached closes once Detach runs.
 	detached   chan struct{}
@@ -131,6 +135,7 @@ func newBackend(cfg Config, class domain.RunnerBackendClass, seeder Seeder,
 	}
 	return &Backend{
 		cfg: cfg, class: class, rules: rules, seeder: seeder, held: held, launcher: launcher,
+		programs:   programsFor(cfg, class),
 		daemonPath: daemonPath, daemonDigest: daemonDigest,
 		newHost: newHostProcesses, start: startExec, startSupervisor: startSupervisorExec, newSimulator: newSimulatorHost,
 		facts: facts, detached: make(chan struct{}),

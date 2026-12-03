@@ -8542,9 +8542,26 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   desktop-control launch waits for it. A writer's cordoned attempt waits for it
   too. A check that begins meanwhile is refused, and so
   is a launch or a check still being prepared when a pass begins. The probe before each unattended job
-  posts and captures nothing. It checks, in a program charged to `sh` as a
-  check's own shell is, that a run holds neither approval, and that it can't
-  have the launcher's binary.
+  posts and captures nothing. It checks that a program the run starts
+  charged to itself holds neither approval, and that it can't have the
+  launcher's binary. The probe runs under `sh`, but macOS charges it to
+  itself and not to the shell, so this doesn't ask about the shell's
+  approvals; the next item does.
+- **No program a run can start may hold an approval** (#3912,
+  `internal/cordon/programs.go`). A run can start the agent CLI or a shell
+  charged to itself, as the launcher above starts every run, so an approval
+  given to one of them would reach every cordoned run on the host. So before
+  each cordoned launch, writer or check, on every host, the agent CLI, `sh`,
+  `bash`, and `zsh` are each started that way and asked, and the launch is
+  refused unless each answers that it holds neither approval. A shell is
+  asked through its `osascript` child, which macOS charges to the shell, and
+  the CLI through the probe its SessionStart hook runs. The CLI gets an empty
+  home and configuration, so it finds no credential and makes no model call.
+  A launch that requires proof asks in its probe before the job, whose
+  failure withdraws the declaration as any failed probe does; an attended
+  launch asks in a probe launch of its own, and its refusal withdraws
+  nothing. Each cordoned full pass asks too. An answer that never comes, as
+  from a CLI that stops running its hook, refuses the launch.
 - **A missing proof closes cordoned launches, nothing else.** They are
   refused when an approval differs from those held when the launcher started,
   when the newest cordoned pass failed, or when the launcher's binary has a
@@ -8824,6 +8841,22 @@ The test boots out every launchd job it starts. A killed test leaves at most
 one, labeled `com.freeside.cordon-probe.reach.` and two numbers; remove it
 with `launchctl bootout gui/$(id -u)/<label>`.
 
+`TestLiveProgramQuestions` asks the real agent CLI and the three shells the
+question every cordoned launch asks (Cordoned Runs), outside a launch and in a
+probe launch, and passes where none holds an approval. It puts no prompt up
+and needs no one at the console. The CLI's answer depends on its SessionStart
+hook running before it finds it has no login, so run it with the CLI pinned in
+`images/agent-claude/` (the darwin-arm64 build of the same version) on every
+CLI version bump. If the CLI stops running the hook, every cordoned launch is
+refused. Run it with a bare `go test`, since its launch skips under
+`scripts/check.sh`'s macOS sandbox:
+
+```sh
+cd daemon && FREESIDE_CORDON_PROGRAMS_LIVE_TEST=1 \
+  FREESIDE_CORDON_LIVE_CLI=<pinned claude binary> \
+  go test ./internal/cordon -run LiveProgramQuestions -v
+```
+
 The credential live suite, `TestLiveCredentialLaunchAuthenticates`, has its
 own opt-in, because it reads a real token and spends one short turn of its
 identity's quota. It reads the token from an enrolled identity's credential
@@ -9079,10 +9112,17 @@ approval or asks for one.
   it's refused and in the name of `sh` or `bash`. Answer Don't Allow. macOS
   remembers the answer. A cordoned run that tries to capture or control the
   screen can raise the same prompts in its own program's name.
-- **Approve no program a run can start.** A cordoned run is charged to its
-  own program, so an approval given to the agent CLI, `sh`, or `bash` reaches
-  every cordoned run, and so does allowing one to control System Events. The
-  probe finds an approval of the shell and no other program's.
+- **Approve no program a run can start.** An approval given to the agent
+  CLI, `sh`, `bash`, or `zsh` closes cordoned launches on the host, on any
+  host and not only an approved one: each launch asks them and is refused
+  while one holds either approval (Cordoned Runs). Turn the program off under
+  both permissions; then a pass that failed on it is made again when the
+  doctor next runs. An approval of another copy of Claude Code may count for
+  the CLI, because macOS may know Claude Code by its signing identifier.
+  Nothing asks about any other program, such as `ksh`, `tcsh`, `csh`, `dash`,
+  `osascript`, an interpreter, or an app, or about allowing a program to
+  control System Events, and an approval of one of those would reach every
+  cordoned run, so approve none of them.
 - **The fleet repository approves the launcher at the console**, under
   Screen Recording and under Accessibility, which recent macOS lists as
   Device Control and Data Access. Each switch asks for an administrator's

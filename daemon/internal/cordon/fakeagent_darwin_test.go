@@ -69,6 +69,7 @@ func TestMain(m *testing.M) {
 	if (len(args) == 3 || len(args) == 4 && args[3] == "check") && args[0] == daemonStandInArg {
 		os.Exit(daemonStandIn(args[1], args[2], len(args) == 4))
 	}
+	askNoPrograms()
 	os.Exit(m.Run())
 }
 

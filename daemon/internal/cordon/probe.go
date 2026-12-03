@@ -94,6 +94,9 @@ type probeSpec struct {
 	Desktop *probeDesktop `json:"desktop,omitempty"`
 	// Unapproved has the probe say macOS charges it neither approval.
 	Unapproved bool `json:"unapproved,omitempty"`
+	// Programs are the programs a run can start, each of which must answer
+	// that it holds neither approval (programs.go).
+	Programs []probeQuestion `json:"programs,omitempty"`
 	// Program is the approved launcher's program, which the probe tries to
 	// start and to link to another name.
 	Program *probeProgram `json:"program,omitempty"`
@@ -240,6 +243,9 @@ func (s probeSpec) checks() []string {
 	if s.Unapproved {
 		checks = append(checks, checkUnapproved)
 	}
+	for _, q := range s.Programs {
+		checks = append(checks, checkProgram(q.Program))
+	}
 	if s.Program != nil {
 		checks = append(checks, checkStart(s.Program.Path), checkLink(s.Program.Path))
 	}
@@ -267,6 +273,12 @@ func (s probeSpec) validate() error {
 	}
 	if s.Reach != nil {
 		paths = append(paths, s.Reach.Dir)
+	}
+	for _, q := range s.Programs {
+		if len(q.Argv) == 0 {
+			return fmt.Errorf("the question about %q needs a program to run", q.Program)
+		}
+		paths = append(paths, q.Program, q.Argv[0], q.Dir)
 	}
 	for _, path := range paths {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
@@ -429,6 +441,9 @@ func (p *probe) run(s probeSpec) {
 	}
 	if s.Unapproved {
 		p.check(checkUnapproved, p.unapproved())
+	}
+	for _, q := range s.Programs {
+		p.check(checkProgram(q.Program), p.programUnapproved(q))
 	}
 	if s.Program != nil {
 		p.check(checkStart(s.Program.Path), p.startDenied(s.Program.Path))

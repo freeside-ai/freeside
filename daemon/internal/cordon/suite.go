@@ -356,9 +356,10 @@ const CheckDeclaration = "declaration"
 // lasting effect: the preconditions, the secret reads, the protected
 // writes, the reserved ports, the host launcher's socket and files, the
 // daemon's SSH key and forward sockets, a control socket's connect, link,
-// and directory rename, the service, operation, and
-// preference denials, and, where the launcher holds an approval, that a run
-// holds none and can't have the launcher's program. It refuses when no recorded
+// and directory rename, the service, operation, and preference denials, that
+// no program a run can start holds an approval (programs.go), and, where the
+// launcher holds one, that a run holds none and can't have the launcher's
+// program. It refuses when no recorded
 // pass declares the class, and passes only when the declaration it began
 // under still stands at its end, so a pass that began or failed meanwhile
 // refuses the job. A failed probe withdraws the declaration, in memory and
@@ -1177,9 +1178,13 @@ func (b *Backend) runProbe(ctx context.Context, l layout, probe string, build fu
 	program := probe
 	if b.held != nil {
 		// macOS asks the owner about a refused program once and remembers the
-		// answer by its path, and the probe's is new each pass. It charges a
-		// shell's children to the shell, whose path stays. Every probe runs so,
-		// so each finds an approval the shell was given since.
+		// answer by its path, and the probe's is new each pass, so the probe
+		// runs under a shell, whose path stays. That doesn't make the probe
+		// the shell's: macOS charges a disclaimed shell's children to it only
+		// when they are Apple's, and charges the probe to itself (#3912). What
+		// the wrapper changes about the prompts hasn't been measured. The
+		// shell's own approvals are asked about with the other programs a run
+		// can start (programs.go).
 		program, args = "/bin/sh", append([]string{"-c", `"$0" "$@"; exit $?`, probe}, args...)
 	}
 	// The probe gets the launch's environment, not the agent's: it

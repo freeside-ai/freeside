@@ -302,6 +302,10 @@ func agentArgs(args []string) []string {
 //
 // Nothing in the worktree is read, run, or inspected by the daemon once the
 // agent starts; the seed runs before it.
+//
+// Before it claims anything, a cordoned launch asks the programs a run can
+// start whether one holds an approval, and is refused unless none does
+// (askBeforeJob).
 func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, error) {
 	if err := req.validate(); err != nil {
 		return LaunchResult{}, err
@@ -315,10 +319,8 @@ func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 	if err := b.approvalRefusal(b.class); err != nil {
 		return LaunchResult{}, err
 	}
-	if req.RequireProof {
-		if err := b.probeBeforeJob(ctx); err != nil {
-			return LaunchResult{}, err
-		}
+	if err := b.askBeforeJob(ctx, req.RequireProof); err != nil {
+		return LaunchResult{}, err
 	}
 	l, err := b.claimLaunch(req.RunID)
 	if err != nil {
@@ -412,6 +414,16 @@ func (b *Backend) probeBeforeJob(ctx context.Context) error {
 		return failure("declaration", "no conformance suite is attached to the backend")
 	}
 	return suite.ProbeBeforeJob(ctx)
+}
+
+// askBeforeJob runs the pre-job probe of a launch that requires proof, which
+// asks the programs a run can start among its checks, and asks them alone in a
+// probe launch of their own before one that doesn't (programRefusal).
+func (b *Backend) askBeforeJob(ctx context.Context, requireProof bool) error {
+	if requireProof {
+		return b.probeBeforeJob(ctx)
+	}
+	return b.programRefusal(ctx)
 }
 
 // claimLaunch refuses before claiming anything when the backend is
