@@ -226,7 +226,7 @@ func TestAuthAddAdoptsTheStoreEnrollCodexEnrolled(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, generation, found, err := adapters.Adoption.Enrolled(ctx, "codex-primary", domain.HarnessClientCodexCLI)
-	if err != nil || !found || generation.StoreManifestDigest != liveDigest {
+	if err != nil || !found || *generation.StoreManifestDigest != liveDigest {
 		t.Fatalf("enrolled generation = %+v, %t, %v; want the live store's digest", generation, found, err)
 	}
 	if needs, err := adapters.AuthState.NeedsCodexAuthReenrollment(ctx, "codex-primary"); err != nil || needs {

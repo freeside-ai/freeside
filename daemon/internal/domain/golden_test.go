@@ -1195,10 +1195,17 @@ func TestGolden(t *testing.T) {
 	enrollmentGeneration := domain.EnrollmentGeneration{
 		EnrollmentID: enrollment.ID, Ordinal: 3,
 		AuthStoreVolume:     "claude-owner-cli-store",
-		StoreManifestDigest: stageDigest("9"),
+		StoreManifestDigest: new(stageDigest("9")),
 		LeaseFence:          1,
 		AccountBinding:      identity.AccountBinding,
 		RecordedAt:          ts,
+	}
+	// A generation of a sign-in the Antigravity CLI holds: the daemon never
+	// reads that store, so it records no manifest digest, and no expiry.
+	cliHeldGeneration := domain.EnrollmentGeneration{
+		EnrollmentID: "enroll-google-owner-agy", Ordinal: 1,
+		AuthStoreVolume: "agy-owner-store", LeaseFence: 1,
+		AccountBinding: "acct-google-owner", RecordedAt: ts,
 	}
 	// The usage record of the pool that identity meters against. The model id
 	// is a fixture value, not a provider claim. The five-hour reading carries a
@@ -3075,6 +3082,7 @@ func TestGolden(t *testing.T) {
 		{"auth_store_read_hold", readHold},
 		{"client_enrollment", enrollment},
 		{"enrollment_generation", enrollmentGeneration},
+		{"enrollment_generation_cli_held", cliHeldGeneration},
 		{"generation_integrity_mark", generationIntegrityMark},
 		{"route_fragment", goldenRoute},
 		{"adapter_fragment", goldenAdapter},

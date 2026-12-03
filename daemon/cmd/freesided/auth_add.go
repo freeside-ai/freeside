@@ -207,9 +207,13 @@ func adoptEnrolledCodexStore(
 		"client enrollment %s over its live store and did not use the login at -input-file\n",
 		identityID, verb, adopted.Enrollment.ID)
 	generation := adopted.Generation
+	if generation.StoreManifestDigest == nil {
+		return ward.CodexAuthEnrollmentResult{}, fmt.Errorf("client enrollment %s generation %d: %w",
+			adopted.Enrollment.ID, generation.Ordinal, domain.ErrGenerationUndigested)
+	}
 	result := ward.CodexAuthEnrollmentResult{
 		AuthIdentityID: identityID, AuthStorePath: generation.AuthStoreVolume,
-		LeaseFence: generation.LeaseFence, AuthStoreDigest: generation.StoreManifestDigest,
+		LeaseFence: generation.LeaseFence, AuthStoreDigest: *generation.StoreManifestDigest,
 		EnrollmentID: adopted.Enrollment.ID,
 	}
 	if generation.TokenExpiry != nil {

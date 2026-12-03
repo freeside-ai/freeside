@@ -226,7 +226,7 @@ func TestEnrollClaudeSetupTokenAuthorsTheVolumeAndRecordsGenerationOne(t *testin
 		t.Fatalf("generations = %d, want 1", len(fx.store.generations))
 	}
 	generation := fx.store.generations[0]
-	if generation.TokenExpiry != nil || generation.StoreManifestDigest != digest ||
+	if generation.TokenExpiry != nil || *generation.StoreManifestDigest != digest ||
 		generation.LeaseFence != 7 || generation.AuthStoreVolume != fx.cfg.Volume {
 		t.Fatalf("generation = %+v", generation)
 	}

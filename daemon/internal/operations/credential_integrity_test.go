@@ -88,7 +88,7 @@ func newIntegrityDoctor(t *testing.T) *integrityDoctor {
 		},
 		Binding: domain.LeaseGenerationBinding{
 			EnrollmentID: integrityEnrollment, AuthStoreVolume: "claude-main-auth",
-			StoreManifestDigest: digest,
+			StoreManifestDigest: new(digest),
 		},
 	}
 	lease, err := adapters.Claude.Begin(ctx, identity, bootstrap, "enroll", integrityAt, integrityAt.Add(time.Minute))
@@ -97,7 +97,7 @@ func newIntegrityDoctor(t *testing.T) *integrityDoctor {
 	}
 	if _, err := adapters.Claude.AppendGeneration(ctx, domain.EnrollmentGeneration{
 		EnrollmentID: integrityEnrollment, AuthStoreVolume: "claude-main-auth",
-		StoreManifestDigest: digest, LeaseFence: lease.Fence,
+		StoreManifestDigest: new(digest), LeaseFence: lease.Fence,
 		AccountBinding: integrityAccount, RecordedAt: integrityAt,
 	}, integrityAt); err != nil {
 		t.Fatal(err)
@@ -163,7 +163,7 @@ func (d *integrityDoctor) reEnroll() {
 		}
 		if _, err := tx.AppendEnrollmentGeneration(ctx, domain.EnrollmentGeneration{
 			EnrollmentID: integrityEnrollment, AuthStoreVolume: current.AuthStoreVolume,
-			StoreManifestDigest: domain.Digest(contentaddr.Sum([]byte("new token"))),
+			StoreManifestDigest: new(domain.Digest(contentaddr.Sum([]byte("new token")))),
 			LeaseFence:          lease.Fence, AccountBinding: current.AccountBinding, RecordedAt: at,
 		}, at); err != nil {
 			return err

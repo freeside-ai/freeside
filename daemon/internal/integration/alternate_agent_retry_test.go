@@ -69,14 +69,14 @@ func (a alternateAgentIdentity) seed(t *testing.T, st *store.Store) {
 		}
 		lease, err := tx.AcquireAuthStoreMutationLeaseBound(ctx, a.identity.ID, domain.InvocationID("inv-adopt-"+string(a.identity.ID)),
 			&domain.LeaseGenerationBinding{
-				EnrollmentID: a.enrollment.ID, AuthStoreVolume: volume, StoreManifestDigest: manifest,
+				EnrollmentID: a.enrollment.ID, AuthStoreVolume: volume, StoreManifestDigest: new(manifest),
 			}, admittedAt.Add(-2*time.Minute), admittedAt.Add(10*time.Minute))
 		if err != nil {
 			return err
 		}
 		_, err = tx.AppendEnrollmentGeneration(ctx, domain.EnrollmentGeneration{
 			EnrollmentID: a.enrollment.ID, AuthStoreVolume: volume,
-			StoreManifestDigest: manifest, LeaseFence: lease.Fence,
+			StoreManifestDigest: new(manifest), LeaseFence: lease.Fence,
 			AccountBinding: a.identity.AccountBinding, RecordedAt: admittedAt.Add(-time.Minute),
 		}, admittedAt.Add(-time.Minute))
 		return err

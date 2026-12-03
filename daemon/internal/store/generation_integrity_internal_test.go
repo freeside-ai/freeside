@@ -80,7 +80,7 @@ func appendSecondGeneration(t *testing.T, s *Store) domain.EnrollmentGeneration 
 		if _, err := tx.AcquireAuthStoreMutationLeaseBound(
 			ctx, "auth-1", "inv-refresh", &domain.LeaseGenerationBinding{
 				EnrollmentID: "enroll-1", Generation: 1,
-				AuthStoreVolume: "codex-store", StoreManifestDigest: enrollmentManifest,
+				AuthStoreVolume: "codex-store", StoreManifestDigest: new(enrollmentManifest),
 			}, leaseStart.Add(3*time.Minute), leaseStart.Add(10*time.Minute)); err != nil {
 			return err
 		}

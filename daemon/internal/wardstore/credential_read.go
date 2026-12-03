@@ -202,8 +202,10 @@ func (r CredentialReader) read(
 		return ward.SetupToken{}, fmt.Errorf("credential read: %w", err)
 	}
 	// auth add records the token's hash and auth adopt the volume's tree
-	// digest, so the recorded store matches either.
-	if generation.StoreManifestDigest != seen.TokenDigest && generation.StoreManifestDigest != seen.TreeDigest {
+	// digest, so the recorded store matches either. A generation with no
+	// digest names no bytes to match, so it refuses too.
+	recorded := generation.StoreManifestDigest
+	if recorded == nil || (*recorded != seen.TokenDigest && *recorded != seen.TreeDigest) {
 		return ward.SetupToken{}, ErrCredentialReadDigestMismatch
 	}
 	return seen.Token, nil

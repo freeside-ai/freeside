@@ -394,7 +394,10 @@ func classifyIntegrity(
 	if enrollment.RefreshStrategy != domain.RefreshExternal {
 		return findings, false
 	}
-	if !slices.Contains(seen.digests, generation.StoreManifestDigest) {
+	// A generation with no digest records nothing to call healthy; observe
+	// refuses the only client whose method records none, so this is
+	// defensive.
+	if generation.StoreManifestDigest == nil || !slices.Contains(seen.digests, *generation.StoreManifestDigest) {
 		findings = append(findings, domain.CredentialIntegrityCorruption)
 	}
 	return findings, true

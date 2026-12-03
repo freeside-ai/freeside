@@ -301,14 +301,14 @@ func (f *agentAdmissionFixture) codexReviewTree(t *testing.T) ReviewRole {
 		lease, err := tx.AcquireAuthStoreMutationLeaseBound(ctx, identity.ID, "inv-adopt-codex",
 			&domain.LeaseGenerationBinding{
 				EnrollmentID: enrollment.ID, Generation: 0,
-				AuthStoreVolume: "codex-generation", StoreManifestDigest: manifest,
+				AuthStoreVolume: "codex-generation", StoreManifestDigest: new(manifest),
 			}, agentTestAt.Add(-2*time.Minute), agentTestAt.Add(10*time.Minute))
 		if err != nil {
 			return err
 		}
 		_, err = tx.AppendEnrollmentGeneration(ctx, domain.EnrollmentGeneration{
 			EnrollmentID: enrollment.ID, AuthStoreVolume: "codex-generation",
-			StoreManifestDigest: manifest, LeaseFence: lease.Fence,
+			StoreManifestDigest: new(manifest), LeaseFence: lease.Fence,
 			TokenExpiry:    new(agentTestAt.Add(48 * time.Hour)),
 			AccountBinding: identity.AccountBinding, RecordedAt: agentTestAt.Add(-time.Minute),
 		}, agentTestAt.Add(-time.Minute))

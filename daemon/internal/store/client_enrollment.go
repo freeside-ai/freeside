@@ -243,7 +243,10 @@ func (tx *ReadTx) ListClientEnrollments(
 // bootstrap append that creates generation one) and, past bootstrap, its
 // manifest digest is the newest generation's — a binding taken against
 // superseded bytes, or reused after its own append, refuses instead of
-// installing a rollback as the current generation. The entry must arrive
+// installing a rollback as the current generation. The binding carries a
+// digest exactly where the enrollment's auth method lets the daemon read the
+// store, the bootstrap append included; a CLI-held store has none, so its
+// generation ordinal alone names the store's state. The entry must arrive
 // unpersisted (ordinal zero); the store stamps the next contiguous ordinal,
 // so the history is gap-free by construction.
 func (tx *InternalTx) AppendEnrollmentGeneration(
@@ -274,6 +277,12 @@ func (tx *InternalTx) AppendEnrollmentGeneration(
 		binding.AuthStoreVolume != entry.AuthStoreVolume {
 		return fail(ErrEnrollmentLeaseBindingMismatch)
 	}
+	// The lease doesn't know the auth method, so this is where a binding's
+	// digest is held to it.
+	if (binding.StoreManifestDigest != nil) != enrollment.AuthMethod.StoreDigested() {
+		return fail(fmt.Errorf("binding manifest %s under auth method %q: %w",
+			digestOrNone(binding.StoreManifestDigest), enrollment.AuthMethod, ErrEnrollmentLeaseBindingMismatch))
+	}
 	var current int
 	if err := tx.tx.QueryRowContext(ctx, maxEnrollmentGenerationOrdinalSQL, entry.EnrollmentID).
 		Scan(&current); err != nil {
@@ -289,9 +298,10 @@ func (tx *InternalTx) AppendEnrollmentGeneration(
 		if err != nil {
 			return fail(err)
 		}
-		if binding.StoreManifestDigest != base.StoreManifestDigest {
+		if !optionalDigestEqual(binding.StoreManifestDigest, base.StoreManifestDigest) {
 			return fail(fmt.Errorf("binding manifest %s, current generation manifest %s: %w",
-				binding.StoreManifestDigest, base.StoreManifestDigest, ErrEnrollmentLeaseBindingStale))
+				digestOrNone(binding.StoreManifestDigest), digestOrNone(base.StoreManifestDigest),
+				ErrEnrollmentLeaseBindingStale))
 		}
 	}
 	stamped := entry
@@ -305,7 +315,7 @@ func (tx *InternalTx) AppendEnrollmentGeneration(
 	}
 	if _, err := tx.tx.ExecContext(ctx, insertEnrollmentGenerationSQL,
 		stamped.EnrollmentID, stamped.Ordinal, stamped.AuthStoreVolume,
-		stamped.StoreManifestDigest, stamped.LeaseFence, stamped.AccountBinding,
+		nullableDigest(stamped.StoreManifestDigest), stamped.LeaseFence, stamped.AccountBinding,
 		formatTimePtr(stamped.TokenExpiry), formatTime(stamped.RecordedAt), body); err != nil {
 		// A primary-key collision means a concurrent append won the ordinal;
 		// single-winner, fail closed like the lease paths.
@@ -359,7 +369,7 @@ func (tx *ReadTx) scanEnrollmentGeneration(
 	var (
 		ordinal        int
 		volume         string
-		manifestDigest string
+		manifestDigest sql.NullString
 		fence          int64
 		accountBinding string
 		expiry         sql.NullString
@@ -380,7 +390,7 @@ func (tx *ReadTx) scanEnrollmentGeneration(
 		(wantOrdinal != 0 && entry.Ordinal != wantOrdinal) ||
 		entry.Ordinal < 1 ||
 		entry.AuthStoreVolume != volume ||
-		string(entry.StoreManifestDigest) != manifestDigest ||
+		!optionalDigestColumnEqual(manifestDigest, entry.StoreManifestDigest) ||
 		entry.LeaseFence != fence ||
 		entry.AccountBinding != accountBinding ||
 		!optionalTimeColumnEqual(expiry, entry.TokenExpiry) ||
@@ -391,4 +401,24 @@ func (tx *ReadTx) scanEnrollmentGeneration(
 		return domain.EnrollmentGeneration{}, err
 	}
 	return entry, nil
+}
+
+// nullableDigest stores an absent digest as NULL.
+func nullableDigest(d *domain.Digest) any {
+	if d == nil {
+		return nil
+	}
+	return string(*d)
+}
+
+func optionalDigestColumnEqual(column sql.NullString, d *domain.Digest) bool {
+	return column.Valid == (d != nil) && (!column.Valid || column.String == string(*d))
+}
+
+// digestOrNone renders an optional digest for an error message.
+func digestOrNone(d *domain.Digest) string {
+	if d == nil {
+		return "none"
+	}
+	return string(*d)
 }

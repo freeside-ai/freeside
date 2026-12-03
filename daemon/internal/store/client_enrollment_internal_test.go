@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -44,7 +45,7 @@ func enrollmentEntry(fence int64) domain.EnrollmentGeneration {
 	expiry := time.Date(2026, 1, 3, 3, 4, 5, 0, time.UTC)
 	return domain.EnrollmentGeneration{
 		EnrollmentID: "enroll-1", AuthStoreVolume: "codex-store",
-		StoreManifestDigest: enrollmentManifest, LeaseFence: fence,
+		StoreManifestDigest: new(enrollmentManifest), LeaseFence: fence,
 		AccountBinding: "acct-1", TokenExpiry: &expiry,
 		RecordedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 	}
@@ -304,7 +305,7 @@ func TestAppendEnrollmentGeneration(t *testing.T) {
 		recordEnrollmentFixtures(t, s)
 		acquire(t, s, &domain.LeaseGenerationBinding{
 			EnrollmentID: "enroll-1", Generation: 0,
-			AuthStoreVolume: "codex-store", StoreManifestDigest: enrollmentManifest,
+			AuthStoreVolume: "codex-store", StoreManifestDigest: new(enrollmentManifest),
 		})
 		var stamped domain.EnrollmentGeneration
 		if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
@@ -339,7 +340,7 @@ func TestAppendEnrollmentGeneration(t *testing.T) {
 			_, err := tx.AcquireAuthStoreMutationLeaseBound(
 				ctx, "auth-1", "inv-refresh", &domain.LeaseGenerationBinding{
 					EnrollmentID: "enroll-1", Generation: 1,
-					AuthStoreVolume: "codex-store", StoreManifestDigest: enrollmentManifest,
+					AuthStoreVolume: "codex-store", StoreManifestDigest: new(enrollmentManifest),
 				}, inWindow.Add(2*time.Minute), leaseEnd)
 			return err
 		}); err != nil {
@@ -437,7 +438,7 @@ func TestAppendEnrollmentGeneration(t *testing.T) {
 		recordEnrollmentFixtures(t, s)
 		lease := acquire(t, s, &domain.LeaseGenerationBinding{
 			EnrollmentID: "enroll-1", Generation: 0,
-			AuthStoreVolume: "codex-store", StoreManifestDigest: enrollmentManifest,
+			AuthStoreVolume: "codex-store", StoreManifestDigest: new(enrollmentManifest),
 		})
 		if lease.GenerationBinding == nil {
 			t.Fatal("acquired lease carries no generation binding")
@@ -479,7 +480,7 @@ func TestAppendEnrollmentGeneration(t *testing.T) {
 		// of a store whose history holds no generation at all.
 		acquire(t, s, &domain.LeaseGenerationBinding{
 			EnrollmentID: "enroll-1", Generation: 3,
-			AuthStoreVolume: "codex-store", StoreManifestDigest: enrollmentManifest,
+			AuthStoreVolume: "codex-store", StoreManifestDigest: new(enrollmentManifest),
 		})
 		err := s.WriteInternal(ctx, func(tx *InternalTx) error {
 			_, err := tx.AppendEnrollmentGeneration(ctx, enrollmentEntry(1), inWindow)
@@ -496,7 +497,7 @@ func TestAppendEnrollmentGeneration(t *testing.T) {
 		recordEnrollmentFixtures(t, s)
 		acquire(t, s, &domain.LeaseGenerationBinding{
 			EnrollmentID: "enroll-1", Generation: 0,
-			AuthStoreVolume: "codex-store", StoreManifestDigest: enrollmentManifest,
+			AuthStoreVolume: "codex-store", StoreManifestDigest: new(enrollmentManifest),
 		})
 		if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
 			_, err := tx.AppendEnrollmentGeneration(ctx, enrollmentEntry(1), inWindow)
@@ -516,7 +517,7 @@ func TestAppendEnrollmentGeneration(t *testing.T) {
 			_, err := tx.AcquireAuthStoreMutationLeaseBound(
 				ctx, "auth-1", "inv-refresh", &domain.LeaseGenerationBinding{
 					EnrollmentID: "enroll-1", Generation: 1,
-					AuthStoreVolume: "codex-store", StoreManifestDigest: staleManifest,
+					AuthStoreVolume: "codex-store", StoreManifestDigest: new(staleManifest),
 				}, inWindow.Add(2*time.Minute), leaseEnd)
 			return err
 		}); err != nil {
@@ -537,7 +538,7 @@ func TestAppendEnrollmentGeneration(t *testing.T) {
 		recordEnrollmentFixtures(t, s)
 		acquire(t, s, &domain.LeaseGenerationBinding{
 			EnrollmentID: "enroll-1", Generation: 0,
-			AuthStoreVolume: "codex-store", StoreManifestDigest: enrollmentManifest,
+			AuthStoreVolume: "codex-store", StoreManifestDigest: new(enrollmentManifest),
 		})
 		entry := enrollmentEntry(1)
 		entry.TokenExpiry = nil
@@ -562,7 +563,7 @@ func TestBoundLeaseSurvivesRenewal(t *testing.T) {
 	start := time.Date(2026, 1, 2, 3, 2, 0, 0, time.UTC)
 	binding := &domain.LeaseGenerationBinding{
 		EnrollmentID: "enroll-1", Generation: 1,
-		AuthStoreVolume: "codex-store", StoreManifestDigest: enrollmentManifest,
+		AuthStoreVolume: "codex-store", StoreManifestDigest: new(enrollmentManifest),
 	}
 	if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
 		lease, err := tx.AcquireAuthStoreMutationLeaseBound(
@@ -576,7 +577,7 @@ func TestBoundLeaseSurvivesRenewal(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if renewed.GenerationBinding == nil || *renewed.GenerationBinding != *binding {
+		if renewed.GenerationBinding == nil || !reflect.DeepEqual(*renewed.GenerationBinding, *binding) {
 			return fmt.Errorf("renewed lease binding = %+v, want %+v",
 				renewed.GenerationBinding, binding)
 		}
@@ -592,7 +593,7 @@ func TestBoundLeaseSurvivesRenewal(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got.GenerationBinding == nil || *got.GenerationBinding != *binding {
+	if got.GenerationBinding == nil || !reflect.DeepEqual(*got.GenerationBinding, *binding) {
 		t.Fatalf("reconstructed lease binding = %+v, want %+v", got.GenerationBinding, binding)
 	}
 }

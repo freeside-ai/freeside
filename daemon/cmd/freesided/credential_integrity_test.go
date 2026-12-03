@@ -73,14 +73,14 @@ func enrollIntegrityFixture(
 	lease, err := adapters.Claude.Begin(ctx, identity, ward.EnrollmentBootstrap{
 		Enrollment: enrollment,
 		Binding: domain.LeaseGenerationBinding{
-			EnrollmentID: enrollmentID, AuthStoreVolume: locator, StoreManifestDigest: recorded,
+			EnrollmentID: enrollmentID, AuthStoreVolume: locator, StoreManifestDigest: new(recorded),
 		},
 	}, holder, integrityEnrolledAt, integrityEnrolledAt.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := adapters.Claude.AppendGeneration(ctx, domain.EnrollmentGeneration{
-		EnrollmentID: enrollmentID, AuthStoreVolume: locator, StoreManifestDigest: recorded,
+		EnrollmentID: enrollmentID, AuthStoreVolume: locator, StoreManifestDigest: new(recorded),
 		LeaseFence: lease.Fence, AccountBinding: binding,
 		TokenExpiry: expiry, RecordedAt: integrityEnrolledAt,
 	}, integrityEnrolledAt); err != nil {

@@ -399,6 +399,13 @@ var (
 		"enrollment harness client, auth method, credential mode, and provider do not pair")
 	ErrGenerationExpiryInconsistent = errors.New(
 		"enrollment generation expiry is inconsistent with its auth method")
+	ErrGenerationDigestInconsistent = errors.New(
+		"enrollment generation store manifest digest is inconsistent with its auth method")
+	// ErrGenerationUndigested refuses a use that needs the store bytes a
+	// generation recorded, such as an admission, when the generation (a
+	// CLI-held sign-in's) records no digest.
+	ErrGenerationUndigested = errors.New(
+		"enrollment generation records no store manifest digest")
 	ErrGenerationExpiryInsufficient = errors.New(
 		"enrollment generation token expiry does not cover the attempt deadline plus margin")
 	// ErrGenerationIntegrityMarked classifies the refusal of work that would

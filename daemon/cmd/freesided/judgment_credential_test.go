@@ -179,7 +179,7 @@ func (r *judgmentCredentialRig) stores(id domain.ClientEnrollmentID, value strin
 	r.volumes.set(generation.AuthStoreVolume, func() (ward.SetupTokenRead, error) {
 		return ward.SetupTokenRead{
 			Token: token, TokenDigest: domain.Digest(contentaddr.Sum([]byte(value))),
-			TreeDigest: generation.StoreManifestDigest,
+			TreeDigest: *generation.StoreManifestDigest,
 		}, nil
 	})
 }
@@ -249,7 +249,7 @@ func (r *judgmentCredentialRig) appendGeneration(enrollment domain.ClientEnrollm
 		}
 		if _, err := tx.AppendEnrollmentGeneration(ctx, domain.EnrollmentGeneration{
 			EnrollmentID: enrollment.ID, AuthStoreVolume: current.AuthStoreVolume,
-			StoreManifestDigest: digest, LeaseFence: lease.Fence,
+			StoreManifestDigest: new(digest), LeaseFence: lease.Fence,
 			AccountBinding: current.AccountBinding, TokenExpiry: current.TokenExpiry, RecordedAt: at,
 		}, at); err != nil {
 			return err
@@ -287,14 +287,14 @@ func (r *judgmentCredentialRig) enroll(
 	lease, err := adapters.Claude.Begin(ctx, identity, ward.EnrollmentBootstrap{
 		Enrollment: enrollment,
 		Binding: domain.LeaseGenerationBinding{
-			EnrollmentID: enrollment.ID, AuthStoreVolume: volume, StoreManifestDigest: recorded,
+			EnrollmentID: enrollment.ID, AuthStoreVolume: volume, StoreManifestDigest: new(recorded),
 		},
 	}, holder, at, at.Add(time.Minute))
 	if err != nil {
 		r.t.Fatal(err)
 	}
 	if _, err := adapters.Claude.AppendGeneration(ctx, domain.EnrollmentGeneration{
-		EnrollmentID: enrollment.ID, AuthStoreVolume: volume, StoreManifestDigest: recorded,
+		EnrollmentID: enrollment.ID, AuthStoreVolume: volume, StoreManifestDigest: new(recorded),
 		LeaseFence: lease.Fence, AccountBinding: enrollment.AccountBinding, RecordedAt: at,
 	}, at); err != nil {
 		r.t.Fatal(err)

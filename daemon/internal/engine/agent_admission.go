@@ -1458,13 +1458,19 @@ func selectionBinding(
 	if err != nil {
 		return domain.AdmissionAgentBinding{}, err
 	}
+	// An admission still records the digest of the store it mounts; #3947
+	// decides how a CLI-held generation, which has none, is admitted.
+	if agent.Generation.StoreManifestDigest == nil {
+		return domain.AdmissionAgentBinding{}, fmt.Errorf("enrollment %s generation %d: %w",
+			agent.Enrollment.ID, agent.Generation.Ordinal, domain.ErrGenerationUndigested)
+	}
 	model, nativeEffort := selection.LaunchValues(adapter.ClientKind)
 	source, record := agent.SelectionSource()
 	return domain.AdmissionAgentBinding{
 		AgentDigest: selection.Digest, LaunchDigest: launch.Digest, TreatmentDigest: treatment,
 		LineupRevision: lineupRevision,
 		EnrollmentID:   agent.Enrollment.ID, EnrollmentGeneration: agent.Generation.Ordinal,
-		StoreManifestDigest: agent.Generation.StoreManifestDigest,
+		StoreManifestDigest: *agent.Generation.StoreManifestDigest,
 		EffectiveEgress:     slices.Clone(egress),
 		RouteModelID:        model, NativeEffort: nativeEffort,
 		SelectionSource: source, SelectionRecordID: record,

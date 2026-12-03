@@ -91,7 +91,7 @@ func usageEngineFixtureWith(t *testing.T, cfg usageFixtureConfig) (*Engine, doma
 		lease, err := tx.AcquireAuthStoreMutationLeaseBound(ctx, identity.ID, "inv-store-usage-1",
 			&domain.LeaseGenerationBinding{
 				EnrollmentID: enrollment.ID, Generation: 0,
-				AuthStoreVolume: "codex-usage-store", StoreManifestDigest: usageTestManifest,
+				AuthStoreVolume: "codex-usage-store", StoreManifestDigest: new(usageTestManifest),
 			}, recordedAt.Add(-2*time.Minute), recordedAt.Add(10*time.Minute))
 		if err != nil {
 			return err
@@ -102,7 +102,7 @@ func usageEngineFixtureWith(t *testing.T, cfg usageFixtureConfig) (*Engine, doma
 		}
 		generation, err = tx.AppendEnrollmentGeneration(ctx, domain.EnrollmentGeneration{
 			EnrollmentID: enrollment.ID, AuthStoreVolume: "codex-usage-store",
-			StoreManifestDigest: usageTestManifest, LeaseFence: lease.Fence,
+			StoreManifestDigest: new(usageTestManifest), LeaseFence: lease.Fence,
 			AccountBinding: identity.AccountBinding, TokenExpiry: expiry, RecordedAt: recordedAt,
 		}, recordedAt.Add(-time.Minute))
 		return err
@@ -127,7 +127,7 @@ func usageEngineFixtureWith(t *testing.T, cfg usageFixtureConfig) (*Engine, doma
 		TreatmentDigest: domain.Digest("sha256:" + strings.Repeat("d", 64)), PricingRevision: "pricing-2026-01",
 		LineupRevision: domain.Digest("sha256:" + strings.Repeat("c", 64)),
 		EnrollmentID:   enrollment.ID, EnrollmentGeneration: generation.Ordinal,
-		StoreManifestDigest: generation.StoreManifestDigest,
+		StoreManifestDigest: *generation.StoreManifestDigest,
 		EffectiveEgress:     []string{"chatgpt.com"},
 	}
 	if !cfg.bound {

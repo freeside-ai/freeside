@@ -59,14 +59,14 @@ func enrollQuotaPool(t *testing.T, f failedImplementationFixture) quotaPool {
 		lease, err := tx.AcquireAuthStoreMutationLeaseBound(ctx, identity.ID, "inv-store-quota",
 			&domain.LeaseGenerationBinding{
 				EnrollmentID: enrollment.ID, AuthStoreVolume: "codex-quota-store",
-				StoreManifestDigest: usageTestManifest,
+				StoreManifestDigest: new(usageTestManifest),
 			}, at, at.Add(10*time.Minute))
 		if err != nil {
 			return err
 		}
 		generation, err := tx.AppendEnrollmentGeneration(ctx, domain.EnrollmentGeneration{
 			EnrollmentID: enrollment.ID, AuthStoreVolume: "codex-quota-store",
-			StoreManifestDigest: usageTestManifest, LeaseFence: lease.Fence,
+			StoreManifestDigest: new(usageTestManifest), LeaseFence: lease.Fence,
 			AccountBinding: identity.AccountBinding, TokenExpiry: new(at.Add(24 * time.Hour)), RecordedAt: at,
 		}, at)
 		if err != nil {

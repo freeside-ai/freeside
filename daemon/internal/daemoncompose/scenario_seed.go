@@ -396,13 +396,13 @@ func seedScenarioSubscription(
 	manifest := scenarioDigest([]byte(string(identity.ID) + " auth store"))
 	holder := domain.InvocationID("inv-scenario-adopt-" + string(identity.ID))
 	lease, err := tx.AcquireAuthStoreMutationLeaseBound(ctx, identity.ID, holder, &domain.LeaseGenerationBinding{
-		EnrollmentID: enrollment.ID, AuthStoreVolume: volume, StoreManifestDigest: manifest,
+		EnrollmentID: enrollment.ID, AuthStoreVolume: volume, StoreManifestDigest: new(manifest),
 	}, now, now.Add(time.Minute))
 	if err != nil {
 		return domain.EnrollmentGeneration{}, err
 	}
 	generation, err := tx.AppendEnrollmentGeneration(ctx, domain.EnrollmentGeneration{
-		EnrollmentID: enrollment.ID, AuthStoreVolume: volume, StoreManifestDigest: manifest,
+		EnrollmentID: enrollment.ID, AuthStoreVolume: volume, StoreManifestDigest: new(manifest),
 		LeaseFence: lease.Fence, AccountBinding: identity.AccountBinding, RecordedAt: now,
 	}, now)
 	if err != nil {

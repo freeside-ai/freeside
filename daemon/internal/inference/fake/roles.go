@@ -120,7 +120,7 @@ func (r Roles) ResolveRole(_ context.Context, role domain.RoleName) (inference.R
 		Enrollment: enrollment,
 		Generation: domain.EnrollmentGeneration{
 			EnrollmentID: enrollment.ID, Ordinal: 1, AuthStoreVolume: "fake-cred",
-			StoreManifestDigest: domain.Digest(contentaddr.Sum([]byte("fake store"))),
+			StoreManifestDigest: new(domain.Digest(contentaddr.Sum([]byte("fake store")))),
 			LeaseFence:          1, AccountBinding: enrollment.AccountBinding,
 			RecordedAt: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC),
 		},

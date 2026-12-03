@@ -22,11 +22,18 @@ func enrollment() domain.ClientEnrollment {
 	}
 }
 
+func cliHeldEnrollment() domain.ClientEnrollment {
+	e := enrollment()
+	e.HarnessClient, e.AuthMethod = domain.HarnessClientAntigravityCLI, domain.AuthMethodCLIHeld
+	e.RefreshStrategy = domain.RefreshExternal
+	return e
+}
+
 func generation() domain.EnrollmentGeneration {
 	expiry := time.Date(2026, 1, 3, 3, 4, 5, 0, time.UTC)
 	return domain.EnrollmentGeneration{
 		EnrollmentID: "enroll-1", Ordinal: 1,
-		AuthStoreVolume: "codex-store", StoreManifestDigest: manifestDigest,
+		AuthStoreVolume: "codex-store", StoreManifestDigest: new(manifestDigest),
 		LeaseFence: 1, AccountBinding: "acct-1",
 		TokenExpiry: &expiry,
 		RecordedAt:  time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
@@ -95,8 +102,12 @@ func TestEnrollmentGenerationValidate(t *testing.T) {
 		{"negative ordinal", func(g *domain.EnrollmentGeneration) { g.Ordinal = -1 }, domain.ErrNonPositive},
 		{"no volume", func(g *domain.EnrollmentGeneration) { g.AuthStoreVolume = "" }, domain.ErrEmptyField},
 		{"malformed manifest digest", func(g *domain.EnrollmentGeneration) {
-			g.StoreManifestDigest = "manifest"
+			g.StoreManifestDigest = new(domain.Digest("manifest"))
 		}, domain.ErrInvalidDigest},
+		// Whether a generation may go without a digest depends on the
+		// enrollment's auth method, which ValidateEnrollmentGenerationBinding
+		// checks.
+		{"no manifest digest", func(g *domain.EnrollmentGeneration) { g.StoreManifestDigest = nil }, nil},
 		{"zero fence", func(g *domain.EnrollmentGeneration) { g.LeaseFence = 0 }, domain.ErrNonPositive},
 		{"no account binding", func(g *domain.EnrollmentGeneration) { g.AccountBinding = "" }, domain.ErrEmptyField},
 		{"zero expiry", func(g *domain.EnrollmentGeneration) {
@@ -269,6 +280,36 @@ func TestValidateEnrollmentGenerationBinding(t *testing.T) {
 			func(g *domain.EnrollmentGeneration) { g.TokenExpiry = nil },
 			nil,
 		},
+		{
+			// The daemon never reads a CLI-held store, so its generation
+			// records no digest and no expiry.
+			"cli held without digest",
+			cliHeldEnrollment,
+			func(g *domain.EnrollmentGeneration) { g.StoreManifestDigest, g.TokenExpiry = nil, nil },
+			nil,
+		},
+		{
+			"cli held with a digest",
+			cliHeldEnrollment,
+			func(g *domain.EnrollmentGeneration) { g.TokenExpiry = nil },
+			domain.ErrGenerationDigestInconsistent,
+		},
+		{
+			"oauth without digest",
+			enrollment,
+			func(g *domain.EnrollmentGeneration) { g.StoreManifestDigest = nil },
+			domain.ErrGenerationDigestInconsistent,
+		},
+		{
+			"setup token without digest",
+			func() domain.ClientEnrollment {
+				e := enrollment()
+				e.AuthMethod = domain.AuthMethodSetupToken
+				return e
+			},
+			func(g *domain.EnrollmentGeneration) { g.StoreManifestDigest, g.TokenExpiry = nil, nil },
+			domain.ErrGenerationDigestInconsistent,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -343,6 +384,23 @@ func TestAuthMethodExpiryObservable(t *testing.T) {
 		}
 		if got := method.ExpiryObservable(); got != want {
 			t.Fatalf("%q.ExpiryObservable() = %v, want %v", method, got, want)
+		}
+	}
+}
+
+func TestAuthMethodStoreDigested(t *testing.T) {
+	cases := map[domain.AuthMethod]bool{
+		domain.AuthMethodSetupToken: true,
+		domain.AuthMethodOAuth:      true,
+		domain.AuthMethodCLIHeld:    false,
+	}
+	for _, method := range domain.AllAuthMethods {
+		want, ok := cases[method]
+		if !ok {
+			t.Fatalf("auth method %q has no digest expectation in this test", method)
+		}
+		if got := method.StoreDigested(); got != want {
+			t.Fatalf("%q.StoreDigested() = %v, want %v", method, got, want)
 		}
 	}
 }
