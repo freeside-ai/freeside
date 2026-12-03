@@ -531,8 +531,9 @@ docs/production-walkthrough.md's default (Choose The Real Run's Writers).
    check runs no rehearsal and spends no attempt. Read it again while
    there is other work to do; when it still fails 30 minutes after the
    first failure, the host stays short of memory, which is a stop.
-3. **The rehearsal:** take the template and machine-file digests, then run
-   `bash scripts/exit-root.sh --rehearse` with the proof's template
+3. **The rehearsal:** take the template, machine-file, and image-input
+   digests (`references/tracker-comment.md`, Ready For Owner Record), then
+   run `bash scripts/exit-root.sh --rehearse` with the proof's template
    (Rehearse The Real Configuration). The ready record carries these digests.
    Take them again before posting it: when one differs, the rehearsal
    doesn't count. The root is named
@@ -590,26 +591,63 @@ filed and named in the record. A `not read:` section other than `memory`
 fails no step; the record says which the proof needs and whether the host
 has it.
 
-**When it lapses.** A ready record is current for a run only while all of
-these hold:
+**When it lapses.** A ready record is current for a run only while every
+one of its surfaces is. Each surface lapses on its own, by the rules
+below, and only a lapsed surface runs again. `bash scripts/runtime-diff.sh
+--surfaces <sha> <run sha>` reports which surfaces a build move reaches,
+from the SHA each surface was proven on (the record's **Surfaces** table),
+never from the newest record's build:
 
-- The run's build SHA is the record's, or `bash scripts/runtime-diff.sh
-  <record sha> <run sha>` exits 0.
-- The template digest (its base pass's too, when it names one; with several
-  targets, the one listed for that target), the machine-file digest, and the
-  lineup equal the record's. A lineup the owner changes in the go-ahead
+- **The image and its recipe proof** lapse when that command, from the
+  build the image was proven on, prints `image: changed`, or when the
+  image-input digest differs from the record's. A lapsed image lapses the
+  lineup probe too, which ran on it.
+- **The lineup probe** lapses when the image lapses, or when the lineup,
+  the template digest (its base pass's too, when it names one; with several
+  targets, the one listed for that target), or the machine-file digest
+  differs from the record's. A lineup the owner changes in the go-ahead
   answer lapses it, and so does a specification gate they change in CLI
-  mode, because the template's policy file carries it.
+  mode, because the template's policy file carries it. A probe-only lapse
+  (the lineup, a template, or the machine file's credentials changed, and
+  the image-input digest didn't) reruns step 3 on a new root for a new
+  probe. That rerun builds the image again, and its image and recipe result
+  replace the old ones, but the record's `macos_host` rows carry forward.
+- **Each `macos_host` command,** when the proof's project is this
+  repository (`freeside-ai/freeside`), lapses when that command, from the
+  project tip the command ran from, lists it on a `macos: rerun` line.
+  There the project tip and the build both follow `main`, so this rule,
+  not the base-ref paragraph below, governs these rows. A `daemon/` change
+  usually lists `convergence run` and none of the `app` commands; one that
+  touches a path an `app` command selects, such as its daemon golden file,
+  lists that command too. For another project a build move lapses none of
+  them: they run that project's own tree, and the paragraph below lets
+  that tree move. The script always reads Freeside's own recipe, so for
+  another project read only its `image` line, never its `macos` lines or
+  its exit code. Every command lapses when the image-input digest differs,
+  since a different repository or base ref is a different tree.
+- **`freesided macverify check`** runs again from the run's build whenever
+  the build SHA differs from the one it ran on. It is read-only and takes
+  seconds.
 
-A base ref that moved in the managed project doesn't lapse it: the record
-names the tip it built, and onboarding's recipe proof checks the new one.
+A base ref that moved in the managed project doesn't lapse the image, its
+recipe proof, or the probe: the record names the tip it built, and
+onboarding's recipe proof checks the new one.
 That rests on the template and machine file leaving `repository.base_sha`
 out, as a real run's do (Rehearse Before The Operator, step 1).
-Otherwise preparation runs again. The session that finds the lapse reopens
-the preparation unit with a comment naming what changed, unticks its Units
-line, and redraws its node on each open tracker that lists it
-(docs/coordination.md, Tracking Issues, Proofs). Reopening grants no start.
-With no unit, the exit-run session prepares again within its budget.
+The fixture pass still carries to a newer build only by `runtime-diff.sh`'s
+default mode (Rehearse Before The Operator, step 1), and that pass runs the
+whole pipeline on the run's build, which is what lets the ready record stop
+depending on a `freesided` match.
+
+A lapsed surface runs again, and the session posts a new ready record that
+carries each surface that didn't lapse forward: its **Surfaces** row keeps
+the SHA it was proven on and links the record or root that proved it, so a
+later check diffs from that SHA. The session that finds the lapse reopens
+the preparation unit with a comment naming what changed and which surfaces
+it lapses, unticks its Units line, and redraws its node on each open tracker
+that lists it (docs/coordination.md, Tracking Issues, Proofs). Reopening
+grants no start. With no unit, the exit-run session prepares again within
+its budget.
 
 **A failure.** File each finding as its own issue (File Findings), and
 record the attempt on the tracker at once with the Preparation Attempt
@@ -851,8 +889,9 @@ bold; this section says what makes a pass count. Decision record:
    launches, the run may start from the newer tip only when `runtime-diff`
    carries the pass to it; the run record then names both SHAs and the
    script's verdict line. Any other result means a new pass on the new
-   tip, and it lapses the ready record too, so nothing goes to the operator
-   until the gate is open again (Prepare Without The Owner).
+   tip. The ready record lapses only by its own rules (Prepare Without The
+   Owner, When it lapses), and nothing goes to the operator until the gate
+   is open again.
    An in-run fix keeps its own rule (Run the Deputy).
 2. **The fixture reset** (**The fixture**) ran before onboarding. Before
    the reset's force-push or the issue's reopen, run `python3 -I
@@ -1422,8 +1461,9 @@ note.
   so, with no hand-back. An Exit Preparation comment carries the same
   entry.
 - **Ready record:** link it from the Configuration rehearsal row, naming
-  the run's build SHA and, when it differs from the record's, the
-  `runtime-diff` verdict (Prepare Without The Owner, When it lapses).
+  the run's build SHA and, when it differs from a surface's, the `image`
+  and `macos` lines of `runtime-diff --surfaces` from that surface's SHA
+  (Prepare Without The Owner, When it lapses).
 - **Run record** as a table: the fixture pass, each seeded pass, state root,
   clients and their commit or that no clause names a device, how the
   specification was accepted (by whom, or by policy), each campaign and attempt

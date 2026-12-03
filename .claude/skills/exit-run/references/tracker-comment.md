@@ -66,7 +66,7 @@ output.>
 
 | Step | Result |
 | --- | --- |
-| Configuration rehearsal | <link to the Ready For Owner Record this run started from (SKILL.md, Prepare Without The Owner); its build SHA and the base ref's tip it built; when the run's build SHA differs, that SHA and the `scripts/runtime-diff.sh` verdict line> |
+| Configuration rehearsal | <link to the Ready For Owner Record this run started from (SKILL.md, Prepare Without The Owner); its build SHA and the base ref's tip it built; when the run's build SHA differs from a surface's, that SHA and the `image` and `macos` lines of `scripts/runtime-diff.sh --surfaces` from the surface's SHA> |
 | Rehearsal | <fixture pass: the pass's build SHA, and when the real run started from a newer tip, that SHA and the `scripts/runtime-diff.sh` verdict line; root; settings digest; canonical issue; task and run ids; `billable_cost`; record checks, alerts raised, lease released: passed or the finding> |
 | Seeded pass, <gate> | <the mechanism and its command; build SHA; root and each difference from the rehearsal, or the scenario's name; task and run ids; the record fields that show the response; `billable_cost`> |
 | State root | <fresh or retained; onboarding profile; anything the current daemon refused; if retained, the system-health items resolved at the pairing checkpoint (id and action) and any advisory ones left open, with why> |
@@ -223,6 +223,20 @@ again in the run's checkout for the comparison:
 shasum -a 256 <machine file>
 ```
 
+The image-input digest covers only what the image builder reads from the
+template and machine file: each template's `repository` without
+`base_sha` (the base pass's too, when there is one), and the machine file's
+`settings.repository` without `base_sha`, its `exit_root.onboard_args`,
+`exit_root.repositories`, and `exit_root.rehearsal` (`builder_flags` and the
+`sources.json` render in `scripts/exit-root.sh`). A credential or lineup
+change leaves it alone, so it lapses only the lineup probe (SKILL.md, When
+it lapses). Record the three hexadecimal digests, or two with no base pass:
+
+```sh
+jq -cS '.repository // {} | del(.base_sha)' <template dir>/settings.json | shasum -a 256
+jq -cS '[(.settings.repository // {} | del(.base_sha)), .exit_root.onboard_args, .exit_root.repositories, .exit_root.rehearsal]' <machine file> | shasum -a 256
+```
+
 ```markdown
 <!-- freeside-<proof issue>-ready-for-owner:<short build sha> -->
 ## Ready For Owner: <Proof Name>
@@ -234,9 +248,10 @@ before booking, in one sentence, or leave this out.>
 <With more than one project, repeat the project rows below and the What
 Passed lines for each.>
 
-This record is current for a run while the run's build SHA is this one, or
-`bash scripts/runtime-diff.sh <this sha> <run sha>` exits 0, and the
-template digest, machine-file digest, and lineup below are unchanged.
+This record is current for a run while each surface below is (SKILL.md,
+Prepare Without The Owner, When it lapses): each lapses on its own, judged
+by `bash scripts/runtime-diff.sh --surfaces <its sha> <run sha>` from the SHA
+its row names, and by the digests and lineup below.
 
 ### What Was Rehearsed
 
@@ -246,9 +261,19 @@ template digest, machine-file digest, and lineup below are unchanged.
 | Project tip | `<owner/repo>` `<base ref>` at `<sha>` |
 | Template | <location, relative to the home directory or the repository>; sha256 `<digest>`; base `<name>` sha256 `<digest>`, or no base; with several targets, one digest for each, naming the one rehearsed |
 | Machine file | sha256 `<digest>` |
+| Image inputs | template sha256 `<digest>`; base sha256 `<digest>`, or no base; machine file sha256 `<digest>` |
 | Lineup | <each writer role's model and effort; judgment's; review's> |
 | Root | `<root name>` |
 | Attempts | <used, across reopenings> of <budget> |
+
+### Surfaces
+
+| Surface | Proven on | Evidence |
+| --- | --- | --- |
+| Image and recipe proof | build `<sha>` | <this record's root, or a link to the record that carried it> |
+| Lineup probe | build `<sha>` | <this record's root, or a link to the record that carried it> |
+| `<each macos_host argv>` | project tip `<sha>` | <this record, or a link to the record that ran it>; <none in the recipe> |
+| `freesided macverify check` | build `<sha>` | <this record, or a link>; <or the settings name no executor> |
 
 ### What Passed
 
