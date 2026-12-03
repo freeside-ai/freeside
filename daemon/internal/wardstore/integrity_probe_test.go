@@ -655,3 +655,101 @@ func TestIntegrityProbeRequiresItsDependencies(t *testing.T) {
 		t.Error("a probe with a negative hold ran")
 	}
 }
+
+// TestIntegrityProbeChecksAntigravitySignIn: an Antigravity enrollment is
+// checked through the sign-in hook alone, under the read hold, and never
+// marked; with no hook it is skipped.
+func TestIntegrityProbeChecksAntigravitySignIn(t *testing.T) {
+	const (
+		identity = domain.AuthIdentityID("agy-main")
+		volume   = "agy-main-home"
+	)
+	cause := errors.New("runtime unavailable")
+	tests := []struct {
+		name          string
+		hook          func() (ward.AntigravitySignIn, error)
+		wantSkip      wardstore.IntegritySkipReason
+		wantErr       error
+		wantChecked   bool
+		wantSignedOut bool
+	}{
+		{name: "check off", wantSkip: wardstore.IntegritySkipSignInCheckOff},
+		{
+			name:        "signed in",
+			hook:        func() (ward.AntigravitySignIn, error) { return ward.AntigravitySignedIn, nil },
+			wantChecked: true,
+		},
+		{
+			name:        "signed out",
+			hook:        func() (ward.AntigravitySignIn, error) { return ward.AntigravitySignedOut, nil },
+			wantChecked: true, wantSignedOut: true,
+		},
+		{
+			name:     "inconclusive",
+			hook:     func() (ward.AntigravitySignIn, error) { return "", ward.ErrAntigravityCheckInconclusive },
+			wantSkip: wardstore.IntegritySkipObservationFailed, wantErr: ward.ErrAntigravityCheckInconclusive,
+		},
+		{
+			name:     "check error",
+			hook:     func() (ward.AntigravitySignIn, error) { return "", cause },
+			wantSkip: wardstore.IntegritySkipObservationFailed, wantErr: cause,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newProbeRig(t)
+			id := r.enrollAntigravity(identity, volume)
+			probe := r.probe()
+			if tt.hook != nil {
+				probe.CheckAntigravitySignIn = func(_ context.Context, got string) (ward.AntigravitySignIn, error) {
+					r.observed = append(r.observed, got)
+					return tt.hook()
+				}
+			}
+			results, err := probe.Run(context.Background())
+			if err != nil {
+				t.Fatalf("probe pass = %v", err)
+			}
+			if len(results) != 1 || results[0].EnrollmentID != id {
+				t.Fatalf("results = %+v, want one for %s", results, id)
+			}
+			result := results[0]
+			if result.Skipped != tt.wantSkip || result.SignInChecked != tt.wantChecked ||
+				result.SignedOut != tt.wantSignedOut || len(result.Marks) != 0 {
+				t.Errorf("result = %+v, want skip %q, checked %v, signed out %v, no marks",
+					result, tt.wantSkip, tt.wantChecked, tt.wantSignedOut)
+			}
+			if tt.wantErr != nil && !errors.Is(result.Err, tt.wantErr) {
+				t.Errorf("result error = %v, want %v", result.Err, tt.wantErr)
+			}
+			if tt.hook != nil && !slices.Equal(r.observed, []string{volume}) {
+				t.Errorf("checked %v, want only the home %q", r.observed, volume)
+			}
+		})
+	}
+
+	// A sign-in in flight holds the identity's mutation lease, so the pass
+	// takes no read hold and never runs the CLI against a home being written.
+	t.Run("live sign-in lease", func(t *testing.T) {
+		r := newProbeRig(t)
+		id := r.enrollAntigravity(identity, volume)
+		if _, err := r.adapters.Leaser.Acquire(
+			context.Background(), identity, "re-sign-in", r.clock, r.clock.Add(time.Minute),
+		); err != nil {
+			t.Fatal(err)
+		}
+		probe := r.probe()
+		probe.CheckAntigravitySignIn = func(context.Context, string) (ward.AntigravitySignIn, error) {
+			t.Error("the sign-in check ran under a live mutation lease")
+			return ward.AntigravitySignedIn, nil
+		}
+		results, err := probe.Run(context.Background())
+		if err != nil {
+			t.Fatalf("probe pass = %v", err)
+		}
+		if len(results) != 1 || results[0].EnrollmentID != id ||
+			results[0].Skipped != wardstore.IntegritySkipMutationLeaseLive {
+			t.Errorf("results = %+v, want a mutation_lease_live skip", results)
+		}
+	})
+}
