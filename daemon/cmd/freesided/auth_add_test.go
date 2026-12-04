@@ -69,6 +69,7 @@ func antigravityAuthAddArgs(dbPath string) []string {
 		"-route", "google-antigravity", "-cost-owner", "operator",
 		"-account", "acct-fixture-0003", "-home-volume", "freeside-google-main-home",
 		"-agent-image", "example.test/agy@sha256:" + strings.Repeat("2", 64),
+		"-approve-calls", "review",
 	}
 }
 
@@ -371,15 +372,21 @@ func TestAuthAddRequiresEachClientsFlags(t *testing.T) {
 		args []string
 		want string
 	}{
-		"no client":           {without(claude, "-client"), "-client is required"},
-		"unknown client":      {append(without(claude, "-client"), "-client", "gemini"), `"gemini" is not`},
-		"antigravity account": {without(antigravity, "-account"), "-account is required"},
-		"antigravity home":    {without(antigravity, "-home-volume"), "-home-volume is required"},
-		"antigravity agent":   {without(antigravity, "-agent-image"), "-agent-image is required"},
-		"no route":            {without(claude, "-route"), "-route is required"},
-		"claude account":      {without(claude, "-account"), "-account is required"},
-		"claude volume":       {without(claude, "-auth-volume"), "-auth-volume is required"},
-		"claude agent":        {without(claude, "-agent-image"), "-agent-image is required"},
+		"no client":            {without(claude, "-client"), "-client is required"},
+		"unknown client":       {append(without(claude, "-client"), "-client", "gemini"), `"gemini" is not`},
+		"antigravity account":  {without(antigravity, "-account"), "-account is required"},
+		"antigravity home":     {without(antigravity, "-home-volume"), "-home-volume is required"},
+		"antigravity agent":    {without(antigravity, "-agent-image"), "-agent-image is required"},
+		"antigravity approval": {without(antigravity, "-approve-calls"), "-approve-calls is required"},
+		"antigravity writer kind": {
+			append(without(antigravity, "-approve-calls"), "-approve-calls", "review,writer"),
+			"unknown Antigravity call kind",
+		},
+		"claude approval": {append(claude, "-approve-calls", "review"), "applies only to antigravity_cli"},
+		"no route":        {without(claude, "-route"), "-route is required"},
+		"claude account":  {without(claude, "-account"), "-account is required"},
+		"claude volume":   {without(claude, "-auth-volume"), "-auth-volume is required"},
+		"claude agent":    {without(claude, "-agent-image"), "-agent-image is required"},
 		"tag-only claude agent": {
 			append(without(claude, "-agent-image"), "-agent-image", "example.test/agent-claude:latest"),
 			"-agent-image must be digest-pinned",
@@ -493,4 +500,23 @@ func runAuthListForTest(t *testing.T, dbPath string) authListOutput {
 		t.Fatal(err)
 	}
 	return listed
+}
+
+// TestParseAntigravityCallApproval pins the -approve-calls answers auth add
+// and auth re-enroll share: none approves nothing, a list approves its
+// kinds, and none can't join a list.
+func TestParseAntigravityCallApproval(t *testing.T) {
+	t.Parallel()
+	for value, want := range map[string][]domain.AntigravityCallKind{
+		"none":                {},
+		"review,proof_launch": {domain.AntigravityCallReview, domain.AntigravityCallProofLaunch},
+	} {
+		if got, err := parseAntigravityCallApproval(value); err != nil || !slices.Equal(got, want) {
+			t.Errorf("parse(%q) = %v, %v; want %v", value, got, err, want)
+		}
+	}
+	if _, err := parseAntigravityCallApproval("none,review"); err == nil ||
+		!strings.Contains(err.Error(), "none can't be listed with a kind") {
+		t.Errorf("parse(none,review) = %v, want the none-with-a-kind refusal", err)
+	}
 }

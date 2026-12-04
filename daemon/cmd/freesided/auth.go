@@ -23,7 +23,8 @@ import (
 // and offer documents (#2599). `auth refresh-usage` refreshes a pool's usage
 // record through the running daemon, and `auth set-collector` reassigns the
 // enrollment that collects it.
-// `auth re-enroll` signs an enrolled Antigravity CLI in again on its home.
+// `auth re-enroll` signs an enrolled Antigravity CLI in again on its home,
+// and `auth withdraw-approval` ends its standing call approval (#3946).
 // `auth seed-exhausted` is an exit-run fixture that marks a pool's window
 // exhausted.
 func runAuthMain(args []string) {
@@ -37,7 +38,7 @@ func runAuthMain(args []string) {
 
 func runAuthCommand(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: freesided auth add|adopt|check-volume|list|migrate-tree|prepare|re-enroll|refresh-usage|seed-exhausted|set-collector [flags]")
+		return errors.New("usage: freesided auth add|adopt|check-volume|list|migrate-tree|prepare|re-enroll|refresh-usage|seed-exhausted|set-collector|withdraw-approval [flags]")
 	}
 	switch args[0] {
 	case "add":
@@ -60,6 +61,8 @@ func runAuthCommand(ctx context.Context, args []string, stdin io.Reader, stdout,
 		return runAuthSeedExhaustedCommand(ctx, args[1:], stdout, stderr)
 	case "set-collector":
 		return runAuthSetCollectorCommand(ctx, args[1:], stdout, stderr)
+	case "withdraw-approval":
+		return runAuthWithdrawApprovalCommand(ctx, args[1:], stdout, stderr)
 	}
-	return fmt.Errorf("unknown auth command %q (want add, adopt, check-volume, list, migrate-tree, prepare, re-enroll, refresh-usage, seed-exhausted, or set-collector)", args[0])
+	return fmt.Errorf("unknown auth command %q (want add, adopt, check-volume, list, migrate-tree, prepare, re-enroll, refresh-usage, seed-exhausted, set-collector, or withdraw-approval)", args[0])
 }

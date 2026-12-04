@@ -40,10 +40,13 @@ type authReEnrollConfig struct {
 	AgentImage      string
 	ContainerBin    string
 	ApprovedRecipes digestSetFlag
+	CallApproval    []domain.AntigravityCallKind
 }
 
 // runAuthReEnrollCommand signs an enrolled Antigravity CLI in again on the
-// home volume it already has, and records the next generation. It refuses a
+// home volume it already has, and records the next generation with the
+// owner's new call approval; the earlier approval ends when the re-sign-in
+// begins, even if it then fails. It refuses a
 // running daemon, as auth add does: it takes the identity's mutation lease
 // and the sign-in guest writes the home a review may be reading.
 func runAuthReEnrollCommand(
@@ -78,7 +81,8 @@ func runAuthReEnrollCommand(
 		EnrollmentID:   domain.ClientEnrollmentID(cfg.AuthIdentityID + "/" + string(cfg.Client)),
 		AccountBinding: cfg.Account,
 		Runtime:        deps.attachedRuntime(cfg.ContainerBin), AgentImage: cfg.AgentImage, Terminal: terminal,
-		Store: adapters.Claude, AuthStoreLeaser: adapters.Leaser,
+		CallApproval: cfg.CallApproval,
+		Store:        adapters.Claude, AuthStoreLeaser: adapters.Leaser,
 	})
 	if err != nil {
 		if errors.Is(err, domain.ErrUnapprovedRecipe) {
@@ -93,7 +97,7 @@ func runAuthReEnrollCommand(
 
 func parseAuthReEnrollConfig(args []string, stderr io.Writer) (authReEnrollConfig, error) {
 	cfg := authReEnrollConfig{ApprovedRecipes: digestSetFlag{}}
-	var client string
+	var client, approveCalls string
 	flags := flag.NewFlagSet("freesided auth re-enroll", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&cfg.DBPath, "db", "", "SQLite database path (required)")
@@ -104,6 +108,7 @@ func parseAuthReEnrollConfig(args []string, stderr io.Writer) (authReEnrollConfi
 	flags.StringVar(&cfg.AgentImage, "agent-image", "",
 		"digest-pinned agy image the sign-in and its checks run in (required)")
 	flags.StringVar(&cfg.ContainerBin, "container-bin", "container", "Apple container CLI path")
+	flags.StringVar(&approveCalls, "approve-calls", "", approveCallsUsage)
 	flags.Var(&cfg.ApprovedRecipes, "approved-recipe", "approved verification-recipe digest (repeatable); "+
 		"a fresh store with no recipe-gated evidence needs none")
 	if err := flags.Parse(args); err != nil {
@@ -129,6 +134,10 @@ func parseAuthReEnrollConfig(args []string, stderr io.Writer) (authReEnrollConfi
 	}
 	if domain.ImageRef(cfg.AgentImage).Validate() != nil {
 		return authReEnrollConfig{}, errors.New("-agent-image must be digest-pinned")
+	}
+	var err error
+	if cfg.CallApproval, err = parseAntigravityCallApproval(approveCalls); err != nil {
+		return authReEnrollConfig{}, err
 	}
 	return cfg, nil
 }

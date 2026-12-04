@@ -4409,7 +4409,7 @@ freesided auth add \
   -db /path/to/freeside.db -client antigravity_cli \
   -auth-identity google-main -route google-antigravity -cost-owner <owner> \
   -account <label-for-the-google-account> -home-volume freeside-google-main-home \
-  -agent-image <digest-pinned-agent-agy-image>
+  -agent-image <digest-pinned-agent-agy-image> -approve-calls review,model_list
 ```
 
 `-account` is your label for the Google account, since the CLI exposes no
@@ -4436,6 +4436,31 @@ failure after the volume is created deletes it, even after a sign-in that
 succeeded; the recorded enrollment stays, and rerunning the same command
 retries it with a new sign-in.
 
+**Approve the calls no person starts.** Every Antigravity call runs on the
+account owner's own Google plan, so the daemon starts one that no person
+started only when a standing approval on the enrollment names its kind
+(#3946). `-approve-calls` gives that approval with the sign-in, and it is
+required: a comma-separated list of `review`, `model_list`,
+`usage_reading`, and `proof_launch`, or `none` for a sign-in with no
+approval. No kind implies another, and an unknown or repeated kind, or
+`none` beside a kind, refuses before the command opens the database. The
+approval is recorded in the transaction that records the sign-in's
+generation, and it covers that generation only: each such call checks,
+before any guest starts, that a live approval on the enrollment's current
+generation names its kind, and refuses with a named error otherwise. No
+call checks it yet; the units that add each call do. Signing in again ends
+the earlier approval when the re-sign-in starts, so a failed re-sign-in
+leaves none; the re-sign-in takes its own `-approve-calls`. To end the
+approval without signing in again, stop `freesided` and run:
+
+```sh
+freesided auth withdraw-approval \
+  -db /path/to/freeside.db -client antigravity_cli -auth-identity google-main
+```
+
+It prints whether an approval was live. Every later call refuses until the
+next sign-in gives a new one.
+
 **Sign in again.** When the CLI's sign-in lapses, `freesided auth
 re-enroll` signs the same account in again on the same home and records the
 next generation. It takes the identity's mutation lease, so it refuses while
@@ -4448,7 +4473,7 @@ already have changed the home, so rerun the command until it succeeds.
 freesided auth re-enroll \
   -db /path/to/freeside.db -client antigravity_cli \
   -auth-identity google-main -account <label-for-the-google-account> \
-  -agent-image <digest-pinned-agent-agy-image>
+  -agent-image <digest-pinned-agent-agy-image> -approve-calls review,model_list
 ```
 
 **Adopt a signed-in home.** `freesided auth adopt` records an Antigravity
@@ -4457,9 +4482,11 @@ of `-antigravity-auth-identity`, `-antigravity-cost-owner`,
 `-antigravity-account`, `-antigravity-home-volume`, and
 `-antigravity-route` are set. It checks that the volume exists, refuses a
 volume another identity records as its credential store, and runs no
-guest, so it proves nothing about the sign-in or the trust list. The credential-integrity
+guest, so it proves nothing about the sign-in or the trust list. Adoption
+gives no call approval, so every call no person starts refuses until the
+owner signs the home in again with `auth re-enroll`. The credential-integrity
 probe has a sign-in check for these homes, but the daemon doesn't run it
-until #3946 wires it in. The identity is a new Google identity unless one is
+yet. The identity is a new Google identity unless one is
 already recorded, and the tree patch gains no line for it. A home it can't
 adopt fails the run with no patch.
 

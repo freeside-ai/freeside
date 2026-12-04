@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"golang.org/x/term"
 
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -65,4 +67,38 @@ func reportAntigravityResult(stdout, stderr io.Writer, result ward.AntigravityEn
 	}
 	_, _ = fmt.Fprintf(stderr, "Antigravity plan tier: %s\n", result.Tier)
 	return nil
+}
+
+// approveCallsUsage is the -approve-calls flag's help, shared by the enroll
+// and re-sign-in commands.
+const approveCallsUsage = "antigravity_cli: the kinds of call the owner approves this sign-in for " +
+	"with no person behind them, comma-separated from review, model_list, usage_reading, and " +
+	"proof_launch, or none (required)"
+
+// parseAntigravityCallApproval reads -approve-calls: a comma-separated list
+// of call kinds, or none for a sign-in with no approval (#3946). The owner
+// answers explicitly, so an empty value refuses rather than defaulting,
+// and so does an unknown or repeated kind or none beside a kind.
+func parseAntigravityCallApproval(value string) ([]domain.AntigravityCallKind, error) {
+	if value == "" {
+		return nil, errors.New("-approve-calls is required: list the kinds of call to approve, or none")
+	}
+	if value == "none" {
+		return nil, nil
+	}
+	var kinds []domain.AntigravityCallKind
+	for part := range strings.SplitSeq(value, ",") {
+		if part == "none" {
+			return nil, errors.New("-approve-calls: none can't be listed with a kind")
+		}
+		kind, err := domain.ParseAntigravityCallKind(part)
+		if err != nil {
+			return nil, fmt.Errorf("-approve-calls: %w", err)
+		}
+		kinds = append(kinds, kind)
+	}
+	if err := domain.ValidateAntigravityCallKinds(kinds); err != nil {
+		return nil, fmt.Errorf("-approve-calls: %w", err)
+	}
+	return kinds, nil
 }

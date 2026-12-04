@@ -661,9 +661,15 @@ func TestBeginReSignIn(t *testing.T) {
 // volume. Its generation carries no digest: the daemon never reads the home.
 func (r *probeRig) enrollAntigravity(id domain.AuthIdentityID, volume string) domain.ClientEnrollmentID {
 	r.t.Helper()
+	identity, bootstrap := antigravityEnrollmentFixture(id, volume)
+	r.bootstrap(identity, bootstrap, nil)
+	return bootstrap.Enrollment.ID
+}
+
+func antigravityEnrollmentFixture(id domain.AuthIdentityID, volume string) (domain.AuthIdentity, ward.EnrollmentBootstrap) {
 	enrollmentID := domain.ClientEnrollmentID(string(id) + "/antigravity_cli")
 	account := "acct-" + string(id)
-	r.bootstrap(domain.AuthIdentity{
+	return domain.AuthIdentity{
 		ID: id, Provider: domain.AuthProviderGoogle, AccountBinding: account,
 		AuthStoreMutationLease: true, Enabled: true, CostOwner: "operator",
 	}, ward.EnrollmentBootstrap{
@@ -675,6 +681,83 @@ func (r *probeRig) enrollAntigravity(id domain.AuthIdentityID, volume string) do
 			AccountBinding: account,
 		},
 		Binding: domain.LeaseGenerationBinding{EnrollmentID: enrollmentID, AuthStoreVolume: volume},
-	}, nil)
-	return enrollmentID
+	}
+}
+
+// TestAntigravitySignInApproval runs the approval through the Antigravity
+// ports on a real store (#3946): the sign-in's generation and its approval
+// are recorded together or not at all, and a re-sign-in ends the earlier
+// approval when it takes the lease, so one that never appends leaves none.
+func TestAntigravitySignInApproval(t *testing.T) {
+	ctx := context.Background()
+	gate := func(r *probeRig, id domain.ClientEnrollmentID, kind domain.AntigravityCallKind) (int, error) {
+		var generation domain.EnrollmentGeneration
+		err := r.st.Read(ctx, func(tx *store.ReadTx) error {
+			var err error
+			generation, err = tx.AntigravityCallApproved(ctx, id, kind)
+			return err
+		})
+		return generation.Ordinal, err
+	}
+	enroll := func(r *probeRig, kinds ...domain.AntigravityCallKind) (domain.ClientEnrollmentID, error) {
+		identity, bootstrap := antigravityEnrollmentFixture("agy-main", "agy-main-home")
+		lease, err := r.adapters.Claude.Begin(ctx, identity, bootstrap, "enroll", r.clock, r.clock.Add(time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = r.adapters.Claude.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
+			EnrollmentID: bootstrap.Enrollment.ID, AuthStoreVolume: "agy-main-home", LeaseFence: lease.Fence,
+			AccountBinding: identity.AccountBinding, RecordedAt: r.clock,
+		}, kinds, r.clock)
+		if releaseErr := r.adapters.Leaser.Release(ctx, identity.ID, "enroll", lease.Fence, r.clock); releaseErr != nil {
+			t.Fatal(releaseErr)
+		}
+		return bootstrap.Enrollment.ID, err
+	}
+
+	t.Run("a failed approval write records no generation", func(t *testing.T) {
+		r := newProbeRig(t)
+		id, err := enroll(r, "writer")
+		if !errors.Is(err, domain.ErrAntigravityCallKindUnknown) {
+			t.Fatalf("append with a writer kind = %v, want ErrAntigravityCallKindUnknown", err)
+		}
+		if err := r.st.Read(ctx, func(tx *store.ReadTx) error {
+			_, err := tx.CurrentEnrollmentGeneration(ctx, id)
+			return err
+		}); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("current generation after a failed approval = %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("a re-sign-in ends the approval and the next one takes its own", func(t *testing.T) {
+		r := newProbeRig(t)
+		id, err := enroll(r, domain.AntigravityCallReview)
+		if err != nil {
+			t.Fatalf("enroll: %v", err)
+		}
+		if ordinal, err := gate(r, id, domain.AntigravityCallReview); err != nil || ordinal != 1 {
+			t.Fatalf("gate(review) after enrollment = %d, %v; want 1, nil", ordinal, err)
+		}
+		at := r.clock.Add(time.Hour)
+		lease, enrollment, _, err := r.adapters.Claude.BeginReSignIn(ctx, id, "re-sign-in", at, at.Add(time.Minute))
+		if err != nil {
+			t.Fatalf("BeginReSignIn: %v", err)
+		}
+		// Here a failed sign-in would stop, appending nothing.
+		if _, err := gate(r, id, domain.AntigravityCallReview); !errors.Is(err, domain.ErrAntigravityCallNotApproved) {
+			t.Fatalf("gate(review) once the re-sign-in began = %v, want ErrAntigravityCallNotApproved", err)
+		}
+		if _, err := r.adapters.Claude.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
+			EnrollmentID: id, AuthStoreVolume: "agy-main-home", LeaseFence: lease.Fence,
+			AccountBinding: enrollment.AccountBinding, RecordedAt: at,
+		}, []domain.AntigravityCallKind{domain.AntigravityCallModelList}, at); err != nil {
+			t.Fatalf("append the re-sign-in: %v", err)
+		}
+		if ordinal, err := gate(r, id, domain.AntigravityCallModelList); err != nil || ordinal != 2 {
+			t.Fatalf("gate(model_list) after the re-sign-in = %d, %v; want 2, nil", ordinal, err)
+		}
+		if _, err := gate(r, id, domain.AntigravityCallReview); !errors.Is(err, domain.ErrAntigravityCallNotApproved) {
+			t.Fatalf("gate(review) after the re-sign-in = %v, want ErrAntigravityCallNotApproved", err)
+		}
+	})
 }

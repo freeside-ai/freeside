@@ -66,8 +66,10 @@ type authAddConfig struct {
 	// Account, ContainerBin, and AgentImage (the agy image its guests run).
 	Account, AuthVolume, ContainerBin, ExporterImage, AgentImage string
 
-	// Antigravity: the home volume to create.
-	HomeVolume string
+	// Antigravity: the home volume to create, and the standing call
+	// approval the owner gives with the sign-in.
+	HomeVolume   string
+	CallApproval []domain.AntigravityCallKind
 }
 
 // runAuthAddCommand enrolls one harness client for a new or existing
@@ -156,7 +158,7 @@ func runAuthAddCommand(
 			AuthIdentityID: identityID, EnrollmentID: enrollmentID,
 			Route: cfg.Route, CostOwner: cfg.CostOwner, AccountBinding: cfg.Account,
 			Volume: cfg.HomeVolume, Runtime: deps.attachedRuntime(cfg.ContainerBin),
-			AgentImage: cfg.AgentImage, Terminal: terminal,
+			AgentImage: cfg.AgentImage, Terminal: terminal, CallApproval: cfg.CallApproval,
 			Store: adapters.Claude, AuthStoreLeaser: adapters.Leaser,
 		})
 		if err == nil {
@@ -247,7 +249,7 @@ func adoptEnrolledCodexStore(
 
 func parseAuthAddConfig(args []string, stderr io.Writer) (authAddConfig, error) {
 	cfg := authAddConfig{ApprovedRecipes: digestSetFlag{}}
-	var client string
+	var client, approveCalls string
 	flags := flag.NewFlagSet("freesided auth add", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&cfg.DBPath, "db", "", "SQLite database path (required)")
@@ -269,6 +271,7 @@ func parseAuthAddConfig(args []string, stderr io.Writer) (authAddConfig, error) 
 			"antigravity_cli: operator's label for the Google account that signs in")
 	flags.StringVar(&cfg.AuthVolume, "auth-volume", "", "claude_code: credential volume to create")
 	flags.StringVar(&cfg.HomeVolume, "home-volume", "", "antigravity_cli: home volume to create for the CLI's sign-in")
+	flags.StringVar(&approveCalls, "approve-calls", "", approveCallsUsage)
 	flags.StringVar(&cfg.ContainerBin, "container-bin", "container", "Apple container CLI path")
 	flags.StringVar(&cfg.ExporterImage, "exporter-image", "", "claude_code: digest-pinned exporter image")
 	flags.StringVar(&cfg.AgentImage, "agent-image", "",
@@ -319,6 +322,16 @@ func parseAuthAddConfig(args []string, stderr io.Writer) (authAddConfig, error) 
 	}
 	if cfg.AgentImage != "" && domain.ImageRef(cfg.AgentImage).Validate() != nil {
 		return authAddConfig{}, errors.New("-agent-image must be digest-pinned")
+	}
+	if cfg.Client != domain.HarnessClientAntigravityCLI {
+		if approveCalls != "" {
+			return authAddConfig{}, fmt.Errorf("-approve-calls applies only to antigravity_cli, not %s", client)
+		}
+		return cfg, nil
+	}
+	var err error
+	if cfg.CallApproval, err = parseAntigravityCallApproval(approveCalls); err != nil {
+		return authAddConfig{}, err
 	}
 	return cfg, nil
 }

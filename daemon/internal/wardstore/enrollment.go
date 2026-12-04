@@ -183,7 +183,9 @@ func (a *ClaudeEnrollment) Begin(
 // any enrollment whose method lets the daemon read its store refuses, and
 // such a store is re-enrolled through its own path. A live read hold
 // refuses the lease, which keeps a sign-in away from every reader of the
-// home. The lease is daemon-internal, so no revision is bumped.
+// home. It also ends the enrollment's standing Antigravity call approval in
+// the same transaction (#3946). The lease is daemon-internal, so no revision
+// is bumped.
 func (a *ClaudeEnrollment) BeginReSignIn(
 	ctx context.Context, enrollmentID domain.ClientEnrollmentID, holder domain.InvocationID, now, expiresAt time.Time,
 ) (domain.AuthStoreMutationLease, domain.ClientEnrollment, domain.EnrollmentGeneration, error) {
@@ -214,7 +216,11 @@ func (a *ClaudeEnrollment) BeginReSignIn(
 		if !lease.AcquiredAt.Equal(now) || !lease.ExpiresAt.Equal(expiresAt) {
 			return errors.New("begin Antigravity re-sign-in: acquisition converged on an existing lease window")
 		}
-		return nil
+		// The sign-in may change the home even when it fails, so the
+		// approval the earlier sign-in gave ends here, with the lease, and
+		// only the new sign-in's own approval follows it.
+		_, err = tx.EndAntigravityCallApproval(ctx, enrollment.ID, now)
+		return err
 	})
 	if err != nil {
 		return domain.AuthStoreMutationLease{}, domain.ClientEnrollment{}, domain.EnrollmentGeneration{}, err
@@ -231,6 +237,30 @@ func (a *ClaudeEnrollment) AppendGeneration(
 		var err error
 		stamped, err = tx.AppendEnrollmentGeneration(ctx, generation, now)
 		return err
+	})
+	return stamped, err
+}
+
+// AppendSignedInGeneration records an Antigravity sign-in's generation and,
+// when kinds names any, the standing call approval the owner gave at that
+// sign-in, in one transaction: a failure records neither, and no generation
+// is ever current with an approval it wasn't given at (#3946). An empty
+// kinds records the generation with no approval.
+func (a *ClaudeEnrollment) AppendSignedInGeneration(
+	ctx context.Context, generation domain.EnrollmentGeneration, kinds []domain.AntigravityCallKind, now time.Time,
+) (domain.EnrollmentGeneration, error) {
+	var stamped domain.EnrollmentGeneration
+	err := a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		var err error
+		if stamped, err = tx.AppendEnrollmentGeneration(ctx, generation, now); err != nil {
+			return err
+		}
+		if len(kinds) == 0 {
+			return nil
+		}
+		return tx.RecordAntigravityCallApproval(ctx, domain.AntigravityCallApproval{
+			EnrollmentID: stamped.EnrollmentID, Generation: stamped.Ordinal, Kinds: kinds, ApprovedAt: now,
+		})
 	})
 	return stamped, err
 }
