@@ -6,8 +6,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -986,5 +988,128 @@ func TestImportReviewGuideSharingADigestFailsClosed(t *testing.T) {
 	if !errors.Is(err, ErrEvidenceInvalid) || !strings.Contains(err.Error(), export.SummaryEvidenceLabel) ||
 		len(res.Claims) != 0 {
 		t.Fatalf("Import = %+v, %v; want ErrEvidenceInvalid naming the summary", res, err)
+	}
+}
+
+func TestLoadEvidenceManifestRejectsAPlantedSymlinkOrFIFO(t *testing.T) {
+	t.Parallel()
+	valid, err := evidenceManifest(evidenceEntry("shot", "image/png", pngContent)).Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plant := map[string]func(t *testing.T, at string){
+		"symlink": func(t *testing.T, at string) {
+			real := filepath.Join(t.TempDir(), "real.json")
+			if err := os.WriteFile(real, valid, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(real, at); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"fifo": func(t *testing.T, at string) {
+			if err := syscall.Mkfifo(at, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, plantAt := range plant {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			plantAt(t, filepath.Join(dir, export.EvidenceFilename))
+			_, present, err := loadEvidenceManifest(dir, Policy{}.withDefaults())
+			if !errors.Is(err, ErrEvidenceUnreadable) || present {
+				t.Fatalf("loadEvidenceManifest = present %v, %v; want ErrEvidenceUnreadable", present, err)
+			}
+		})
+	}
+}
+
+func TestMapEvidenceMediaTypeCoversExactlyTheAllowSet(t *testing.T) {
+	t.Parallel()
+	allowed := []string{"application/jsonl", "application/json", "text/markdown"}
+	for mediaType := range evidenceMediaMagic {
+		allowed = append(allowed, mediaType)
+	}
+	seen := map[domain.EvidenceMediaType]string{}
+	for _, mediaType := range allowed {
+		mapped, err := mapEvidenceMediaType(mediaType)
+		if err != nil {
+			t.Errorf("allowed media type %q does not map: %v", mediaType, err)
+			continue
+		}
+		if !slices.Contains(domain.AllEvidenceMediaTypes, mapped) {
+			t.Errorf("%q mapped to unregistered %q", mediaType, mapped)
+		}
+		if prior, dup := seen[mapped]; dup {
+			t.Errorf("%q and %q both map to %q", prior, mediaType, mapped)
+		}
+		seen[mapped] = mediaType
+	}
+	for _, mediaType := range []string{"image/svg+xml", "text/plain", "application/zip", ""} {
+		if _, err := mapEvidenceMediaType(mediaType); !errors.Is(err, ErrEvidenceMediaMismatch) {
+			t.Errorf("mapEvidenceMediaType(%q) = %v, want ErrEvidenceMediaMismatch", mediaType, err)
+		}
+	}
+}
+
+func TestImportSnapshotsADigestSharedByBothChannelsSeparately(t *testing.T) {
+	t.Parallel()
+	clone, base, handoff := evidenceFixture(t, map[string]string{"a.txt": "new\n", "shared.dat": pngContent})
+	writeEvidence(t, handoff, rawEvidenceJSON(t, evidenceManifest(evidenceEntry("shot", "image/png", pngContent))), blobFor(pngContent))
+	res, err := Import(t.Context(), handoff, clone, testImportOptions(base))
+	if err != nil {
+		t.Fatalf("Import with one digest in both channels: %v", err)
+	}
+	if res.CommitSHA == "" || len(res.Claims) != 1 {
+		t.Fatalf("result = %+v, want a commit and one claim", res)
+	}
+}
+
+func TestImportReviewGuideKeepsTheRawScanLocatedFinding(t *testing.T) {
+	t.Parallel()
+	g := reviewGuideFixture()
+	g["notes"] = "Token: ghp_" + strings.Repeat("A", 36)
+	content := marshalGuide(t, g)
+	res, err := importReviewGuide(t, reviewGuideEntry(content), content, false)
+	if err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	if len(res.Findings) != 1 || strings.HasPrefix(res.Findings[0].Detail, "decoded review-guide string") {
+		t.Fatalf("findings = %+v, want the raw scan's located finding", res.Findings)
+	}
+}
+
+func TestResultOmitsANilReviewGuideNotice(t *testing.T) {
+	t.Parallel()
+	body, err := json.Marshal(Result{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(body), "review_guide_notice") {
+		t.Fatalf("result JSON %s carries review_guide_notice", body)
+	}
+}
+
+func TestImportReviewGuideBindsTheCommitAPlanBuilt(t *testing.T) {
+	t.Parallel()
+	content := marshalGuide(t, reviewGuideFixture())
+	clone, base, handoff := evidenceFixture(t, map[string]string{
+		"a.txt":                   "new\n",
+		export.CommitPlanFilename: `{"version":"freeside.commit-plan/v1","groups":[{"name":"x","message":"Update a","remainder":true}]}`,
+	})
+	writeEvidence(t, handoff, rawEvidenceJSON(t, evidenceManifest(reviewGuideEntry(content))), blobFor(content))
+	opts := testImportOptions(base)
+	opts.Policy.CommitPlan = domain.CommitPlanPlanPreferred
+	res, err := Import(t.Context(), handoff, clone, opts)
+	if err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	if res.CommitSHA == "" || res.CommitPlanNotice != nil || len(res.Claims) != 1 {
+		t.Fatalf("result = %+v, want a plan-built commit with one claim", res)
+	}
+	if p := res.Claims[0].Provenance; p.HeadBinding != domain.HeadBound || p.SourceHeadSHA != res.CommitSHA {
+		t.Fatalf("guide claim provenance = %+v, want head_bound at %s", p, res.CommitSHA)
 	}
 }

@@ -26,8 +26,7 @@ const (
 	// built to exceed the caps).
 	FindingBlobOmitted FindingKind = "blob_omitted"
 	// FindingAutomationControlPath records a change touching an
-	// automation-control path (§5.5): CI executes those with implicit
-	// GITHUB_TOKEN and OIDC authority even when no secret is named.
+	// automation-control path (§5.5).
 	FindingAutomationControlPath FindingKind = "automation_control_path"
 	// FindingReviewerInstructionPath records a change touching a
 	// reviewer-instruction path (§5.8). Detection is mandatory, but the

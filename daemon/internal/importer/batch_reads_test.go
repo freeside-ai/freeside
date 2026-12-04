@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
@@ -309,4 +310,84 @@ func hasFinding(res Result, kind FindingKind, path string) bool {
 		}
 	}
 	return false
+}
+
+func TestOpenBlobRefusesATagObject(t *testing.T) {
+	t.Parallel()
+	checkout, base := initBaseRepo(t, map[string]string{"a.txt": "base\n"})
+	rungit(t, checkout, "tag", "-a", "blob-tag", "-m", "tag", rungit(t, checkout, "rev-parse", base+":a.txt"))
+	tag := rungit(t, checkout, "rev-parse", "blob-tag")
+	g := newTestRunner(t, checkout, testImportOptions(base))
+	if _, err := g.blobContent(t.Context(), tag); !isNotABlob(err) {
+		t.Fatalf("blobContent(tag) = %v, want a not-a-blob refusal", err)
+	}
+	fresh := newTestRunner(t, checkout, testImportOptions(base))
+	if _, _, err := fresh.blobDigest(t.Context(), tag); !isNotABlob(err) {
+		t.Fatalf("blobDigest(tag) = %v, want a not-a-blob refusal", err)
+	}
+}
+
+func TestBuildCommitKeepsTheMessageOffGitArgv(t *testing.T) {
+	t.Parallel()
+	checkout, base := initBaseRepo(t, map[string]string{"a.txt": "old\n"})
+	handoff := buildHandoff(t, []blobSpec{{path: "a.txt", content: "new\n"}})
+	blobs, err := verifyBlobsForTest(t, handoff, loadFixtureManifest(t, handoff), Policy{}.withDefaults())
+	if err != nil {
+		t.Fatalf("verifyBlobs: %v", err)
+	}
+	git := newGitLog(t)
+	opts := git.options(base)
+	opts.CommitMessage = "argv-canary-7f3c"
+	g := newTestRunner(t, checkout, opts)
+	_, commit, err := buildCommit(t.Context(), g, opts, []plannedChange{plannedFromHandoff(t, blobs, ChangeModified, "a.txt", "new\n")})
+	if err != nil {
+		t.Fatalf("buildCommit: %v", err)
+	}
+	if got := rungit(t, checkout, "log", "-1", "--format=%B", commit); got != opts.CommitMessage {
+		t.Fatalf("commit message = %q, want %q", got, opts.CommitMessage)
+	}
+	for _, call := range git.calls(t) {
+		if strings.Contains(call, opts.CommitMessage) {
+			t.Fatalf("git argv carried the commit message: %q", call)
+		}
+	}
+}
+
+func TestImportLeavesNoBatchReaderRunning(t *testing.T) {
+	t.Parallel()
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if realGit, err = filepath.Abs(realGit); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	wrapper, log := filepath.Join(dir, "git"), filepath.Join(dir, "pids")
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$$\" >> '%s'\nexec '%s' \"$@\"\n", log, realGit)
+	execfixture.Write(t, wrapper, []byte(script), 0o700)
+	checkout, base := initBaseRepo(t, map[string]string{"a.txt": "old\n", "b.txt": "same\n"})
+	handoff := buildHandoff(t, []blobSpec{{path: "a.txt", content: "new\n"}, {path: "b.txt", content: "same\n"}})
+	opts := testImportOptions(base)
+	opts.GitPath = wrapper
+	if _, err := Import(t.Context(), handoff, cloneNoCheckout(t, checkout), opts); err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	body, err := os.ReadFile(log) //nolint:gosec // G304: PID log under the test's own temp directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	pids := strings.Fields(string(body))
+	if len(pids) == 0 {
+		t.Fatal("no git process recorded")
+	}
+	for _, field := range pids {
+		pid, err := strconv.Atoi(field)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+			t.Errorf("git process %d still exists after Import returned: %v", pid, err)
+		}
+	}
 }

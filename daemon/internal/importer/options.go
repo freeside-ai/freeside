@@ -332,9 +332,7 @@ func (o Options) validate() error {
 }
 
 // ValidatePathPatterns compiles every slash-separated importer glob without
-// applying it. Production composition uses it before a writer starts, so a
-// malformed operator allowlist cannot strand a finished export in a
-// permanently retrying import phase.
+// applying it.
 func ValidatePathPatterns(patterns []string) error {
 	for _, pattern := range patterns {
 		if err := pathfold.ValidGlob(pattern); err != nil {

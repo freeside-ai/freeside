@@ -47,6 +47,13 @@
 // invalid_path entry, a needed-but-omitted blob, or a commit-plan secret
 // (FindingKind.blocksCommit is the dispatch).
 //
+// Two facts from outside the package shape the policy. CI runs a changed
+// automation-control path with implicit GITHUB_TOKEN and OIDC authority even
+// when the change names no secret, so the path itself is the finding.
+// Production composition calls ValidatePathPatterns on the operator's
+// allowlist before a writer starts, so a malformed glob fails there instead of
+// stranding a finished export in an import that retries forever.
+//
 // Layout, by concept:
 //
 //   - errors.go   fail-closed sentinels

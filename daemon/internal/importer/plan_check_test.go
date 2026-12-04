@@ -1,7 +1,9 @@
 package importer
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -445,5 +447,58 @@ func TestCheckCommitPlanAllowsHeadPastBaseAndRefusesIntakeErrors(t *testing.T) {
 	res, err = CheckCommitPlan(t.Context(), handoff, clone, Options{BaseSHA: base})
 	if err != nil || res.Honored || len(res.Problems) != 1 || res.Problems[0].Code != PlanProblemHandoffRefused {
 		t.Fatalf("intake refusal = %+v, %v; want handoff_refused", res, err)
+	}
+}
+
+func TestCheckCommitPlanLeavesTheRepositoryUnchanged(t *testing.T) {
+	t.Parallel()
+	repo, base := initBaseRepo(t, map[string]string{"a.txt": "old\n"})
+	clone := cloneAtBase(t, repo)
+	workspace := writeWorkspaceFiles(t, map[string]string{"a.txt": "new\n", "b.txt": "added\n"})
+	plan := []byte(`{"version":"freeside.commit-plan/v1","groups":[{"name":"all","message":"Update a","remainder":true}]}`)
+	if err := os.WriteFile(filepath.Join(workspace, export.CommitPlanFilename), plan, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	handoff := exportWorkspace(t, workspace)
+	state := func() string {
+		return rungit(t, clone, "for-each-ref") + "\n" + rungit(t, clone, "count-objects", "-v") + "\n" +
+			rungit(t, clone, "status", "--porcelain", "--ignored") + "\n" + rungit(t, clone, "rev-parse", "HEAD")
+	}
+	before := state()
+	res, err := CheckCommitPlan(t.Context(), handoff, clone, Options{BaseSHA: base})
+	if err != nil || !res.Honored {
+		t.Fatalf("CheckCommitPlan = %+v, %v; want honored", res, err)
+	}
+	if after := state(); after != before {
+		t.Fatalf("CheckCommitPlan changed the repository:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+}
+
+func TestCheckCommitPlanReturnsOperationalFailuresAsErrors(t *testing.T) {
+	t.Parallel()
+	repo, base := initBaseRepo(t, map[string]string{"a.txt": "old\n"})
+	workspace := writeWorkspaceFiles(t, map[string]string{"a.txt": "new\n"})
+	handoff := exportWorkspace(t, workspace)
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	for name, tc := range map[string]struct {
+		ctx     context.Context
+		opts    Options
+		notRepo bool
+		want    error
+	}{
+		"missing base":     {t.Context(), Options{BaseSHA: strings.Repeat("e", len(base))}, false, ErrBaseMismatch},
+		"invalid options":  {t.Context(), Options{}, false, ErrInvalidOptions},
+		"canceled":         {canceled, Options{BaseSHA: base}, false, nil},
+		"not a repository": {t.Context(), Options{BaseSHA: base}, true, nil},
+	} {
+		dir := cloneAtBase(t, repo)
+		if tc.notRepo {
+			dir = t.TempDir()
+		}
+		res, err := CheckCommitPlan(tc.ctx, handoff, dir, tc.opts)
+		if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) || res.Honored || len(res.Problems) != 0 {
+			t.Errorf("%s: CheckCommitPlan = %+v, %v; want an error and no handoff problem", name, res, err)
+		}
 	}
 }

@@ -248,3 +248,20 @@ func TestManifestEntryCountCaseInsensitive(t *testing.T) {
 		t.Error("1 entry must not exceed cap 1")
 	}
 }
+
+func TestManifestEntryCountSkipsANonArrayEntriesValue(t *testing.T) {
+	t.Parallel()
+	body := []byte(`{"entries":{"a":[{},{}]},"Entries":[{},{}]}`)
+	if !manifestEntryCountExceeds(body, 1) {
+		t.Fatal("a non-array entries value hid a later over-cap entries array")
+	}
+}
+
+func TestCapPathsCountsAnInvalidPathByItsHexLength(t *testing.T) {
+	t.Parallel()
+	pol := Policy{MaxPathBytes: 8}.withDefaults()
+	m := export.Manifest{Entries: []export.Entry{{Kind: export.EntryInvalidPath, PathHex: strings.Repeat("ff", 5)}}}
+	if err := capPaths(m, pol); !errors.Is(err, ErrManifestTooLarge) {
+		t.Fatalf("capPaths = %v, want %v", err, ErrManifestTooLarge)
+	}
+}

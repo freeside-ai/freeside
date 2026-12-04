@@ -1,6 +1,11 @@
 package importer
 
-import "testing"
+import (
+	"errors"
+	"testing"
+
+	"github.com/freeside-ai/freeside/daemon/internal/export"
+)
 
 // TestUnderAnyOpaque pins the round-9 P2 rewrite: suppression keys on a
 // base path's own ancestors (O(depth)), and a prefix collision (opaque
@@ -28,5 +33,19 @@ func TestUnderAnyOpaque(t *testing.T) {
 	}
 	if underAnyOpaque(map[string]struct{}{}, "a/b/c") {
 		t.Error("empty opaque set must suppress nothing")
+	}
+}
+
+func TestDeriveRegularRefusesASHA1MatchWithBaseThatDiffersBySHA256(t *testing.T) {
+	t.Parallel()
+	checkout, base := initBaseRepo(t, map[string]string{"a.txt": "base\n"})
+	g := newTestRunner(t, checkout, testImportOptions(base))
+	baseOID := rungit(t, checkout, "rev-parse", base+":a.txt")
+	mode, size, digest := "0644", int64(len("forged\n")), sha256Digest("forged\n")
+	entry := export.Entry{Path: "a.txt", Kind: export.EntryRegular, Mode: &mode, Size: &size, Digest: &digest}
+	blobs := map[export.Digest]blobInfo{digest: {size: size, gitOID: baseOID}}
+	_, _, err := deriveRegular(t.Context(), g, map[string]treeEntry{"a.txt": {mode: "100644", oid: baseOID}}, entry, blobs)
+	if !errors.Is(err, ErrDigestMismatch) {
+		t.Fatalf("deriveRegular = %v, want ErrDigestMismatch for a SHA-1 match whose bytes differ", err)
 	}
 }

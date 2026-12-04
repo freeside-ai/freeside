@@ -546,3 +546,64 @@ func TestIgnoreMatcherRefusesPathspecMagic(t *testing.T) {
 		}
 	}
 }
+
+func TestIgnoreMatcherJudgesASymlinkByItsNameNotItsTarget(t *testing.T) {
+	t.Parallel()
+	rules := "sub/\n"
+	files := map[string]string{".gitignore": rules, "a.txt": "old"}
+	checkout, base := initBaseRepo(t, files)
+	target := "a-directory/"
+	entries := []export.Entry{
+		regularEntryFor(".gitignore", rules, false),
+		regularEntryFor("a.txt", "new", false),
+		{Path: "sub", Kind: export.EntrySymlink, Target: &target},
+	}
+	result, err := Import(t.Context(), handoffFromEntries(t, entries, rules, "new"), cloneAtBase(t, checkout), testImportOptions(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.CommitSHA != "" || !slices.ContainsFunc(result.Findings, func(f Finding) bool { return f.Kind == FindingNonRegularChange && f.Path == "sub" }) {
+		t.Fatalf("a directory-only rule excluded a symlink: %+v", result)
+	}
+}
+
+func TestMaterializeCandidateDirectoryRefusesGitMetadata(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for _, name := range []string{"vendor/.git", ".git/hooks", "a/GIT~1"} {
+		if err := materializeCandidateDirectory(root, name, Policy{}.withDefaults()); !errors.Is(err, ErrUnsupportedRepo) {
+			t.Errorf("materializeCandidateDirectory(%q) = %v, want %v", name, err, ErrUnsupportedRepo)
+		}
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("root holds %v (err %v), want nothing created", entries, err)
+	}
+}
+
+func TestSelectIgnoreRulesSkipsASymlinkGitignore(t *testing.T) {
+	t.Parallel()
+	base := map[string]treeEntry{
+		".gitignore":     {mode: "120000"},
+		"src/.gitignore": {mode: "100644"},
+	}
+	got := selectIgnoreRules(base, map[string]bool{"src/out.js": true})
+	if !slices.Equal(got, []string{"src/.gitignore"}) {
+		t.Fatalf("rules = %q, want only the regular src/.gitignore", got)
+	}
+}
+
+func TestDecodeIgnoredAdditionsRefusesARuleOutsideTheAncestors(t *testing.T) {
+	t.Parallel()
+	rules := []string{".gitignore", "app/.gitignore"}
+	eligible := map[string]bool{"lib/out.js": true, "x/out.js": true, "y/out.js": true}
+	out := "app/.gitignore\x001\x00*.js\x00lib/out.js\x00" + "App/.gitignore\x001\x00*.js\x00x/out.js\x00" +
+		"y/.gitignore\x001\x00*.js\x00y/out.js\x00"
+	got, err := decodeIgnoredAdditions([]byte(out), eligible, rules)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("ignored = %v, want none", got)
+	}
+}
