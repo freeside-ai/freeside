@@ -60,9 +60,11 @@ func TranslateEffort(client HarnessClientKind, effort EffortLevel) (EffortTransl
 		}
 		return EffortTranslation{Requested: effort, Native: native}, nil
 	case HarnessClientAntigravityCLI:
-		// Antigravity names its effort inside the model id, and no table
-		// maps a requested level to one yet.
-		return EffortTranslation{}, fmt.Errorf("antigravity_cli effort %q: %w", effort, ErrEffortUntranslatable)
+		native, ok := antigravityCLINativeEffort(effort)
+		if !ok {
+			return EffortTranslation{}, fmt.Errorf("antigravity_cli effort %q: %w", effort, ErrEffortUntranslatable)
+		}
+		return EffortTranslation{Requested: effort, Native: native}, nil
 	}
 	return EffortTranslation{}, fmt.Errorf("harness client %q: %w", client, ErrInvalidHarnessClientKind)
 }
@@ -130,6 +132,32 @@ func CodexCLISendableEfforts() []EffortLevel {
 	var sendable []EffortLevel
 	for _, effort := range AllEffortLevels {
 		if _, ok := codexCLINativeEffort(effort); ok {
+			sendable = append(sendable, effort)
+		}
+	}
+	return sendable
+}
+
+func antigravityCLINativeEffort(effort EffortLevel) (string, bool) {
+	switch effort {
+	case EffortHarnessDefault:
+		return "", true
+	case EffortLow:
+		return "low", true
+	case EffortMedium:
+		return "medium", true
+	case EffortHigh:
+		return "high", true
+	case EffortMax:
+		return "xhigh", true
+	}
+	return "", false
+}
+
+func AntigravityCLISendableEfforts() []EffortLevel {
+	var sendable []EffortLevel
+	for _, effort := range AllEffortLevels {
+		if _, ok := antigravityCLINativeEffort(effort); ok {
 			sendable = append(sendable, effort)
 		}
 	}
