@@ -896,6 +896,13 @@ lists only the names resolved against it. All under `daemon/`:
   registry set that gate bounds each repository's upkeep rebuild with),
   and `internal/projectimage/preparation_gate.go` (re-gates a decoded
   preparation command before it reaches the root launch argv).
+  The Antigravity call approval joins them, since it decides which calls
+  the daemon starts on the owner's Google plan with no person behind them:
+  `internal/domain/antigravity_call_approval.go` (the call kinds and the
+  approval's rules) and `internal/store/antigravity_call_approval.go`
+  (records the approval with its sign-in, ends it, and the gate that
+  re-checks it against the enrollment's current generation before each
+  call).
   The review dispute joins them, since it decides which findings Freeside
   routes and replies to on GitHub without a person:
   `internal/domain/review_dispute.go` and
