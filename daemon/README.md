@@ -699,8 +699,7 @@ only lowers Go's default (GOMAXPROCS) and leaves an explicit `-parallel` on
 the command line alone, detected with `flag.Visit` rather than by comparing
 the value with the default. `internal/store/main_test.go` is the worked
 example: modernc's libc serializes every allocation under one mutex, so store
-tests slow down as parallelism rises, and its doc comment names the lock and
-the measurements behind the cap.
+tests slow down as parallelism rises.
 
 **Repository templates.** Use `repotemplate.Cache[M].Copy` from
 `internal/repotemplate` for repeated small git fixtures. Each key builds once
@@ -898,8 +897,8 @@ still right.
   (`TestTemplateDatabaseIsCompleteAndSeedsIndependentEpochs`),
   `internal/gitenv`'s decoy tests, and `internal/golden` (`TestAssert`).
 - **Kill matrices and loops over every enum member.** When several rows
-  reach the same state, keep one row per distinct state and say in a comment
-  which state each reaches. `TestFollowUpFilerSurvivesAKillInEveryDurableState`
+  reach the same state, keep one row per distinct state and name each row for
+  the state it reaches. `TestFollowUpFilerSurvivesAKillInEveryDurableState`
   is the worked example: four kill points stand for twelve steps, and a
   pinned step list fails on a new step until someone places it
   (`devlog/2026-11-16-1330-trim-tier-a-test-matrices.md`).

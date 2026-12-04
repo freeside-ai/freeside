@@ -845,8 +845,8 @@ Mac Settings scene. A new view needs no modifier of its own; a new
 scene sets the default at its root. Button labels, segments, and other
 controls stay unselectable, as the system draws them.
 
-A view opts out only with a reason in a comment beside its
-`.textSelection(.disabled)`, and its text stays copyable another way:
+A view opts out only for a reason the list below names (a new reason joins
+the list), and its text stays copyable another way:
 
 - **Rows.** `SidebarRow` turns selection off, because a selectable title
   takes the click that selects a Mac list row and the long press that opens
