@@ -10,10 +10,10 @@ specification list only with the gate on, and the seeded-pass list only for
 a row that needs a device. "Names" below includes a Mac row whose own
 condition holds, where the list says so. One of the six left with only its
 screenshot row isn't sent.
-When the owner delegates `prod`'s lifecycle commands for the run (SKILL.md,
-Lifecycle Delegation), you run the rows each list marks **Delegated**
-yourself and send the operator only the rest. Without a grant, send every
-row as written.
+When the owner delegates `prod`'s lifecycle and run-setup commands for the
+run (SKILL.md, Lifecycle Delegation), you run the rows each list marks
+**Delegated** yourself and send the operator only the rest. Without a
+grant, send every row as written.
 SKILL.md says when each is used; this file fixes their shape so every run
 asks the same way. Replace every bracketed placeholder and delete rows the
 contract doesn't need, then run `scripts/check-checkpoint.py` on the

@@ -27,7 +27,10 @@ Evidence basis: the run itself from `main` at `<sha>`, the state root
 
 **Delegation:** <"<the owner's grant, in their words>" (owner, <date>),
 then each delegated `prod` command and its result, one per line, with the
-backup recorded as taken and never its path; or "none: every `prod`
+backup recorded as taken and never its path; then each settings section,
+host count, or pool limit it changed, one per line, any host path or
+secret cut: its old value, its new value, and its restore result, "kept:
+<the contract's clause>", or "not restored: <why>"; or "none: every `prod`
 command was the operator's">.
 
 **Handover:** <whoever ran the commands, operator or delegated, one case:
@@ -360,7 +363,10 @@ credentials; app access; environment>. Not verified: <list>.
 
 **Delegation:** <"<the owner's grant, in their words>" (owner, <date>),
 then each delegated `prod` command and its result, one per line, with the
-backup recorded as taken and never its path; or "none: every `prod`
+backup recorded as taken and never its path; then each settings section,
+host count, or pool limit it changed, one per line, any host path or
+secret cut: its old value, its new value, and its restore result, "kept:
+<the contract's clause>", or "not restored: <why>"; or "none: every `prod`
 command was the operator's">.
 
 **Handover:** <as the exit-run comment's Handover entry, with its Under
