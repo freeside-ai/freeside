@@ -408,6 +408,16 @@ var (
 		"enrollment generation records no store manifest digest")
 	ErrGenerationExpiryInsufficient = errors.New(
 		"enrollment generation token expiry does not cover the attempt deadline plus margin")
+	// ErrAntigravityCallNotApproved refuses an Antigravity call no person
+	// started when no live approval on the enrollment's current generation
+	// names its kind (#3946).
+	ErrAntigravityCallNotApproved = errors.New(
+		"no standing approval on the enrollment's current sign-in names this kind of Antigravity call")
+	// ErrAntigravityCallKindUnknown refuses a call kind outside the enum,
+	// whether a launch names it or a stored approval claims it.
+	ErrAntigravityCallKindUnknown = errors.New("unknown Antigravity call kind")
+	// ErrAntigravityCallApprovalInvalid refuses a malformed approval record.
+	ErrAntigravityCallApprovalInvalid = errors.New("antigravity call approval is invalid")
 	// ErrGenerationIntegrityMarked classifies the refusal of work that would
 	// start on a generation the credential-integrity probe marked (§5.4
 	// admission rule 4, issue #1624); GenerationIntegrityMarkedError is its

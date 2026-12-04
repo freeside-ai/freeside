@@ -158,6 +158,8 @@
 //   - client_enrollment.go, generation_integrity.go, codex_reenrollment_recovery.go
 //     client enrollments and store generations, integrity marks, and Codex
 //     re-enrollment recovery (§5.4)
+//   - antigravity_call_approval.go the kinds of Antigravity call no person
+//     starts and the standing approval an enrollment's sign-in gives them
 //   - usage_pool.go, usage_observation.go, pool_usage_observation.go
 //     provider quota pools, usage measurements, and collected pool readings
 //   - discovered_model_catalog.go the models and efforts an enrollment's
