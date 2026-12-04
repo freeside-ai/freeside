@@ -344,7 +344,9 @@ func BuildReservationSize(keys []domain.PolicyKey) (ward.ContainerSize, error) {
 // one it cannot prove, logged, raising a daemon_memory_held item. A start
 // runs it before upkeep can build, and upkeep runs it holding a build slot
 // before it reserves. Its builder stop waits for the builder VM's turn, so it
-// never ends a build running beside it, and a build that holds its
+// never ends a build running beside it; once it holds the turn, the
+// recovery's runtime commands run under projectimage.RecoverBuild's bound,
+// and one the bound ends is kept unproven. A build that holds its
 // reservation is never listed left. A reservation the lane's builds run under
 // is a verification reservation and never one of these.
 func (r *ProjectImageRebuild) RecoverLeftBuilds(ctx context.Context) error {

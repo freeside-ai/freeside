@@ -190,6 +190,117 @@ func TestAppleRecoverBuildDeletesOnlyItsReservationsContainers(t *testing.T) {
 	}
 }
 
+// stallingRunner answers as the recordingRunner it wraps, except that while
+// stall is set its command stalled never answers: it returns only once its
+// context ends, as a command the bound kills does, printing output.
+type stallingRunner struct {
+	*recordingRunner
+	stalled []string
+	output  string
+	stall   bool
+}
+
+func (r *stallingRunner) Run(ctx context.Context, spec commandSpec) (commandOutput, error) {
+	if r.stall && slices.Equal(spec.Args, r.stalled) {
+		r.specs = append(r.specs, spec)
+		<-ctx.Done()
+		return commandOutput{bytes: []byte(r.output)}, ctx.Err()
+	}
+	return r.recordingRunner.Run(ctx, spec)
+}
+
+// TestAppleRecoverBuildBoundsAStalledCommand: a recovery whose runtime
+// command never answers (a delete of a left build's container, or an
+// inspection while it lists them) ends it at recoverBuildTimeout, runs no
+// further runtime command, and fails as unproven absence naming the
+// reservation and the bound, having deleted no other container. A killed
+// command whose output reads as absence proves nothing. Once the runtime
+// answers, a second recovery deletes the build's containers and leaves
+// another reservation's in place.
+func TestAppleRecoverBuildBoundsAStalledCommand(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		stalled []string
+		output  string
+		names   string
+	}{
+		"delete": {
+			stalled: []string{"delete", "--force", "probe-a"},
+			output:  "Error: notFound: \"container with id probe-a not found\"",
+			names:   "delete container probe-a",
+		},
+		"inspection": {
+			stalled: []string{"inspect", "probe-a"},
+			output:  "Error: container not found: probe-a",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				labels := map[string]string{"probe-a": "image-build-1", "probe-b": "image-build-2", "probe-c": "image-build-1"}
+				recording := &recordingRunner{builder: builderVM{state: "running"}}
+				recording.run = func(spec commandSpec) (commandOutput, error) {
+					switch {
+					case slices.Equal(spec.Args, []string{"list", "--all", "--format", "json"}):
+						var listed []containerInspect
+						for _, id := range slices.Sorted(maps.Keys(labels)) {
+							listed = append(listed, tidyContainer(id, ""))
+						}
+						body, err := json.Marshal(listed)
+						return commandOutput{bytes: body}, err
+					case len(spec.Args) == 2 && spec.Args[0] == "inspect":
+						report := tidyContainer(spec.Args[1], "")
+						report.Configuration.Labels[ward.ReservationLabel] = labels[spec.Args[1]]
+						return containerInspectOutput(report), nil
+					case len(spec.Args) == 3 && spec.Args[0] == "delete":
+						delete(labels, spec.Args[2])
+						return commandOutput{}, nil
+					}
+					return commandOutput{}, nil
+				}
+				runner := &stallingRunner{recordingRunner: recording, stalled: tc.stalled, output: tc.output, stall: true}
+				backend := appleBackend{containerPath: "container", runner: runner, registryLockDir: t.TempDir()}
+
+				start := time.Now()
+				err := backend.recoverBuild(t.Context(), "image-build-1")
+				if elapsed := time.Since(start); elapsed != recoverBuildTimeout {
+					t.Fatalf("stalled recovery returned after %s, want %s", elapsed, recoverBuildTimeout)
+				}
+				if !errors.Is(err, ErrContainerAbsenceUnproven) {
+					t.Fatalf("stalled recovery = %v, want %v", err, ErrContainerAbsenceUnproven)
+				}
+				for _, want := range []string{"image-build-1", recoverBuildTimeout.String(), tc.names} {
+					if !strings.Contains(err.Error(), want) {
+						t.Fatalf("stalled recovery error %q does not name %q", err, want)
+					}
+				}
+				if recording.builder.state != "stopped" {
+					t.Fatalf("builder %q after the stalled recovery", recording.builder.state)
+				}
+				stalledAt := slices.IndexFunc(recording.specs, func(spec commandSpec) bool {
+					return slices.Equal(spec.Args, tc.stalled)
+				})
+				if stalledAt < 0 || stalledAt != len(recording.specs)-1 {
+					t.Fatalf("commands after the stalled one: %q", recording.specs)
+				}
+				for _, spec := range recording.specs {
+					if spec.Args[0] == "delete" && spec.Args[len(spec.Args)-1] != "probe-a" {
+						t.Fatalf("stalled recovery deleted %q", spec.Args)
+					}
+				}
+
+				runner.stall = false
+				if err := backend.recoverBuild(t.Context(), "image-build-1"); err != nil {
+					t.Fatalf("recovery once the runtime answers = %v", err)
+				}
+				if _, kept := labels["probe-b"]; !kept || len(labels) != 1 {
+					t.Fatalf("containers after recovery = %v, want only another build's", labels)
+				}
+			})
+		})
+	}
+}
+
 // sharedBuilderRunner is one host's builder VM seen by several builds and
 // recoveries at once. Each actor's builder commands (its inspections and
 // verbs, and its `container build`, which runs in the VM) go to one log in

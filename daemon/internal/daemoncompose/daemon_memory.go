@@ -26,8 +26,11 @@ const proofPassVMs = 2
 // and releases each daemon reservation it left open once that work's
 // containers are proved gone (plan §5.4). It runs at start, before any site
 // reserves. An image build is recovered by stopping the builder and deleting
-// what its label marks. The rest are swept as a later pass sweeps them
-// (sweepLeftReservations). With a rebuild composed, every verification
+// what its label marks: the recovery waits for the builder VM's turn without
+// a bound, then runs its runtime commands under projectimage.RecoverBuild's
+// bound, so a runtime that never answers keeps the build's reservation held
+// with a daemon_memory_held item and the start goes on. The rest are swept
+// as a later pass sweeps them (sweepLeftReservations). With a rebuild composed, every verification
 // reservation left open is marked as one a lane build may have run under, so
 // its release proves that build's containers gone too. It returns the rebuild
 // used for build recovery (the composed rebuild when one exists, or the

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -155,8 +156,9 @@ func (a appleBackend) stopBuilder(ctx context.Context) error {
 // deletes every container carrying the reservation's label
 // (ward.ReservationLabel) and proves none remains. The label holds the
 // reservation's random id, so only that build's containers match. A held
-// turn is answered by ctx's TurnBusy. An error wraps
-// ErrContainerAbsenceUnproven.
+// turn is answered by ctx's TurnBusy. Once it holds the turn, the recovery's
+// runtime commands run under recoverBuildTimeout, and a recovery the bound
+// ends proves nothing. An error wraps ErrContainerAbsenceUnproven.
 func RecoverBuild(ctx context.Context, containerPath string, reservation domain.InvocationID) error {
 	path, err := resolveExecutable(containerPath, "container")
 	if err != nil {
@@ -165,40 +167,65 @@ func RecoverBuild(ctx context.Context, containerPath string, reservation domain.
 	return (appleBackend{containerPath: path, runner: execRunner{}}).recoverBuild(ctx, reservation)
 }
 
+// recoverBuildTimeout bounds the container runtime commands one recovery of
+// a left build runs once it holds the builder VM's turn. A start runs this
+// recovery before the daemon serves, so without it a runtime that never
+// answers, such as a `delete --force` that hangs, would keep the daemon
+// down. A recovery the bound ends proves nothing, so its reservation stays
+// held and a later recovery tries again. Two minutes is ward's default
+// teardown bound (ward.Config.TeardownTimeout). The wait for the turn is not
+// counted: another build may hold it for as long as it builds.
+const recoverBuildTimeout = 2 * time.Minute
+
+// recoverBuild is RecoverBuild over a's runner. Its runtime commands run
+// under recoverBuildTimeout, the turn's wait under ctx alone. Once the
+// bound's context is done it runs no further command and reads nothing it
+// saw as absence: a killed command may have printed anything, and a listing
+// cut short proves no container gone.
 func (a appleBackend) recoverBuild(ctx context.Context, reservation domain.InvocationID) error {
 	releaseTurn, err := a.acquireBuilderTurn(ctx)
 	if err != nil {
 		return errors.Join(ErrContainerAbsenceUnproven, err)
 	}
-	err = a.stopBuilder(ctx)
+	bounded, cancel := context.WithTimeoutCause(ctx, recoverBuildTimeout,
+		fmt.Errorf("recovery of build %s ran past its %s bound", reservation, recoverBuildTimeout))
+	defer cancel()
+	err = a.stopBuilder(bounded)
 	if releaseErr := releaseTurn(); releaseErr != nil {
 		err = errors.Join(err, ErrContainerAbsenceUnproven, fmt.Errorf("release the image builder turn: %w", releaseErr))
 	}
-	if err != nil {
-		return err
+	var labeled []string
+	if err == nil && bounded.Err() == nil {
+		labeled, err = a.labeledContainers(bounded, ward.ReservationLabel, string(reservation))
 	}
-	labeled, err := a.labeledContainers(ctx, ward.ReservationLabel, string(reservation))
 	if err == nil {
 		for _, id := range labeled {
-			output, deleteErr := a.runner.Run(ctx, commandSpec{
+			if bounded.Err() != nil {
+				break
+			}
+			output, deleteErr := a.runner.Run(bounded, commandSpec{
 				Path: a.containerPath, Args: []string{"delete", "--force", id},
 			})
-			if deleteErr != nil && !containerDeletionAbsent(output, id) {
+			if deleteErr != nil && (bounded.Err() != nil || !containerDeletionAbsent(output, id)) {
 				err = errors.Join(err, runError("delete container "+id+" left by build "+string(reservation), output, deleteErr))
 			}
 		}
 	}
-	if err == nil && len(labeled) > 0 {
+	if err == nil && len(labeled) > 0 && bounded.Err() == nil {
 		var left []string
-		if left, err = a.labeledContainers(ctx, ward.ReservationLabel, string(reservation)); err == nil && len(left) > 0 {
+		if left, err = a.labeledContainers(bounded, ward.ReservationLabel, string(reservation)); err == nil && len(left) > 0 {
 			err = fmt.Errorf("containers %s left by build %s remain after their deletion",
 				strings.Join(left, ", "), reservation)
 		}
 	}
-	if err != nil {
-		return errors.Join(ErrContainerAbsenceUnproven, err)
+	if bounded.Err() != nil {
+		err = errors.Join(context.Cause(bounded), err)
 	}
-	return nil
+	if err != nil && !errors.Is(err, ErrContainerAbsenceUnproven) {
+		// A failed stop's error already carries it.
+		err = errors.Join(ErrContainerAbsenceUnproven, err)
+	}
+	return err
 }
 
 // RegistryHoldsNoMemory reports whether no loopback registry for port runs:
@@ -250,6 +277,11 @@ func (a appleBackend) labeledReports(ctx context.Context, key, value string) ([]
 	for _, listed := range reports {
 		if !validContainerID(listed.ID) || listed.Configuration.ID != listed.ID {
 			return nil, fmt.Errorf("container list returned invalid container identity %q", listed.ID)
+		}
+		// An inspection ctx's end killed may have read as absent; inspect
+		// nothing more, so a listing cut short never runs on.
+		if err := ctx.Err(); err != nil {
+			return nil, context.Cause(ctx)
 		}
 		report, exists, err := a.inspectContainer(ctx, listed.ID)
 		if err != nil {
