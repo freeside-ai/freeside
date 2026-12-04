@@ -11,7 +11,9 @@
 # and removes it on every stop, clean or not, and records the settings'
 # identities where `auth list` reads them; `prelaunch` derives
 # first_missing from the same tree, a trust marker that `onboard -approve`
-# writes, and the image and recipe that approval prints; `routing`,
+# writes, and the image and recipe that approval prints;
+# `check-submission` refuses a policy without the two specification-policy
+# keys #3208's template lacked; `routing`, `check-submission`,
 # `set-pool-limit`, and `probe-lineup` record their arguments, and
 # `probe-lineup` also stamps the enrollments as model discovery does;
 # `onboard` refuses a review whose -commit isn't the tip of a bare
@@ -50,7 +52,9 @@
 # scenario go on, and the rehearsal (--rehearse): its exact
 # call sequence, the builder's allowlisted flags and own registry port, the
 # tip's recipe, the built image in the probed settings, its single-use
-# root, a failed build, a failed probe, the reviewer-enrollment and
+# root, a failed build, a failed probe, the submit-input check refusing a
+# template whose policy lacks the keys submit requires (#4004) and a build
+# without that check, both before any spend, the reviewer-enrollment and
 # reviewer-renewal stops before the image build, a reviewer check that
 # fails otherwise, image reuse from the rehearsal catalog (a second
 # rehearsal reusing, a builder-source change getting a new catalog, and
@@ -257,6 +261,20 @@ prelaunch_tree_ok() {
 }
 
 case $cmd in
+check-submission)
+  # The two specification-policy keys #3208's template left out stand in
+  # for every refusal the real check makes.
+  printf '%s\n' "$@" >"$STUB_DIR/check-submission.args"
+  policy=$(flag -policy "$@")
+  for key in specification.max_iterations budgets.stage_active_time; do
+    jq -e --arg k "$key" 'any(.[]; .key == $k)' "$policy" >/dev/null || {
+      echo "inputs submission: validate specification policy: specification policy key is missing: $key (fake); fix: correct the task, policy, publication, or work-unit file before submission" >&2
+      echo 'freesided check-submission: the submit inputs fail the check' >&2
+      exit 1
+    }
+  done
+  echo 'inputs submission: passed (fake)'
+  ;;
 prelaunch)
   root=$(flag -root "$@")
   settings=$root/daemon/settings.json
@@ -521,7 +539,8 @@ done
 mkdir "$root"
 printf 'root=%s\napi_url=http://fake\ntask=task-scenario\n' "$root"
 DEV
-printf 'package main\n' >"$REPO/daemon/cmd/freesided/main.go"
+# The rehearsal reads the build's dispatch for its input-check verb.
+printf 'package main\n\n// case "check-submission":\n' >"$REPO/daemon/cmd/freesided/main.go"
 for role in implementer specifier remediator; do printf '%s prompt v1\n' "$role" >"$REPO/prompts/phase-1a/$role.md"; done
 git_q -C "$REPO" init
 git_q -C "$REPO" add -A
@@ -1378,7 +1397,10 @@ probe=$RH/daemon/lineup-probe.json
 rehearsal=passed" 'rehearsal stdout'
 # The exact sequence: no onboard, prelaunch, deputy, submit, routing,
 # set-pool-limit, or auth call.
-assert_eq "$(tr '\n' ' ' <"$CASE_DIR/calls.log")" 'probe-lineup freeside-project-image probe-lineup ' 'rehearsal calls'
+assert_eq "$(tr '\n' ' ' <"$CASE_DIR/calls.log")" 'check-submission probe-lineup freeside-project-image probe-lineup ' 'rehearsal calls'
+assert_eq "$(tr '\n' ' ' <"$CASE_DIR/check-submission.args")" "-root $RH -task $RH/inputs/task.md \
+-policy $RH/inputs/policy.json -publication $RH/inputs/publication.json -work-unit $RH/inputs/work-unit.json " \
+  'the input check reads the rendered inputs'
 assert_eq "$(tr '\n' ' ' <"$CASE_DIR/review-credential.args")" "-root $RH -review-credential-only " \
   'the reviewer credential check comes first'
 assert_eq "$(tr '\n' ' ' <"$CASE_DIR/probe.args")" "-root $RH " 'probe args, with no rig token'
@@ -1438,7 +1460,7 @@ rehearsal=passed" 'reusing rehearsal stdout'
 assert_eq "$(catalog_db "$SHA2")" "$CATALOG1" 'catalog for unchanged builder sources'
 assert_line "$CASE_DIR/project-image.args" "$CATALOG1"
 assert_line "$CASE_DIR/project-image.args" -reuse-if-admissible
-assert_eq "$(tr '\n' ' ' <"$CASE_DIR/calls.log")" 'probe-lineup freeside-project-image probe-lineup ' 'reusing rehearsal calls'
+assert_eq "$(tr '\n' ' ' <"$CASE_DIR/calls.log")" 'check-submission probe-lineup freeside-project-image probe-lineup ' 'reusing rehearsal calls'
 assert_eq "$(jq -r '.image, .image_source' "$RH2/exit-root.json" | tr '\n' ' ')" "$FAKE_REHEARSAL_IMAGE reused " 'state records the reuse'
 assert_exists "$RH2/logs/project-image.err"
 
@@ -1474,10 +1496,41 @@ FAKE_BUILD_FAILS=1 run_rehearsal rh-build-fails
 assert_rc 1
 assert_contains 'failed as root: fake HOME-dependent test'
 assert_contains "if $REPO_SLUG is private, its image can't build without the App's token"
-assert_eq "$(tr '\n' ' ' <"$CASE_DIR/calls.log")" 'probe-lineup freeside-project-image ' 'calls after a failed build'
+assert_eq "$(tr '\n' ' ' <"$CASE_DIR/calls.log")" 'check-submission probe-lineup freeside-project-image ' 'calls after a failed build'
 assert_not_exists "$CASE_DIR/probe.args"
 assert_eq "$(grep -c '^image=\|^rehearsal=' "$CASE_DIR/stdout" || true)" 0 'image= and rehearsal= lines after a failed build'
 assert_line "$CASE_DIR/stdout" "root=$RROOTS/rh-build-fails"
+
+begin_case "a template whose policy submit would refuse stops at the input check before any spend (#4004)"
+# #3208's template: a policy without the two specification-policy keys
+# the submit parser requires.
+BAD_TPL=$CASE_DIR/incomplete-template
+cp -R "$REAL_TPL" "$BAD_TPL"
+jq '[.[] | select(.key != "specification.max_iterations" and .key != "budgets.stage_active_time")]' \
+  "$REAL_TPL/policy.json" >"$BAD_TPL/policy.json"
+run_exit_root --rehearse --pass real --template "$BAD_TPL" --build "$SHA1" --machine "$RMACHINE" rh-bad-inputs
+assert_rc 2
+assert_contains 'specification policy key is missing: specification.max_iterations'
+assert_contains 'rehearse again on a new root'
+assert_eq "$(tr '\n' ' ' <"$CASE_DIR/calls.log")" 'check-submission ' 'calls after refused inputs'
+assert_not_exists "$CASE_DIR/review-credential.args"
+assert_not_exists "$RROOTS/rh-bad-inputs/logs/project-image.err"
+assert_eq "$(grep -c '^image=\|^rehearsal=' "$CASE_DIR/stdout" || true)" 0 'image= and rehearsal= lines after refused inputs'
+
+begin_case "a build without the input check can't be rehearsed and runs nothing"
+# A side commit whose dispatch has no check-submission, as a build from
+# before #4004; REPO's HEAD stays put.
+blob=$(printf 'package main\n' | git -C "$REPO" hash-object -w --stdin)
+GIT_INDEX_FILE=$CASE_DIR/index git -C "$REPO" read-tree "$SHA1"
+GIT_INDEX_FILE=$CASE_DIR/index git -C "$REPO" update-index --cacheinfo "100644,$blob,daemon/cmd/freesided/main.go"
+tree=$(GIT_INDEX_FILE=$CASE_DIR/index git -C "$REPO" write-tree)
+SHA_OLD=$(git -C "$REPO" commit-tree "$tree" -p "$SHA1" -m 'A build before the input check')
+git -C "$REPO" update-ref refs/heads/old-build "$SHA_OLD"
+REHEARSAL_BUILD=$SHA_OLD run_rehearsal rh-old-build
+assert_rc 1
+assert_contains "the build at $SHA_OLD has no freesided check-submission"
+assert_not_exists "$CASE_DIR/calls.log"
+assert_not_exists "$RROOTS/rh-old-build/logs/project-image.err"
 
 begin_case "a failed probe exits 1 with the failed calls' lines and does not pass"
 FAKE_PROBE_FAILS=1 run_rehearsal rh-probe-fails
@@ -1498,7 +1551,7 @@ assert_contains 'approval=codex_enrollment: '
 assert_contains 'rehearse again on a new root'
 assert_not_contains 'rehearsal=passed'
 assert_eq "$(grep -c '^root=' "$CASE_DIR/stdout" || true)" 1 'root= lines'
-assert_not_exists "$CASE_DIR/calls.log"
+assert_eq "$(tr '\n' ' ' <"$CASE_DIR/calls.log")" 'check-submission ' 'calls after the enrollment stop'
 assert_not_exists "$RROOTS/rh-no-review/logs/project-image.err"
 
 begin_case "a reviewer token under an hour from expiry stops before the image build with the renewal command"
@@ -1515,7 +1568,7 @@ assert_eq "$(grep '^approval=' "$CASE_DIR/stdout")" \
 -auth-store $(rh_setting .review.auth_snapshot) -approved-recipe <approved_recipe>" 'the renewal command'
 assert_not_contains 'rehearsal=passed'
 assert_eq "$(grep -c '^root=\|^image=' "$CASE_DIR/stdout" || true)" 1 'root= and image= lines'
-assert_eq "$(tr '\n' ' ' <"$CASE_DIR/calls.log")" 'probe-lineup ' 'calls after the renewal stop'
+assert_eq "$(tr '\n' ' ' <"$CASE_DIR/calls.log")" 'check-submission probe-lineup ' 'calls after the renewal stop'
 assert_not_exists "$CASE_DIR/probe.args"
 assert_not_exists "$RROOTS/rh-short-review/logs/project-image.err"
 
@@ -1525,7 +1578,7 @@ assert_rc 1
 assert_contains 'input root is not a private directory (fake)'
 assert_contains "see $RROOTS/rh-broken-review/logs/review-credential.err"
 assert_not_contains 'approval='
-assert_eq "$(tr '\n' ' ' <"$CASE_DIR/calls.log")" 'probe-lineup ' 'calls after the failed check'
+assert_eq "$(tr '\n' ' ' <"$CASE_DIR/calls.log")" 'check-submission probe-lineup ' 'calls after the failed check'
 assert_not_exists "$RROOTS/rh-broken-review/logs/project-image.err"
 
 begin_case "rehearsal refusals exit 2 and create nothing"

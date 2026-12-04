@@ -7271,6 +7271,26 @@ the App authority meanwhile, and neither runs the installation janitor.
 1, with one stderr line per failed check and one naming the first missing
 step. A malformed command line exits 2.
 
+**The input check alone.** `freesided check-submission` runs prelaunch's
+`inputs` `submission` check and nothing else, for a root that serves no
+deputy, such as a real-configuration rehearsal's (#4004; Rehearse Before
+The Real Run in docs/production-walkthrough.md):
+
+```sh
+freesided check-submission -root <root> -task <file> -policy <file> -publication <file> [-work-unit <file>]
+```
+
+It reads `<root>/daemon/settings.json` and the four files. It opens no
+database, takes no rig lease or App authority lock, mints no token, and
+writes nothing, so it can't apply `duplicate_source`, `launch_binding`'s
+App bot comparison, or any other check that reads the store or the
+composition. Like prelaunch's check, it requires the policy's `paths` to
+equal the settings' `repository.allowed_paths`, which `submit` leaves to
+admission. It prints the check's evidence on stdout when the inputs pass,
+and its evidence and fix on stderr when they don't. It exits 0 when the
+inputs pass, 1 when the check refuses them or the settings don't load,
+and 2 on a malformed command line or a root with no `daemon` directory.
+
 ### Complete A Rebased Merge
 
 A lander that requires up-to-date branches rebases the reviewed head onto
