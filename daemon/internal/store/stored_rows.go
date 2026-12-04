@@ -222,6 +222,10 @@ var storedRowKinds = []storedRowKind{
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard(tx.GenerationIntegrityMarks(ctx, domain.ClientEnrollmentID(k.s[0]), int(k.n[0])))
 		})},
+	{"antigravity call approval", []string{"antigravity_call_approvals", "antigravity_call_approval_kinds"}, eachKey(`SELECT enrollment_id, generation_ordinal FROM antigravity_call_approvals`, "sn",
+		func(ctx context.Context, tx *ReadTx, k rowKey) error {
+			return discard(tx.GetAntigravityCallApproval(ctx, domain.ClientEnrollmentID(k.s[0]), int(k.n[0])))
+		})},
 	{"discovered model catalog", []string{"discovered_model_catalogs"}, inRead(func(ctx context.Context, tx *ReadTx) error {
 		return discard(tx.ListDiscoveredModelCatalogs(ctx))
 	})},
