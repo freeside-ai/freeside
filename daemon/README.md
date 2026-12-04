@@ -3143,7 +3143,16 @@ freesided release-daemon-memory \
   the host's builder turn, stops the host's one builder VM, and force-deletes
   every container carrying the reservation's label. Stopping the host's one
   builder VM can end a build someone else is running in it by hand. A failed
-  proof names the builder's state or the containers that remain.
+  proof names the builder's state or the containers that remain. Once the
+  recovery holds the builder turn, it gives the container runtime two
+  minutes for all its commands, plus ten seconds for a command it ends to
+  exit; the wait for the turn is not counted. When
+  the two minutes run out, the recovery ends the command it was waiting on
+  and proves nothing: the reservation stays held, and the item's proof error
+  says the recovery ran past its bound and names that command (for a
+  delete, the container). A start goes on serving. The next upkeep pass,
+  build, restart, or this command tries again, and releases the reservation
+  only once the runtime lists no container carrying its label.
 - **Busy builder:** while one of this daemon's builds holds the build gate,
   either an `image_build` or an `image_registry` row reports the builder busy;
   an `image_build` row also reports the builder busy while another build on

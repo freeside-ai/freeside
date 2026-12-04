@@ -100,6 +100,92 @@ func TestRecoverDaemonReservationsReleasesOnlyWhatItProves(t *testing.T) {
 	}
 }
 
+// TestRecoverDaemonReservationsKeepsABuildItCannotProve: a start whose left
+// build's recovery fails, as one projectimage's bound ends does, still
+// starts. It keeps the build's reservation with one open daemon_memory_held
+// item carrying the proof, and still releases another kind's proved
+// reservation. A later recovery that proves the build gone releases it and
+// concludes the item.
+func TestRecoverDaemonReservationsKeepsABuildItCannotProve(t *testing.T) {
+	t.Parallel()
+	runtime := filepath.Join(t.TempDir(), "container")
+	execfixture.Write(t, runtime, []byte(leftContainerRuntime), 0o755)
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	bound := ward.LaunchBound{BudgetMiB: 16384, RuntimeVersion: ward.RuntimeNone}
+	earlier := &engine.DaemonMemory{Store: st, Bound: bound, Now: time.Now}
+	memory := &engine.DaemonMemory{Store: st, Bound: bound, Now: time.Now}
+	for id, kind := range map[domain.InvocationID]domain.LaunchReservationKind{
+		"image-build-left": domain.ReservationImageBuild,
+		"probe-gone":       domain.ReservationProbe,
+	} {
+		if _, err := earlier.TryReserve(t.Context(), engine.DaemonWork{
+			Kind: kind, ID: id, Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const proofText = "recovery of build image-build-left ran past its 2m0s bound"
+	proof := fmt.Errorf("%w: %s", projectimage.ErrContainerAbsenceUnproven, proofText)
+	rebuild := &engine.ProjectImageRebuild{Memory: memory, RecoverBuild: func(context.Context, domain.InvocationID) error {
+		return proof
+	}}
+
+	if _, err := recoverDaemonReservations(t.Context(), memory, rebuild, runtime); err != nil {
+		t.Fatalf("a start whose left build is unproven = %v, want it to start", err)
+	}
+	if ids := leftReservationIDs(t, memory); !slices.Equal(ids, []domain.InvocationID{"image-build-left"}) {
+		t.Fatalf("open after recovery = %q, want only the unproven build", ids)
+	}
+	held := heldItems(t, st, "image-build-left")
+	if len(held) != 1 || held[0].Status != domain.StatusOpen || !strings.Contains(held[0].Reason, proofText) {
+		t.Fatalf("daemon_memory_held items for the build = %+v, want one open item carrying the proof", held)
+	}
+
+	proof = nil
+	if err := rebuild.RecoverLeftBuilds(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if ids := leftReservationIDs(t, memory); len(ids) != 0 {
+		t.Fatalf("open after a passing proof = %q, want none", ids)
+	}
+	held = heldItems(t, st, "image-build-left")
+	if len(held) != 1 || held[0].Status == domain.StatusOpen {
+		t.Fatalf("daemon_memory_held items after a passing proof = %+v, want the one item concluded", held)
+	}
+}
+
+func leftReservationIDs(t *testing.T, memory *engine.DaemonMemory) []domain.InvocationID {
+	t.Helper()
+	open, err := memory.ListLeft(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []domain.InvocationID
+	for _, r := range open {
+		ids = append(ids, r.InvocationID)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// heldItems lists the daemon_memory_held items filed for reservation id.
+func heldItems(t *testing.T, st *store.Store, id domain.InvocationID) []domain.AttentionItem {
+	t.Helper()
+	var held []domain.AttentionItem
+	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+		items, err := tx.ListAttentionItems(t.Context())
+		for _, item := range items {
+			if strings.HasPrefix(string(item.Value.ID), "daemon-memory-held-"+string(id)+"-") {
+				held = append(held, item.Value)
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return held
+}
+
 // labelRuntime is a container runtime holding one running container whose
 // reservation label is the contents of the file label beside it, or no
 // container while that file is absent.
