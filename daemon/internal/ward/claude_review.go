@@ -77,7 +77,7 @@ func (claudeReviewProvider) reviewPrompt(req exec.ReviewRequest) string {
 	return codexProductionReviewPrompt(req)
 }
 
-func (claudeReviewProvider) terminalFailureMessage(events []byte) string {
+func (claudeReviewProvider) terminalFailureMessage(_, events []byte) string {
 	var message string
 	for line := range bytes.SplitSeq(events, []byte("\n")) {
 		var terminal struct {
@@ -157,6 +157,14 @@ func (claudeReviewProvider) newCredentialStrategy(*CodexReviewLifecycle) credent
 }
 
 func (claudeReviewProvider) credentialDelivery() reviewCredentialDelivery { return deliverSnapshot }
+
+func (claudeReviewProvider) requiresReasoningEffort() bool { return true }
+
+func (claudeReviewProvider) stripsRepositoryConfig() bool { return false }
+
+func (claudeReviewProvider) reviewFindingsDocument(result, _ []byte) ([]byte, *reviewDocumentFailure) {
+	return result, nil
+}
 
 // inspectClaudeSetupToken derives the container-facing setup token from the host
 // snapshot body. It trims exactly one trailing newline (the shape a keychain or

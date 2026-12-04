@@ -1331,6 +1331,10 @@ const lostFoundDir = "lost+found"
 // resolves that commit with replacement processing disabled and compares the
 // read-only worktree's raw paths, bytes, and modes with its tree.
 func observerScript(cfg Config, nonce string) string {
+	return observerScriptWith(cfg, nonce, false)
+}
+
+func observerScriptWith(cfg Config, nonce string, removalArgs bool) string {
 	ws := shellQuote(cfg.WorkspaceTarget)
 	proof := shellQuote(cfg.BaseProofPath)
 	// Config.validate accepts any clean absolute path disjoint from the others,
@@ -1364,7 +1368,7 @@ func observerScript(cfg Config, nonce string) string {
 		"*[!0-9a-f]*) ;; " +
 		"????????????????????????????????????????) d=yes;; " +
 		"esac; fi; " +
-		observerGitScript(cfg.WorkspaceTarget, cfg.BaseProofPath+".git") +
+		observerGitScript(cfg.WorkspaceTarget, cfg.BaseProofPath+".git", removalArgs) +
 		// The tree digest, over the three dimensions the gate preserves: every
 		// regular file's sha256 against its path, which files carry the
 		// user-execute bit, and which directories exist. Each is hashed from
@@ -1405,7 +1409,7 @@ func observerScript(cfg Config, nonce string) string {
 // s (resolved commit), w (clean, dirty, or error), and r (replacement metadata
 // absent, present, or error) for the proof renderer. Scratch files live on the
 // observer's own writable rootfs; the workspace remains read-only.
-func observerGitScript(workspace, scratchPrefix string) string {
+func observerGitScript(workspace, scratchPrefix string, removalArgs bool) string {
 	ws := shellQuote(workspace)
 	commitFile := shellQuote(scratchPrefix + ".commit")
 	treeFile := shellQuote(scratchPrefix + ".tree")
@@ -1437,17 +1441,30 @@ func observerGitScript(workspace, scratchPrefix string) string {
 		"printf '%s\\000' \"$p\" >> " + pathFile + "; printf '%s\\n' \"$oid\" >> " + expectedHashFile + "; " +
 		"printf './%s\\n' \"$p\" >> " + expectedFile + "; " +
 		"if [ \"$mode\" = 100755 ]; then printf './%s\\n' \"$p\" >> " + expectedExecFile + "; fi; done"
-	return cleanup +
+	listTree := rawGit + "ls-tree -rz --full-tree HEAD > " + treeFile + " 2>/dev/null"
+	removalCheck, removalMark := "", ""
+	if removalArgs {
+		indexFile := shellQuote(scratchPrefix + ".index")
+		cleanup += "rm -f " + indexFile + " " + shellQuote(scratchPrefix+".index.lock") + "; "
+		listTree = "GIT_INDEX_FILE=" + indexFile + " " + rawGit + "read-tree HEAD 2>/dev/null && " +
+			"GIT_INDEX_FILE=" + indexFile + " " + rawGit + "ls-files -z " +
+			"--format='%(objectmode) %(objecttype) %(objectname)%x09%(path)' -- \"$@\" > " +
+			treeFile + " 2>/dev/null"
+		removalCheck = "a=absent; for x do if [ -e " + ws + "/\"$x\" ] || [ -L " + ws + "/\"$x\" ]; " +
+			"then a=present; fi; done; " +
+			"x=$#; while [ \"$x\" -gt 0 ]; do set -- \"$@\" \":(top,literal,exclude)$1\"; shift; x=$((x-1)); done; "
+		removalMark = "if [ \"$a\" != absent ]; then : > " + dirtyFile + "; fi; "
+	}
+	return cleanup + removalCheck +
 		"if [ \"$d\" = yes ] && " +
 		rawGit + "rev-parse --verify 'HEAD^{commit}' > " + commitFile + " 2>/dev/null; then " +
 		"s=\"$(cat " + commitFile + " 2>/dev/null || true)\"; " +
 		"if [ \"$s\" = \"$h\" ] && " + git + "replace -l > " + replacementsFile + " 2>/dev/null; then " +
 		"if [ -s " + replacementsFile + " ] || [ -e " + ws + "/.git/info/grafts ]; " +
 		"then r=present; else r=absent; fi; fi; " +
-		"if [ \"$r\" = absent ] && " +
-		rawGit + "ls-tree -rz --full-tree HEAD > " + treeFile + " 2>/dev/null; then " +
+		"if [ \"$r\" = absent ] && " + listTree + "; then " +
 		"w=clean; : > " + expectedFile + "; : > " + pathFile + "; : > " + expectedHashFile +
-		"; : > " + expectedExecFile + "; " +
+		"; : > " + expectedExecFile + "; " + removalMark +
 		"if ! xargs -0 -n 100 sh -c " + shellQuote(processEntries) + " sh < " + treeFile +
 		"; then w=error; elif [ -e " + dirtyFile + " ]; then w=dirty; fi; " +
 		"if [ \"$w\" = clean ]; then " +

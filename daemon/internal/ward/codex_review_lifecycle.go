@@ -217,7 +217,8 @@ type CodexReviewLaunchSpec struct {
 	// InputFilesTarget/<name>, in order; empty for a review without them.
 	// Ward stages them from the lifecycle's InputBlobs and proves the volume
 	// before the review container can exist.
-	Inputs []InputFile
+	Inputs       []InputFile
+	RemovedPaths []string
 }
 
 // CodexReviewLaunch is a started review and its reconstructed durable binding.
@@ -844,7 +845,7 @@ func (b *CodexReviewLifecycle) acquireCodexReviewRun(ctx context.Context, runID 
 }
 
 func validateCodexReviewLaunchShape(provider reviewProvider, cfg CodexReviewConfig, launch CodexReviewLaunchSpec) error {
-	modelConfigurationError := ValidateCodexReviewModelConfiguration(cfg.Model, cfg.ReasoningEffort)
+	modelConfigurationError := validateReviewModelConfiguration(provider, cfg.Model, cfg.ReasoningEffort)
 	switch {
 	case cfg.Journal == nil:
 		return fmt.Errorf("%w: Journal is required", ErrInvalidCodexReviewSpec)
@@ -880,6 +881,8 @@ func validateCodexReviewLaunchShape(provider reviewProvider, cfg CodexReviewConf
 		return fmt.Errorf("%w: ObserverImage must be digest-pinned", ErrInvalidCodexReviewSpec)
 	case modelConfigurationError != nil:
 		return modelConfigurationError
+	case checkReviewRemovedPaths(provider, launch.RemovedPaths) != nil:
+		return checkReviewRemovedPaths(provider, launch.RemovedPaths)
 	case launch.Prompt == "" || strings.IndexByte(launch.Prompt, 0) >= 0 ||
 		len(launch.Prompt) > maxCodexReviewPromptBytes:
 		return fmt.Errorf("%w: Prompt is invalid", ErrInvalidCodexReviewSpec)
@@ -929,6 +932,16 @@ func validateCodexReviewLaunchShape(provider reviewProvider, cfg CodexReviewConf
 		return fmt.Errorf("%w: credential clock is invalid", ErrInvalidCodexReviewSpec)
 	}
 	return nil
+}
+
+func validateReviewModelConfiguration(provider reviewProvider, model, reasoningEffort string) error {
+	if reasoningEffort == "" && !provider.requiresReasoningEffort() {
+		if model == "" || !cliSafe(model) {
+			return fmt.Errorf("%w: model configuration is invalid", ErrInvalidCodexReviewSpec)
+		}
+		return nil
+	}
+	return ValidateCodexReviewModelConfiguration(model, reasoningEffort)
 }
 
 // ValidateCodexReviewModelConfiguration applies the production launcher's
@@ -999,6 +1012,7 @@ func codexReviewIntentDigest(cfg CodexReviewConfig, launch CodexReviewLaunchSpec
 		ProviderEndpoints                                                     []string
 		Inputs                                                                []InputFile `json:"Inputs,omitempty"`
 		Home                                                                  *ReviewHome `json:"Home,omitempty"`
+		RemovedPaths                                                          []string    `json:"RemovedPaths,omitempty"`
 	}{
 		ExpectedBase: launch.ExpectedBase,
 		RunID:        launch.RunID, Image: launch.Image, WorkspaceSourceRunID: launch.WorkspaceSourceRunID,
@@ -1010,6 +1024,7 @@ func codexReviewIntentDigest(cfg CodexReviewConfig, launch CodexReviewLaunchSpec
 		ProviderEndpoints: slices.Clone(cfg.ProviderEndpoints),
 		Inputs:            slices.Clone(launch.Inputs),
 		Home:              cloneReviewHome(launch.Home),
+		RemovedPaths:      slices.Clone(launch.RemovedPaths),
 	}
 	data, err := json.Marshal(shape)
 	if err != nil {
@@ -2063,7 +2078,7 @@ func (b *CodexReviewLifecycle) observeCodexReviewWorkspace(
 			"mint Codex review workspace observer ownership: %v", err)
 	}
 	spec, err := buildReviewWorkspaceObserverSpec(
-		b.reviewProvider(), cfg, launch.RunID, launch.WorkspaceVolume, observerOwner,
+		b.reviewProvider(), cfg, launch.RunID, launch.WorkspaceVolume, observerOwner, launch.RemovedPaths,
 	)
 	if err != nil {
 		return CodexReviewWorkspaceObservation{}, err
@@ -2090,7 +2105,7 @@ func (b *CodexReviewLifecycle) observeCodexReviewWorkspace(
 		return CodexReviewWorkspaceObservation{}, err
 	}
 	return observeReviewWorkspace(
-		b.reviewProvider(), cfg, launch.RunID, launch.WorkspaceVolume, launch.ExpectedHead,
+		b.reviewProvider(), cfg, launch.RunID, launch.WorkspaceVolume, launch.ExpectedHead, launch.RemovedPaths,
 		workspaceOwner, observerOwner, volumeReport, report, proof,
 	)
 }

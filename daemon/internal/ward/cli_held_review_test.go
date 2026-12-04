@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	freesideexec "github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 )
 
@@ -155,7 +156,7 @@ func (r *cliHeldRuntime) ExecRead(ctx context.Context, id string, argv []string,
 }
 
 func (r *cliHeldRuntime) ExportRootFS(ctx context.Context, id string, dest io.Writer, limit int64) error {
-	if r.mountsHome(id) {
+	if r.mountsHome(id) && !strings.HasPrefix(id, wardname.ReviewPrefix) {
 		r.t.Errorf("%q, which mounts the home, was exported", id)
 		return errors.New("refused: export")
 	}
@@ -720,5 +721,38 @@ func TestAntigravityRunSettingsScript(t *testing.T) {
 				t.Errorf("status = %d, want %d", status, tc.want)
 			}
 		})
+	}
+}
+
+func TestCLIHeldReviewLaunchesTheAdmittedHome(t *testing.T) {
+	t.Parallel()
+	source := &CodexReviewSource{cfg: CodexReviewSourceConfig{
+		AuthIdentityID: "codex-reviewer", AuthSnapshot: "auth.json", provider: cliHeldStandInProvider{},
+	}}
+	admission := testReviewAdmission("run-cli-held")
+	admission.AuthIdentityID = "agy-reviewer"
+	admission.AgentBinding.EnrollmentID = testCLIHeldHome.EnrollmentID
+	admission.AgentBinding.EnrollmentGeneration = testCLIHeldHome.Generation
+	admission.AgentBinding.AuthStoreVolume = testCLIHeldHome.Volume
+	launch, err := source.requestLaunch(t.Context(), freesideexec.ReviewRequest{Admission: admission})
+	switch {
+	case err != nil:
+		t.Fatal(err)
+	case launch.home == nil || *launch.home != testCLIHeldHome:
+		t.Errorf("launch home = %+v, want the admission's %+v", launch.home, testCLIHeldHome)
+	case launch.identity != "agy-reviewer" || launch.snapshot != "" || launch.credential != nil:
+		t.Errorf("launch = %+v, want the admission's identity with no snapshot or credential", launch)
+	}
+	for _, unbind := range []func(*domain.ReviewAdmission){
+		func(a *domain.ReviewAdmission) { a.AgentBinding.AuthStoreVolume = "" },
+		func(a *domain.ReviewAdmission) { a.AgentBinding.EnrollmentGeneration = 0 },
+		func(a *domain.ReviewAdmission) { a.AgentBinding.EnrollmentID = "" },
+	} {
+		unbound := admission
+		unbind(&unbound)
+		if _, err := source.requestLaunch(t.Context(), freesideexec.ReviewRequest{Admission: unbound}); !errors.Is(
+			err, ErrInvalidCodexReviewSpec) {
+			t.Fatalf("admission without a home = %v, want an invalid spec", err)
+		}
 	}
 }

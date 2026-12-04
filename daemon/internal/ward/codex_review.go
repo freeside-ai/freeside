@@ -873,7 +873,7 @@ func BuildCodexReviewWorkspaceObserverSpec(
 	runID, volume string,
 	ownershipLabel Label,
 ) (ContainerSpec, error) {
-	return buildReviewWorkspaceObserverSpec(codexReviewProvider{}, cfg, runID, volume, ownershipLabel)
+	return buildReviewWorkspaceObserverSpec(codexReviewProvider{}, cfg, runID, volume, ownershipLabel, nil)
 }
 
 func buildReviewWorkspaceObserverSpec(
@@ -881,7 +881,11 @@ func buildReviewWorkspaceObserverSpec(
 	cfg CodexReviewConfig,
 	runID, volume string,
 	ownershipLabel Label,
+	removedPaths []string,
 ) (ContainerSpec, error) {
+	if err := checkReviewRemovedPaths(provider, removedPaths); err != nil {
+		return ContainerSpec{}, err
+	}
 	switch {
 	case !runIDPattern.MatchString(runID):
 		return ContainerSpec{}, fmt.Errorf("%w: RunID is invalid", ErrInvalidCodexReviewSpec)
@@ -905,13 +909,18 @@ func buildReviewWorkspaceObserverSpec(
 	// holds at <workspace>/.agents, and that fact must come from the same
 	// pinned, networkless, read-only observation that proves HEAD and tree,
 	// not from a host-side stat of a mutable checkout.
-	script := observerScript(observerCfg, ownershipLabel.Value) + "; " +
+	strips := provider.stripsRepositoryConfig()
+	script := observerScriptWith(observerCfg, ownershipLabel.Value, strips) + "; " +
 		codexWorkspaceAgentsProbeScript(cfg.WorkspaceTarget, codexWorkspaceProofPath)
+	command := []string{"sh", "-c", script}
+	if strips {
+		command = append(append(command, "sh"), removedPaths...)
+	}
 	return ContainerSpec{
 		Size:            DefaultLaunchSize(LaunchReview),
 		Name:            codexReviewWorkspaceObserverName(runID),
 		Image:           cfg.ObserverImage,
-		Command:         []string{"sh", "-c", script},
+		Command:         command,
 		NetworkDisabled: true,
 		Mounts: []Mount{{
 			Type: MountVolume, Source: volume, Target: cfg.WorkspaceTarget, ReadOnly: true,
@@ -932,7 +941,7 @@ func ObserveCodexReviewWorkspace(
 	proof []byte,
 ) (CodexReviewWorkspaceObservation, error) {
 	return observeReviewWorkspace(
-		codexReviewProvider{}, cfg, runID, volume, expectedHead,
+		codexReviewProvider{}, cfg, runID, volume, expectedHead, nil,
 		workspaceOwnershipLabel, observerOwnershipLabel, volumeReport, observerReport, proof,
 	)
 }
@@ -941,13 +950,14 @@ func observeReviewWorkspace(
 	provider reviewProvider,
 	cfg CodexReviewConfig,
 	runID, volume, expectedHead string,
+	removedPaths []string,
 	workspaceOwnershipLabel, observerOwnershipLabel Label,
 	volumeReport VolumeSummary,
 	observerReport InspectReport,
 	proof []byte,
 ) (CodexReviewWorkspaceObservation, error) {
 	spec, err := buildReviewWorkspaceObserverSpec(
-		provider, cfg, runID, volume, observerOwnershipLabel,
+		provider, cfg, runID, volume, observerOwnershipLabel, removedPaths,
 	)
 	if err != nil {
 		return CodexReviewWorkspaceObservation{}, err

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,9 +28,9 @@ type reviewSourceContractHarness struct {
 	configure func(
 		*testing.T, *CodexReviewLifecycle, CodexReviewConfig, CodexReviewSpec, CodexReviewJournal,
 	) CodexReviewSourceConfig
-	construct func(CodexReviewSourceConfig) (*CodexReviewSource, error)
-	// credential, when set, is the source's Credential.
+	construct  func(CodexReviewSourceConfig) (*CodexReviewSource, error)
 	credential func(context.Context, domain.ReviewAdmission) (ReviewCredential, error)
+	cliHeld    bool
 }
 
 func newCodexReviewContractHarness(t *testing.T) contract.ReviewSourceHarness {
@@ -56,6 +57,12 @@ func (h *reviewSourceContractHarness) Prepare(
 	cfg, request := h.fixture(t)
 	lifecycle, runtime, cfg, launch, journal := testReviewLifecycle(t, h.provider, cfg, request)
 	retargetCodexReviewLifecycle(t, runtime, &launch, journal, string(id))
+	workspace, head := t.TempDir(), testCodexReviewHead
+	if h.cliHeld {
+		lifecycle.rt = &cliHeldRuntime{fakeRuntime: runtime, settings: echoingStatus(0)}
+		workspace, head = commitTreeFixture(t, spikeFixtureTree())
+		runtime.volBase[launch.WorkspaceVolume] = head
+	}
 	requestSpec := CodexReviewSpec{
 		AuthMode: launch.AuthMode, AuthIdentityID: launch.AuthIdentityID,
 		AuthSnapshot: launch.AuthSnapshot, Instructions: launch.Instructions,
@@ -71,11 +78,18 @@ func (h *reviewSourceContractHarness) Prepare(
 	h.journal = journal
 	h.config = sourceConfig
 	h.source = source
+	admission := testSourceReviewAdmission("contract-run", sourceConfig)
+	if h.cliHeld {
+		admission.AgentBinding.EnrollmentID = testCLIHeldHome.EnrollmentID
+		admission.AgentBinding.EnrollmentGeneration = testCLIHeldHome.Generation
+		admission.AgentBinding.AuthStoreVolume = testCLIHeldHome.Volume
+		admission.AgentBinding.StoreManifestDigest = nil
+	}
 	reviewRequest := exec.ReviewRequest{
-		Admission: testSourceReviewAdmission("contract-run", sourceConfig),
+		Admission: admission,
 		RunID:     "contract-run", Round: 1, Repo: "freeside-ai/candidate", RepositoryID: 42,
 		BaseRef: "refs/heads/main", BaseSHA: strings.Repeat("a", 40),
-		HeadSHA: testCodexReviewHead, Workspace: t.TempDir(),
+		HeadSHA: head, Workspace: workspace,
 		Verification: testReviewVerificationEvidence(), Instructions: launch.InstructionBinding,
 		RequestedAt: codexReviewEpoch.Add(-time.Minute),
 	}
@@ -124,6 +138,9 @@ func (h *reviewSourceContractHarness) Finish(t *testing.T, id domain.InvocationI
 		{name: strings.TrimPrefix(codexReviewStatusPath, "/"), body: []byte("0\n")},
 		{name: strings.TrimPrefix(codexReviewEventsPath, "/"), body: []byte("terminal\n")},
 		{name: strings.TrimPrefix(codexReviewResultPath, "/"), body: []byte(`{"findings":[]}`)},
+	}
+	if h.cliHeld {
+		entries[2].body = []byte(`{"type":"result","status":"SUCCESS","structured_output":{"findings":[]}}`)
 	}
 	if h.scenario.Outcome == contract.OutcomeFail {
 		entries = []tarEntry{
@@ -216,5 +233,88 @@ func TestClaudeReviewLaunchesUnderAReadCredential(t *testing.T) {
 	stage := codexReviewSnapshotStagePath(h.config.Lifecycle.cfg.ExportRoot, h.journal.intent.RunID)
 	if _, err := os.Stat(stage); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the host stage holding the credential survived the launch: %v", err)
+	}
+}
+
+func testAntigravityReview(t *testing.T) (CodexReviewConfig, CodexReviewSpec) {
+	t.Helper()
+	cfg, req := testCLIHeldReview(t)
+	cfg.Model = "gemini-3-pro"
+	cfg.ProviderEndpoints = AntigravityReviewEndpoints()
+	return cfg, req
+}
+
+func antigravityReviewSourceConfigForTest(
+	t *testing.T,
+	lifecycle *CodexReviewLifecycle,
+	cfg CodexReviewConfig,
+	request CodexReviewSpec,
+	journal CodexReviewJournal,
+) CodexReviewSourceConfig {
+	t.Helper()
+	leaser, err := NewRuntimeCodexReviewVolumeLeaser(lifecycle.rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Journal, cfg.ProxyURL, cfg.VolumeLifecycleLeaser = journal, "", leaser
+	cfg.AuthStoreLeaser = &fakeLeaser{}
+	cfg.CLIHeldHome = &fakeCLIHeldGate{fakeLeaser: &fakeLeaser{}}
+	sourceConfig := CodexReviewSourceConfig{
+		Lifecycle: lifecycle, Review: cfg, Journal: journal, WorkspaceSizeMB: 64,
+		AuthMode: request.AuthMode, AuthIdentityID: request.AuthIdentityID,
+		InstructionArtifacts: testReviewInstructionArtifacts{
+			request.InstructionBinding.ResultDigest: request.Instructions.Body,
+		},
+		CostOwner: "subscription:owner", Now: func() time.Time { return codexReviewEpoch },
+	}
+	sourceConfig.ConfigurationDigest, err = (RoutedReviewProvider{provider: antigravityReviewProvider{}}).ConfigurationDigest(
+		sourceConfig.Review, sourceConfig.WorkspaceSizeMB, sourceConfig.AuthMode,
+		sourceConfig.AuthIdentityID, sourceConfig.CostOwner,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sourceConfig
+}
+
+func newAntigravityReviewContractHarness(t *testing.T) contract.ReviewSourceHarness {
+	t.Helper()
+	return &reviewSourceContractHarness{
+		provider: antigravityReviewProvider{}, fixture: testAntigravityReview,
+		configure: antigravityReviewSourceConfigForTest, construct: NewAntigravityReviewSource,
+		cliHeld: true,
+	}
+}
+
+func TestAntigravityReviewSourceContract(t *testing.T) {
+	t.Parallel()
+	contract.RunReviewSourceContract(t, contract.ReviewSourceFactory{
+		New:              newAntigravityReviewContractHarness,
+		KnownDivergences: reviewSourceKnownDivergences(),
+	})
+}
+
+func TestAntigravityReviewObservesTheCommitsRemovalSetBeforeLaunch(t *testing.T) {
+	t.Parallel()
+	h := newAntigravityReviewContractHarness(t).(*reviewSourceContractHarness)
+	const id = domain.InvocationID("antigravity-removal")
+	request := h.Prepare(t, id, contract.Scenario{})
+	want, err := antigravityReviewRemovalSet(t.Context(), request.Workspace, request.HeadSHA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observer := codexReviewNames(string(id)).workspaceObserver
+	var observed []string
+	h.runtime.onCreateContainer = func(spec ContainerSpec) error {
+		if spec.Name == observer {
+			observed = slices.Clone(spec.Command[4:])
+		}
+		return nil
+	}
+	if err := h.source.RequestReview(t.Context(), id, request); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(observed, want) || !slices.Contains(observed, "tools/agent-skills") {
+		t.Fatalf("workspace observer removal arguments = %q, want the commit's set %q", observed, want)
 	}
 }
