@@ -32,6 +32,10 @@ const Protocol = "claude-subscription-inference-v1"
 
 var errCompletion = errors.New("claude inference completion unavailable")
 
+func failure(cause inference.DriverFailureCause) error {
+	return &inference.DriverFailure{Cause: cause, Err: errCompletion}
+}
+
 // Config is deployment-owned. The request cannot change the executable.
 // SHA256 pins the installed native CLI, not an alias. The config names no
 // model: every request carries the model of its line's offer.
@@ -158,11 +162,11 @@ func (d *Driver) Complete(ctx context.Context, req inference.Request, credential
 func (d *Driver) CompleteAndConfirm(ctx context.Context, req inference.Request, credential inference.Secret) (result inference.Response, quiescent bool, err error) {
 	prompt, site, err := promptFor(req)
 	if err != nil || req.MaxComputeUnits < 1 || req.MaxComputeUnits > site.MaxComputeUnits || req.MaxOutput < 1 || req.MaxOutput > site.MaxOutputBytes || !credentialFits(credential) {
-		return inference.Response{}, true, errCompletion
+		return inference.Response{}, true, failure(inference.DriverCauseRequestRefused)
 	}
 	body, err := json.Marshal(req.Fields)
 	if err != nil || len(body) > site.MaxInputBytes {
-		return inference.Response{}, true, errCompletion
+		return inference.Response{}, true, failure(inference.DriverCauseInputTooLarge)
 	}
 	// The request's model and effort come from a stored offer and agent, and
 	// an offer only has to name a non-empty model. Refuse a value the CLI
@@ -171,34 +175,37 @@ func (d *Driver) CompleteAndConfirm(ctx context.Context, req inference.Request, 
 	// launch with. The client refuses the same at admission; this is the
 	// exec boundary.
 	if req.Model == "" || !inference.ValidLaunchValue(req.Model) || !inference.ValidLaunchValue(req.NativeEffort) {
-		return inference.Response{}, true, errCompletion
+		return inference.Response{}, true, failure(inference.DriverCauseRequestRefused)
 	}
 	callCtx, cancel := context.WithTimeout(ctx, site.Timeout)
 	defer cancel()
 	call, err := d.acquire(callCtx, site.ID, cancel)
 	if err != nil {
-		return inference.Response{}, true, errCompletion
+		if callCtx.Err() != nil {
+			return inference.Response{}, true, failure(inference.DriverCauseCallCanceled)
+		}
+		return inference.Response{}, true, failure(inference.DriverCauseSlotBusy)
 	}
 	defer d.release(call)
 	root, err := os.MkdirTemp("", "freeside-judgment-")
 	if err != nil {
-		return inference.Response{}, true, errCompletion
+		return inference.Response{}, true, failure(inference.DriverCauseLaunchSetupFailed)
 	}
 	defer func() {
 		if cleanupErr := os.RemoveAll(root); cleanupErr != nil {
 			result = inference.Response{}
-			err = errCompletion
+			err = failure(inference.DriverCauseCleanupFailed)
 		}
 	}()
 	// Execute the verified private copy so an updater replacing the configured
 	// path between hashing and exec cannot silently select a different CLI.
 	binary := filepath.Join(root, "claude")
 	if err := d.writePrivateBinary(binary); err != nil {
-		return inference.Response{}, true, errCompletion
+		return inference.Response{}, true, failure(inference.DriverCauseLaunchSetupFailed)
 	}
 	token, err := credentialPipe(credential)
 	if err != nil {
-		return inference.Response{}, true, errCompletion
+		return inference.Response{}, true, failure(inference.DriverCauseLaunchSetupFailed)
 	}
 	// The child inherits its own copy of the read end at start.
 	defer func() { _ = token.Close() }()
@@ -215,11 +222,36 @@ func (d *Driver) CompleteAndConfirm(ctx context.Context, req inference.Request, 
 	cmd.Stderr = io.Discard
 	err = procbound.Run(cmd, time.Second)
 	quiescent = procbound.ConfirmExit(cmd, time.Second) == nil
-	if err != nil || callCtx.Err() != nil || !quiescent {
-		return inference.Response{}, quiescent, errCompletion
+	if err := processFailure(quiescent, output.overflowed, callCtx.Err() != nil, err, output.Bytes()); err != nil {
+		return inference.Response{}, quiescent, err
 	}
 	result, err = decodeCompletion(output.Bytes(), req, site)
 	return result, quiescent, err
+}
+
+func processFailure(quiescent, overflowed, canceled bool, runErr error, stdout []byte) error {
+	switch {
+	case !quiescent:
+		return failure(inference.DriverCauseProcessNotConfirmedGone)
+	case overflowed:
+		return failure(inference.DriverCauseOutputTooLarge)
+	case canceled:
+		return failure(inference.DriverCauseCallCanceled)
+	case runErr != nil && reportsError(stdout):
+		return failure(inference.DriverCauseCompletionReportedError)
+	case runErr != nil:
+		return failure(inference.DriverCauseCLIExitFailed)
+	}
+	return nil
+}
+
+func reportsError(stdout []byte) bool {
+	var result struct {
+		Type    string `json:"type"`
+		IsError *bool  `json:"is_error"`
+	}
+	return strictjson.DecodeAllowingUnknownFields(stdout, &result, strictjson.RejectInvalidUTF8, strictjson.Limit(len(stdout))) == nil &&
+		result.Type == "result" && result.IsError != nil && *result.IsError
 }
 
 // commandArgs is the whole argument list of a call. An empty effort adds
@@ -298,13 +330,15 @@ func credentialPipe(credential inference.Secret) (*os.File, error) {
 // an embedded bytes.Buffer promotes ReadFrom, and os/exec's io.Copy prefers
 // ReadFrom over Write, which reads the whole stream past the bound.
 type boundedOutput struct {
-	buf    bytes.Buffer
-	limit  int
-	cancel context.CancelFunc
+	buf        bytes.Buffer
+	limit      int
+	cancel     context.CancelFunc
+	overflowed bool
 }
 
 func (b *boundedOutput) Write(p []byte) (int, error) {
 	if len(p) > b.limit-b.buf.Len() {
+		b.overflowed = true
 		b.cancel()
 		return 0, errCompletion
 	}
@@ -332,23 +366,43 @@ func decodeCompletion(body []byte, req inference.Request, site inference.Site) (
 		} `json:"modelUsage"`
 	}
 	if strictjson.DecodeAllowingUnknownFields(body, &result, strictjson.RejectInvalidUTF8, strictjson.Limit(2*req.MaxOutput+64<<10)) != nil ||
-		result.Type != "result" || result.Subtype != "success" || result.IsError == nil || *result.IsError ||
-		result.Turns != 1 || result.Stop != "end_turn" || len(result.Denials) != 0 || result.Usage == nil || result.Usage.Output == nil || result.Usage.Tools == nil ||
-		*result.Usage.Output < 1 || *result.Usage.Output > req.MaxComputeUnits || len(result.Models) != 1 || len(result.Result) > req.MaxOutput {
-		return inference.Response{}, errCompletion
+		result.Type != "result" || result.IsError == nil {
+		return inference.Response{}, failure(inference.DriverCauseCompletionMalformed)
+	}
+	if result.Subtype != "success" || *result.IsError {
+		return inference.Response{}, failure(inference.DriverCauseCompletionReportedError)
+	}
+	if result.Turns != 1 {
+		return inference.Response{}, failure(inference.DriverCauseCompletionTurns)
+	}
+	if result.Stop != "end_turn" {
+		return inference.Response{}, failure(inference.DriverCauseCompletionStopReason)
+	}
+	if result.Usage == nil || result.Usage.Output == nil || result.Usage.Tools == nil ||
+		*result.Usage.Output < 1 || *result.Usage.Output > req.MaxComputeUnits {
+		return inference.Response{}, failure(inference.DriverCauseCompletionUsage)
 	}
 	usage, ok := result.Models[req.Model]
-	if !ok || usage.Output == nil || *usage.Output != *result.Usage.Output || usage.WebSearch == nil || *usage.WebSearch != 0 {
-		return inference.Response{}, errCompletion
+	if len(result.Models) != 1 || !ok {
+		return inference.Response{}, failure(inference.DriverCauseCompletionModelMismatch)
+	}
+	if usage.Output == nil || *usage.Output != *result.Usage.Output || usage.WebSearch == nil {
+		return inference.Response{}, failure(inference.DriverCauseCompletionUsage)
+	}
+	if len(result.Denials) != 0 || *usage.WebSearch != 0 {
+		return inference.Response{}, failure(inference.DriverCauseCompletionToolUse)
 	}
 	for _, calls := range *result.Usage.Tools {
 		if calls != 0 {
-			return inference.Response{}, errCompletion
+			return inference.Response{}, failure(inference.DriverCauseCompletionToolUse)
 		}
+	}
+	if len(result.Result) > req.MaxOutput {
+		return inference.Response{}, failure(inference.DriverCauseAnswerTooLarge)
 	}
 	output, ok := selectOutput(site, result.Result)
 	if !ok {
-		return inference.Response{}, errCompletion
+		return inference.Response{}, failure(inference.DriverCauseAnswerNotFound)
 	}
 	// The one modelUsage key is the model the CLI says answered. It equals
 	// the model the launch passed because the check above refuses anything else;
