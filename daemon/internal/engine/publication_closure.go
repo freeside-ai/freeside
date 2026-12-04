@@ -233,10 +233,6 @@ func (w *productionPublicationWorkflow) decideClosableSource(
 		domain.IssueSubjectRef{Repo: repo, RepositoryID: repositoryID, IssueNumber: number}, true, nil
 }
 
-// The fixed causes a daemon_fallback closure records in its checkpoint's Reason.
-// Each is daemon-chosen text, optionally followed by a fixed stage name, a
-// control-file refusal, or a fallback code; none copies an error, provider
-// output, or issue text.
 const (
 	closureCauseSiteUnavailable = "propose site unavailable"
 	closureCauseInputFailed     = "resolve author input failed"
@@ -255,13 +251,12 @@ func closureInputFailureCause(err error) string {
 	return closureCauseInputFailed
 }
 
-// closureCallFallbackCause names why a propose call fell back: the input
-// refusal the site reported, or the call's own fallback code. A fallback with
-// neither is an input the site refused to build.
 func closureCallFallbackCause(proposed inference.ProposedClosure) string {
 	switch {
 	case proposed.InputRefusalReason != "":
 		return closureCauseInputRefused + ": " + proposed.InputRefusalReason
+	case proposed.FallbackReason != "" && proposed.DriverCause != "":
+		return closureCauseSiteFellBack + ": " + string(proposed.FallbackReason) + ": " + string(proposed.DriverCause)
 	case proposed.FallbackReason != "":
 		return closureCauseSiteFellBack + ": " + string(proposed.FallbackReason)
 	default:

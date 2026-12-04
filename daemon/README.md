@@ -2023,7 +2023,19 @@ Reading the record:
     control file (for example an oversized pull request template).
   - `propose call failed`: the call returned an error and no fallback.
   - `propose site fell back: <code>`: the call's fallback code, such as
-    `deadline_exceeded` or `output_schema_rejected`.
+    `deadline_exceeded` or `output_schema_rejected`. After `driver_failed`
+    it is followed by `: <cause>` when the judgment driver named one
+    (`inference.AllDriverFailureCauses`): before launch `request_refused`,
+    `input_too_large`, `slot_busy`, or `launch_setup_failed`; around the
+    CLI process `cli_exit_failed`, `call_canceled`, `output_too_large`,
+    `process_not_confirmed_gone`, or `cleanup_failed`; reading its
+    completion `completion_malformed`, `completion_reported_error`,
+    `completion_turns`, `completion_stop_reason`, `completion_tool_use`,
+    `completion_usage`, `completion_model_mismatch`, `answer_too_large`,
+    or `answer_not_found`. A driver that names none, or a fallback
+    recorded before causes were named, reads `driver_failed` alone. The
+    daemon log's `judgment call fell back` line carries the same cause as
+    `driver_cause` for every site.
 - **`failed_stops` is 0 or 1.** The store keeps the latest cancellation only.
   A failed stop is a cancellation whose acknowledgement `state` is
   `failed_to_stop`; the store holds no typed reason for it, so the record
