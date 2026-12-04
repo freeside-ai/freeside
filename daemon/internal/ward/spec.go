@@ -409,13 +409,7 @@ func (i VendorInstructions) validate() error {
 	switch i.Vendor {
 	case domain.AgentVendorClaude:
 		// Claude's existing ward topology implements the append-file binding.
-	case domain.AgentVendorCodex:
-		// Codex's append-file binding is implemented only by the dedicated
-		// read-only review topology. HandoffSpec.validate keeps it off the
-		// writable workspace/export path.
-	case domain.AgentVendorAntigravity:
-		// Unreachable: ValidateVendorInstructionBinding refuses every
-		// Antigravity delivery above.
+	case domain.AgentVendorCodex, domain.AgentVendorAntigravity:
 	}
 	if !i.Present {
 		if i.Digest != "" || len(i.Body) != 0 {
@@ -695,10 +689,11 @@ func (s HandoffSpec) validate() error {
 	if err := s.Agent.VendorInstructions.validate(); err != nil {
 		return err
 	}
-	if s.Agent.VendorInstructions.Vendor == domain.AgentVendorCodex {
+	if vendor := s.Agent.VendorInstructions.Vendor; vendor == domain.AgentVendorCodex ||
+		vendor == domain.AgentVendorAntigravity {
 		return fmt.Errorf(
-			"%w: codex review invocations use the read-only review topology, not the writable handoff path",
-			ErrInvalidHandoffSpec,
+			"%w: %s review invocations use the read-only review topology, not the writable handoff path",
+			ErrInvalidHandoffSpec, vendor,
 		)
 	}
 	if err := s.Agent.InstructionPolicy.validate(); err != nil {

@@ -130,6 +130,10 @@ func TestHandoffSpecValidate(t *testing.T) {
 			s.Agent.VendorInstructions.Vendor = domain.AgentVendorCodex
 			s.Agent.VendorInstructions.Delivery = domain.VendorInstructionDeliveryAppendFile
 		}},
+		{"antigravity instructions on the writer path", func(s *HandoffSpec) {
+			s.Agent.VendorInstructions.Vendor = domain.AgentVendorAntigravity
+			s.Agent.VendorInstructions.Delivery = domain.VendorInstructionDeliveryAppendFile
+		}},
 		{"replace-authority instruction binding", func(s *HandoffSpec) {
 			s.Agent.VendorInstructions.Delivery = "instructions_key"
 		}},
