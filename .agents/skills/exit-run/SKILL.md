@@ -608,10 +608,12 @@ unit names, or write it now from the unit's target
 every checkout. The run then uses those files unchanged, so the record
 doesn't lapse on them.
 
-Then claim with the ordinary comment lease. Nothing lands, so the `Claim:`
-line names a branch that is never created (`chore/prepare-proof-<unit>`)
-and no pull request takes the lease over: work past its 48 hours needs a
-new claim comment. The unit makes no branch, commit, or pull request.
+Then claim with the ordinary claim comment (docs/coordination.md, Claiming).
+Nothing lands, so its `**Claim:**` line names a branch that is never created
+(`chore/prepare-proof-<unit>`) and no pull request replaces it: the claim
+comment is the whole claim, and the session extends its `**Expires:**` line
+before it passes while work continues. The unit makes no branch, commit, or
+pull request.
 
 **One template per project.** A proof that runs two projects, as #3216
 does, has a template for each. Steps 2 to 4 run for each, each rehearsal
@@ -780,12 +782,12 @@ refuses, a credential the probe finds expired), a proof whose clauses the
 clause check refuses (it spends no attempt, and filling a field in is
 planning work), or findings whose fix has to be assigned. Each ends the session
 with a Preparation Attempt comment and one ask in its last message, with no
-checkpoint and no blocked notice. Release the unit's claim in a comment on the
-unit (docs/coordination.md, Claiming) and leave the unit open.
+checkpoint and no blocked notice. Release the unit's claim by deleting its
+claim comment (docs/coordination.md, Claiming) and leave the unit open.
 
-**Close the unit** as completed once the ready record is posted: a
-closing comment links the record and carries the claim's release lines,
-so that a reopened unit isn't seen as claimed. The same session then ticks
+**Close the unit** as completed once the ready record is posted: delete
+the claim comment, so that a reopened unit isn't seen as claimed, then
+close with a comment that links the record. The same session then ticks
 its Units line and applies the format's refresh (`docs/tracker-format.md`,
 §refresh) on each open tracker that lists it.
 

@@ -4764,9 +4764,10 @@ the daemon's store. Not yet built: #1433 through #1439 build the comment, and
   person; started without approval because the project's policy turns the
   gate off; or released because the task ended, naming its merged pull
   request when it has one. The
-  claim is the work-claim marker and a visible `Claim: freeside-task-<task-id>`
-  line (Claim and release, below). A released comment drops the public plan,
-  the claim marker, and the `Claim:` line, and keeps the rest of the frame.
+  claim is the work-claim marker with a visible claim line naming the task and
+  an expiry line stating none (Claim and release, below). A released comment
+  drops the public plan, the claim marker, and both lines, and keeps the rest
+  of the frame.
   The public plan renders inside the frame. The daemon screens the public plan
   under the built-in versioned ruleset `github-issue-comment/1`, on the
   Section [5.5](#55-the-ci-trust-boundary) commit-message-screening pattern.
@@ -4875,11 +4876,11 @@ the daemon's store. Not yet built: #1433 through #1439 build the comment, and
   GitHub's and not the daemon's record. The daemon never deletes or minimizes
   a comment it posted, and it never edits any comment but the task's own.
 - **Claim and release.** The comment is the unit's work claim under
-  `docs/coordination.md` (Claiming). Its frame carries the versioned
-  work-claim marker and a `Claim:` line that names the task,
-  `freeside-task-<task-id>`, never a branch: a label-intake task's publication
-  branch derives from its publication identity, which exists only once a
-  candidate is ready to publish. The claim has no 48-hour lease and no branch
+  `docs/coordination.md` (Claiming), which gives its exact spelling. Its frame
+  carries the versioned work-claim marker, a claim line that names the task,
+  never a branch, and an expiry line stating none: a label-intake task's
+  publication branch derives from its publication identity, which exists only
+  once a candidate is ready to publish. The claim has no expiry and no branch
   handoff, because a task can run for days before it publishes. It stands
   until the daemon edits the comment to remove the marker, which is its
   release, or until a person deletes the comment; a closed issue needs no
