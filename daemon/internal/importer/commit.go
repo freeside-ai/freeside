@@ -9,19 +9,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-// nullOID is the all-zero object name update-index uses for removals.
 const nullOID = "0000000000000000000000000000000000000000"
 
-// buildCommit constructs the daemon-authored commit: base tree into the
-// scratch index, verified blobs into the object database, the derived
-// changes applied, and the resulting tree written and committed onto
-// the enforced base. Two cross-checks hold construction to what content
-// verification proved: every ingested object name must equal the
-// pure-Go derivation, and the finished tree must differ from base by
-// exactly the derived change set (diff-tree, renames off). Ingested git
-// objects are also re-checked against the manifest's SHA-256, so a
-// SHA-1 collision cannot substitute different bytes. Any disagreement
-// aborts rather than committing a tree that misrepresents the candidate.
 func buildCommit(ctx context.Context, g *gitRunner, opts Options, changes []plannedChange) (treeSHA, commitSHA string, err error) {
 	return buildCommitGroups(ctx, g, opts, []resolvedCommitGroup{{message: opts.CommitMessage, changes: changes}}, changes)
 }
@@ -41,9 +30,6 @@ func buildCommitPlan(ctx context.Context, g *gitRunner, opts Options, groups []r
 	return buildCommitGroups(ctx, g, opts, nonEmpty, changes)
 }
 
-// buildCommitGroups constructs every tree and commit object before moving the
-// import ref once with compare-and-swap. Intermediate objects are harmlessly
-// orphaned if any later group, the final-tree assertion, or the CAS fails.
 func buildCommitGroups(ctx context.Context, g *gitRunner, opts Options, groups []resolvedCommitGroup, allChanges []plannedChange) (treeSHA, commitSHA string, err error) {
 	oldRef := ""
 	if opts.ImportRef != "" {
@@ -60,7 +46,7 @@ func buildCommitGroups(ctx context.Context, g *gitRunner, opts Options, groups [
 	expected := make(map[export.Digest]blobInfo)
 	for _, c := range allChanges {
 		if c.oid == "" || c.fromBase {
-			continue // deletions, and mode-only changes whose object is already in base
+			continue
 		}
 		if _, ok := seen[c.digest]; ok {
 			continue
@@ -138,9 +124,6 @@ func indexRecords(changes []plannedChange, ingested map[export.Digest]string) ([
 	return records, nil
 }
 
-// verifyTreeMatchesChanges is the exact-tree acceptance check: the
-// built tree's diff against base must hold exactly the derived change
-// set, path for path, mode for mode, object for object.
 func verifyTreeMatchesChanges(ctx context.Context, g *gitRunner, baseSHA, treeSHA string, changes []plannedChange) error {
 	recs, err := g.diffTree(ctx, baseSHA, treeSHA)
 	if err != nil {
@@ -172,10 +155,6 @@ func verifyTreeMatchesChanges(ctx context.Context, g *gitRunner, baseSHA, treeSH
 	return nil
 }
 
-// diffStatus maps a ChangeKind to the diff-tree status letter that must
-// appear for it. The switch omits default so a new ChangeKind must be
-// handled; the trailing return covers the invalid zero value (which
-// derivation never emits).
 func diffStatus(k ChangeKind) string {
 	switch k {
 	case ChangeAdded:
@@ -188,9 +167,6 @@ func diffStatus(k ChangeKind) string {
 	return "?"
 }
 
-// importRefValid reports whether a caller-supplied ref is fully
-// qualified and free of the characters ref machinery treats specially;
-// git validates further on update.
 func importRefValid(ref string) bool {
 	return strings.HasPrefix(ref, "refs/") && !strings.ContainsAny(ref, " ~^:?*[\\\n")
 }

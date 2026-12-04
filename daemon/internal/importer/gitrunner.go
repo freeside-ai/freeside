@@ -14,43 +14,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/pathfold"
 )
 
-// gitRunner runs git plumbing against the daemon-owned checkout under a
-// hardened context: the git dir resolved once and pinned (discovery
-// never walks the filesystem again), a scratch index and scratch HOME,
-// no user or system config, commit-affecting checkout-local config
-// pinned (importConfig), no hooks, no fsmonitor, no protocol access,
-// and a pinned daemon identity and date. Candidate file bytes enter git only
-// from bounded, daemon-private snapshots of the audited blob store; validated
-// plan messages use stdin. Neither is ever argument-vector material.
-//
-// Base object reads go through one batch reader per import, so an import
-// starts at most two cat-file processes however many base blobs it checks.
-// The reader serves one goroutine, which the importer's single-goroutine
-// derivation satisfies.
 type gitRunner struct {
 	shared  *gitrun.Runner
 	objects *gitrun.ObjectReader
 }
 
-// importConfig is appended to the shared baseline, whose -c overrides outrank
-// even repository-local config. protectHFS and protectNTFS in that baseline
-// back up the importer's own structural path gate with git's, on every
-// platform rather than only where git defaults them on. The shared runner's
-// neutralized GIT_CONFIG_GLOBAL/SYSTEM env drops user and system config, but the
-// daemon-owned checkout's own .git/config is still read; these keys pin
-// the config that would otherwise make the produced commit object depend
-// on checkout-local settings rather than only base+change+options —
-// i18n.commitEncoding writes an encoding header, commit.gpgsign a
-// signature, both changing the commit SHA. Pinning them keeps the
-// daemon-authored commit a pure, reproducible function of its inputs.
 var importConfig = []string{
 	"-c", "i18n.commitEncoding=UTF-8",
 	"-c", "commit.gpgsign=false",
 }
 
-// newGitRunner resolves and hardens one import's git context and fails
-// closed unless the checkout uses the sha1 object format this package's
-// content verification derives object names for.
 func newGitRunner(ctx context.Context, opts Options, checkoutDir, scratch string) (*gitRunner, error) {
 	when := opts.CommitDate
 	if when.IsZero() {
@@ -84,19 +57,14 @@ func newGitRunner(ctx context.Context, opts Options, checkoutDir, scratch string
 	return &gitRunner{shared: shared, objects: shared.Objects(ctx)}, nil
 }
 
-// close stops the batch reader's cat-file processes. Import defers it as soon
-// as the runner exists, so no process outlives the import on any path.
 func (g *gitRunner) close() {
 	_ = g.objects.Close()
 }
 
-// run executes one plumbing command and returns its stdout.
 func (g *gitRunner) run(ctx context.Context, stdin io.Reader, args ...string) ([]byte, error) {
 	return g.shared.Run(ctx, stdin, args...)
 }
 
-// verifyBaseCommit verifies that baseSHA resolves to that exact commit in
-// the repository without requiring HEAD to equal it.
 func (g *gitRunner) verifyBaseCommit(ctx context.Context, baseSHA string) error {
 	out, err := g.run(ctx, nil, "rev-parse", "--verify", baseSHA+"^{commit}")
 	if err != nil {
@@ -108,9 +76,6 @@ func (g *gitRunner) verifyBaseCommit(ctx context.Context, baseSHA string) error 
 	return nil
 }
 
-// verifyBase enforces the base binding: the enforced SHA must resolve
-// to a commit in the checkout and be exactly where HEAD points, so
-// integration evidence belongs to one known base.
 func (g *gitRunner) verifyBase(ctx context.Context, baseSHA string) error {
 	if err := g.verifyBaseCommit(ctx, baseSHA); err != nil {
 		return err
@@ -125,13 +90,11 @@ func (g *gitRunner) verifyBase(ctx context.Context, baseSHA string) error {
 	return nil
 }
 
-// treeEntry is one base-tree slot: its index mode and object name.
 type treeEntry struct {
-	mode string // "100644", "100755", "120000", or "160000"
+	mode string
 	oid  string
 }
 
-// baseTree loads the enforced base's full recursive tree.
 func (g *gitRunner) baseTree(ctx context.Context, baseSHA string) (map[string]treeEntry, error) {
 	out, err := g.run(ctx, nil, "ls-tree", "-r", "-z", "--full-tree", baseSHA)
 	if err != nil {
@@ -152,8 +115,6 @@ func (g *gitRunner) baseTree(ctx context.Context, baseSHA string) (map[string]tr
 	return tree, nil
 }
 
-// blobContent returns a base blob's bytes (symlink targets and other
-// deliberately small reads only; callers check blobSize first).
 func (g *gitRunner) blobContent(ctx context.Context, oid string) ([]byte, error) {
 	r, err := g.openBlob(ctx, oid)
 	if err != nil {
@@ -162,12 +123,6 @@ func (g *gitRunner) blobContent(ctx context.Context, oid string) ([]byte, error)
 	return io.ReadAll(r)
 }
 
-// blobSize returns a base blob's size from cat-file --batch-check, which
-// never streams content, so a caller can reject a size mismatch cheaply
-// before deciding whether to stream and hash the blob. An object that is
-// not a blob fails here, before any content read: a tag would otherwise
-// report its own small size while a content read reaches the object it
-// points at, carrying a blob of any size past the caller's size gate.
 func (g *gitRunner) blobSize(ctx context.Context, oid string) (int64, error) {
 	info, err := g.objects.Info(ctx, oid)
 	if err != nil {
@@ -179,12 +134,6 @@ func (g *gitRunner) blobSize(ctx context.Context, oid string) (int64, error) {
 	return info.Size, nil
 }
 
-// blobDigest streams a base blob through sha256, returning the digest
-// and size without buffering the content, so an omitted-blob entry can
-// be compared against base content. Callers gate this on a cheap
-// blobSize match first: the manifest chooses which base blob is hashed,
-// so a hostile size claim must not force streaming an arbitrarily large
-// base object.
 func (g *gitRunner) blobDigest(ctx context.Context, oid string) (export.Digest, int64, error) {
 	r, err := g.openBlob(ctx, oid)
 	if err != nil {
@@ -197,11 +146,6 @@ func (g *gitRunner) blobDigest(ctx context.Context, oid string) (export.Digest, 
 	return h.digest(), h.size, nil
 }
 
-// openBlob opens a base object's content through cat-file --batch and
-// refuses a non-blob, since --batch does not peel a tag. The caller must
-// read the returned content to io.EOF before the next object read, or the
-// reader fails; a refused non-blob's unread content fails it the same way,
-// which is safe because every caller returns the error at once.
 func (g *gitRunner) openBlob(ctx context.Context, oid string) (io.Reader, error) {
 	info, r, err := g.objects.Open(ctx, oid)
 	if err != nil {
@@ -213,10 +157,6 @@ func (g *gitRunner) openBlob(ctx context.Context, oid string) (io.Reader, error)
 	return r, nil
 }
 
-// requireBlob refuses a base object the importer reads as a file but git
-// stores as a tag, tree, or commit. Only a hand-built tree can put one in a
-// blob entry, so the import fails with ErrGitPlumbing rather than yield a
-// finding.
 func requireBlob(info gitrun.ObjectInfo) error {
 	if info.Type != gitrun.ObjectBlob {
 		return fmt.Errorf("base object %s is a %s, not a blob: %w", info.ID, info.Type, ErrGitPlumbing)
@@ -224,11 +164,6 @@ func requireBlob(info gitrun.ObjectInfo) error {
 	return nil
 }
 
-// blobMatchesDigest reports whether a git blob's content matches the
-// given sha256 digest and size. The size is checked first (cheap): a
-// mismatch cannot match the digest and avoids streaming; only on a size
-// match does it stream the blob through sha256. This gives callers
-// SHA-256 content evidence independent of git's SHA-1 object identity.
 func (g *gitRunner) blobMatchesDigest(ctx context.Context, oid string, digest export.Digest, size int64) (bool, error) {
 	objectSize, err := g.blobSize(ctx, oid)
 	if err != nil {
@@ -244,11 +179,6 @@ func (g *gitRunner) blobMatchesDigest(ctx context.Context, oid string, digest ex
 	return got == digest, nil
 }
 
-// ingestBlobs writes the immutable snapshots produced by content
-// verification into the checkout's object database via one hash-object
-// --stdin-paths invocation. Git never opens an untrusted pathname, and
-// each resulting object is checked by both its derived git OID and the
-// manifest's SHA-256 before use.
 func (g *gitRunner) ingestBlobs(ctx context.Context, digests []export.Digest, expected map[export.Digest]blobInfo) (map[export.Digest]string, error) {
 	if len(digests) == 0 {
 		return map[export.Digest]string{}, nil
@@ -283,11 +213,6 @@ func (g *gitRunner) ingestBlobs(ctx context.Context, digests []export.Digest, ex
 	return m, nil
 }
 
-// verifyIngestedBlobs closes the SHA-1 collision class at the object
-// database boundary. hash-object may return the expected SHA-1 while an
-// existing object at that name holds different bytes, or two distinct
-// handoff digests may derive the same SHA-1; the independent SHA-256
-// check rejects either case before the object can enter the index.
 func (g *gitRunner) verifyIngestedBlobs(ctx context.Context, digests []export.Digest, expected map[export.Digest]blobInfo, ingested map[export.Digest]string) error {
 	for _, d := range digests {
 		info, ok := expected[d]
@@ -309,16 +234,11 @@ func (g *gitRunner) verifyIngestedBlobs(ctx context.Context, digests []export.Di
 	return nil
 }
 
-// readTree seeds the scratch index with the enforced base's tree.
 func (g *gitRunner) readTree(ctx context.Context, baseSHA string) error {
 	_, err := g.run(ctx, nil, "read-tree", baseSHA)
 	return err
 }
 
-// applyIndex applies one NUL-terminated --index-info record per line:
-// "<mode> <oid>\t<path>" for adds and modifies, mode 0 with the null
-// oid for deletions. The NUL channel is what keeps hostile path bytes
-// out of argument or line-parsing positions.
 func (g *gitRunner) applyIndex(ctx context.Context, records []string) error {
 	var in bytes.Buffer
 	for _, r := range records {
@@ -329,7 +249,6 @@ func (g *gitRunner) applyIndex(ctx context.Context, records []string) error {
 	return err
 }
 
-// writeTree writes the scratch index as a tree object.
 func (g *gitRunner) writeTree(ctx context.Context) (string, error) {
 	out, err := g.run(ctx, nil, "write-tree")
 	if err != nil {
@@ -338,7 +257,6 @@ func (g *gitRunner) writeTree(ctx context.Context) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// diffRecord is one diff-tree record between base and the built tree.
 type diffRecord struct {
 	path    string
 	status  string
@@ -346,8 +264,6 @@ type diffRecord struct {
 	newOID  string
 }
 
-// diffTree compares the base commit against the built tree with renames
-// disabled, for the exact-tree acceptance cross-check.
 func (g *gitRunner) diffTree(ctx context.Context, baseSHA, treeSHA string) ([]diffRecord, error) {
 	out, err := g.run(ctx, nil, "diff-tree", "-r", "-z", "--no-renames", baseSHA, treeSHA)
 	if err != nil {
@@ -374,12 +290,7 @@ func (g *gitRunner) diffTree(ctx context.Context, baseSHA, treeSHA string) ([]di
 	return recs, nil
 }
 
-// commitTree writes the daemon-authored commit object for the built
-// tree onto the enforced base.
 func (g *gitRunner) commitTree(ctx context.Context, treeSHA, parentSHA, message string) (string, error) {
-	// Message text may be a validated agent proposal. Keep it off argv (and
-	// therefore process listings and plumbing errors) by using commit-tree's
-	// stdin message channel.
 	stdinMessage := message
 	if !strings.HasSuffix(stdinMessage, "\n") {
 		stdinMessage += "\n"
@@ -391,8 +302,6 @@ func (g *gitRunner) commitTree(ctx context.Context, treeSHA, parentSHA, message 
 	return strings.TrimSpace(string(out)), nil
 }
 
-// updateRef points the fully qualified ref at the produced commit,
-// anchoring it against gc.
 func (g *gitRunner) refValue(ctx context.Context, ref string) (string, error) {
 	out, err := g.run(ctx, nil, "for-each-ref", "--format=%(objectname)", "--count=1", ref)
 	if err != nil {
@@ -405,8 +314,6 @@ func (g *gitRunner) refValue(ctx context.Context, ref string) (string, error) {
 	return value, nil
 }
 
-// updateRefCAS moves the import ref only if it still has the value observed
-// before construction. An absent ref is represented by Git's null object name.
 func (g *gitRunner) updateRefCAS(ctx context.Context, ref, commitSHA, oldSHA string) error {
 	if oldSHA == "" {
 		oldSHA = nullOID

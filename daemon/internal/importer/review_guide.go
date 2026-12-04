@@ -10,32 +10,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// MaxReviewGuideBytes caps the agent-written review guide file. The domain
-// caps bound the decoded guide; this bounds the bytes read before decoding.
 const MaxReviewGuideBytes = 64 << 10
 
-// ReviewGuideOmitted reports whether the import leaves e out as a review
-// guide over MaxReviewGuideBytes. The stage pipeline still stores the
-// blob, which a replay re-imports, but returns no artifact for it, so no
-// reply attaches it and no client names it. The live and recovery paths
-// both derive their artifact lists through this one rule, so they agree.
 func ReviewGuideOmitted(e export.EvidenceEntry) bool {
 	return e.Label == export.ReviewGuideEvidenceLabel && e.Size > MaxReviewGuideBytes
 }
 
-// The agent-written review guide (api/openapi.yaml ReviewGuide): the domain
-// shape without the daemon-filled head_sha, claim_digest, and each excerpt's
-// text and unresolved_reason, which strict decoding therefore rejects as
-// unknown fields. Every key is required. A missing string or line number
-// decodes to a zero value that domain validation rejects, so only the keys
-// whose zero value is legal (excerpts, questions, notes) are decoded through
-// a type that tells absence apart.
 type reviewGuideFile struct {
 	Stops     []reviewGuideFileStop `json:"stops"`
 	Questions *[]string             `json:"questions"`
-	// Notes is required but nullable; json.RawMessage holds "null" for an
-	// explicit null and stays nil only when the key is absent.
-	Notes json.RawMessage `json:"notes"`
+	Notes     json.RawMessage       `json:"notes"`
 }
 
 type reviewGuideFileStop struct {
@@ -53,24 +37,11 @@ type reviewGuideFileExcerpt struct {
 	Caption   string                   `json:"caption"`
 }
 
-// DecodeReviewGuide decodes and validates an agent-written review guide and
-// trims it to the domain caps. It returns the trimmed guide with HeadSHA,
-// ClaimDigest, and every excerpt's Text and UnresolvedReason empty (daemon
-// facts the caller fills), and one trim per cap the agent broke, in reading
-// order. The body is untrusted. A shape fault (over MaxReviewGuideBytes,
-// invalid UTF-8, an unknown or missing key, an empty string, an invalid
-// attention or side, a non-canonical or over-long path, a malformed line
-// range, or no stops) wraps ErrEvidenceInvalid, including one inside a stop,
-// excerpt, or question a count cap drops, so trimming never admits a
-// malformed guide. Only size caps trim. The importer and the engine both
-// call it on the same bytes, so they derive the same guide.
 func DecodeReviewGuide(body []byte) (domain.ReviewGuide, []domain.ReviewGuideTrim, error) {
 	_, trimmed, trims, err := decodeReviewGuide(body)
 	return trimmed, trims, err
 }
 
-// decodeReviewGuide is DecodeReviewGuide that also returns the guide as the
-// agent wrote it, for the secret scan to read what a trim cuts.
 func decodeReviewGuide(body []byte) (written, trimmed domain.ReviewGuide, trims []domain.ReviewGuideTrim, err error) {
 	written, err = decodeWrittenReviewGuide(body)
 	if err != nil {
@@ -80,16 +51,12 @@ func decodeReviewGuide(body []byte) (written, trimmed domain.ReviewGuide, trims 
 	if err != nil {
 		return domain.ReviewGuide{}, domain.ReviewGuide{}, nil, fmt.Errorf("%w: %w", ErrEvidenceInvalid, err)
 	}
-	// The backstop: anything trimming left over a cap, and any fault the
-	// per-entry checks do not cover (no stops, empty notes), fails here.
 	if err := validateUnresolvedReviewGuide(trimmed); err != nil {
 		return domain.ReviewGuide{}, domain.ReviewGuide{}, nil, fmt.Errorf("%w: %w", ErrEvidenceInvalid, err)
 	}
 	return written, trimmed, trims, nil
 }
 
-// decodeWrittenReviewGuide strictly decodes the file into the domain shape,
-// untrimmed and unvalidated beyond its keys.
 func decodeWrittenReviewGuide(body []byte) (domain.ReviewGuide, error) {
 	var file reviewGuideFile
 	if err := strictjson.Decode(
@@ -129,14 +96,6 @@ func decodeWrittenReviewGuide(body []byte) (domain.ReviewGuide, error) {
 	return guide, nil
 }
 
-// trimReviewGuide cuts a decoded guide down to the domain size caps, keeping
-// the agent's order: the first stops, excerpts, and questions up to their
-// count caps, the first lines of an over-long range, and the start of an
-// over-long string, ending in an ellipsis. Every stop, excerpt, and question
-// is shape-checked first, including those a count cap drops. A trim is
-// recorded only at a place the trimmed guide keeps; a dropped entry's own
-// breaches are covered by the count trim that dropped it. The input is not
-// modified.
 func trimReviewGuide(written domain.ReviewGuide) (domain.ReviewGuide, []domain.ReviewGuideTrim, error) {
 	var trims []domain.ReviewGuideTrim
 	record := func(trim domain.ReviewGuideTrim, kept bool) {
@@ -181,8 +140,6 @@ func trimReviewGuide(written domain.ReviewGuide) (domain.ReviewGuide, []domain.R
 				trim.Excerpt = &index
 				return trim
 			}
-			// Only a well-formed range is shortened: a malformed one is a shape
-			// fault that the check below must still see.
 			if span := excerpt.EndLine - excerpt.StartLine + 1; excerpt.StartLine >= 1 &&
 				excerpt.StartLine <= excerpt.EndLine && span > domain.MaxReviewExcerptLines {
 				excerpt.EndLine = excerpt.StartLine + domain.MaxReviewExcerptLines - 1
@@ -202,8 +159,6 @@ func trimReviewGuide(written domain.ReviewGuide) (domain.ReviewGuide, []domain.R
 			}
 		}
 		stop.Excerpts = excerpts
-		// The excerpts were checked one by one above; this checks the stop's
-		// own title, summary, and attention.
 		check := stop
 		check.Excerpts = nil
 		if err := check.Validate(); err != nil {
@@ -245,8 +200,6 @@ func trimReviewGuide(written domain.ReviewGuide) (domain.ReviewGuide, []domain.R
 	return guide, trims, nil
 }
 
-// trimReviewGuideText cuts value to limit code points, the last of them an
-// ellipsis, and returns the trim it made, or nil when value fits.
 func trimReviewGuideText(kind domain.ReviewGuideCap, value string, limit int) (string, *domain.ReviewGuideTrim) {
 	n := utf8.RuneCountInString(value)
 	if n <= limit {
@@ -256,19 +209,12 @@ func trimReviewGuideText(kind domain.ReviewGuideCap, value string, limit int) (s
 	return string(runes[:limit-1]) + "…", &domain.ReviewGuideTrim{Cap: kind, Limit: limit, Found: n}
 }
 
-// validateUnresolvedExcerpt runs domain validation on an excerpt whose
-// daemon-filled text holds a placeholder, as validateUnresolvedReviewGuide
-// does for the whole guide.
 func validateUnresolvedExcerpt(excerpt domain.ReviewExcerpt) error {
 	placeholder := ""
 	excerpt.Text, excerpt.UnresolvedReason = &placeholder, nil
 	return excerpt.Validate()
 }
 
-// validateUnresolvedReviewGuide runs domain validation on a copy whose
-// daemon-filled fields hold placeholders, so the agent's part of the guide is
-// checked against the same caps a resolved guide must meet. An empty text is
-// legal there, so the placeholder adds no constraint of its own.
 func validateUnresolvedReviewGuide(guide domain.ReviewGuide) error {
 	placeholder := ""
 	check := guide
@@ -284,10 +230,6 @@ func validateUnresolvedReviewGuide(guide domain.ReviewGuide) error {
 	return check.Validate()
 }
 
-// reviewGuideStrings lists the guide's decoded strings, for the secret scan.
-// The raw-body scan misses a credential spelled with JSON escapes; this is
-// what a reviewer would actually see. It is given the guide as written, so
-// it also covers what trimming cuts.
 func reviewGuideStrings(guide domain.ReviewGuide) []string {
 	out := append([]string(nil), guide.Questions...)
 	if guide.Notes != nil {
@@ -302,26 +244,12 @@ func reviewGuideStrings(guide domain.ReviewGuide) []string {
 	return out
 }
 
-// reviewGuideImport is what the reserved review guide entry contributes to an
-// import: the secret findings in its body, the notice a ready item carries
-// when the guide was trimmed or left out, and whether the entry becomes a
-// claim at all. A guide left out yields no claim, so no ready item names it.
 type reviewGuideImport struct {
 	findings []Finding
 	notice   *domain.ReviewGuideNotice
 	omitted  bool
 }
 
-// reviewGuideClaim validates a review guide evidence entry against the
-// launcher's declaration and decodes its body. The launcher declares the
-// source with a fixed media type, head-independent binding (it writes the
-// descriptor before any commit exists), and a sensitivity the item may carry
-// inline; an entry that declares anything else was not written by the
-// launcher, so it fails closed. A body over MaxReviewGuideBytes cannot be
-// decoded within the read bound, so the guide is left out rather than
-// failing the run; its raw body is still scanned up to maxScan, as a
-// markdown entry's is. The secret scan reads the body and every decoded
-// string before trimming, so text a trim cuts is still scanned.
 func reviewGuideClaim(e export.EvidenceEntry, info blobInfo, maxScan int64) (reviewGuideImport, error) {
 	if e.MediaType != "application/json" ||
 		e.Provenance.HeadBinding != export.EvidenceHeadIndependent ||
@@ -362,8 +290,6 @@ func reviewGuideClaim(e export.EvidenceEntry, info blobInfo, maxScan int64) (rev
 		entry.findings = findings
 		return entry, nil
 	}
-	// One located finding is enough to reject the import; the raw scan's
-	// line numbers are more useful, so this runs only when it found nothing.
 	for i, s := range reviewGuideStrings(written) {
 		if matches := scanText(e.Label, []byte(s)); len(matches) > 0 {
 			match := matches[0]
@@ -375,11 +301,6 @@ func reviewGuideClaim(e export.EvidenceEntry, info blobInfo, maxScan int64) (rev
 	return entry, nil
 }
 
-// checkReviewGuideDigestUnique refuses an import whose guide claim shares its
-// digest with another claim. A ready item names its guide claim by digest
-// alone and requires exactly one claim to carry it, so such an import would
-// publish a pull request whose ready item can never be built. Labels may
-// otherwise share a digest; only the guide's is named this way.
 func checkReviewGuideDigestUnique(claims []domain.AgentClaim) error {
 	for _, guide := range claims {
 		if guide.Label != export.ReviewGuideEvidenceLabel {
@@ -395,13 +316,6 @@ func checkReviewGuideDigestUnique(claims []domain.AgentClaim) error {
 	return nil
 }
 
-// bindReviewGuideClaim binds the review guide claim to the commit this import
-// built. The launcher can declare no head, because the daemon authors the
-// commit after the agent exits; the guide's excerpts are read from this
-// commit, so the claim names it. A recomputed artifact id keeps one id per
-// complete provenance. An import that builds no commit leaves the claim
-// head-independent, which no ready item accepts. buildClaims admits only a
-// head-independent guide entry, so the rebind never overwrites a head.
 func bindReviewGuideClaim(result *Result) error {
 	for i := range result.Claims {
 		claim := &result.Claims[i]

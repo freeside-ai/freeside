@@ -9,34 +9,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Result is one import's account: the derived change set, the
-// accumulated publish-blocking findings, the labeled agent claims from
-// the evidence channel, and the produced commit. CommitSHA and TreeSHA
-// are empty when a blocking finding withheld construction
-// (FindingKind.blocksCommit); an empty Findings list with a set
-// CommitSHA is a clean import. Claims carries the §5.15 rule-2 agent
-// artifacts (empty when the handoff has no evidence channel); they never
-// enter an item's evidence snapshot and are never auto-uploaded. A review
-// guide claim is head-bound to CommitSHA when the import built a commit and
-// head-independent otherwise.
 type Result struct {
-	CommitSHA string              `json:"commit_sha,omitempty"`
-	TreeSHA   string              `json:"tree_sha,omitempty"`
-	Changes   []Change            `json:"changes"`
-	Findings  []Finding           `json:"findings"`
-	Claims    []domain.AgentClaim `json:"claims"`
-	// CommitPlanNotice is a daemon-derived reason for consuming but not using
-	// the plan channel, or for the plan_preferred unified fallback.
-	CommitPlanNotice *domain.CommitPlanNoticeReason `json:"commit_plan_notice,omitempty"`
-	// ReviewGuideNotice records how the importer trimmed the review guide to
-	// its caps, or that it left out a guide too large to read; nil when the
-	// guide arrived whole or there was none. Omitted when nil, so the digest
-	// of a result without one is the digest it had before the field existed.
-	ReviewGuideNotice *domain.ReviewGuideNotice `json:"review_guide_notice,omitempty"`
+	CommitSHA         string                         `json:"commit_sha,omitempty"`
+	TreeSHA           string                         `json:"tree_sha,omitempty"`
+	Changes           []Change                       `json:"changes"`
+	Findings          []Finding                      `json:"findings"`
+	Claims            []domain.AgentClaim            `json:"claims"`
+	CommitPlanNotice  *domain.CommitPlanNoticeReason `json:"commit_plan_notice,omitempty"`
+	ReviewGuideNotice *domain.ReviewGuideNotice      `json:"review_guide_notice,omitempty"`
 }
 
-// importIntake holds the verified, read-only intake outputs shared by Import
-// and CheckCommitPlan before any commit or git object is constructed.
 type importIntake struct {
 	scratch     string
 	git         *gitRunner
@@ -49,7 +31,6 @@ type importIntake struct {
 	planPresent bool
 }
 
-// close stops the reader's git processes before removing their scratch HOME.
 func (in *importIntake) close() {
 	if in == nil {
 		return
@@ -62,20 +43,12 @@ func (in *importIntake) close() {
 	}
 }
 
-// planDecision is the result of running the commit-plan structural and
-// message-screening checks on an intake's plan bytes and derived change set.
 type planDecision struct {
 	groups          []resolvedCommitGroup
 	messageFindings []commitMessageFinding
 	structuralErr   error
 }
 
-// runIntake executes every read-only intake step before commit construction:
-// manifest, path gate, evidence, plan load, blob verification, claims, base
-// verification, base tree, change derivation, policy, collisions, secret
-// scans, base-ignored addition exclusion, and commit-plan secret scanning.
-// When requireHeadAtBase is true (Import), checkout HEAD must equal BaseSHA;
-// otherwise (CheckCommitPlan), BaseSHA only needs to resolve to a commit.
 func runIntake(
 	ctx context.Context, handoffDir, checkoutDir string, opts Options, requireHeadAtBase bool,
 ) (*importIntake, error) {
@@ -113,11 +86,6 @@ func runIntake(
 	if err != nil {
 		return nil, err
 	}
-	// Evidence is a separate §5.6 channel: valid entries become labeled agent
-	// claims; any invalid evidence (bad magic/type, forged provenance) fails the
-	// whole import closed, the same posture as the repo channel's integrity
-	// violations. Built before commit construction so no clean commit is
-	// produced for a handoff with hostile evidence.
 	claims, evidenceFindings, guideNotice, err := buildClaims(em, evidenceBlobs, opts)
 	if err != nil {
 		return nil, err
@@ -162,10 +130,6 @@ func runIntake(
 	if err != nil {
 		return nil, err
 	}
-	// Security and size checks above still cover the complete returned change
-	// set. Findings about content no commit will hold no longer apply to an
-	// excluded, base-ignored addition; a secret match and the path, collision,
-	// and total-size findings stay.
 	kept := changes[:0]
 	for _, c := range changes {
 		if !ignored[c.path] {
@@ -190,8 +154,6 @@ func runIntake(
 	return in, nil
 }
 
-// evaluateCommitPlan runs the structural plan resolution and commit-message
-// screening shared by Import and CheckCommitPlan.
 func evaluateCommitPlan(planRaw []byte, changes []plannedChange, base map[string]treeEntry, pol Policy) (planDecision, error) {
 	groups, planErr := decodeAndResolveCommitPlan(planRaw, changes, base, pol)
 	if planErr != nil {
@@ -206,12 +168,6 @@ func evaluateCommitPlan(planRaw []byte, changes []plannedChange, base map[string
 	}, nil
 }
 
-// Import validates the handoff under handoffDir and imports it onto the
-// daemon-owned checkout at checkoutDir, whose HEAD must be exactly
-// opts.BaseSHA. Integrity violations fail closed with a typed error and
-// no Result; policy violations accumulate as Result.Findings, and the
-// commit is produced unless a finding's kind blocks construction (see
-// the package documentation for the split and its rationale).
 func Import(ctx context.Context, handoffDir, checkoutDir string, opts Options) (Result, error) {
 	opts = opts.withDefaults()
 	if err := opts.validate(); err != nil {
@@ -296,8 +252,6 @@ func Import(ctx context.Context, handoffDir, checkoutDir string, opts Options) (
 	return withCommit(result, tree, commit)
 }
 
-// withCommit records the built commit on the result and binds the claims
-// that name it. Every path that builds a commit returns through here.
 func withCommit(result Result, tree, commit string) (Result, error) {
 	result.TreeSHA, result.CommitSHA = tree, commit
 	if err := bindReviewGuideClaim(&result); err != nil {

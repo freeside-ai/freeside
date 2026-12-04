@@ -15,8 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-// blobHasher accumulates a sha256 digest and byte count from a stream,
-// for hashing content that must not buffer in memory.
 type blobHasher struct {
 	h    hash.Hash
 	size int64
@@ -35,29 +33,12 @@ func (b *blobHasher) digest() export.Digest {
 	return export.Digest(contentaddr.Format(b.h.Sum(nil)))
 }
 
-// blobInfo is what content verification proved about one stored blob:
-// its size and its git blob object name, both derived from the same
-// single stream that verified the manifest's sha256 digest.
 type blobInfo struct {
 	size         int64
 	gitOID       string
 	verifiedPath string
 }
 
-// verifyBlobs audits both handoff blob stores against their manifests and
-// verifies every stored blob's content. The audit is exact in both directions
-// per channel: every digest a manifest stores must exist as a blob file, and
-// nothing else may exist anywhere in the handoff directory — the exporter writes
-// exactly manifest.json (plus evidence.json when the evidence channel is
-// present) and the blobs those manifests reference, so a stray path (including a
-// blob for an entry marked blob_omitted) is hostile, not noise. The two channels
-// keep physically separate stores (blobs/ and evidence/, plan §5.6), so an
-// evidence digest never resolves through a repo blob or vice versa. Each stored
-// blob then streams once through sha256 (binding content to the manifest digest)
-// and the git blob object derivation that change derivation and commit
-// construction rely on later. The same stream writes a daemon-private snapshot
-// into a per-channel scratch subdir, so no later stage re-resolves a handoff
-// pathname and a shared digest cannot collide across channels.
 func verifyBlobs(handoffDir, scratch string, m export.Manifest, em export.EvidenceManifest, emPresent, planPresent bool, pol Policy) (repo, evidence map[export.Digest]blobInfo, err error) {
 	repoNeeded := make(map[export.Digest]int64, len(m.Entries))
 	var repoTotal int64
@@ -69,9 +50,6 @@ func verifyBlobs(handoffDir, scratch string, m export.Manifest, em export.Eviden
 			return nil, nil, err
 		}
 	}
-	// Every evidence entry has a mandatory blob (the evidence schema has no
-	// blob_omitted escape), so each contributes. emPresent need not be checked
-	// here: an absent channel decodes to a zero manifest with no entries.
 	evidenceNeeded := make(map[export.Digest]int64, len(em.Entries))
 	var evidenceTotal int64
 	for _, e := range em.Entries {
@@ -100,14 +78,6 @@ func verifyBlobs(handoffDir, scratch string, m export.Manifest, em export.Eviden
 	return repo, evidence, nil
 }
 
-// accumulateNeeded records one stored blob into needed, enforcing the per-blob
-// and running-total size caps before any byte is read. verifyBlobTo reads a
-// whole file to bind its digest, so a forged manifest declaring a huge stored
-// blob (or many summing past the total) would otherwise burn that much disk I/O
-// at the untrusted boundary; an honest exporter never stores an over-cap blob,
-// so an over-cap declaration is contract-impossible and fails closed. A repeated
-// digest is counted once (dedup is free and bounds bytes actually read); a
-// repeat at a different size is a forged manifest.
 func accumulateNeeded(needed map[export.Digest]int64, storedTotal *int64, digest export.Digest, size, maxBlob, maxTotal int64) error {
 	if maxBlob > 0 && size > maxBlob {
 		return fmt.Errorf("stored blob %s declares %d bytes, over the %d-byte cap: %w", digest, size, maxBlob, ErrBlobTooLarge)
@@ -118,8 +88,6 @@ func accumulateNeeded(needed map[export.Digest]int64, storedTotal *int64, digest
 		}
 		return nil
 	}
-	// Overflow-safe: storedTotal never exceeds maxTotal, so the subtraction
-	// cannot wrap.
 	if maxTotal > 0 && size > maxTotal-*storedTotal {
 		return fmt.Errorf("stored blobs exceed the %d-byte total cap: %w", maxTotal, ErrBlobTooLarge)
 	}
@@ -128,19 +96,12 @@ func accumulateNeeded(needed map[export.Digest]int64, storedTotal *int64, digest
 	return nil
 }
 
-// snapshotChannel verifies and snapshots every needed blob for one channel into
-// a private scratch subdir named for the channel. Separate subdirs keep the
-// channels' verified content physically apart even when one content digest
-// appears in both, so neither channel's snapshot can be read as the other's.
 func snapshotChannel(scratch, name string, sha256Dir *os.File, needed map[export.Digest]int64) (map[export.Digest]blobInfo, error) {
 	blobs := make(map[export.Digest]blobInfo, len(needed))
 	if len(needed) == 0 {
 		return blobs, nil
 	}
 	if sha256Dir == nil {
-		// auditHandoffLayout returns a nil directory only for a channel that
-		// stored nothing; a non-empty needed set with no store is already
-		// ErrMissingBlob there, so this is an internal invariant guard.
 		for digest := range needed {
 			return nil, fmt.Errorf("channel %s stores %s but has no blob directory: %w", name, digest, ErrMissingBlob)
 		}
@@ -160,23 +121,6 @@ func snapshotChannel(scratch, name string, sha256Dir *os.File, needed map[export
 	return blobs, nil
 }
 
-// auditHandoffLayout enforces the exact handoff shape in a single root scan and
-// returns each channel's pinned sha256 directory for content verification. The
-// root holds manifest.json and at most blobs/, evidence.json, evidence/, and
-// the declared commit-plan member when present; every other entry is an orphan.
-// The root is scanned once (a second pass per
-// channel would reject the other channel's files as orphans), then each blob
-// store (blobs/, evidence/) is audited by the shared auditBlobStore: it holds at
-// most a sha256/ directory holding exactly that channel's needed digests as
-// regular files. Every level is enumerated in bounded batches and aborts on the
-// first unexpected entry, so a hostile handoff that stuffs a directory with
-// millions of names cannot force the whole listing into memory before the audit
-// rejects it. A returned directory is non-nil only for a channel that stored
-// blobs; the caller closes each after verification. When the evidence channel is
-// absent (evidencePresent false, i.e. no evidence.json), evidence.json and
-// evidence/ are NOT permitted at the root: a stale or planted second-channel
-// entry is an orphan, so an absent evidence channel is exactly the pre-evidence
-// layout.
 func auditHandoffLayout(dir string, repoNeeded, evidenceNeeded map[export.Digest]int64, evidencePresent, planPresent bool, batch int) (repoSha256, evidenceSha256 *os.File, err error) {
 	root, err := openDirectory(dir, ErrHandoffUnreadable)
 	if err != nil {
@@ -218,14 +162,6 @@ func auditHandoffLayout(dir string, repoNeeded, evidenceNeeded map[export.Digest
 	return repoSha256, evidenceSha256, nil
 }
 
-// auditBlobStore enforces one channel's blob-store shape under the pinned
-// handoff root and returns its open sha256 directory. present reports whether
-// the store's top directory (storeName) was seen at the root scan. The store
-// holds at most a sha256/ directory, which holds exactly the needed digests as
-// regular files: a stray, non-regular, or unreferenced entry is an orphan, a
-// missing needed digest is ErrMissingBlob, and an absent store with a non-empty
-// needed set is ErrMissingBlob. Both channels share this routine, so neither can
-// hold content the other's manifest references.
 func auditBlobStore(root *os.File, dir, storeName string, present bool, needed map[export.Digest]int64, batch int) (*os.File, error) {
 	if !present {
 		if len(needed) > 0 {
@@ -250,8 +186,6 @@ func auditBlobStore(root *os.File, dir, storeName string, present bool, needed m
 		return nil, err
 	}
 	if !sha256Present {
-		// An empty store with nothing needed is benign; a needed digest with no
-		// sha256 directory is missing.
 		for digest := range needed {
 			return nil, fmt.Errorf("%s manifest stores %s but the handoff does not hold it: %w", storeName, digest, ErrMissingBlob)
 		}
@@ -285,19 +219,8 @@ func auditBlobStore(root *os.File, dir, storeName string, present bool, needed m
 	return sha256, nil
 }
 
-// defaultDirBatch is how many entries scanOpenDirBatched pulls per
-// syscall: enough to keep enumeration cheap, small enough that a hostile
-// directory of millions of names never lands in memory at once.
 const defaultDirBatch = 4096
 
-// scanOpenDirBatched enumerates a directory descriptor the caller has
-// pinned in batches of batch entries, calling fn on each entry and stopping at
-// the first fn error. Unlike os.ReadDir it never reads the whole listing
-// into memory, so it fails closed on a hostile directory without an
-// unbounded allocation first; a directory that cannot be read wraps
-// unreadableErr. It does not close d, so an audit can use that same
-// inode as the parent for a descriptor-relative child open after
-// inspecting its entries.
 func scanOpenDirBatched(d *os.File, path string, batch int, unreadableErr error, fn func(os.DirEntry) error) error {
 	for {
 		entries, err := d.ReadDir(batch)
@@ -315,11 +238,6 @@ func scanOpenDirBatched(d *os.File, path string, batch int, unreadableErr error,
 	}
 }
 
-// snapshotVerifiedBlob opens a digest relative to the pinned, audited
-// sha256 directory and copies exactly the bounded, verified stream into
-// daemon-private scratch. sha1 here is git's object identity (this
-// package requires the sha1 object format), not an integrity claim; the
-// sha256 verified beside it is the content authority.
 func snapshotVerifiedBlob(dir *os.File, dst string, digest export.Digest, size int64) (blobInfo, error) {
 	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: daemon-private scratch path derived from a validated digest
 	if err != nil {
@@ -339,9 +257,6 @@ func snapshotVerifiedBlob(dir *os.File, dst string, digest export.Digest, size i
 	return info, nil
 }
 
-// verifyBlobTo performs the blob verification stream and copies the same
-// bytes to dst. The digest, git object name, and daemon-private snapshot
-// therefore all derive from one bounded read of the pinned audited store.
 func verifyBlobTo(dir *os.File, digest export.Digest, size int64, dst io.Writer) (blobInfo, error) {
 	hexName := contentaddr.Hex(string(digest))
 	f, err := openRegularAt(dir, hexName, ErrOrphanBlob)
@@ -353,11 +268,6 @@ func verifyBlobTo(dir *os.File, digest export.Digest, size int64, dst io.Writer)
 	object := sha1.New() //nolint:gosec // G401: git object identity under the sha1 object format, not cryptographic integrity (the sha256 beside it is)
 	_, _ = fmt.Fprintf(object, "blob %s\x00", strconv.FormatInt(size, 10))
 	writers := []io.Writer{content, object, dst}
-	// Read at most one byte past the claimed size: a hostile blob file
-	// much larger than its manifest size must not stream in full before
-	// the length check rejects it (an oversized read makes n exceed
-	// size and fails closed). Undersized files read short and fail the
-	// same check.
 	n, err := io.Copy(io.MultiWriter(writers...), io.LimitReader(f, size+1))
 	if err != nil {
 		return blobInfo{}, fmt.Errorf("stream blob %s: %w: %w", digest, ErrHandoffUnreadable, err)

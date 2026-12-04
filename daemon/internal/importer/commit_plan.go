@@ -20,15 +20,10 @@ import (
 
 const commitPlanVersion = "freeside.commit-plan/v1"
 
-// MaxReportedUncoveredPaths bounds how many uncovered changed paths an
-// exact-cover structural failure lists in one CheckCommitPlan report.
 const MaxReportedUncoveredPaths = 50
 
 var errPlanStructural = errors.New("commit plan is structurally invalid")
 
-// planStructuralError attaches a stable PlanProblemCode and optional location
-// to a commit-plan structural failure while preserving errors.Is matching on
-// errPlanStructural for Import.
 type planStructuralError struct {
 	code    PlanProblemCode
 	group   int
@@ -99,16 +94,11 @@ func loadCommitPlan(handoffDir string, pol Policy) ([]byte, bool, error) {
 	return raw, true, nil
 }
 
-// scanCommitPlanStrings performs the tolerant stage-6 pass. Findings are
-// emitted only after the entire document has parsed as exactly one JSON value;
-// a malformed document therefore contributes no partially decoded strings.
 func scanCommitPlanStrings(raw []byte) []Finding {
 	if !utf8.Valid(raw) {
 		return nil
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
-	// Keep syntactically valid, arbitrarily large JSON numbers as json.Number.
-	// Float conversion failure must not suppress decoded-string scanning.
 	dec.UseNumber()
 	stringOrdinal := 0
 	depth := 0
@@ -137,9 +127,6 @@ func scanCommitPlanStrings(raw []byte) []Finding {
 		}
 		if s, ok := tok.(string); ok {
 			stringOrdinal++
-			// Continue scanning after the first hit so the tolerant pass still
-			// covers every decoded string token. Retaining one location is enough
-			// to withhold construction and keeps memory independent of match count.
 			if firstFinding == nil {
 				if matches := scanText(export.CommitPlanFilename, []byte(s)); len(matches) > 0 {
 					match := matches[0]
@@ -162,8 +149,6 @@ func scanCommitPlanStrings(raw []byte) []Finding {
 }
 
 func decodeAndResolveCommitPlan(raw []byte, changes []plannedChange, base map[string]treeEntry, pol Policy) ([]resolvedCommitGroup, error) {
-	// Keep invalid UTF-8 ahead of the structural allocation gates, matching
-	// this boundary's established classification. strictjson rechecks it.
 	if !utf8.Valid(raw) {
 		return nil, newPlanStructuralError(PlanProblemInvalidUTF8, 0, "", "commit plan is not UTF-8", nil)
 	}
@@ -351,10 +336,6 @@ func validateTreePathSet(state map[string]treeEntry) *planStructuralError {
 			}
 		}
 		fold := pathfold.FoldPath(p)
-		// Consult the complete folded leaf set, not only earlier byte-sorted
-		// paths. NFC/NFD normalization can sort a descendant before its folded
-		// parent even though the parent must be rejected as a file/directory
-		// collision on the target checkout.
 		for dir := parentDir(fold); dir != ""; dir = parentDir(dir) {
 			if folded[dir] {
 				return &planStructuralError{
@@ -368,9 +349,6 @@ func validateTreePathSet(state map[string]treeEntry) *planStructuralError {
 	return nil
 }
 
-// preboundCommitPlan counts every case-folded groups array and every paths
-// array within it, duplicate keys included, before typed decoding allocates the
-// corresponding slices. It also pins version as the first top-level member.
 func preboundCommitPlan(raw []byte, maxGroups, maxPaths int) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
