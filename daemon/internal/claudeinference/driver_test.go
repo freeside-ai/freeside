@@ -39,36 +39,59 @@ func completion() map[string]any {
 	}
 }
 
+func requireCause(t *testing.T, err error, want inference.DriverFailureCause) {
+	t.Helper()
+	var failure *inference.DriverFailure
+	if !errors.As(err, &failure) || failure.Cause != want || !errors.Is(err, errCompletion) || err.Error() != errCompletion.Error() {
+		t.Fatalf("error = %v (%#v), want errCompletion naming %q", err, failure, want)
+	}
+}
+
 func TestCompletionRefusesUnavailableOrContradictoryEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		change func(map[string]any)
+		cause  inference.DriverFailureCause
 	}{
-		{"error", func(m map[string]any) { m["is_error"] = true }},
-		{"missing status", func(m map[string]any) { delete(m, "is_error") }},
-		{"truncated", func(m map[string]any) { m["stop_reason"] = "max_tokens" }},
-		{"extra turn", func(m map[string]any) { m["num_turns"] = 2 }},
-		{"no usage", func(m map[string]any) { delete(m, "usage") }},
-		{"missing server tool usage", func(m map[string]any) { delete(m["usage"].(map[string]any), "server_tool_use") }},
+		{"error", func(m map[string]any) { m["is_error"] = true }, inference.DriverCauseCompletionReportedError},
+		{"error subtype", func(m map[string]any) { m["subtype"] = "error_during_execution" }, inference.DriverCauseCompletionReportedError},
+		{"missing status", func(m map[string]any) { delete(m, "is_error") }, inference.DriverCauseCompletionMalformed},
+		{"not a result", func(m map[string]any) { m["type"] = "assistant" }, inference.DriverCauseCompletionMalformed},
+		{"truncated", func(m map[string]any) { m["stop_reason"] = "max_tokens" }, inference.DriverCauseCompletionStopReason},
+		{"extra turn", func(m map[string]any) { m["num_turns"] = 2 }, inference.DriverCauseCompletionTurns},
+		{"no usage", func(m map[string]any) { delete(m, "usage") }, inference.DriverCauseCompletionUsage},
+		{"missing server tool usage", func(m map[string]any) { delete(m["usage"].(map[string]any), "server_tool_use") }, inference.DriverCauseCompletionUsage},
 		{"missing model tool usage", func(m map[string]any) {
 			delete(m["modelUsage"].(map[string]any)["test-model"].(map[string]any), "webSearchRequests")
-		}},
-		{"negative usage", func(m map[string]any) { m["usage"].(map[string]any)["output_tokens"] = -1 }},
-		{"excess usage", func(m map[string]any) { m["usage"].(map[string]any)["output_tokens"] = 10001 }},
+		}, inference.DriverCauseCompletionUsage},
+		{"negative usage", func(m map[string]any) { m["usage"].(map[string]any)["output_tokens"] = -1 }, inference.DriverCauseCompletionUsage},
+		{"excess usage", func(m map[string]any) { m["usage"].(map[string]any)["output_tokens"] = 10001 }, inference.DriverCauseCompletionUsage},
+		{"model usage disagrees", func(m map[string]any) {
+			m["modelUsage"].(map[string]any)["test-model"].(map[string]any)["outputTokens"] = 11
+		}, inference.DriverCauseCompletionUsage},
 		{"tool use", func(m map[string]any) {
 			m["usage"].(map[string]any)["server_tool_use"] = map[string]int{"web_search_requests": 1}
-		}},
-		{"substituted model", func(m map[string]any) { m["modelUsage"] = map[string]any{"other": map[string]int{"outputTokens": 12}} }},
-		{"invalid proposal", func(m map[string]any) { m["result"] = `{"materiality":"low","confidence":"certain","note":"x"}` }},
-		{"oversize proposal", func(m map[string]any) { m["result"] = strings.Repeat("x", 9000) }},
+		}, inference.DriverCauseCompletionToolUse},
+		{"model web search", func(m map[string]any) {
+			m["modelUsage"].(map[string]any)["test-model"].(map[string]any)["webSearchRequests"] = 1
+		}, inference.DriverCauseCompletionToolUse},
+		{"permission denial", func(m map[string]any) { m["permission_denials"] = []any{map[string]any{"tool_name": "Bash"}} }, inference.DriverCauseCompletionToolUse},
+		{"substituted model", func(m map[string]any) { m["modelUsage"] = map[string]any{"other": map[string]int{"outputTokens": 12}} }, inference.DriverCauseCompletionModelMismatch},
+		{"second model", func(m map[string]any) {
+			m["modelUsage"].(map[string]any)["other"] = map[string]int{"outputTokens": 0, "webSearchRequests": 0}
+		}, inference.DriverCauseCompletionModelMismatch},
+		{"invalid proposal", func(m map[string]any) { m["result"] = `{"materiality":"low","confidence":"certain","note":"x"}` }, inference.DriverCauseAnswerNotFound},
+		{"oversize proposal", func(m map[string]any) { m["result"] = strings.Repeat("x", 9000) }, inference.DriverCauseAnswerTooLarge},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := completion()
 			tc.change(m)
 			b, _ := json.Marshal(m)
-			if _, err := decodeCompletion(b, classifierRequest(), inference.ClassifierSite(inference.Budget{})); err == nil {
+			_, err := decodeCompletion(b, classifierRequest(), inference.ClassifierSite(inference.Budget{}))
+			if err == nil {
 				t.Fatal("accepted invalid completion")
 			}
+			requireCause(t, err, tc.cause)
 		})
 	}
 	b, _ := json.Marshal(completion())
@@ -81,9 +104,11 @@ func TestCompletionRefusesUnavailableOrContradictoryEvidence(t *testing.T) {
 	if want := (inference.Observed{ModelID: "test-model", OutputTokens: 12}); got.Observed != want {
 		t.Fatalf("observed = %+v, want %+v", got.Observed, want)
 	}
-	if _, err := decodeCompletion(append(b, []byte(` {}`)...), classifierRequest(), inference.ClassifierSite(inference.Budget{})); err == nil {
+	_, err = decodeCompletion(append(b, []byte(` {}`)...), classifierRequest(), inference.ClassifierSite(inference.Budget{}))
+	if err == nil {
 		t.Fatal("accepted trailing object")
 	}
+	requireCause(t, err, inference.DriverCauseCompletionMalformed)
 }
 
 func testDriver(t *testing.T, script string) *Driver {
@@ -137,14 +162,18 @@ func TestCompleteRejectsUnsupportedSitesAndCancellation(t *testing.T) {
 	d := testDriver(t, "exit 99\n")
 	r := classifierRequest()
 	r.SiteID = inference.DiagnosticSiteID
-	if _, err := d.Complete(t.Context(), r, "token"); err == nil {
+	_, err := d.Complete(t.Context(), r, "token")
+	if err == nil {
 		t.Fatal("accepted unsupported site")
 	}
+	requireCause(t, err, inference.DriverCauseRequestRefused)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := d.Complete(ctx, classifierRequest(), "token"); err == nil {
+	_, err = d.Complete(ctx, classifierRequest(), "token")
+	if err == nil {
 		t.Fatal("accepted canceled call")
 	}
+	requireCause(t, err, inference.DriverCauseCallCanceled)
 }
 
 func TestCompleteRefusesAnOversizeCredentialBeforeLaunch(t *testing.T) {
@@ -152,9 +181,11 @@ func TestCompleteRefusesAnOversizeCredentialBeforeLaunch(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "launched")
 	d := testDriver(t, "cat >/dev/null\n: >'"+marker+"'\nprintf '%s' '"+string(b)+"'\n")
 	oversize := inference.Secret(strings.Repeat("t", maxCredentialBytes+1))
-	if _, err := d.Complete(t.Context(), classifierRequest(), oversize); err == nil {
+	_, err := d.Complete(t.Context(), classifierRequest(), oversize)
+	if err == nil {
 		t.Fatal("accepted a credential larger than its pipe holds")
 	}
+	requireCause(t, err, inference.DriverCauseRequestRefused)
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("oversize credential launched the CLI: %v", err)
 	}
@@ -206,6 +237,7 @@ func TestCompleteRefusesPrivateCopyFailureAndRecovers(t *testing.T) {
 			if !errors.Is(err, errCompletion) || err.Error() != errCompletion.Error() || !quiescent || len(got.Output) != 0 || got.ComputeUnits != 0 || got.Observed != (inference.Observed{}) {
 				t.Fatalf("copy refusal: %+v, quiescent %v, %v", got, quiescent, err)
 			}
+			requireCause(t, err, inference.DriverCauseLaunchSetupFailed)
 			if _, err := os.Stat(marker); !os.IsNotExist(err) {
 				t.Fatalf("refused copy launched the CLI: %v", err)
 			}
@@ -463,11 +495,87 @@ func TestCompleteSerializesDifferentSites(t *testing.T) {
 	}
 	if _, err := d.Complete(t.Context(), req, "token"); err == nil {
 		t.Error("concurrent site was accepted")
+	} else {
+		requireCause(t, err, inference.DriverCauseSlotBusy)
 	}
 	if err := os.WriteFile(release, []byte("done\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-finished; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCompleteNamesProcessFailures(t *testing.T) {
+	b, _ := json.Marshal(completion())
+	t.Run("cli exit", func(t *testing.T) {
+		_, err := testDriver(t, "cat >/dev/null\nexit 7\n").Complete(t.Context(), classifierRequest(), "synthetic")
+		requireCause(t, err, inference.DriverCauseCLIExitFailed)
+	})
+	t.Run("cli exit after a completion that succeeded", func(t *testing.T) {
+		_, err := testDriver(t, "cat >/dev/null\nprintf '%s' '"+string(b)+"'\nexit 1\n").Complete(t.Context(), classifierRequest(), "synthetic")
+		requireCause(t, err, inference.DriverCauseCLIExitFailed)
+	})
+	t.Run("cli exit after reporting a provider error", func(t *testing.T) {
+		m := completion()
+		m["subtype"], m["is_error"], m["result"] = "success", true, "API Error: overloaded"
+		reported, _ := json.Marshal(m)
+		_, err := testDriver(t, "cat >/dev/null\nprintf '%s' '"+string(reported)+"'\nexit 1\n").Complete(t.Context(), classifierRequest(), "synthetic")
+		requireCause(t, err, inference.DriverCauseCompletionReportedError)
+	})
+	t.Run("output past its bound", func(t *testing.T) {
+		_, err := testDriver(t, "cat >/dev/null\nhead -c 1048576 /dev/zero\n").Complete(t.Context(), classifierRequest(), "synthetic")
+		requireCause(t, err, inference.DriverCauseOutputTooLarge)
+	})
+	t.Run("input past the site bound", func(t *testing.T) {
+		req := classifierRequest()
+		site := inference.ClassifierSite(inference.Budget{})
+		for name := range req.Fields {
+			req.Fields[name] = strings.Repeat("x", site.MaxInputBytes)
+			break
+		}
+		_, err := testDriver(t, "exit 99\n").Complete(t.Context(), req, "synthetic")
+		requireCause(t, err, inference.DriverCauseInputTooLarge)
+	})
+	t.Run("scratch not removable", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root removes a directory it can't write")
+		}
+		scratch := t.TempDir()
+		t.Setenv("TMPDIR", scratch)
+		d := testDriver(t, "cat >/dev/null\nmkdir kept && : >kept/file && chmod 500 kept\nprintf '%s' '"+string(b)+"'\n")
+		got, quiescent, err := d.CompleteAndConfirm(t.Context(), classifierRequest(), "synthetic")
+		kept, _ := filepath.Glob(filepath.Join(scratch, "*", "kept"))
+		for _, dir := range kept {
+			if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil { //nolint:gosec // G302: test-owned scratch directory.
+				t.Fatal(chmodErr)
+			}
+		}
+		if len(kept) != 1 || !quiescent || len(got.Output) != 0 {
+			t.Fatalf("cleanup refusal: %+v, quiescent %v, kept %v", got, quiescent, kept)
+		}
+		requireCause(t, err, inference.DriverCauseCleanupFailed)
+	})
+}
+
+func TestProcessFailureOrdersItsCauses(t *testing.T) {
+	exit := errors.New("exit status 7")
+	for _, tc := range []struct {
+		name                            string
+		quiescent, overflowed, canceled bool
+		runErr                          error
+		want                            inference.DriverFailureCause
+	}{
+		{name: "not confirmed gone", overflowed: true, canceled: true, runErr: exit, want: inference.DriverCauseProcessNotConfirmedGone},
+		{name: "overflow cancels", quiescent: true, overflowed: true, canceled: true, runErr: exit, want: inference.DriverCauseOutputTooLarge},
+		{name: "canceled", quiescent: true, canceled: true, runErr: exit, want: inference.DriverCauseCallCanceled},
+		{name: "exit", quiescent: true, runErr: exit, want: inference.DriverCauseCLIExitFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requireCause(t, processFailure(tc.quiescent, tc.overflowed, tc.canceled, tc.runErr, nil), tc.want)
+		})
+	}
+	if err := processFailure(true, false, false, nil, nil); err != nil {
+		t.Fatalf("clean exit refused: %v", err)
 	}
 }

@@ -2023,7 +2023,19 @@ Reading the record:
     control file (for example an oversized pull request template).
   - `propose call failed`: the call returned an error and no fallback.
   - `propose site fell back: <code>`: the call's fallback code, such as
-    `deadline_exceeded` or `output_schema_rejected`.
+    `deadline_exceeded` or `output_schema_rejected`. After `driver_failed`
+    it is followed by `: <cause>` when the judgment driver named one
+    (`inference.AllDriverFailureCauses`): before launch `request_refused`,
+    `input_too_large`, `slot_busy`, or `launch_setup_failed`; around the
+    CLI process `cli_exit_failed`, `call_canceled`, `output_too_large`,
+    `process_not_confirmed_gone`, or `cleanup_failed`; reading its
+    completion `completion_malformed`, `completion_reported_error`,
+    `completion_turns`, `completion_stop_reason`, `completion_tool_use`,
+    `completion_usage`, `completion_model_mismatch`, `answer_too_large`,
+    or `answer_not_found`. A driver that names none, or a fallback
+    recorded before causes were named, reads `driver_failed` alone. The
+    daemon log's `judgment call fell back` line carries the same cause as
+    `driver_cause` for every site.
 - **`failed_stops` is 0 or 1.** The store keeps the latest cancellation only.
   A failed stop is a cancellation whose acknowledgement `state` is
   `failed_to_stop`; the store holds no typed reason for it, so the record
@@ -10161,6 +10173,31 @@ go test ./internal/claudeinference -run TestPinnedClaudeCLIProtocol -count=1 -v
 It uses a synthetic token and a localhost mock provider to check the actual
 CLI's model, zero-tool input, output bound, and terminal response format.
 It does not perform a real provider call or establish live review acceptance.
+
+`TestProposeSiteLive` (`internal/claudeinference/propose_live_test.go`) is
+the one live check that does make real provider calls. It asks the
+source-issue closure propose site, through the production driver and a real
+setup token, about the public content of #3081 and PR #4018 (its
+`testdata/propose_live/`), the input whose propose call fell back with
+`driver_failed` in the #3208 proof (#4019). It fails with each failed call's
+driver cause (Read A Task's Record, `fallback_cause`) and logs the
+completion's checked fields and answer, never the token; after a
+`cli_exit_failed` it also logs the CLI's stderr with the token cut out. Run it from
+`daemon/` with the `judgment` setting's binary and digest (`freesided
+settings show`) and a setup token the owner supplies; never read one from
+`prod`'s credential store:
+
+```sh
+FREESIDE_JUDGMENT_PROPOSE_LIVE_TEST=1 \
+FREESIDE_JUDGMENT_CLI=<claude_bin> FREESIDE_JUDGMENT_CLI_SHA256=<claude_sha256> \
+CLAUDE_CODE_OAUTH_TOKEN=<setup token> \
+go test ./internal/claudeinference -run TestProposeSiteLive -count=1 -v
+```
+
+It makes five calls at `claude-opus-5-5` and `medium` effort, the failed
+launch's; `FREESIDE_JUDGMENT_PROPOSE_MODEL`,
+`FREESIDE_JUDGMENT_PROPOSE_EFFORT`, and `FREESIDE_JUDGMENT_PROPOSE_RUNS`
+change them. Each call spends the token's subscription quota.
 
 ## Task Cancellation Contract
 

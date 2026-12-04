@@ -169,6 +169,18 @@ func TestProposeClosureRecordsFallbackCause(t *testing.T) {
 			origin: domain.ClosureFlagOriginDaemonFallback, reason: "propose site fell back: deadline_exceeded",
 		},
 		{
+			label: "driver fails without a cause", forge: closureCauseForge{visibility: true, issue: true},
+			script: &inferencefake.Script{Err: errors.New("opaque")},
+			origin: domain.ClosureFlagOriginDaemonFallback, reason: "propose site fell back: driver_failed",
+		},
+		{
+			label: "driver names its cause", forge: closureCauseForge{visibility: true, issue: true},
+			script: &inferencefake.Script{Err: &inference.DriverFailure{
+				Cause: inference.DriverCauseAnswerNotFound, Err: errors.New("opaque"),
+			}},
+			origin: domain.ClosureFlagOriginDaemonFallback, reason: "propose site fell back: driver_failed: answer_not_found",
+		},
+		{
 			label: "clean answer", forge: closureCauseForge{visibility: true, issue: true},
 			script: &inferencefake.Script{Response: inference.Response{Output: []byte(`{"resolves":true}`), ComputeUnits: 1}},
 			origin: domain.ClosureFlagOriginProposeSite, reason: "",

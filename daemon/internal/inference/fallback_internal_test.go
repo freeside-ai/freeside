@@ -21,4 +21,14 @@ func TestFallbackAndAdjudicationCauseRegistration(t *testing.T) {
 	if AdjudicationRefusal("").valid() || AdjudicationRefusal("provider text").valid() {
 		t.Fatal("open refusal cause")
 	}
+	seenCauses := map[DriverFailureCause]bool{}
+	for _, cause := range AllDriverFailureCauses {
+		if !cause.valid() || seenCauses[cause] {
+			t.Fatalf("invalid or duplicate driver cause %q", cause)
+		}
+		seenCauses[cause] = true
+	}
+	if DriverFailureCause("").valid() || DriverFailureCause("provider text").valid() {
+		t.Fatal("open driver cause")
+	}
 }
