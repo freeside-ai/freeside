@@ -117,6 +117,9 @@ host can send a blocked notice and whether it wakes the agent when a
 background command ends (When The Run Waits On A Person). With no
 notification tool, it says blocked asks will reach only the terminal; with
 no wake, it says the watchdog reports only when the agent next looks.
+It also names each timed ask the contract expects (Timed Asks), with the
+events that open and close its window and its at-risk point, so the owner
+knows when to stay reachable.
 
 ## When The Run Waits On A Person
 
@@ -143,8 +146,8 @@ pairing code, token, or other secret; the pairing code stays in its
 checkpoint message. Send it once per ask with the host's notification tool
 (`PushNotification` in Claude Code, which reaches the terminal and, with
 Remote Control connected, the phone). Don't repeat it while the ask is
-unanswered. A host with no notification tool gets no other channel; the
-go-ahead message said so.
+unanswered, except for a timed ask (Timed Asks). A host with no
+notification tool gets no other channel; the go-ahead message said so.
 
 **While waiting,** go on with work that doesn't depend on the answer:
 filing findings, drafting the tracker comment, preparing the next
@@ -156,6 +159,40 @@ the next step (exit dispositions, which findings block exit, follow-up
 calls) are collected and sent together in one message, each with a
 recommended answer and a one-line reason, with one notice for the batch.
 Propose Exit Dispositions sends its proposal as that batch.
+
+### Timed Asks
+
+A timed ask is an action that must land inside a window, such as the
+crash step's `kill -9` during the first implementation invocation. A
+blocked ask can wait; a timed ask can't, and a late one spends the
+writer's time or loses the step. In the #3208 proof the kill cue went out
+as a notification, the owner saw it about an hour later, and the kill
+landed 72 minutes into the attempt.
+
+- **Send it in the main conversation,** in the Timed Ask shape
+  (`references/checkpoints.md`): the exact command, when the window
+  opened, the elapsed time, what closes the window and when it is at
+  risk, and a request for `ack`. The main conversation is the session's
+  own message to the owner, sent as the last message of its turn; a
+  notification, a background task's output, or text written before a
+  tool call (which some hosts collapse) doesn't count. Run the filled
+  cue through `scripts/check-checkpoint.py` first, and send the blocked
+  notice with it, as a pointer to the cue.
+- **End the turn on the cue with a wake armed** for the interval (a
+  tracked background command that ends then). Until `ack`, every turn
+  ends on the cue, whatever woke the session, with its elapsed time
+  updated; send the notice again only at the interval's wake. Past the
+  at-risk point, the re-send says the window is at risk and what is lost
+  if it closes. The interval and the at-risk point are in the Timed Ask
+  section. On a host with no wake (the go-ahead message said so), the
+  cue says the session can't re-send on its own and asks the owner to
+  reply when it's done.
+- **Read the record before each re-send.** If the action has already
+  landed (for the kill, `prod` is gone), treat it as `done`. If the
+  window has closed without it, don't re-send: that's a stop with a
+  blocked notice, and the step's evidence is lost for this task.
+- **After `ack` or `done`, stop re-sending,** and keep reading the record
+  for the closing event, which the same stop applies to.
 
 ### The Watchdog
 
@@ -276,7 +313,10 @@ tracker's Exit section names and per Acceptance line of the exit-proof
 unit that no Exit bullet covers (template in `references/checkpoints.md`):
 the trigger, the expected result on the Mac and on the iPhone, and the
 point in the run where it must happen. A device the contract doesn't name
-reads "Not in this run". A trigger is one of four things:
+reads "Not in this run". A clause whose action must land inside a window
+is a timed ask, and its row's When cell says so
+(`references/checkpoints.md`, Gate Table). A trigger is one of four
+things:
 
 - **A real condition the run produces:** the specification card when the gate
   is on, the published pull request and its ready card, the source-issue

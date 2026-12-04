@@ -1,7 +1,7 @@
 # Checkpoint Lists
 
-Templates for the exit run's blocked notice, its gate table, and its
-operator checkpoints: the
+Templates for the exit run's blocked notice, its timed-ask cue, its gate
+table, and its operator checkpoints: the
 handover from `prod` that opens every run, up to six more in between, and
 the hand back to `prod` that closes a run that paused it. The contract
 decides which of the six go out, and which rows (SKILL.md, Derive the Exit
@@ -51,6 +51,60 @@ failed (Exit Preparation comment on #1211)`. `<where the detail is>` names
 the checkpoint message or a link. Never put a pairing code, token, or
 other secret in a notice; the pairing code goes only in its list.
 
+A timed ask (Timed Ask, below) also sends this notice, with its first cue
+and with each re-send, as a pointer to the cue in the conversation. That
+is the one exception to "sent once per ask".
+
+## Timed Ask
+
+The cue for an action that has to land inside a window, such as the crash
+step's kill during the first implementation invocation (SKILL.md, Timed
+Asks). It goes in the main conversation, as the last message of the
+session's turn, never only as a notification. A filled cue goes through
+`scripts/check-checkpoint.py` like a list. The first shape is the first
+cue; the second is a re-send:
+
+```text
+**Timed: <the action> now.** <Why it must land in this window, one sentence.>
+
+- Run: `<exact command>`
+- Window opened: <UTC time>, when <the event>.
+- Elapsed: <minutes> min as of <UTC time>.
+- Window closes: when <the event>. At risk after <UTC time>.
+- Reply `ack` when you see this, and `done` with the UTC time once it has run.
+
+**Still timed: <the action>.** <The same lines, with the Elapsed line updated.>
+```
+
+Past the at-risk time a re-send opens with `**At risk: <the action>.**`
+instead, and adds one sentence saying what is lost if the window closes.
+On a host that doesn't wake the agent when a background command ends,
+the cue adds: "I can't re-send this on my own; reply when it's done."
+
+For example, the crash step's cue:
+
+```text
+**Timed: kill `prod` now.** The kill must land while the first implementation invocation runs, so the restart has a running invocation to recover.
+
+- Run: `pgrep -P 1 -f '^freesided -environment prod '`, and when it prints exactly one PID, `kill -9` that PID. Otherwise, tell me what it printed.
+- Window opened: 18:01:29 UTC, when the first implementation invocation admitted warded.
+- Elapsed: 12 min as of 18:13:30 UTC.
+- Window closes: when that invocation ends. At risk after 18:31:29 UTC.
+- Reply `ack` when you see this, and `done` with the UTC time once it has run.
+```
+
+The rules:
+
+- **Interval:** re-send every 10 minutes until `ack`, or every quarter of
+  the window's expected length when that's shorter.
+- **At-risk point:** the window's expected length, from the proof or a
+  prior run's record, minus a quarter; with neither, 30 minutes after the
+  window opened.
+- **`ack` or `done` stops the re-sends.** `done` also records when the
+  action ran.
+- **The notice goes with each send** (Blocked Notice, above) and never
+  carries the command.
+
 ## Gate Table
 
 Part of the exit contract, written before the go-ahead. One row per gate
@@ -68,7 +122,10 @@ exit-proof unit that no Exit bullet covers. The trigger names come from
 | <gate> | None: <why no condition or alert reaches it; what would give it a trigger> | Not measurable | Not measurable | Recorded before launch |
 ```
 
-A device no clause names reads "Not in this run" in every row.
+A device no clause names reads "Not in this run" in every row. A row
+whose action must land inside a window is a timed ask (Timed Ask, above),
+and writes its When cell as `Timed ask: opens when <event>, closes when
+<event>, at risk after <duration>`.
 
 Where a card shows: a decision card is in the inbox, marked unviewed until
 someone opens it on either device; a system-health finding (`stall`,
