@@ -10174,6 +10174,31 @@ It uses a synthetic token and a localhost mock provider to check the actual
 CLI's model, zero-tool input, output bound, and terminal response format.
 It does not perform a real provider call or establish live review acceptance.
 
+`TestProposeSiteLive` (`internal/claudeinference/propose_live_test.go`) is
+the one live check that does make real provider calls. It asks the
+source-issue closure propose site, through the production driver and a real
+setup token, about the public content of #3081 and PR #4018 (its
+`testdata/propose_live/`), the input whose propose call fell back with
+`driver_failed` in the #3208 proof (#4019). It fails with each failed call's
+driver cause (Read A Task's Record, `fallback_cause`) and logs the
+completion's checked fields and answer, never the token; after a
+`cli_exit_failed` it also logs the CLI's stderr with the token cut out. Run it from
+`daemon/` with the `judgment` setting's binary and digest (`freesided
+settings show`) and a setup token the owner supplies; never read one from
+`prod`'s credential store:
+
+```sh
+FREESIDE_JUDGMENT_PROPOSE_LIVE_TEST=1 \
+FREESIDE_JUDGMENT_CLI=<claude_bin> FREESIDE_JUDGMENT_CLI_SHA256=<claude_sha256> \
+CLAUDE_CODE_OAUTH_TOKEN=<setup token> \
+go test ./internal/claudeinference -run TestProposeSiteLive -count=1 -v
+```
+
+It makes five calls at `claude-opus-5-5` and `medium` effort, the failed
+launch's; `FREESIDE_JUDGMENT_PROPOSE_MODEL`,
+`FREESIDE_JUDGMENT_PROPOSE_EFFORT`, and `FREESIDE_JUDGMENT_PROPOSE_RUNS`
+change them. Each call spends the token's subscription quota.
+
 ## Task Cancellation Contract
 
 `stop_task` on `/commands` accepts a paired device's task ID, project ID,
