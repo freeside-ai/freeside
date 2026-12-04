@@ -615,3 +615,35 @@ func TestCommitPlanGroupCap(t *testing.T) {
 		t.Fatalf("group cap = %v", err)
 	}
 }
+
+func TestScreenMessageAppliesTheDefaultGitHubRuleset(t *testing.T) {
+	t.Parallel()
+	if err := ScreenMessage("Update the README\n", Policy{}); err != nil {
+		t.Fatalf("plain fallback message refused: %v", err)
+	}
+	for _, message := range []string{
+		"Update the README\n\nCloses #12\n",
+		"Update the README [skip ci]\n",
+		"Update the README\n\nSigned-off-by: someone <a@b.c>\n",
+	} {
+		if err := ScreenMessage(message, Policy{}); err == nil {
+			t.Errorf("ScreenMessage(%q) accepted a github/1 directive", message)
+		}
+	}
+}
+
+func TestScanCommitPlanStringsIgnoresADocumentWithASecondValue(t *testing.T) {
+	t.Parallel()
+	secret := `"ghp_` + strings.Repeat("A", 36) + `"`
+	for name, raw := range map[string]string{
+		"trailing value": `{"version":` + secret + `} {}`,
+		"unclosed":       `[` + secret,
+	} {
+		if got := scanCommitPlanStrings([]byte(raw)); got != nil {
+			t.Errorf("%s: findings = %+v, want none", name, got)
+		}
+	}
+	if got := scanCommitPlanStrings([]byte(`{"version":` + secret + `}`)); len(got) != 1 {
+		t.Fatalf("single document findings = %+v, want one", got)
+	}
+}
