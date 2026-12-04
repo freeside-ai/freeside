@@ -483,7 +483,10 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 	// One count of the in-process work a restart would cut short, shared by
 	// every part that starts such work and by the readiness read.
 	running := engine.NewRunningWork()
-	usageRefreshAge, usage, claudeUsageCaptures := newUsageCollection(st, cfg)
+	usageRefreshAge, usage, claudeUsageCaptures, err := newUsageCollection(st, cfg)
+	if err != nil {
+		return nil, err
+	}
 	attention := newAttentionService(st, blobs, cfg, pairingKey, hostName, connectionMode, topicKey,
 		cfg.ManualInitiator, usage, usageRefreshAge, &doctorAvailable, late, running)
 	if cfg.FakeDriverEnabled {
@@ -800,12 +803,15 @@ func reportAttentionDelivery(logger *slog.Logger, err error) {
 // startServing.
 func newUsageCollection(
 	st *store.Store, cfg StartOptions,
-) (time.Duration, *usagecollect.Coordinator, engine.ClaudeUsageSink) {
+) (time.Duration, *usagecollect.Coordinator, engine.ClaudeUsageSink, error) {
 	// A reading is stale once one scheduled doctor pass, the collection's
 	// cadence, has been missed. Collection and the bootstrap's stale_at share
 	// the age, so a client sees a reading stale exactly when collection does.
 	usageRefreshAge := 2 * cfg.DoctorInterval
-	usageCollectors, claudeUsage := usageCollectorsFor(cfg.UsageCollectors)
+	usageCollectors, claudeUsage, err := usageCollectorsFor(st, cfg)
+	if err != nil {
+		return 0, nil, nil, err
+	}
 	usage := usagecollect.New(st, usageCollectors, usagecollect.Config{
 		RefreshAge: usageRefreshAge, Logger: cfg.Logger,
 	})
@@ -816,7 +822,7 @@ func newUsageCollection(
 	if claudeUsage != nil {
 		claudeUsageCaptures = claudeUsageSink{collector: claudeUsage, usage: usage}
 	}
-	return usageRefreshAge, usage, claudeUsageCaptures
+	return usageRefreshAge, usage, claudeUsageCaptures, nil
 }
 
 // newAttentionService builds the attention service before any workflow

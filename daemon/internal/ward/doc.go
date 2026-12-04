@@ -197,6 +197,49 @@
 // pass verification. Serializing Recover against a live Handoff for the same
 // run is the caller's contract.
 //
+// The Antigravity guests are the only containers that touch an Antigravity
+// home volume outside a run. The CLI holds its own Google sign-in in that
+// home (plan §5.4, Antigravity: A Sign-In the CLI Holds), so the daemon never
+// reads, copies, stages, or refreshes it: every guest runs a fixed,
+// daemon-authored command on the digest-pinned agy image, and the daemon
+// learns only an exit status, a fixed phrase's presence, the plan tier's
+// name, or the usage call's window readings. No guest uses ExportRootFS,
+// CopyIntoContainer, or ExecRead.
+//
+//   - The sign-in guest mounts the home writable, alone, with the operator's
+//     terminal attached, and runs `agy acp --login`. Its exit status decides
+//     nothing; the check and tier guests do.
+//   - The trust guest is networkless and reads the home's settings.json for
+//     a trustedWorkspaces key, which an interactive session can write to
+//     widen trust for every later run (spike item 2). The run-settings guest
+//     also refuses useG1Credits.
+//   - The check guest runs `agy models` and reads whether the CLI is signed
+//     in from its status and one fixed phrase.
+//   - The tier guest opens an ACP session and reads the plan tier's name,
+//     which is display text only.
+//   - The usage guest runs `agy usage --json`, the CLI's account call, which
+//     reaches no model (spike item 12).
+//
+// Every guest but the sign-in guest mounts the home read-only. Each runs
+// under its own fresh ownership label, inside its own timeout, and is proved
+// deleted, with its network, before the next one starts.
+//
+// Usage collection (plan §10) is read-only under one enrollment's own
+// credential. Every UsageCollector reads only: it never redeems a reset
+// credit and never answers for an enrollment other than the one asked. The
+// lifecycle in internal/usagecollect calls it outside any store transaction
+// and decides what reaches the record. What reading only means depends on who
+// holds the credential. The Claude collector makes no request of its own: it
+// answers from the writer turn's capture, reads no credential, and starts no
+// process. A collector over a CLI-held store, the Antigravity one, reads
+// only through the CLI's own account call (`agy usage --json`, never ACP),
+// on the home mounted read-only under a read hold whose approval names a
+// usage reading. It writes nothing to the store; any token renewal is the
+// CLI's, in memory, and dies with the guest. The daemon makes no
+// token-bearing request of its own for the reading (plan §5.4, Antigravity:
+// A Sign-In the CLI Holds). TestAntigravityUsageCollectorReadsTheHomeReadOnlyAndWritesNothing
+// holds that promise.
+//
 // Layout, by concept:
 //
 //   - errors.go        the Check vocabulary and typed ConformanceFailure
@@ -284,7 +327,7 @@
 //     enrollment
 //   - antigravity_sign_in.go, antigravity_auth_enrollment.go
 //     the Antigravity guests (sign-in, trust, sign-in check, tier, run
-//     settings) that run the CLI on its home volume without the daemon
+//     settings; usage lives in antigravity_usage.go) that run the CLI on its home volume without the daemon
 //     reading it, and enrollment and re-sign-in over them
 //   - claude_auth_enrollment.go, claude_auth_probe.go
 //     the redacting Claude SetupToken and the enrollment probe's verdict
@@ -324,6 +367,10 @@
 //   - usage_collector.go, claude_usage_collector.go
 //     the UsageCollector port (§10) and the Claude collector that answers
 //     from writer-turn captures
+//   - antigravity_usage.go, antigravity_usage_collector.go
+//     the Antigravity usage guest, the decode of its answer into the Gemini
+//     windows Freeside tracks, and the collector that runs it under a read
+//     hold
 //   - verification_room.go ProjectImageRoom, networkless recipe runs in the
 //     admitted project image (the second os/exec importer)
 //   - verification_ownership.go task-bound verification launch ownership,

@@ -33,6 +33,13 @@
 // socket as a ControlSocket that serves main's routes. StartSeams holds the
 // test seams; production leaves them unset.
 //
+// Usage collection runs one collector per harness client. Claude's answers
+// from the writer turns' captures, fed by the engine's sink. Antigravity's
+// runs `agy usage --json` in the review image, so it is composed only when
+// the daemon's reviewer is an unattended CLI-held one; until
+// ReviewAuthModes admits cli_held, no production start composes it, and an
+// Antigravity pool reports no collector.
+//
 // The scenario lane runs only under -environment ephemeral, against an
 // in-process fake forge; run refuses any other environment before the
 // store opens. ScenarioParts carries seven values the scenario does not
