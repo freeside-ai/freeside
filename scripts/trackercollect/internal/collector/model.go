@@ -170,6 +170,8 @@ type MarkerComment struct {
 	CreatedAt               string     `json:"created_at"`
 	AuthorAssociation       string     `json:"-"`
 	AuthorBotID             int64      `json:"-"`
+	WorkClaim               bool       `json:"-"`
+	Expires                 time.Time  `json:"-"`
 }
 
 type Ambiguity struct {

@@ -1420,9 +1420,10 @@ func (c *collector) parseMarkerComment(issueNumber int, comment graphComment, op
 	}
 	evidence := markdownEvidence(body)
 	claimMarkers := claimMarkerPattern.FindAllStringIndex(evidence, -1)
+	workClaimMarkers := workClaimPattern.FindAllStringIndex(evidence, -1)
 	releaseMarkers := releaseMarkerPattern.FindAllStringIndex(evidence, -1)
 	reservationMarkers := reserveMarkerPattern.FindAllStringIndex(evidence, -1)
-	markerCount := len(claimMarkers) + len(releaseMarkers) + len(reservationMarkers)
+	markerCount := len(claimMarkers) + len(workClaimMarkers) + len(releaseMarkers) + len(reservationMarkers)
 	if markerCount == 0 {
 		return MarkerComment{}, false
 	}
@@ -1432,6 +1433,16 @@ func (c *collector) parseMarkerComment(issueNumber int, comment graphComment, op
 		return marker, true
 	}
 	switch {
+	case len(workClaimMarkers) == 1:
+		marker.Kind = "claim"
+		marker.WorkClaim = true
+		holder, expires, problem := parseWorkClaim(evidence)
+		if problem != "" {
+			c.ambiguous("malformed-marker-comment", fmt.Sprintf("comment %d", comment.DatabaseID), problem)
+			return marker, true
+		}
+		marker.Branch, marker.Expires = holder, expires
+		marker.MatchedOpenPullRequests = c.openPullRequestsFrom(marker.Branch, openPRs)
 	case len(claimMarkers) == 1:
 		marker.Kind = "claim"
 		matches := claimPattern.FindAllStringSubmatch(evidence, -1)
@@ -1440,11 +1451,7 @@ func (c *collector) parseMarkerComment(issueNumber int, comment graphComment, op
 			return marker, true
 		}
 		marker.Branch = matches[0][1]
-		for _, pr := range openPRs {
-			if pr.HeadRef == marker.Branch && identityMatches(pr.HeadRepository, c.config.Repository.NameWithOwner()) {
-				marker.MatchedOpenPullRequests = append(marker.MatchedOpenPullRequests, pr.Number)
-			}
-		}
+		marker.MatchedOpenPullRequests = c.openPullRequestsFrom(marker.Branch, openPRs)
 	case len(releaseMarkers) == 1:
 		marker.Kind = "release"
 		branches := releasePattern.FindAllStringSubmatch(evidence, -1)
@@ -1476,4 +1483,43 @@ func (c *collector) parseMarkerComment(issueNumber int, comment graphComment, op
 		marker.PlanIssueNumber = planIssueNumber
 	}
 	return marker, true
+}
+
+func (c *collector) openPullRequestsFrom(branch string, openPRs []OpenPullRequest) []int {
+	var numbers []int
+	for _, pr := range openPRs {
+		if pr.HeadRef == branch && identityMatches(pr.HeadRepository, c.config.Repository.NameWithOwner()) {
+			numbers = append(numbers, pr.Number)
+		}
+	}
+	return numbers
+}
+
+const workClaimExpiryLayout = "2006-01-02T15:04Z"
+
+func parseWorkClaim(evidence string) (string, time.Time, string) {
+	claimLines := workClaimLinePattern.FindAllString(evidence, -1)
+	expiryLines := workExpiresPattern.FindAllStringSubmatch(evidence, -1)
+	if len(claimLines) != 1 || len(expiryLines) != 1 {
+		return "", time.Time{}, "work-claim marker must have exactly one **Claim:** line and exactly one **Expires:** line"
+	}
+	value := expiryLines[0][1]
+	if task := workClaimDaemon.FindStringSubmatch(claimLines[0]); task != nil {
+		if value != "none" {
+			return "", time.Time{}, fmt.Sprintf("a work claim naming a %s task must have **Expires:** none", daemonTaskPrefix)
+		}
+		return task[1], time.Time{}, ""
+	}
+	branch := workClaimBranch.FindStringSubmatch(claimLines[0])
+	if branch == nil {
+		return "", time.Time{}, "**Claim:** line must name a holder and a branch in a code span, or a " + daemonTaskPrefix + " task"
+	}
+	if strings.HasPrefix(branch[1], daemonTaskPrefix) {
+		return "", time.Time{}, "a branch claim's branch must not start with " + daemonTaskPrefix + ", which names a daemon task"
+	}
+	expires, err := time.Parse(workClaimExpiryLayout, value)
+	if err != nil {
+		return "", time.Time{}, fmt.Sprintf("**Expires:** %q on a branch claim must be a UTC time written YYYY-MM-DDTHH:MMZ", value)
+	}
+	return branch[1], expires, ""
 }

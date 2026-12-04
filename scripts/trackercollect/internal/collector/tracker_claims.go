@@ -19,7 +19,7 @@ const (
 	// while an active claim says someone is working on it, which often means
 	// a fence was lifted somewhere the tracker doesn't record.
 	FindingFencedButClaimed = "fenced-but-claimed"
-	// FindingStaleClaim is a unit whose claim lease ran out with no PR, and
+	// FindingStaleClaim is a unit whose claim expired with no PR, and
 	// that no live or PR-backed claim has replaced.
 	FindingStaleClaim = "stale-claim"
 )
@@ -280,7 +280,7 @@ func claimsFindings(member UnitMember, fenced bool) []ClaimsFinding {
 		for _, claim := range expired {
 			parts = append(parts, fmt.Sprintf("claim comment %d on `%s`, created %s", claim.CommentID, claim.Branch, claim.CreatedAt))
 		}
-		finding(FindingStaleClaim, fmt.Sprintf("its lease ran out with no open PR closing the issue: %s", strings.Join(parts, "; ")), expired)
+		finding(FindingStaleClaim, fmt.Sprintf("its claim expired with no open PR closing the issue: %s", strings.Join(parts, "; ")), expired)
 	}
 	return findings
 }

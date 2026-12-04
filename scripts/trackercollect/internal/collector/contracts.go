@@ -21,8 +21,6 @@ const (
 	deferralLabel       = "deferral"
 	trackerLabel        = "tracker"
 
-	// leaseDuration bounds both a claim comment's lease and a planning
-	// reservation (docs/coordination.md, Claiming and Stages).
 	leaseDuration = 48 * time.Hour
 )
 
@@ -284,10 +282,15 @@ func (c *collector) countsMarker(marker MarkerComment) bool {
 			return true
 		}
 		c.ambiguous("untrusted-marker-author", subject,
-			fmt.Sprintf("%s marker on issue #%d is a Freeside App marker that is not a daemon claim (a Claim line naming a %s task); it is not counted", marker.Kind, marker.IssueNumber, daemonTaskPrefix))
+			fmt.Sprintf("%s marker on issue #%d is a Freeside App marker that is not a daemon claim (a claim naming a %s task); it is not counted", marker.Kind, marker.IssueNumber, daemonTaskPrefix))
 		return false
 	}
 	if trustedMarkerAuthor(marker.AuthorAssociation) {
+		if marker.WorkClaim && strings.HasPrefix(marker.Branch, daemonTaskPrefix) {
+			c.ambiguous("malformed-marker-comment", subject,
+				fmt.Sprintf("work claim on issue #%d names a %s task with **Expires:** none, which only the Freeside App's daemon claim may carry; it is not counted", marker.IssueNumber, daemonTaskPrefix))
+			return false
+		}
 		return true
 	}
 	c.ambiguous("untrusted-marker-author", subject,
@@ -412,7 +415,7 @@ func deriveContractState(issue graphIssue, markers []MarkerComment, openPullRequ
 			if marker.Branch == "" {
 				continue
 			}
-			live, err := withinLease(marker, now)
+			live, err := claimLive(marker, now)
 			if err != nil {
 				return ContractUnit{}, err
 			}
@@ -420,8 +423,6 @@ func deriveContractState(issue graphIssue, markers []MarkerComment, openPullRequ
 				CommentID: marker.Stamp.DatabaseID, CreatedAt: marker.CreatedAt, Branch: marker.Branch,
 				ClosingPullRequests: []int{}, OtherPullRequests: []int{},
 			}
-			// MatchedOpenPullRequests are the open canonical-repository
-			// PRs from the claim's branch.
 			for _, number := range marker.MatchedOpenPullRequests {
 				if closesUnit[number] {
 					claim.ClosingPullRequests = append(claim.ClosingPullRequests, number)
@@ -432,7 +433,7 @@ func deriveContractState(issue graphIssue, markers []MarkerComment, openPullRequ
 			switch {
 			case daemonClaim(marker, appAccountID):
 				claim.Status = ClaimDaemon
-			case released[claim.CommentID]:
+			case released[claim.CommentID] && !marker.WorkClaim:
 				claim.Status = ClaimReleased
 			case len(claim.ClosingPullRequests) > 0:
 				claim.Status = ClaimPRBacked
@@ -592,6 +593,13 @@ func closingBacktickRun(line string, start, length int) int {
 		index += run
 	}
 	return -1
+}
+
+func claimLive(marker MarkerComment, now time.Time) (bool, error) {
+	if marker.WorkClaim {
+		return now.Before(marker.Expires), nil
+	}
+	return withinLease(marker, now)
 }
 
 func withinLease(marker MarkerComment, now time.Time) (bool, error) {

@@ -92,7 +92,7 @@ func (f *contractFixture) postedByBot(issue int, id int64) {
 }
 
 func (f *contractFixture) daemonClaim(issue int, id int64, age time.Duration, task string) {
-	f.claim(issue, id, age, "freeside-task-"+task)
+	f.comment(issue, id, age, workClaimMarker+"\n\n**Claim:** freeside-task-"+task+"\n**Expires:** none")
 	f.postedByBot(issue, testAppAccountID)
 }
 
@@ -108,6 +108,19 @@ func (f *contractFixture) postedBy(issue int, association string) {
 }
 
 func (f *contractFixture) claim(issue int, id int64, age time.Duration, branch string) {
+	posted := fixedClock().Add(-age)
+	expires := posted.Add(leaseDuration)
+	if rounded := expires.Truncate(time.Minute); rounded.Before(expires) {
+		expires = rounded.Add(time.Minute)
+	}
+	f.claimExpiring(issue, id, age, branch, expires.Format(workClaimExpiryLayout))
+}
+
+func (f *contractFixture) claimExpiring(issue int, id int64, age time.Duration, branch, expires string) {
+	f.comment(issue, id, age, fmt.Sprintf("%s\n\n**Claim:** test session, branch `%s`\n**Expires:** %s", workClaimMarker, branch, expires))
+}
+
+func (f *contractFixture) legacyClaim(issue int, id int64, age time.Duration, branch string) {
 	f.comment(issue, id, age, claimMarker+"\nClaim: "+branch)
 }
 
@@ -349,7 +362,7 @@ func TestContractPullRequestBackedClaim(t *testing.T) {
 	t.Run("a release beats the claim's open PR", func(t *testing.T) {
 		fixture := newContractFixture()
 		fixture.issue(10, "Wave 8", contractLabel, contractActiveLabel)
-		fixture.claim(10, 1000, 3*time.Hour, "feat/ten")
+		fixture.legacyClaim(10, 1000, 3*time.Hour, "feat/ten")
 		fixture.release(10, 1001, time.Hour, "feat/ten", 1000)
 		fixture.pullRequest(400, "feat/ten", canonicalRepository, 10)
 		unit := contractUnit(t, collectContracts(t, fixture), 10)
@@ -364,7 +377,7 @@ func TestContractRelease(t *testing.T) {
 	t.Run("a release naming the claim comment makes it inactive", func(t *testing.T) {
 		fixture := newContractFixture()
 		fixture.issue(10, "Wave 8", contractLabel)
-		fixture.claim(10, 1000, 2*time.Hour, "feat/ten")
+		fixture.legacyClaim(10, 1000, 2*time.Hour, "feat/ten")
 		fixture.release(10, 1001, time.Hour, "feat/ten", 1000)
 		snapshot := collectContracts(t, fixture)
 		unit := contractUnit(t, snapshot, 10)
@@ -375,7 +388,7 @@ func TestContractRelease(t *testing.T) {
 	t.Run("a release naming a different ID releases nothing", func(t *testing.T) {
 		fixture := newContractFixture()
 		fixture.issue(10, "Wave 8", contractLabel, contractActiveLabel)
-		fixture.claim(10, 1000, 2*time.Hour, "feat/ten")
+		fixture.legacyClaim(10, 1000, 2*time.Hour, "feat/ten")
 		fixture.release(10, 1001, time.Hour, "feat/ten", 999)
 		unit := contractUnit(t, collectContracts(t, fixture), 10)
 		if unit.State != ContractActiveLease || unit.Claims[0].Status != ClaimLive {
@@ -385,7 +398,7 @@ func TestContractRelease(t *testing.T) {
 	t.Run("a release posted on another issue releases nothing", func(t *testing.T) {
 		fixture := newContractFixture()
 		fixture.issue(10, "Wave 8", contractLabel, contractActiveLabel)
-		fixture.claim(10, 1000, 2*time.Hour, "feat/ten")
+		fixture.legacyClaim(10, 1000, 2*time.Hour, "feat/ten")
 		fixture.issue(11, "Wave 8", contractLabel)
 		fixture.release(11, 1001, time.Hour, "feat/ten", 1000)
 		snapshot := collectContracts(t, fixture)
@@ -750,7 +763,7 @@ func TestContractMarkerFromOutsideTheTrustBoundaryIsAmbiguous(t *testing.T) {
 	t.Run("an outsider's release of a real claim releases nothing", func(t *testing.T) {
 		fixture := newContractFixture()
 		fixture.issue(10, "Wave 8", contractLabel, contractActiveLabel)
-		fixture.claim(10, 1000, 2*time.Hour, "feat/ten")
+		fixture.legacyClaim(10, 1000, 2*time.Hour, "feat/ten")
 		fixture.release(10, 1001, time.Hour, "feat/ten", 1000)
 		// From a collaborator the release stands, and the label is stale.
 		if snapshot := run(t, fixture, 3); contractUnit(t, snapshot, 10).State != ContractIdle || findingCodes(snapshot) != "stale-label#10" {
@@ -914,7 +927,7 @@ func TestContractFreesideAppMarkerCountsOnlyAsADaemonClaim(t *testing.T) {
 	t.Run("the App's release is not counted", func(t *testing.T) {
 		fixture := newContractFixture()
 		fixture.issue(10, "Wave 8", contractLabel, contractActiveLabel)
-		fixture.claim(10, 1000, 2*time.Hour, "feat/ten")
+		fixture.legacyClaim(10, 1000, 2*time.Hour, "feat/ten")
 		fixture.release(10, 1001, time.Hour, "feat/ten", 1000)
 		fixture.postedByBot(10, testAppAccountID)
 		snapshot := runContractsWith(t, contractsConfig(""), fixture, 2)
@@ -948,7 +961,7 @@ func TestContractFreesideAppMarkerCountsOnlyAsADaemonClaim(t *testing.T) {
 	t.Run("the App's release needs the daemon form even under a trusted association", func(t *testing.T) {
 		fixture := newContractFixture()
 		fixture.issue(10, "Wave 8", contractLabel, contractActiveLabel)
-		fixture.claim(10, 1000, 2*time.Hour, "feat/ten")
+		fixture.legacyClaim(10, 1000, 2*time.Hour, "feat/ten")
 		fixture.release(10, 1001, time.Hour, "feat/ten", 1000)
 		fixture.postedByBot(10, testAppAccountID)
 		fixture.postedBy(10, "MEMBER")
@@ -958,7 +971,7 @@ func TestContractFreesideAppMarkerCountsOnlyAsADaemonClaim(t *testing.T) {
 	t.Run("another bot's daemon-form claim is not counted", func(t *testing.T) {
 		fixture := newContractFixture()
 		fixture.issue(10, "Wave 8", contractLabel)
-		fixture.claim(10, 1000, time.Hour, "freeside-task-abc")
+		fixture.daemonClaim(10, 1000, time.Hour, "abc")
 		fixture.postedByBot(10, testAppAccountID+1)
 		snapshot := runContractsWith(t, contractsConfig(""), fixture, 2)
 		onlyAmbiguity(t, snapshot.Ambiguities, "untrusted-marker-author", "comment 1000", "claim marker on issue #10 has author association CONTRIBUTOR,")
@@ -981,7 +994,7 @@ func TestContractFreesideAppMarkerCountsOnlyAsADaemonClaim(t *testing.T) {
 }
 
 func TestContractDaemonClaim(t *testing.T) {
-	t.Run("it has no 48-hour lease", func(t *testing.T) {
+	t.Run("it has no expiry", func(t *testing.T) {
 		fixture := newContractFixture()
 		fixture.issue(10, "Wave 8", contractLabel, contractActiveLabel)
 		fixture.daemonClaim(10, 1000, 30*leaseDuration, "abc")
@@ -1028,7 +1041,7 @@ func TestContractDaemonClaim(t *testing.T) {
 	t.Run("it ends when an edit removes the marker", func(t *testing.T) {
 		fixture := newContractFixture()
 		fixture.issue(10, "Wave 8", contractLabel)
-		fixture.comment(10, 1000, time.Hour, "Claim: freeside-task-abc")
+		fixture.comment(10, 1000, time.Hour, "**Claim:** freeside-task-abc\n**Expires:** none")
 		fixture.postedByBot(10, testAppAccountID)
 		snapshot := collectContracts(t, fixture)
 		if unit := contractUnit(t, snapshot, 10); unit.State != ContractIdle || len(unit.Claims) != 0 || len(snapshot.Ambiguities) != 0 {
@@ -1071,5 +1084,131 @@ func TestContractClosingPullRequestCountsOnlyFromATrustedAuthor(t *testing.T) {
 		fixture.pullRequest(401, "feat/twenty", canonicalRepository, 20)
 		fixture.openedBy("NONE", user)
 		runContractsWith(t, contractsConfig(""), fixture, 0)
+	})
+}
+
+func TestContractWorkClaimLivesUntilItsWrittenExpiry(t *testing.T) {
+	state := func(t *testing.T, expires string) ContractUnit {
+		t.Helper()
+		fixture := newContractFixture()
+		fixture.issue(10, "Wave 8", contractLabel)
+		fixture.claimExpiring(10, 1000, 72*time.Hour, "feat/ten", expires)
+		return contractUnit(t, collectContracts(t, fixture), 10)
+	}
+	if unit := state(t, "2026-08-25T12:01Z"); unit.State != ContractActiveLease || unit.Claims[0].Status != ClaimLive {
+		t.Fatalf("before its expiry: unit = %#v", unit)
+	}
+	if unit := state(t, "2026-08-25T12:00Z"); unit.State != ContractExpired || unit.Claims[0].Status != ClaimExpired {
+		t.Fatalf("at its expiry: unit = %#v", unit)
+	}
+}
+
+func TestContractWorkClaimExtendedByEditKeepsItsOrderingKey(t *testing.T) {
+	fixture := newContractFixture()
+	fixture.issue(10, "Wave 8", contractLabel)
+	fixture.claimExpiring(10, 900, 50*time.Hour, "feat/first", "2026-08-26T12:00Z")
+	fixture.comments[10][0]["updatedAt"] = fixedClock().Add(-time.Minute).Format(time.RFC3339)
+	fixture.claim(10, 1000, time.Hour, "feat/second")
+	unit := contractUnit(t, collectContracts(t, fixture), 10)
+	if unit.State != ContractActiveLease || unit.OrderingClaim == nil || unit.OrderingClaim.CommentID != 900 || unit.Claims[0].Status != ClaimLive {
+		t.Fatalf("unit = %#v", unit)
+	}
+}
+
+func TestContractMalformedWorkClaimIsReportedAndNotCounted(t *testing.T) {
+	for _, test := range []struct {
+		name, body, detail string
+	}{
+		{"no expiry line", "**Claim:** s, branch `feat/ten`", "work-claim marker must have exactly one **Claim:** line and exactly one **Expires:** line"},
+		{"two expiry lines", "**Claim:** s, branch `feat/ten`\n**Expires:** 2026-08-26T12:00Z\n**Expires:** 2026-08-27T12:00Z", "work-claim marker must have exactly one"},
+		{"two claim lines", "**Claim:** s, branch `feat/ten`\n**Claim:** s, branch `feat/eleven`\n**Expires:** 2026-08-26T12:00Z", "work-claim marker must have exactly one"},
+		{"an unparseable expiry", "**Claim:** s, branch `feat/ten`\n**Expires:** 2026-08-26 12:00", "**Expires:** \"2026-08-26 12:00\" on a branch claim must be a UTC time"},
+		{"none on a branch claim", "**Claim:** s, branch `feat/ten`\n**Expires:** none", "**Expires:** \"none\" on a branch claim must be a UTC time"},
+		{"a branch named like a daemon task", "**Claim:** s, branch `freeside-task-abc`\n**Expires:** 2026-08-26T12:00Z", "a branch claim's branch must not start with freeside-task-"},
+		{"a branch outside a code span", "**Claim:** s, branch feat/ten\n**Expires:** 2026-08-26T12:00Z", "**Claim:** line must name a holder and a branch"},
+		{"a legacy claim line", "Claim: feat/ten\n**Expires:** 2026-08-26T12:00Z", "work-claim marker must have exactly one"},
+		{"a member's daemon-form claim", "**Claim:** freeside-task-abc\n**Expires:** none", "work claim on issue #10 names a freeside-task- task with **Expires:** none, which only the Freeside App's daemon claim may carry"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newContractFixture()
+			fixture.issue(10, "Wave 8", contractLabel)
+			fixture.comment(10, 1000, time.Hour, workClaimMarker+"\n\n"+test.body)
+			snapshot := runContractsWith(t, contractsConfig(""), fixture, 2)
+			onlyAmbiguity(t, snapshot.Ambiguities, "malformed-marker-comment", "comment 1000", test.detail)
+			if unit := contractUnit(t, snapshot, 10); unit.State != ContractIdle || len(unit.Claims) != 0 {
+				t.Fatalf("unit = %#v", unit)
+			}
+		})
+	}
+	t.Run("a dated daemon claim from the App", func(t *testing.T) {
+		fixture := newContractFixture()
+		fixture.issue(10, "Wave 8", contractLabel)
+		fixture.comment(10, 1000, time.Hour, workClaimMarker+"\n\n**Claim:** freeside-task-abc\n**Expires:** 2026-08-26T12:00Z")
+		fixture.postedByBot(10, testAppAccountID)
+		snapshot := runContractsWith(t, contractsConfig(""), fixture, 2)
+		if len(snapshot.Ambiguities) == 0 || snapshot.Ambiguities[0].Code != "malformed-marker-comment" ||
+			!strings.HasPrefix(snapshot.Ambiguities[0].Detail, "a work claim naming a freeside-task- task must have **Expires:** none") {
+			t.Fatalf("ambiguities = %#v", snapshot.Ambiguities)
+		}
+		if unit := contractUnit(t, snapshot, 10); unit.State != ContractIdle || len(unit.Claims) != 0 {
+			t.Fatalf("unit = %#v", unit)
+		}
+	})
+}
+
+func TestContractLegacyClaimKeepsItsLeaseUntilRemoved(t *testing.T) {
+	t.Run("it lives 48 hours from its posting", func(t *testing.T) {
+		fixture := newContractFixture()
+		fixture.issue(10, "Wave 8", contractLabel)
+		fixture.legacyClaim(10, 1000, leaseDuration-time.Second, "feat/ten")
+		fixture.issue(11, "Wave 8", contractLabel)
+		fixture.legacyClaim(11, 1100, leaseDuration, "feat/eleven")
+		snapshot := collectContracts(t, fixture)
+		if unit := contractUnit(t, snapshot, 10); unit.State != ContractActiveLease || unit.Claims[0].Status != ClaimLive {
+			t.Fatalf("unit = %#v", unit)
+		}
+		if unit := contractUnit(t, snapshot, 11); unit.State != ContractExpired || unit.Claims[0].Status != ClaimExpired {
+			t.Fatalf("unit = %#v", unit)
+		}
+	})
+	t.Run("it is backed by its branch's open closing PR", func(t *testing.T) {
+		fixture := newContractFixture()
+		fixture.issue(10, "Wave 8", contractLabel)
+		fixture.legacyClaim(10, 1000, 30*24*time.Hour, "feat/ten")
+		fixture.pullRequest(400, "feat/ten", canonicalRepository, 10)
+		unit := contractUnit(t, collectContracts(t, fixture), 10)
+		if unit.State != ContractActivePR || unit.Claims[0].Status != ClaimPRBacked || unit.OrderingClaim.CommentID != 1000 {
+			t.Fatalf("unit = %#v", unit)
+		}
+	})
+	t.Run("a release comment naming a work claim releases nothing", func(t *testing.T) {
+		fixture := newContractFixture()
+		fixture.issue(10, "Wave 8", contractLabel)
+		fixture.claim(10, 1000, 2*time.Hour, "feat/ten")
+		fixture.release(10, 1001, time.Hour, "feat/ten", 1000)
+		unit := contractUnit(t, collectContracts(t, fixture), 10)
+		if unit.State != ContractActiveLease || unit.Claims[0].Status != ClaimLive {
+			t.Fatalf("unit = %#v", unit)
+		}
+	})
+	t.Run("it is ordered with work claims by posting time", func(t *testing.T) {
+		for _, legacyFirst := range []bool{true, false} {
+			fixture := newContractFixture()
+			fixture.issue(10, "Wave 8", contractLabel)
+			legacyAge, workAge := 3*time.Hour, 2*time.Hour
+			if !legacyFirst {
+				legacyAge, workAge = workAge, legacyAge
+			}
+			fixture.legacyClaim(10, 1000, legacyAge, "feat/legacy")
+			fixture.claim(10, 1001, workAge, "feat/work")
+			unit := contractUnit(t, collectContracts(t, fixture), 10)
+			want := int64(1001)
+			if legacyFirst {
+				want = 1000
+			}
+			if unit.OrderingClaim == nil || unit.OrderingClaim.CommentID != want {
+				t.Fatalf("legacy first %v: unit = %#v", legacyFirst, unit)
+			}
+		}
 	})
 }
