@@ -35,8 +35,9 @@ func runClaimsWith(t *testing.T, runner *fixtureRunner, wantExit int) ClaimsSnap
 	t.Helper()
 	directory := t.TempDir()
 	config := ClaimsConfig{
-		Repository: Repository{Host: "github.com", Owner: "freeside-ai", Name: "freeside"},
-		OutputDir:  directory,
+		Repository:   Repository{Host: "github.com", Owner: "freeside-ai", Name: "freeside"},
+		OutputDir:    directory,
+		AppAccountID: testAppAccountID,
 	}
 	exit, err := RunClaims(context.Background(), config, runner, fixedClock)
 	if exit != wantExit || (err != nil) != (wantExit == 1) {
@@ -201,4 +202,24 @@ func TestClaimsExitCodes(t *testing.T) {
 		delete(runner.responses, "OpenIssues::")
 		runClaimsWith(t, runner, 1)
 	})
+}
+
+func TestClaimsDaemonClaimIsAnActiveClaim(t *testing.T) {
+	// #10 is fenced and holds only a daemon claim. #11's expired claim sits
+	// beside a daemon claim, so the unit is occupied and the old claim is
+	// noise.
+	fixture := newContractFixture()
+	fixture.tracker(100, claimsTracker("    class i10 fenced\n", 10, 11))
+	fixture.issue(10, "Wave 8")
+	fixture.daemonClaim(10, 1000, 3*leaseDuration, "ten")
+	fixture.issue(11, "Wave 8")
+	fixture.claim(11, 1100, 3*leaseDuration, "feat/eleven")
+	fixture.daemonClaim(11, 1101, 2*leaseDuration, "eleven")
+	snapshot := runClaims(t, fixture, 3)
+	if got := claimsResults(snapshot); got != FindingFencedButClaimed+"#10" {
+		t.Fatalf("results = %s", got)
+	}
+	if claims := snapshot.Trackers[0].Findings[0].Claims; len(claims) != 1 || claims[0].CommentID != 1000 || claims[0].Status != ClaimDaemon {
+		t.Fatalf("claims = %#v", claims)
+	}
 }

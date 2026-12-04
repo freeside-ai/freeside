@@ -82,19 +82,21 @@ type graphCloser struct {
 }
 
 type graphPullRequest struct {
-	ID             string          `json:"id"`
-	DatabaseID     int64           `json:"databaseId"`
-	Number         int             `json:"number"`
-	Title          string          `json:"title"`
-	State          string          `json:"state"`
-	Merged         bool            `json:"merged"`
-	UpdatedAt      string          `json:"updatedAt"`
-	HeadRefName    string          `json:"headRefName"`
-	BaseRefName    string          `json:"baseRefName"`
-	IsDraft        bool            `json:"isDraft"`
-	Body           string          `json:"body"`
-	HeadRepository json.RawMessage `json:"headRepository"`
-	MergeCommit    *struct {
+	ID                string          `json:"id"`
+	DatabaseID        int64           `json:"databaseId"`
+	Number            int             `json:"number"`
+	Title             string          `json:"title"`
+	State             string          `json:"state"`
+	Merged            bool            `json:"merged"`
+	UpdatedAt         string          `json:"updatedAt"`
+	HeadRefName       string          `json:"headRefName"`
+	BaseRefName       string          `json:"baseRefName"`
+	IsDraft           bool            `json:"isDraft"`
+	Body              string          `json:"body"`
+	HeadRepository    json.RawMessage `json:"headRepository"`
+	AuthorAssociation string          `json:"authorAssociation"`
+	Author            *graphActor     `json:"author"`
+	MergeCommit       *struct {
 		OID string `json:"oid"`
 	} `json:"mergeCommit"`
 	titlePresent  bool
@@ -107,14 +109,27 @@ type graphPullRequest struct {
 }
 
 type graphComment struct {
-	ID          string `json:"id"`
-	DatabaseID  int64  `json:"databaseId"`
-	Body        string `json:"body"`
-	CreatedAt   string `json:"createdAt"`
-	UpdatedAt   string `json:"updatedAt"`
-	bodyPresent bool
-	// AuthorAssociation is the forge's CommentAuthorAssociation value.
-	AuthorAssociation string `json:"authorAssociation"`
+	ID                string `json:"id"`
+	DatabaseID        int64  `json:"databaseId"`
+	Body              string `json:"body"`
+	CreatedAt         string `json:"createdAt"`
+	UpdatedAt         string `json:"updatedAt"`
+	bodyPresent       bool
+	AuthorAssociation string      `json:"authorAssociation"`
+	Author            *graphActor `json:"author"`
+}
+
+type graphActor struct {
+	TypeName   string `json:"__typename"`
+	Login      string `json:"login"`
+	DatabaseID int64  `json:"databaseId"`
+}
+
+func (actor *graphActor) botID() int64 {
+	if actor == nil || actor.TypeName != "Bot" {
+		return 0
+	}
+	return actor.DatabaseID
 }
 
 func (issue *graphIssue) UnmarshalJSON(data []byte) error {
@@ -328,9 +343,15 @@ func Collect(ctx context.Context, config Config, runner QueryRunner, clock func(
 	for _, issue := range merged.ClosingIssues {
 		commentIssueNumbers[issue.Number] = true
 	}
-	comments, err := c.fetchMarkerComments(ctx, commentIssueNumbers, openPullRequests)
+	fetched, err := c.fetchMarkerComments(ctx, commentIssueNumbers, openPullRequests)
 	if err != nil {
 		return Snapshot{}, err
+	}
+	var comments []MarkerComment
+	for _, marker := range fetched {
+		if c.countsMarker(marker) {
+			comments = append(comments, marker)
+		}
 	}
 
 	// Plan Section 11: one open milestoned tracker is active-wave and none is
@@ -905,6 +926,7 @@ func (c *collector) fetchOpenPullRequests(ctx context.Context) ([]OpenPullReques
 				Number: pr.Number, Title: pr.Title, HeadRef: pr.HeadRefName, BaseRef: pr.BaseRefName,
 				HeadRepository: identity, Draft: pr.IsDraft, Body: pr.Body,
 				ScopeLine: scopeLine, Stamp: prStamp(pr),
+				AuthorAssociation: pr.AuthorAssociation, AuthorBotID: pr.Author.botID(),
 			})
 		}
 		next, more, err := c.nextCursor("open pull requests", page, pageInfo)
@@ -1392,7 +1414,8 @@ func (c *collector) fetchIssueComments(ctx context.Context, number int) ([]graph
 func (c *collector) parseMarkerComment(issueNumber int, comment graphComment, openPRs []OpenPullRequest) (MarkerComment, bool) {
 	body := comment.Body
 	marker := MarkerComment{
-		IssueNumber: issueNumber, Body: body, CreatedAt: comment.CreatedAt, AuthorAssociation: comment.AuthorAssociation,
+		IssueNumber: issueNumber, Body: body, CreatedAt: comment.CreatedAt,
+		AuthorAssociation: comment.AuthorAssociation, AuthorBotID: comment.Author.botID(),
 		Stamp: ForgeStamp{NodeID: comment.ID, DatabaseID: comment.DatabaseID, UpdatedAt: comment.UpdatedAt, BodySHA256: bodyHash(body)},
 	}
 	evidence := markdownEvidence(body)

@@ -86,11 +86,12 @@ func fixedClock() time.Time {
 
 func fixtureConfig(output string) Config {
 	return Config{
-		Repository:  Repository{Host: "github.com", Owner: "freeside-ai", Name: "freeside"},
-		PullRequest: 300,
-		OutputDir:   output,
-		PageSize:    100,
-		PageCap:     10,
+		Repository:   Repository{Host: "github.com", Owner: "freeside-ai", Name: "freeside"},
+		PullRequest:  300,
+		OutputDir:    output,
+		PageSize:     100,
+		PageCap:      10,
+		AppAccountID: testAppAccountID,
 	}
 }
 
@@ -1162,17 +1163,28 @@ func TestTrackerListingMergedPullRequestDirectlyIsContainingTracker(t *testing.T
 	}
 }
 
-func TestMergedPullRequestModeDoesNotJudgeMarkerAuthors(t *testing.T) {
-	// Only the contracts report weighs a marker's author. This mode keeps
-	// its evidence and exit code whoever posted the marker.
+func TestMergedPullRequestModeLeavesOutAnUntrustedMarker(t *testing.T) {
 	runner := loadFixtureRunner(t)
-	setFixtureNodeField(t, runner, "IssueComments:935:", []string{"data", "repository", "issue", "comments", "nodes"}, "authorAssociation", "NONE")
 	snapshot, err := Collect(context.Background(), fixtureConfig(""), runner, fixedClock)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(snapshot.MarkerComments) != 1 || len(snapshot.Ambiguities) != 0 {
-		t.Fatalf("markers=%d ambiguities=%#v", len(snapshot.MarkerComments), snapshot.Ambiguities)
+		t.Fatalf("collaborator marker: markers=%d ambiguities=%#v", len(snapshot.MarkerComments), snapshot.Ambiguities)
+	}
+
+	setFixtureNodeField(t, runner, "IssueComments:935:", []string{"data", "repository", "issue", "comments", "nodes"}, "authorAssociation", "NONE")
+	output := filepath.Join(t.TempDir(), "out")
+	code, err := Run(context.Background(), fixtureConfig(output), runner, fixedClock)
+	if err != nil || code != 2 {
+		t.Fatalf("code=%d err=%v, want exit 2", code, err)
+	}
+	snapshot, err = Collect(context.Background(), fixtureConfig(""), runner, fixedClock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.MarkerComments) != 0 || len(snapshot.Ambiguities) != 1 || snapshot.Ambiguities[0].Code != "untrusted-marker-author" || snapshot.Ambiguities[0].Subject != "comment 9001" {
+		t.Fatalf("outsider marker: markers=%#v ambiguities=%#v", snapshot.MarkerComments, snapshot.Ambiguities)
 	}
 }
 

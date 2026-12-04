@@ -24,11 +24,12 @@ func (f *contractFixture) dependencies(number int, lines ...string) {
 
 func unitConfig(output string, issue int) UnitConfig {
 	return UnitConfig{
-		Repository: Repository{Host: "github.com", Owner: "freeside-ai", Name: "freeside"},
-		Issue:      issue,
-		OutputDir:  output,
-		PageSize:   100,
-		PageCap:    10,
+		Repository:   Repository{Host: "github.com", Owner: "freeside-ai", Name: "freeside"},
+		Issue:        issue,
+		OutputDir:    output,
+		PageSize:     100,
+		PageCap:      10,
+		AppAccountID: testAppAccountID,
 	}
 }
 
@@ -733,5 +734,45 @@ func TestUnitReportQuotesIssueTextAndStatesNoVerdict(t *testing.T) {
 		if strings.Contains(strings.Join(own, "\n"), forbidden) {
 			t.Errorf("report states a verdict (%q):\n%s", forbidden, report)
 		}
+	}
+}
+
+func TestUnitReportsADaemonClaim(t *testing.T) {
+	fixture := newContractFixture()
+	fixture.issue(10, "Wave 8")
+	fixture.claim(10, 1000, 2*time.Hour, "feat/ten")
+	fixture.daemonClaim(10, 1001, 3*leaseDuration, "abc")
+	snapshot := collectUnit(t, fixture, 10)
+	if !snapshot.Complete {
+		t.Fatalf("unknowns = %s", unknownCodes(snapshot))
+	}
+	member := unitMember(t, snapshot, 10)
+	if member.State != ContractActiveDaemon || member.OrderingClaim == nil || member.OrderingClaim.CommentID != 1001 {
+		t.Fatalf("member = %#v", member)
+	}
+	created := fixedClock().Add(-3 * leaseDuration).Format(time.RFC3339)
+	report := RenderUnitReport(snapshot)
+	for _, want := range []string{
+		"- #10 Unit 10: `active-daemon`",
+		"  - Ordering key: claim comment 1001, created " + created + ".",
+		"  - Claim comment 1001 at " + created + " on `freeside-task-abc`: daemon.",
+	} {
+		if !strings.Contains(report, want) {
+			t.Errorf("report lacks %q:\n%s", want, report)
+		}
+	}
+}
+
+func TestUnitMemberClosedByAnOutsidersPullRequestIsUnknown(t *testing.T) {
+	fixture := newContractFixture()
+	fixture.issue(10, "Wave 8")
+	fixture.pullRequest(400, "feat/ten", canonicalRepository, 10)
+	fixture.openedBy("NONE", map[string]any{"__typename": "User", "login": "someone"})
+	snapshot := collectUnit(t, fixture, 10)
+	if got := unknownCodes(snapshot); got != "untrusted-pr-author(pull request #400)" {
+		t.Fatalf("unknowns = %s", got)
+	}
+	if member := unitMember(t, snapshot, 10); member.State != MemberUnknown || len(member.LegacyPullRequests) != 0 {
+		t.Fatalf("member = %#v", member)
 	}
 }

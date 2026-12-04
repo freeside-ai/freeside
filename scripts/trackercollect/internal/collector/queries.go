@@ -57,6 +57,8 @@ const openPullRequestsQuery = `query OpenPullRequests($owner: String!, $name: St
       nodes {
         id databaseId number title state merged updatedAt headRefName baseRefName isDraft body
         headRepository { nameWithOwner }
+        authorAssociation
+        author { __typename login ... on Bot { databaseId } }
       }
       pageInfo { hasNextPage endCursor }
     }
@@ -95,7 +97,7 @@ const issueCommentsQuery = `query IssueComments($owner: String!, $name: String!,
     issue(number: $number) {
 	  id databaseId number updatedAt
       comments(first: $pageSize, after: $cursor) {
-        nodes { id databaseId body createdAt updatedAt authorAssociation }
+        nodes { id databaseId body createdAt updatedAt authorAssociation author { __typename login ... on Bot { databaseId } } }
         pageInfo { hasNextPage endCursor }
       }
     }

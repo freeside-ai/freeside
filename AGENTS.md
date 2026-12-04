@@ -1631,9 +1631,14 @@ condition is inert until something else tells you to go look.
 - **One claim per unit.** Before claiming, check the unit's own claims and
   planning reservation. After posting, repeat that query; among claims on the
   unit, the earliest forge-issued claim comment wins by `created_at`, then
-  numeric comment ID. A losing claimant releases and stops. A claim or
-  reservation on another unit never blocks yours. A bare cross-reference
-  (`Refs #N`) is never a claim, and no new empty claim commits are created.
+  numeric comment ID. A losing claimant releases and stops. A daemon claim
+  wins whatever the order: a session that finds one releases its own claim,
+  stops, and reports the overlap. A marker or PR counts only from the
+  authors `docs/coordination.md` (Claiming) names: the owner, members,
+  collaborators, and, for a daemon claim or a PR, the project's Freeside
+  App. A claim or reservation on another unit never blocks yours. A bare
+  cross-reference (`Refs #N`) is never a claim, and no new empty claim
+  commits are created.
 - **Claim state is verified, never assumed.** A comment or PR API read or
   write failure at any step fails closed: work does not begin, or continue
   past the failed step, while claim state cannot be verified.

@@ -14,12 +14,13 @@ func (r Repository) NameWithOwner() string { return r.Owner + "/" + r.Name }
 func (r Repository) String() string        { return r.Host + "/" + r.NameWithOwner() }
 
 type Config struct {
-	Repository  Repository
-	PullRequest int
-	OutputDir   string
-	Direct      bool
-	PageSize    int
-	PageCap     int
+	Repository   Repository
+	PullRequest  int
+	OutputDir    string
+	Direct       bool
+	PageSize     int
+	PageCap      int
+	AppAccountID int64
 }
 
 type Snapshot struct {
@@ -133,16 +134,18 @@ type RepositoryIdentity struct {
 }
 
 type OpenPullRequest struct {
-	Number         int                `json:"number"`
-	Title          string             `json:"title"`
-	HeadRef        string             `json:"head_ref"`
-	BaseRef        string             `json:"base_ref"`
-	HeadRepository RepositoryIdentity `json:"head_repository"`
-	Draft          bool               `json:"draft"`
-	Body           string             `json:"body"`
-	ScopeLine      string             `json:"scope_line"`
-	Stamp          ForgeStamp         `json:"stamp"`
-	LinkedIssues   []LinkedIssueScope `json:"linked_issues"`
+	Number            int                `json:"number"`
+	Title             string             `json:"title"`
+	HeadRef           string             `json:"head_ref"`
+	BaseRef           string             `json:"base_ref"`
+	HeadRepository    RepositoryIdentity `json:"head_repository"`
+	Draft             bool               `json:"draft"`
+	Body              string             `json:"body"`
+	ScopeLine         string             `json:"scope_line"`
+	Stamp             ForgeStamp         `json:"stamp"`
+	LinkedIssues      []LinkedIssueScope `json:"linked_issues"`
+	AuthorAssociation string             `json:"-"`
+	AuthorBotID       int64              `json:"-"`
 }
 
 type LinkedIssueScope struct {
@@ -165,9 +168,8 @@ type MarkerComment struct {
 	MatchedOpenPullRequests []int      `json:"matched_open_pull_requests"`
 	Stamp                   ForgeStamp `json:"stamp"`
 	CreatedAt               string     `json:"created_at"`
-	// AuthorAssociation is read by the contracts report alone and is left
-	// out of the merged-PR snapshot, whose shape it would otherwise change.
-	AuthorAssociation string `json:"-"`
+	AuthorAssociation       string     `json:"-"`
+	AuthorBotID             int64      `json:"-"`
 }
 
 type Ambiguity struct {

@@ -32,11 +32,12 @@ const (
 const readFailureCode = "read-failure"
 
 type UnitConfig struct {
-	Repository Repository
-	Issue      int
-	OutputDir  string
-	PageSize   int
-	PageCap    int
+	Repository   Repository
+	Issue        int
+	OutputDir    string
+	PageSize     int
+	PageCap      int
+	AppAccountID int64
 }
 
 type UnitSnapshot struct {
@@ -144,7 +145,7 @@ func CollectUnit(ctx context.Context, config UnitConfig, runner QueryRunner, clo
 		config.PageCap = defaultPageCap
 	}
 	c := &collector{
-		config: Config{Repository: config.Repository, PageSize: config.PageSize, PageCap: config.PageCap},
+		config: Config{Repository: config.Repository, PageSize: config.PageSize, PageCap: config.PageCap, AppAccountID: config.AppAccountID},
 		runner: runner,
 	}
 	// Leases are judged against the clock at collection start, so one run
@@ -368,11 +369,6 @@ func reverseExclusivity(openIssues []graphIssue, assigned int) (map[int]bool, []
 	return reverse, unknown
 }
 
-// collectMember reads one open member's comments and applies the contracts
-// mode's claim-state resolver to them. The member is UNKNOWN, with whatever
-// evidence was retained, when its comments were not fully read, when one of
-// them is a malformed marker or a marker from an untrusted author, or when
-// the PR evidence a claim could rest on is incomplete.
 func (c *collector) collectMember(ctx context.Context, issue graphIssue, openPullRequests []OpenPullRequest, pullRequestsComplete bool, now time.Time) (UnitMember, error) {
 	before := len(c.ambiguities)
 	comments, err := c.fetchIssueComments(ctx, issue.Number)
@@ -391,10 +387,11 @@ func (c *collector) collectMember(ctx context.Context, issue graphIssue, openPul
 		}
 		return markers[i].Stamp.DatabaseID < markers[j].Stamp.DatabaseID
 	})
-	unit, err := deriveContractState(issue, markers, openPullRequests, now)
+	unit, err := deriveContractState(issue, markers, openPullRequests, c.config.AppAccountID, now)
 	if err != nil {
 		return UnitMember{}, err
 	}
+	c.reportUntrustedPullRequests(unit)
 	member := UnitMember{
 		Number: unit.Number, Title: unit.Title, State: unit.State, Milestone: unit.Milestone, Deferral: unit.Deferral,
 		OrderingClaim: unit.OrderingClaim, Claims: unit.Claims, LegacyPullRequests: unit.LegacyPullRequests,

@@ -182,7 +182,10 @@ The active claim for a unit is therefore: a non-expired, unreleased comment
 lease; or an open PR from the lease's branch with the issue's close keyword;
 or a daemon claim whose marker is still present on an open issue; or, during
 the transition from the previous protocol, a legacy open PR claiming the unit
-with a `Claim #N` commit or close keyword. A legacy open PR
+with a `Claim #N` commit or close keyword. An open PR, lease-backed or
+legacy, counts only when its author passes the marker author rule below or
+is the project's Freeside App; a claimant ignores any other such PR and
+reports it. A legacy open PR
 with no claim comment uses its PR `created_at` and numeric PR ID only when
 deterministic ordering is needed; a lease-backed PR always retains its claim
 comment's key. A bare cross-reference (`Refs #N`) is never a claim. One claim
@@ -211,9 +214,7 @@ issue. It is optional and replaces none of the reads or gates here. Run it
 afresh for the read after posting a claim. An `UNKNOWN` entry in its report
 means that state is not established. Its `exclusive-with` output and its
 `contracts` subcommand's cap and label checks predate the current rules and
-gate nothing (#2357). Until #1738 lands, it never counts the App's marker and
-reports it as an untrusted author instead, so read a daemon claim from the
-issue itself.
+gate nothing (#2357).
 
 `needs-human` deferrals use the fiat door defined under Deferral escalation,
 never self-selection: after the maintainer acts, fiat assigns the issue to a
