@@ -11,7 +11,11 @@ import (
 	"github.com/freeside-ai/freeside/scripts/trackercollect/internal/collector"
 )
 
-const contractsUsage = "usage: trackercollect contracts --repo HOST/OWNER/NAME --out DIRECTORY [--cap N]"
+const freesideAppAccountID = 308829240
+
+const appAccountIDUsage = "freeside App bot account ID; 0 trusts no App"
+
+const contractsUsage = "usage: trackercollect contracts --repo HOST/OWNER/NAME --out DIRECTORY [--cap N] [--app-account-id N]"
 
 // runContracts handles the contracts subcommand. A usage error is a hard
 // failure (exit 1): exit 2 is reserved for ambiguous evidence.
@@ -24,9 +28,11 @@ func runContracts(args []string) int {
 	flags.StringVar(&repo, "repo", "", "repository as HOST/OWNER/NAME")
 	flags.StringVar(&out, "out", "", "output directory")
 	flags.IntVar(&limit, "cap", collector.DefaultContractCap, "concurrent contract implementation cap")
+	var appAccountID int64
+	flags.Int64Var(&appAccountID, "app-account-id", freesideAppAccountID, appAccountIDUsage)
 	parseErr := flags.Parse(args)
 	ref, err := collector.ParseRepository(repo)
-	if parseErr != nil || err != nil || out == "" || limit <= 0 || flags.NArg() != 0 {
+	if parseErr != nil || err != nil || out == "" || limit <= 0 || appAccountID < 0 || flags.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, contractsUsage)
 		if parseErr != nil {
 			fmt.Fprintf(os.Stderr, "flags: %v\n", parseErr)
@@ -36,9 +42,10 @@ func runContracts(args []string) int {
 		return 1
 	}
 	code, err := collector.RunContracts(context.Background(), collector.ContractsConfig{
-		Repository: ref,
-		OutputDir:  out,
-		Cap:        limit,
+		Repository:   ref,
+		OutputDir:    out,
+		Cap:          limit,
+		AppAccountID: appAccountID,
 	}, collector.NewGHRunner(ref.Host), time.Now)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "trackercollect: %v\n", err)
@@ -46,7 +53,7 @@ func runContracts(args []string) int {
 	return code
 }
 
-const unitUsage = "usage: trackercollect unit --repo HOST/OWNER/NAME --issue NUMBER --out DIRECTORY"
+const unitUsage = "usage: trackercollect unit --repo HOST/OWNER/NAME --issue NUMBER --out DIRECTORY [--app-account-id N]"
 
 // runUnit handles the unit subcommand. A usage error is a hard failure
 // (exit 1): exits 2 and 3 are reserved for what the report found.
@@ -59,9 +66,11 @@ func runUnit(args []string) int {
 	flags.StringVar(&repo, "repo", "", "repository as HOST/OWNER/NAME")
 	flags.IntVar(&issue, "issue", 0, "open issue number")
 	flags.StringVar(&out, "out", "", "output directory")
+	var appAccountID int64
+	flags.Int64Var(&appAccountID, "app-account-id", freesideAppAccountID, appAccountIDUsage)
 	parseErr := flags.Parse(args)
 	ref, err := collector.ParseRepository(repo)
-	if parseErr != nil || err != nil || out == "" || issue <= 0 || issue > collector.MaxGraphQLInt || flags.NArg() != 0 {
+	if parseErr != nil || err != nil || out == "" || issue <= 0 || issue > collector.MaxGraphQLInt || appAccountID < 0 || flags.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, unitUsage)
 		if parseErr != nil {
 			fmt.Fprintf(os.Stderr, "flags: %v\n", parseErr)
@@ -71,9 +80,10 @@ func runUnit(args []string) int {
 		return 1
 	}
 	code, err := collector.RunUnit(context.Background(), collector.UnitConfig{
-		Repository: ref,
-		Issue:      issue,
-		OutputDir:  out,
+		Repository:   ref,
+		Issue:        issue,
+		OutputDir:    out,
+		AppAccountID: appAccountID,
 	}, collector.NewGHRunner(ref.Host), time.Now)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "trackercollect: %v\n", err)
@@ -113,7 +123,7 @@ func runSchedule(args []string) int {
 	return code
 }
 
-const claimsUsage = "usage: trackercollect claims --repo HOST/OWNER/NAME --out DIRECTORY"
+const claimsUsage = "usage: trackercollect claims --repo HOST/OWNER/NAME --out DIRECTORY [--app-account-id N]"
 
 // runClaims handles the claims subcommand. A usage error is a hard failure
 // (exit 1): exits 2 and 3 are reserved for what the report found.
@@ -124,9 +134,11 @@ func runClaims(args []string) int {
 	var out string
 	flags.StringVar(&repo, "repo", "", "repository as HOST/OWNER/NAME")
 	flags.StringVar(&out, "out", "", "output directory")
+	var appAccountID int64
+	flags.Int64Var(&appAccountID, "app-account-id", freesideAppAccountID, appAccountIDUsage)
 	parseErr := flags.Parse(args)
 	ref, err := collector.ParseRepository(repo)
-	if parseErr != nil || err != nil || out == "" || flags.NArg() != 0 {
+	if parseErr != nil || err != nil || out == "" || appAccountID < 0 || flags.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, claimsUsage)
 		if parseErr != nil {
 			fmt.Fprintf(os.Stderr, "flags: %v\n", parseErr)
@@ -136,8 +148,9 @@ func runClaims(args []string) int {
 		return 1
 	}
 	code, err := collector.RunClaims(context.Background(), collector.ClaimsConfig{
-		Repository: ref,
-		OutputDir:  out,
+		Repository:   ref,
+		OutputDir:    out,
+		AppAccountID: appAccountID,
 	}, collector.NewGHRunner(ref.Host), time.Now)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "trackercollect: %v\n", err)
@@ -166,11 +179,13 @@ func main() {
 	flag.IntVar(&pr, "pr", 0, "merged pull request number")
 	flag.StringVar(&out, "out", "", "output directory")
 	flag.BoolVar(&direct, "direct", false, "assert a prompt-backed direct unit with no closing issue")
+	var appAccountID int64
+	flag.Int64Var(&appAccountID, "app-account-id", freesideAppAccountID, appAccountIDUsage)
 	flag.Parse()
 
 	ref, err := collector.ParseRepository(repo)
-	if err != nil || pr <= 0 || pr > collector.MaxGraphQLInt || out == "" || flag.NArg() != 0 {
-		fmt.Fprintln(os.Stderr, "usage: trackercollect --repo HOST/OWNER/NAME --pr NUMBER --out DIRECTORY [--direct]")
+	if err != nil || pr <= 0 || pr > collector.MaxGraphQLInt || out == "" || appAccountID < 0 || flag.NArg() != 0 {
+		fmt.Fprintln(os.Stderr, "usage: trackercollect --repo HOST/OWNER/NAME --pr NUMBER --out DIRECTORY [--direct] [--app-account-id N]")
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "repository: %v\n", err)
 		}
@@ -178,10 +193,11 @@ func main() {
 	}
 
 	code, err := collector.Run(context.Background(), collector.Config{
-		Repository:  ref,
-		PullRequest: pr,
-		OutputDir:   out,
-		Direct:      direct,
+		Repository:   ref,
+		PullRequest:  pr,
+		OutputDir:    out,
+		Direct:       direct,
+		AppAccountID: appAccountID,
 	}, collector.NewGHRunner(ref.Host), time.Now)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "trackercollect: %v\n", err)

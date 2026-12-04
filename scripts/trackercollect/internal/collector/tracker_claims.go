@@ -44,10 +44,11 @@ var (
 )
 
 type ClaimsConfig struct {
-	Repository Repository
-	OutputDir  string
-	PageSize   int
-	PageCap    int
+	Repository   Repository
+	OutputDir    string
+	PageSize     int
+	PageCap      int
+	AppAccountID int64
 }
 
 type ClaimsSnapshot struct {
@@ -138,7 +139,7 @@ func CollectClaims(ctx context.Context, config ClaimsConfig, runner QueryRunner,
 		config.PageCap = defaultPageCap
 	}
 	c := &collector{
-		config: Config{Repository: config.Repository, PageSize: config.PageSize, PageCap: config.PageCap},
+		config: Config{Repository: config.Repository, PageSize: config.PageSize, PageCap: config.PageCap, AppAccountID: config.AppAccountID},
 		runner: runner,
 	}
 	// Leases are judged against the clock at collection start, so one run
@@ -243,8 +244,6 @@ func CollectClaims(ctx context.Context, config ClaimsConfig, runner QueryRunner,
 	return snapshot, nil
 }
 
-// claimsFindings applies the two claim findings to one unit whose claim
-// state is established.
 func claimsFindings(member UnitMember, fenced bool) []ClaimsFinding {
 	var findings []ClaimsFinding
 	finding := func(code, detail string, claims []ContractClaim) {
@@ -256,7 +255,7 @@ func claimsFindings(member UnitMember, fenced bool) []ClaimsFinding {
 	if fenced && contractStateIsActive(member.State) {
 		active := []ContractClaim{}
 		for _, claim := range member.Claims {
-			if claim.Status == ClaimLive || claim.Status == ClaimPRBacked {
+			if claim.Status == ClaimDaemon || claim.Status == ClaimLive || claim.Status == ClaimPRBacked {
 				active = append(active, claim)
 			}
 		}
@@ -266,15 +265,13 @@ func claimsFindings(member UnitMember, fenced bool) []ClaimsFinding {
 		}
 		finding(FindingFencedButClaimed, detail, active)
 	}
-	// An expired claim behind a live or PR-backed one is noise: the unit is
-	// occupied. So is one beside an open PR closing the issue.
 	expired := []ContractClaim{}
 	occupied := len(member.LegacyPullRequests) > 0
 	for _, claim := range member.Claims {
 		switch claim.Status {
 		case ClaimExpired:
 			expired = append(expired, claim)
-		case ClaimLive, ClaimPRBacked:
+		case ClaimDaemon, ClaimLive, ClaimPRBacked:
 			occupied = true
 		}
 	}

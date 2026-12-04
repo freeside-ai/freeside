@@ -74,7 +74,25 @@ func (f *contractFixture) comment(issue int, id int64, age time.Duration, body s
 	f.comments[issue] = append(f.comments[issue], map[string]any{
 		"id": fmt.Sprintf("IC_%d", id), "databaseId": id, "body": body,
 		"createdAt": created, "updatedAt": created, "authorAssociation": "MEMBER",
+		"author": map[string]any{"__typename": "User", "login": "member"},
 	})
+}
+
+const testAppAccountID int64 = 4242
+
+func botAuthor(id int64) map[string]any {
+	return map[string]any{"__typename": "Bot", "login": "freeside-test", "databaseId": id}
+}
+
+func (f *contractFixture) postedByBot(issue int, id int64) {
+	latest := f.comments[issue][len(f.comments[issue])-1]
+	latest["authorAssociation"] = "CONTRIBUTOR"
+	latest["author"] = botAuthor(id)
+}
+
+func (f *contractFixture) daemonClaim(issue int, id int64, age time.Duration, task string) {
+	f.claim(issue, id, age, "freeside-task-"+task)
+	f.postedByBot(issue, testAppAccountID)
 }
 
 // postedBy sets the author association of the issue's latest comment.
@@ -134,10 +152,11 @@ const canonicalRepository = "freeside-ai/freeside"
 
 func contractsConfig(output string) ContractsConfig {
 	return ContractsConfig{
-		Repository: Repository{Host: "github.com", Owner: "freeside-ai", Name: "freeside"},
-		OutputDir:  output,
-		PageSize:   100,
-		PageCap:    10,
+		Repository:   Repository{Host: "github.com", Owner: "freeside-ai", Name: "freeside"},
+		OutputDir:    output,
+		PageSize:     100,
+		PageCap:      10,
+		AppAccountID: testAppAccountID,
 	}
 }
 
@@ -846,4 +865,167 @@ func TestContractModeReadsOnlyQueries(t *testing.T) {
 			t.Fatalf("non-query document: %s", query)
 		}
 	}
+}
+
+func runContractsWith(t *testing.T, config ContractsConfig, fixture *contractFixture, wantExit int) ContractsSnapshot {
+	t.Helper()
+	config.OutputDir = t.TempDir()
+	exit, err := RunContracts(context.Background(), config, fixture.runner(t), fixedClock)
+	if err != nil || exit != wantExit {
+		t.Fatalf("exit=%d error=%v, want exit %d", exit, err, wantExit)
+	}
+	raw, err := os.ReadFile(filepath.Join(config.OutputDir, "contracts.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot ContractsSnapshot
+	if err := json.Unmarshal(raw, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
+}
+
+func onlyAmbiguity(t *testing.T, ambiguities []Ambiguity, code, subject, detail string) {
+	t.Helper()
+	if len(ambiguities) != 1 || ambiguities[0].Code != code || ambiguities[0].Subject != subject || !strings.HasPrefix(ambiguities[0].Detail, detail) {
+		t.Fatalf("ambiguities = %#v, want one %s on %s starting %q", ambiguities, code, subject, detail)
+	}
+}
+
+func TestContractFreesideAppMarkerCountsOnlyAsADaemonClaim(t *testing.T) {
+	notDaemon := "is a Freeside App marker that is not a daemon claim"
+	t.Run("the App's daemon claim counts", func(t *testing.T) {
+		fixture := newContractFixture()
+		fixture.issue(10, "Wave 8", contractLabel, contractActiveLabel)
+		fixture.daemonClaim(10, 1000, time.Hour, "abc")
+		snapshot := runContractsWith(t, contractsConfig(""), fixture, 0)
+		unit := contractUnit(t, snapshot, 10)
+		if unit.State != ContractActiveDaemon || unit.Claims[0].Status != ClaimDaemon || unit.Claims[0].Branch != "freeside-task-abc" || unit.OrderingClaim == nil || unit.OrderingClaim.CommentID != 1000 {
+			t.Fatalf("unit = %#v", unit)
+		}
+	})
+	t.Run("the App's release is not counted", func(t *testing.T) {
+		fixture := newContractFixture()
+		fixture.issue(10, "Wave 8", contractLabel, contractActiveLabel)
+		fixture.claim(10, 1000, 2*time.Hour, "feat/ten")
+		fixture.release(10, 1001, time.Hour, "feat/ten", 1000)
+		fixture.postedByBot(10, testAppAccountID)
+		snapshot := runContractsWith(t, contractsConfig(""), fixture, 2)
+		onlyAmbiguity(t, snapshot.Ambiguities, "untrusted-marker-author", "comment 1001", "release marker on issue #10 "+notDaemon)
+		if unit := contractUnit(t, snapshot, 10); unit.State != ContractActiveLease {
+			t.Fatalf("unit = %#v", unit)
+		}
+	})
+	t.Run("the App's reservation is not counted", func(t *testing.T) {
+		fixture := newContractFixture()
+		fixture.issue(10, "Wave 8", contractLabel)
+		fixture.reservation(10, 1000, time.Hour)
+		fixture.postedByBot(10, testAppAccountID)
+		snapshot := runContractsWith(t, contractsConfig(""), fixture, 2)
+		onlyAmbiguity(t, snapshot.Ambiguities, "untrusted-marker-author", "comment 1000", "planning-reservation marker on issue #10 "+notDaemon)
+		if unit := contractUnit(t, snapshot, 10); unit.State != ContractIdle || len(unit.Reservations) != 0 {
+			t.Fatalf("unit = %#v", unit)
+		}
+	})
+	t.Run("the App's claim naming a branch is not counted", func(t *testing.T) {
+		fixture := newContractFixture()
+		fixture.issue(10, "Wave 8", contractLabel)
+		fixture.claim(10, 1000, time.Hour, "feat/ten")
+		fixture.postedByBot(10, testAppAccountID)
+		snapshot := runContractsWith(t, contractsConfig(""), fixture, 2)
+		onlyAmbiguity(t, snapshot.Ambiguities, "untrusted-marker-author", "comment 1000", "claim marker on issue #10 "+notDaemon)
+		if unit := contractUnit(t, snapshot, 10); unit.State != ContractIdle || len(unit.Claims) != 0 {
+			t.Fatalf("unit = %#v", unit)
+		}
+	})
+	t.Run("the App's release needs the daemon form even under a trusted association", func(t *testing.T) {
+		fixture := newContractFixture()
+		fixture.issue(10, "Wave 8", contractLabel, contractActiveLabel)
+		fixture.claim(10, 1000, 2*time.Hour, "feat/ten")
+		fixture.release(10, 1001, time.Hour, "feat/ten", 1000)
+		fixture.postedByBot(10, testAppAccountID)
+		fixture.postedBy(10, "MEMBER")
+		snapshot := runContractsWith(t, contractsConfig(""), fixture, 2)
+		onlyAmbiguity(t, snapshot.Ambiguities, "untrusted-marker-author", "comment 1001", "release marker on issue #10 "+notDaemon)
+	})
+	t.Run("another bot's daemon-form claim is not counted", func(t *testing.T) {
+		fixture := newContractFixture()
+		fixture.issue(10, "Wave 8", contractLabel)
+		fixture.claim(10, 1000, time.Hour, "freeside-task-abc")
+		fixture.postedByBot(10, testAppAccountID+1)
+		snapshot := runContractsWith(t, contractsConfig(""), fixture, 2)
+		onlyAmbiguity(t, snapshot.Ambiguities, "untrusted-marker-author", "comment 1000", "claim marker on issue #10 has author association CONTRIBUTOR,")
+		if unit := contractUnit(t, snapshot, 10); unit.State != ContractIdle {
+			t.Fatalf("unit = %#v", unit)
+		}
+	})
+	t.Run("App account ID 0 trusts no App", func(t *testing.T) {
+		fixture := newContractFixture()
+		fixture.issue(10, "Wave 8", contractLabel)
+		fixture.daemonClaim(10, 1000, time.Hour, "abc")
+		config := contractsConfig("")
+		config.AppAccountID = 0
+		snapshot := runContractsWith(t, config, fixture, 2)
+		onlyAmbiguity(t, snapshot.Ambiguities, "untrusted-marker-author", "comment 1000", "claim marker on issue #10 has author association CONTRIBUTOR,")
+		if unit := contractUnit(t, snapshot, 10); unit.State != ContractIdle {
+			t.Fatalf("unit = %#v", unit)
+		}
+	})
+}
+
+func TestContractDaemonClaim(t *testing.T) {
+	t.Run("it has no 48-hour lease", func(t *testing.T) {
+		fixture := newContractFixture()
+		fixture.issue(10, "Wave 8", contractLabel, contractActiveLabel)
+		fixture.daemonClaim(10, 1000, 30*leaseDuration, "abc")
+		snapshot := collectContracts(t, fixture)
+		if unit := contractUnit(t, snapshot, 10); unit.State != ContractActiveDaemon || unit.Claims[0].Status != ClaimDaemon {
+			t.Fatalf("unit = %#v", unit)
+		}
+		if activeCount(t, snapshot) != 1 || findingCodes(snapshot) != "" {
+			t.Fatalf("active=%d findings=%s", *snapshot.ActiveCount, findingCodes(snapshot))
+		}
+	})
+	t.Run("it counts as active for the label check", func(t *testing.T) {
+		fixture := newContractFixture()
+		fixture.issue(10, "Wave 8", contractLabel)
+		fixture.daemonClaim(10, 1000, time.Hour, "abc")
+		snapshot := collectContracts(t, fixture)
+		if activeCount(t, snapshot) != 1 || findingCodes(snapshot) != "missing-label#10" {
+			t.Fatalf("active=%d findings=%s", *snapshot.ActiveCount, findingCodes(snapshot))
+		}
+	})
+	t.Run("it wins arbitration over an earlier hand-run claim", func(t *testing.T) {
+		fixture := newContractFixture()
+		fixture.issue(10, "Wave 8", contractLabel, contractActiveLabel)
+		fixture.claim(10, 1000, 2*time.Hour, "feat/ten")
+		fixture.daemonClaim(10, 1001, time.Hour, "abc")
+		unit := contractUnit(t, collectContracts(t, fixture), 10)
+		if unit.State != ContractActiveDaemon || unit.OrderingClaim == nil || unit.OrderingClaim.CommentID != 1001 || unit.Claims[0].Status != ClaimLive {
+			t.Fatalf("unit = %#v", unit)
+		}
+	})
+	t.Run("a release naming it releases nothing", func(t *testing.T) {
+		fixture := newContractFixture()
+		fixture.issue(10, "Wave 8", contractLabel, contractActiveLabel)
+		fixture.daemonClaim(10, 1000, 2*time.Hour, "abc")
+		fixture.release(10, 1001, time.Hour, "freeside-task-abc", 1000)
+		snapshot := collectContracts(t, fixture)
+		if unit := contractUnit(t, snapshot, 10); unit.State != ContractActiveDaemon || unit.Claims[0].Status != ClaimDaemon {
+			t.Fatalf("unit = %#v", unit)
+		}
+		if findingCodes(snapshot) != "" {
+			t.Fatalf("findings = %s", findingCodes(snapshot))
+		}
+	})
+	t.Run("it ends when an edit removes the marker", func(t *testing.T) {
+		fixture := newContractFixture()
+		fixture.issue(10, "Wave 8", contractLabel)
+		fixture.comment(10, 1000, time.Hour, "Claim: freeside-task-abc")
+		fixture.postedByBot(10, testAppAccountID)
+		snapshot := collectContracts(t, fixture)
+		if unit := contractUnit(t, snapshot, 10); unit.State != ContractIdle || len(unit.Claims) != 0 || len(snapshot.Ambiguities) != 0 {
+			t.Fatalf("unit=%#v ambiguities=%#v", unit, snapshot.Ambiguities)
+		}
+	})
 }

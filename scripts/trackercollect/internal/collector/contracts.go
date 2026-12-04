@@ -28,6 +28,7 @@ const (
 
 // Contract unit states, in the order deriveContractState prefers them.
 const (
+	ContractActiveDaemon   = "active-daemon"
 	ContractActivePR       = "active-pr"
 	ContractActiveLease    = "active-lease"
 	ContractActivePRLegacy = "active-pr-legacy"
@@ -39,6 +40,7 @@ const (
 
 // Claim comment statuses.
 const (
+	ClaimDaemon   = "daemon"
 	ClaimPRBacked = "pr-backed"
 	ClaimLive     = "live"
 	ClaimExpired  = "expired"
@@ -51,11 +53,12 @@ const (
 )
 
 type ContractsConfig struct {
-	Repository Repository
-	OutputDir  string
-	Cap        int
-	PageSize   int
-	PageCap    int
+	Repository   Repository
+	OutputDir    string
+	Cap          int
+	PageSize     int
+	PageCap      int
+	AppAccountID int64
 }
 
 type ContractsSnapshot struct {
@@ -122,7 +125,7 @@ type ContractFinding struct {
 }
 
 func contractStateIsActive(state string) bool {
-	return state == ContractActivePR || state == ContractActiveLease || state == ContractActivePRLegacy
+	return state == ContractActiveDaemon || state == ContractActivePR || state == ContractActiveLease || state == ContractActivePRLegacy
 }
 
 // RunContracts collects the contract occupancy report and writes its
@@ -160,7 +163,7 @@ func CollectContracts(ctx context.Context, config ContractsConfig, runner QueryR
 		config.PageCap = defaultPageCap
 	}
 	c := &collector{
-		config: Config{Repository: config.Repository, PageSize: config.PageSize, PageCap: config.PageCap},
+		config: Config{Repository: config.Repository, PageSize: config.PageSize, PageCap: config.PageCap, AppAccountID: config.AppAccountID},
 		runner: runner,
 	}
 	// Leases are judged against the clock at collection start, so one run
@@ -221,7 +224,7 @@ func CollectContracts(ctx context.Context, config ContractsConfig, runner QueryR
 	}
 	active, reserved := 0, 0
 	for _, issue := range contracts {
-		unit, err := deriveContractState(issue, markersByIssue[issue.Number], openPullRequests, startedAt)
+		unit, err := deriveContractState(issue, markersByIssue[issue.Number], openPullRequests, config.AppAccountID, startedAt)
 		if err != nil {
 			return ContractsSnapshot{}, err
 		}
@@ -272,24 +275,34 @@ func (c *collector) sortedAmbiguities() []Ambiguity {
 	return sorted
 }
 
-// countsMarker reports whether a marker comment counts toward claim state,
-// recording an ambiguity for one that does not. Anyone may comment on a public
-// repository's issues, and the claim protocol trusts collaborator comments
-// only (docs/coordination.md, Claiming). The protocol gives an outsider's
-// marker no stated standing, so it is neither counted nor dismissed: counting
-// it could fill a slot or hide a live claim behind a forged release.
 func (c *collector) countsMarker(marker MarkerComment) bool {
+	subject := fmt.Sprintf("comment %d", marker.Stamp.DatabaseID)
+	if postedByApp(marker.AuthorBotID, c.config.AppAccountID) {
+		if daemonClaim(marker, c.config.AppAccountID) {
+			return true
+		}
+		c.ambiguous("untrusted-marker-author", subject,
+			fmt.Sprintf("%s marker on issue #%d is a Freeside App marker that is not a daemon claim (a Claim line naming a %s task); it is not counted", marker.Kind, marker.IssueNumber, daemonTaskPrefix))
+		return false
+	}
 	if trustedMarkerAuthor(marker.AuthorAssociation) {
 		return true
 	}
-	c.ambiguous("untrusted-marker-author", fmt.Sprintf("comment %d", marker.Stamp.DatabaseID),
-		fmt.Sprintf("%s marker on issue #%d has author association %s, not OWNER, MEMBER, or COLLABORATOR; it is not counted", marker.Kind, marker.IssueNumber, marker.AuthorAssociation))
+	c.ambiguous("untrusted-marker-author", subject,
+		fmt.Sprintf("%s marker on issue #%d has author association %s, not OWNER, MEMBER, or COLLABORATOR, and is not the Freeside App's daemon claim; it is not counted", marker.Kind, marker.IssueNumber, marker.AuthorAssociation))
 	return false
 }
 
-// trustedMarkerAuthor reports whether the forge places a comment's author
-// inside the repository's trust boundary. Every other association, including
-// one this tool does not know, is outside it.
+const daemonTaskPrefix = "freeside-task-"
+
+func postedByApp(botID, appAccountID int64) bool {
+	return appAccountID > 0 && botID == appAccountID
+}
+
+func daemonClaim(marker MarkerComment, appAccountID int64) bool {
+	return postedByApp(marker.AuthorBotID, appAccountID) && marker.Kind == "claim" && strings.HasPrefix(marker.Branch, daemonTaskPrefix)
+}
+
 func trustedMarkerAuthor(association string) bool {
 	switch association {
 	case "OWNER", "MEMBER", "COLLABORATOR":
@@ -344,17 +357,7 @@ func (c *collector) contractTrackers(openIssues []graphIssue) map[int][]int {
 	return listedBy
 }
 
-// deriveContractState applies the claim rule in docs/coordination.md to one
-// contract issue. markers are that issue's marker comments, so a release
-// posted on another issue never reaches this unit. Malformed markers carry no
-// branch, claim ID, or plan number and are skipped; the collector has already
-// recorded each as an ambiguity.
-//
-// A claim is released only by a release comment naming its comment ID. An
-// unreleased claim is PR-backed, at any age, when an open canonical-repository
-// PR from its branch has the unit among its closing issues; otherwise it is
-// live for 48 hours from its creation and expired from the 48th hour on.
-func deriveContractState(issue graphIssue, markers []MarkerComment, openPullRequests []OpenPullRequest, now time.Time) (ContractUnit, error) {
+func deriveContractState(issue graphIssue, markers []MarkerComment, openPullRequests []OpenPullRequest, appAccountID int64, now time.Time) (ContractUnit, error) {
 	unit := ContractUnit{
 		Number:             issue.Number,
 		Title:              issue.Title,
@@ -409,6 +412,8 @@ func deriveContractState(issue graphIssue, markers []MarkerComment, openPullRequ
 				}
 			}
 			switch {
+			case daemonClaim(marker, appAccountID):
+				claim.Status = ClaimDaemon
 			case released[claim.CommentID]:
 				claim.Status = ClaimReleased
 			case len(claim.ClosingPullRequests) > 0:
@@ -449,10 +454,14 @@ func deriveContractState(issue graphIssue, markers []MarkerComment, openPullRequ
 	}
 	sort.Ints(unit.LegacyPullRequests)
 
-	// Claims are sorted by created_at, then comment ID, the key arbitration
-	// uses, so the first active claim is the one that orders the unit even
-	// when a later claim is the PR-backed one.
-	prBacked, expired := false, false
+	daemon, prBacked, expired := false, false, false
+	for _, claim := range unit.Claims {
+		if claim.Status == ClaimDaemon && !daemon {
+			ordering := claim
+			unit.OrderingClaim = &ordering
+			daemon = true
+		}
+	}
 	for _, claim := range unit.Claims {
 		active := claim.Status == ClaimPRBacked || claim.Status == ClaimLive
 		if active && unit.OrderingClaim == nil {
@@ -463,6 +472,8 @@ func deriveContractState(issue graphIssue, markers []MarkerComment, openPullRequ
 		expired = expired || claim.Status == ClaimExpired
 	}
 	switch {
+	case daemon:
+		unit.State = ContractActiveDaemon
 	case prBacked:
 		unit.State = ContractActivePR
 	case unit.OrderingClaim != nil:
