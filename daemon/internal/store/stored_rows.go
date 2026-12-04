@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
@@ -416,13 +417,9 @@ var storedRowKinds = []storedRowKind{
 			_, _, _, err := tx.GetScheduleTimer(ctx, domain.ScheduleID(k.s[0]))
 			return err
 		})},
-	{"schedule occurrence", []string{"schedule_occurrences"}, eachKey(`SELECT schedule_id, generation, nominal_fire_at FROM schedule_occurrences`, "sns",
+	{"schedule occurrence", []string{"schedule_occurrences"}, eachKey(`SELECT schedule_id, generation, nominal_fire_at FROM schedule_occurrences`, "snn",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
-			nominal, err := parseTime(k.s[1])
-			if err != nil {
-				return err
-			}
-			return discard(tx.GetScheduleOccurrence(ctx, domain.ScheduleID(k.s[0]), k.n[0], nominal))
+			return discard(tx.GetScheduleOccurrence(ctx, domain.ScheduleID(k.s[0]), k.n[0], time.Unix(0, k.n[1]).UTC()))
 		})},
 
 	// Tasks.
