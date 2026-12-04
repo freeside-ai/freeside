@@ -1,7 +1,7 @@
 # Coordination Protocol
 
 The mechanics behind AGENTS.md's coordination gates: the work-unit issue
-shape and wave-state terms, the claim-lease protocol, the session-start
+shape and wave-state terms, the claim protocol, the session-start
 queries, session end, deferral escalation, the relationship types, the
 migration protocol, reading a rebase, Freeside's additions to the tracker
 format in `docs/tracker-format.md`, and the shape of a proof unit. Read this
@@ -85,21 +85,21 @@ being a unit, so it is neither scheduled nor a planner-repair error.
 
 A claim records occupancy only; authorization comes from scheduling or
 fiat (see Pickup), never from the claim itself. Issue-backed implementation
-work is claimed with an issue-comment lease that hands off to a real PR. The
-planning stage never claims its issue: its planning reservation under
-Stages blocks implementation of that issue while planning is active, but does
-not authorize planning or implementation. Direct no-issue work needs no claim:
-it is not eligible for concurrent or multi-session execution, and gets promoted
-to an issue before that changes (see Work units).
+work is claimed with an issue comment, the agent-setup work claim, that the
+claimant deletes when its PR opens. The planning stage never claims its
+issue: its planning reservation under Stages blocks implementation of that
+issue while planning is active, but does not authorize planning or
+implementation. Direct no-issue work needs no claim: it is not eligible for
+concurrent or multi-session execution, and gets promoted to an issue before
+that changes (see Work units).
 
 Claim arbitration covers the unit's own issue and nothing else (AGENTS.md,
 Coordination Gates). Claims conflict only when they name the same unit, and a
 planning reservation blocks a claim only on its own issue. After posting,
-every contender rereads the issue and orders its non-expired, unreleased
-claim comments by `created_at`, with the numeric comment ID as the
-tie-breaker. The earliest wins. A competing claim either predates a
-contender's reread and is seen there, or is posted later and sees the first
-claim on its own reread.
+every contender rereads the issue and orders its unexpired claim comments by
+`created_at`, with the numeric comment ID as the tie-breaker. The earliest
+wins. A competing claim either predates a contender's reread and is seen
+there, or is posted later and sees the first claim on its own reread.
 
 To claim a unit:
 
@@ -108,104 +108,126 @@ To claim a unit:
    reservation, stop until the reservation is replaced by a current plan or an
    explicit release marker. If it has an active claim, pick another unit.
 2. Choose the branch name (per the Branches section) and post a claim
-   comment on the issue: the versioned marker line plus one visible
-   `Claim:` line naming that branch.
+   comment on the issue: the marker, a `**Claim:**` line naming the run or
+   thread that holds the claim and its branch, and an `**Expires:**` line
+   giving a UTC time 48 hours after posting.
 
-   ```text
-   <!-- freeside-work-claim:v1 -->
-   Claim: feat/example-slug
+   ```markdown
+   <!-- work-claim:v1 -->
+
+   **Claim:** <run or thread name>, branch `feat/example-slug`
+   **Expires:** 2026-12-06T18:30Z
    ```
 
 3. Re-read the issue's comments and claiming PRs. An active planning
-   reservation on the issue blocks the claim. Among non-expired, unreleased
-   claims, the earliest `created_at` wins; the numeric comment ID is the
-   deterministic tie-breaker (lower wins). Ordering is by creation time;
-   comment edits do not reorder claims.
+   reservation on the issue blocks the claim. Among unexpired claims, the
+   earliest `created_at` wins; the numeric comment ID is the deterministic
+   tie-breaker (lower wins). Ordering is by creation time; comment edits,
+   including an edit to the expiry, do not reorder claims.
 
-4. A losing claimant posts a release comment bound to its own claim and
-   stops (it may re-claim later with a new comment). A release comment
-   releases exactly the claim comment whose numeric ID its
-   `Releases-claim:` line names, never other claims: branch names do not
-   identify a claim, since concurrent claimants following the same slug
-   convention can choose the same one. The `Release:` line repeats the
-   branch for human readability only.
-
-   ```text
-   <!-- freeside-work-release:v1 -->
-   Release: feat/example-slug
-   Releases-claim: 1234567890
-   ```
+4. A losing claimant deletes its own claim comment, stops, and reports the
+   winning claim (it may re-claim later with a new comment). A claimant that
+   finds an open PR, by an author the rule below counts, now closing the
+   issue deletes its claim comment, stops, and reports the PR.
 
 5. The winner creates its dedicated worktree/branch from the freshly
    updated default-branch tip (per Branches) and begins work. No empty
    claim commit: the branch's first commit is real work.
 
-The lease expires 48 hours after the claim comment's creation if no open PR
-from the claimed branch carries the issue's close keyword by then; an expired
-lease is dead, and re-claiming needs a new comment. Once an open PR from the
-same branch contains the close keyword, that PR is the active claim and the
-comment lease is subsumed (no further expiry), retaining the comment's
-`created_at` and numeric ID when arbitration needs its ordering key. Closing
-that PR unmerged releases the claim; merging closes the issue normally.
+When the PR that closes the issue opens, the claimant deletes its claim
+comment. The open PR is then the claim, ordered by its own `created_at` and
+numeric PR ID when arbitration needs a key. Closing that PR unmerged releases
+the unit; merging closes the issue normally. A claimant that stops without a
+PR releases the same way, by deleting its comment. A claim comment left
+behind would still win the next contender's reread until it expires, so
+release promptly; keep the claim while waiting on an owner question.
+
+A claim lives until its written expiry. The holder may extend it by editing
+its own `**Expires:**` line before that time passes, and the edit never
+reorders the claim. A holder rereads the issue before it resumes after a
+wait, extends, or releases. A claim past its expiry no longer counts: the
+next authorized claimant posts its own comment, and a holder whose claim
+expired deletes its old comment and claims again with a new comment and the
+reread above before it resumes. The owner may delete a dead claim's comment
+at any time.
 
 A preparation unit (Tracking Issues, Proofs) opens no PR, so its claim names
-a branch that is never created and the comment lease is its whole claim:
-work that outlasts 48 hours needs a new claim comment. The comment that
-closes the unit, or records its stop, carries the release lines, so a
-reopened unit isn't seen as claimed.
+a branch that is never created and the claim comment is its whole claim:
+the session extends its expiry while it works and deletes the comment when
+it closes the unit or records its stop, so a reopened unit isn't seen as
+claimed.
 
 Freeside's specification comment
 ([docs/plan.md §5.11](plan.md#the-specification-comment)) is also a claim,
 the daemon's. The project's Freeside App posts it on a label-intake task's
 bound issue when the daemon accepts the task's specification. It carries the
-same marker and a `Claim:` line that names the task, not a branch, because
-the daemon can't know its publication branch that early:
+same marker, a `**Claim:**` line that names the task, not a holder and
+branch, because the daemon can't know its publication branch that early, and
+an `**Expires:**` line that says `none`:
 
-```text
-<!-- freeside-work-claim:v1 -->
-Claim: freeside-task-<task-id>
+```markdown
+<!-- work-claim:v1 -->
+
+**Claim:** freeside-task-<task-id>
+**Expires:** none
 ```
 
-A daemon claim has no 48-hour lease and no PR handoff, because a task can run
-for days before it publishes. It stands until the daemon edits the comment to
+A daemon claim has no expiry and no PR handoff, because a task can run for
+days before it publishes. `none` is valid only on a daemon claim; on any
+other claim it is a malformed expiry, and a daemon claim carrying a date is
+malformed too. A daemon claim stands until the daemon edits the comment to
 remove the marker, which is its release, or until a person deletes the
 comment; a closed issue needs no claim. The daemon releases it when the task
-ends with no open pull request of its own for the issue. It posts no release
-comment, and a release comment naming the daemon's comment releases nothing;
-an edit that removes the marker is the one comment edit that changes claim
-state. The daemon never reads claims and won't stop for one, so a daemon claim
-wins arbitration against any other claim on the unit, whatever their order. A
-session that finds one releases its own claim, stops, and reports the overlap
-to the owner.
+ends with no open pull request of its own for the issue. It never deletes the
+comment, because the comment also carries the specification's rendering;
+removing the marker is the one comment edit that changes claim state. The
+daemon never reads claims and won't stop for one, so a daemon claim wins
+arbitration against any other claim on the unit, whatever their order. A
+session that finds one deletes its own claim comment, stops, and reports the
+overlap to the owner.
 
-The active claim for a unit is therefore: a non-expired, unreleased comment
-lease; or an open PR from the lease's branch with the issue's close keyword;
-or a daemon claim whose marker is still present on an open issue; or, during
-the transition from the previous protocol, a legacy open PR claiming the unit
-with a `Claim #N` commit or close keyword. An open PR, lease-backed or
-legacy, counts only when its author passes the marker author rule below or
-is the project's Freeside App; a claimant ignores any other such PR and
-reports it. A legacy open PR
-with no claim comment uses its PR `created_at` and numeric PR ID only when
-deterministic ordering is needed; a lease-backed PR always retains its claim
-comment's key. A bare cross-reference (`Refs #N`) is never a claim. One claim
-per unit: if an active claim exists, pick another unit. Do not create new empty
-claim commits; drop any legacy one in the next branch rewrite (the fold-fix
-rules under Commits). Claim state is verified, never assumed: a comment or PR
-API read or write failure at any step fails closed, and work does not begin (or
-continue past the failed step) while claim state cannot be verified.
+The active claim for a unit is therefore: an unexpired claim comment; or an
+open PR from a claim comment's branch with the issue's close keyword; or an
+open PR with the issue's close keyword and no claim comment behind it; or a
+daemon claim whose marker is still present on an open issue. An open PR
+counts only when its author passes the marker author rule below or is the
+project's Freeside App; a claimant ignores any other such PR and reports it.
+An open PR with no claim comment uses its PR `created_at` and numeric PR ID
+when deterministic ordering is needed; a claim comment left behind after its
+PR opened keeps the comment's key. A bare cross-reference (`Refs #N`) is
+never a claim. One claim per unit: if an active claim exists, pick another
+unit. Do not create new empty claim commits; drop any legacy one in the next
+branch rewrite (the fold-fix rules under Commits). Claim state is verified,
+never assumed: a comment or PR API read or write failure at any step fails
+closed, and work does not begin (or continue past the failed step) while
+claim state cannot be verified.
 
-A claim, release, or reservation marker counts only when its author is the
+A claim or reservation marker counts only when its author is the
 repository's owner, a member, or a collaborator (author association `OWNER`,
 `MEMBER`, or `COLLABORATOR`), or is the bot account of the project's own
 Freeside App, identified by its numeric account ID. GitHub reports an App's
 comments with an author association outside those three, so the App needs its
 own rule. The App's marker counts only as a daemon claim, a work-claim marker
-whose `Claim:` line names a `freeside-task-` task; it never posts release or
+whose `**Claim:**` line names a `freeside-task-` task; it never posts
 reservation markers, and its other comments claim nothing. A claimant ignores
 any other author's marker, and any other App marker, and reports it.
 Adversarial comment editing by a counted author is outside this protocol's
 threat model.
+
+The work claim replaced Freeside's own `freeside-work-claim:v1` comment on
+2026-12-04 (`devlog/2026-12-04-1235-agent-setup-work-claim.md`). Three
+choices came with it: a claimant deletes its comment on release and at PR
+open, so the `freeside-work-release:v1` release comment is retired; the
+daemon claim states `**Expires:** none` instead of omitting the line; and
+the template's `in-progress` label is not adopted, so an unexpired claim
+comment alone marks occupancy. During the transition, a
+`freeside-work-claim:v1` comment posted before the switch still counts as a
+claim, with its `Claim: <branch>` line, an expiry 48 hours after its
+`created_at`, and its PR handoff, and a `freeside-work-release:v1` comment
+by a counted author still releases the legacy claim whose numeric ID its
+`Releases-claim:` line names. Release such a claim by deleting it. The
+legacy reading ends once 48 hours have passed since the switch merged and a
+`trackercollect contracts` run counts no legacy claim as live (#4046).
 
 `scripts/trackercollect unit` (its README) may collect the evidence these
 reads use: the issue's typed Dependencies, its claim and reservation state

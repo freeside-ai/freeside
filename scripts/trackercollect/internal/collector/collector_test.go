@@ -631,6 +631,21 @@ func TestMarkerParsingRequiresExactMarkerAndRejectsCollisions(t *testing.T) {
 	}
 }
 
+func TestWorkClaimMarkerParsingRequiresExactMarkerAndRejectsCollisions(t *testing.T) {
+	claim := "\n**Claim:** s, branch `feat/work`\n**Expires:** 2026-08-26T12:00Z"
+	c := &collector{config: fixtureConfig("")}
+	if _, keep := c.parseMarkerComment(1, graphComment{Body: "```md\n" + workClaimMarker + claim + "\n```"}, nil); keep {
+		t.Fatal("fenced work-claim marker was retained as a marker comment")
+	}
+	if _, keep := c.parseMarkerComment(1, graphComment{Body: "<!--\n" + workClaimMarker + claim + "\n-->"}, nil); keep {
+		t.Fatal("work-claim marker nested in an HTML comment was retained")
+	}
+	marker, keep := c.parseMarkerComment(1, graphComment{DatabaseID: 4, Body: workClaimMarker + "\n" + claimMarker + claim}, nil)
+	if !keep || marker.Kind != "mixed-or-duplicate" || len(c.ambiguities) != 1 || c.ambiguities[0].Code != "malformed-marker-comment" {
+		t.Fatalf("marker=%#v ambiguities=%#v", marker, c.ambiguities)
+	}
+}
+
 func TestCarriageReturnLineEndingsParseLikeLineFeeds(t *testing.T) {
 	crlf := func(text string) string { return strings.ReplaceAll(text, "\n", "\r\n") }
 	c := &collector{config: fixtureConfig("")}
@@ -643,6 +658,10 @@ func TestCarriageReturnLineEndingsParseLikeLineFeeds(t *testing.T) {
 	release, keep := c.parseMarkerComment(1, graphComment{DatabaseID: 2, Body: crlf(releaseMarker + "\nRelease: feat/work\nReleases-claim: 1")}, nil)
 	if !keep || release.Kind != "release" || release.ReleasesClaimID != 1 {
 		t.Fatalf("release = %#v", release)
+	}
+	workClaim, keep := c.parseMarkerComment(1, graphComment{DatabaseID: 5, Body: crlf(workClaimMarker + "\n\n**Claim:** s, branch `feat/work`\n**Expires:** 2026-08-26T12:00Z\n")}, prs)
+	if !keep || !workClaim.WorkClaim || workClaim.Branch != "feat/work" || !workClaim.Expires.Equal(time.Date(2026, 8, 26, 12, 0, 0, 0, time.UTC)) || len(workClaim.MatchedOpenPullRequests) != 1 {
+		t.Fatalf("work claim = %#v", workClaim)
 	}
 	reservation, keep := c.parseMarkerComment(1, graphComment{DatabaseID: 3, Body: crlf("Planning.\n\n" + reservationMarker + "\nPlan: #1\n")}, nil)
 	if !keep || reservation.Kind != "planning-reservation" || reservation.PlanIssueNumber != 1 {

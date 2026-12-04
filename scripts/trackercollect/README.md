@@ -63,27 +63,48 @@ gets one state, the first that applies:
 | State | Rule |
 | --- | --- |
 | `active-daemon` | A daemon claim: the Freeside App's claim comment naming a `freeside-task-` task, of any age, whose marker is still present. |
-| `active-pr` | An unreleased claim comment, of any age, whose branch has an open PR from the canonical repository, by an author the claimant rule below counts, that closes the issue. |
-| `active-lease` | An unreleased claim comment less than 48 hours old. |
-| `active-pr-legacy` | An open PR, by an author the claimant rule below counts, that closes the issue with no unreleased claim comment behind it. |
+| `active-pr` | An unreleased claim comment, expired or not, whose branch has an open PR from the canonical repository, by an author the claimant rule below counts, that closes the issue. |
+| `active-lease` | An unreleased claim comment before its expiry. |
+| `active-pr-legacy` | An open PR, by an author the claimant rule below counts, that closes the issue with no unreleased claim comment behind it. This is the usual state of a unit after its PR opens, since the claimant deletes its claim comment then. The name predates that rule. |
 | `reserved` | A planning reservation comment less than 48 hours old. |
 | `dormant` | A `deferral` with no milestone. |
-| `expired` | An unreleased claim comment 48 hours old or older. |
+| `expired` | An unreleased claim comment at or past its expiry. |
 | `idle` | None of the above. |
 
-A claim is released only by a release comment on the same issue whose
-`Releases-claim` names the claim comment's ID. A PR closes the issue when the
+A claim comment is the agent-setup work claim (`docs/coordination.md`,
+Claiming): the `<!-- work-claim:v1 -->` marker, one
+`` **Claim:** <holder>, branch `<branch>` `` line, and one
+`**Expires:** <YYYY-MM-DDTHH:MMZ>` line. Its expiry is the written UTC
+time, and editing that line extends it without reordering the claim. The
+daemon's form names a task instead, `**Claim:** freeside-task-<task-id>`,
+with `**Expires:** none`; `none` on a branch claim, a date on the daemon
+form, a branch starting `freeside-task-`, or the daemon form posted by a
+person is a malformed marker. So is a missing, repeated, or unparseable
+line. A claimant releases a work
+claim by deleting it, so this tool never sees a released one.
+
+A `freeside-work-claim:v1` comment from before the switch is a legacy claim:
+its `Claim: <branch>` line names the branch and it expires 48 hours after
+its `created_at`. Legacy and work claims are ordered together by
+`created_at`, then ID. Besides deletion, a legacy claim is released by a
+release comment on the same issue whose `Releases-claim` names the claim
+comment's ID; a release comment naming a work claim releases nothing. The legacy reader can
+go (#4046) once 48 hours have passed since the switch merged and a
+`contracts` run counts no legacy claim as live; a legacy claim that handed
+off to a PR then reads `active-pr-legacy`, so only its ordering key is lost.
+
+A PR closes the issue when the
 forge lists that issue, matched by node ID, among the PR's closing issues, or
 when the PR body carries a close keyword for its number. The body is read
 because the forge lists no closing issue for a PR based on a branch other
 than the default one, which is every stacked PR. A keyword quoted in a code
 block, or in a code span that opens and closes on one line, closes nothing;
 a span that crosses a line break is read as plain text. An open PR from a
-claimed branch that does neither is named and keeps no lease alive. For an
+claimed branch that does neither is named and keeps no claim alive. For an
 `active-pr` or `active-lease` unit the report prints the ordering claim: the
 earliest unreleased, unexpired claim comment by `created_at`, then ID.
 
-A daemon claim has no lease and no PR handoff, and a release comment naming
+A daemon claim has no expiry and no PR handoff, and a release comment naming
 it releases nothing: it stands until an edit removes its marker or the
 comment is deleted. It wins arbitration over any other claim on the unit, so
 an `active-daemon` unit's ordering claim is its earliest daemon claim
@@ -141,14 +162,15 @@ Known limits:
 - A released reservation is one whose comment no longer carries the
   reservation marker. A reservation comment that keeps the marker reads as
   `reserved` until it is 48 hours old.
-- Only open PRs are read. A lease whose PR closed unmerged inside its 48
-  hours still reads `active-lease`, so it can show a false `missing-label`.
+- Only open PRs are read. A claim whose PR closed unmerged before the
+  claim's expiry still reads `active-lease`, so it can show a false
+  `missing-label`.
 - A released claim whose PR stays open with the close keyword reads
   `active-pr-legacy`: the PR would still close the issue on merge.
-- Only the forge's current state is read. A claim whose PR arrived, or
-  gained its close keyword, after the claim's 48 hours reads `active-pr`
-  with the claim comment as its ordering key, though the protocol calls that
-  lease dead. The unit is active either way; only the ordering key differs.
+- Only the forge's current state is read. A claim comment left behind after
+  its PR opened, or one whose PR arrived after the claim expired, reads
+  `active-pr` with the claim comment as its ordering key. The unit is active
+  either way; only the ordering key differs.
 - A legacy `Claim #N` commit is not read: commit messages are never
   fetched. An open PR that claimed its unit only that way would read
   `idle`. None was open when this mode was added, and the protocol allows
@@ -319,12 +341,12 @@ node on its own line, `id["label"]` or `id[["label"]]`, maps to the first
 `#N` in its label, and a `class <ids> fenced` line marks it. The
 **Fenced:** bullet is prose and is not read. Claim state comes from the
 same code as the `unit` and `contracts` subcommands, so the claim,
-release, lease, and marker-author rules match theirs.
+release, expiry, and marker-author rules match theirs.
 
 | Finding | Rule |
 | --- | --- |
 | `fenced-but-claimed` | A unit the diagram fences is `active-daemon`, `active-pr`, `active-lease`, or `active-pr-legacy`. Someone is working on it anyway, which often means a fence was lifted somewhere the tracker doesn't record. |
-| `stale-claim` | A unit has a claim whose 48-hour lease ran out, no daemon, live, or PR-backed claim, and no open PR closing it. The finding names each expired claim's comment ID, branch, and `created_at`. |
+| `stale-claim` | A unit has a claim past its expiry, no daemon, live, or PR-backed claim, and no open PR closing it. The finding names each expired claim's comment ID, branch, and `created_at`. |
 
 An expired claim beside a daemon claim or behind a newer live one is no
 finding: the unit is occupied.

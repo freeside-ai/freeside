@@ -55,7 +55,7 @@ func TestCurrentPlanCommentID(t *testing.T) {
 		{"one plan among other comments", ok, commentsPage(t,
 			planComment(10, "CONTRIBUTOR", "A question."),
 			planComment(11, "MEMBER", plan),
-			planComment(12, "OWNER", "<!-- freeside-work-claim:v1 -->\nClaim: feat/x"),
+			planComment(12, "OWNER", "<!-- work-claim:v1 -->\n\n**Claim:** session, branch `feat/x`\n**Expires:** 2026-12-06T18:30Z"),
 		), 11},
 		{"CRLF line ending", ok, commentsPage(t, planComment(11, "OWNER", implementationPlanMarker+"\r\nPlan.")), 11},
 		{"marker alone", ok, commentsPage(t, planComment(11, "COLLABORATOR", implementationPlanMarker)), 11},

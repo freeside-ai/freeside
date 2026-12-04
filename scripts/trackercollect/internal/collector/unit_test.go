@@ -247,11 +247,11 @@ func TestUnitClaimStatesMatchTheContractsResolver(t *testing.T) {
 	fixture.pullRequest(413, "feat/thirteen", canonicalRepository, 13)
 	// Claim released by a release naming its comment ID.
 	fixture.issue(14, "1B", contractLabel)
-	fixture.claim(14, 1400, 2*time.Hour, "feat/fourteen")
+	fixture.legacyClaim(14, 1400, 2*time.Hour, "feat/fourteen")
 	fixture.release(14, 1401, time.Hour, "feat/fourteen", 1400)
 	// A release naming another ID releases nothing.
 	fixture.issue(15, "1B", contractLabel)
-	fixture.claim(15, 1500, 2*time.Hour, "feat/fifteen")
+	fixture.legacyClaim(15, 1500, 2*time.Hour, "feat/fifteen")
 	fixture.release(15, 1501, time.Hour, "feat/fifteen", 9999)
 	// Planning reservations, active and at their 48th hour.
 	fixture.issue(16, "1B", contractLabel)
@@ -457,7 +457,6 @@ func TestUnitNeverShowsAnUnreadMemberAsUnclaimed(t *testing.T) {
 		runIncompleteUnit(t, fixture.runner(t), "malformed-marker-comment(comment 1101)", onlyPartner)
 	})
 	t.Run("a marker from an untrusted author", func(t *testing.T) {
-		// Counted, the release would read #11's live claim as released.
 		fixture := incompleteUnitFixture()
 		fixture.release(11, 1101, time.Hour, "feat/eleven", 1100)
 		fixture.postedBy(11, "NONE")

@@ -13,9 +13,11 @@ import (
 
 var (
 	claimMarker           = "<!-- freeside-work-claim:v1 -->"
+	workClaimMarker       = "<!-- work-claim:v1 -->"
 	releaseMarker         = "<!-- freeside-work-release:v1 -->"
 	reservationMarker     = "<!-- freeside-planning-reservation:v1 -->"
 	claimMarkerPattern    = regexp.MustCompile(`(?m)^[ \t]*<!-- freeside-work-claim:v1 -->[ \t]*$`)
+	workClaimPattern      = regexp.MustCompile(`(?m)^[ \t]*<!-- work-claim:v1 -->[ \t]*$`)
 	releaseMarkerPattern  = regexp.MustCompile(`(?m)^[ \t]*<!-- freeside-work-release:v1 -->[ \t]*$`)
 	reserveMarkerPattern  = regexp.MustCompile(`(?m)^[ \t]*<!-- freeside-planning-reservation:v1 -->[ \t]*$`)
 	repositoryPartPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
@@ -25,6 +27,10 @@ var (
 	claimPattern          = regexp.MustCompile(`(?m)^Claim:[ \t]*(\S+)[ \t]*$`)
 	releasePattern        = regexp.MustCompile(`(?m)^Release:[ \t]*(\S+)[ \t]*$`)
 	releasesIDPattern     = regexp.MustCompile(`(?m)^Releases-claim:[ \t]*([0-9]+)[ \t]*$`)
+	workClaimLinePattern  = regexp.MustCompile(`(?m)^\*\*Claim:\*\*.*$`)
+	workClaimBranch       = regexp.MustCompile(`^\*\*Claim:\*\*[ \t]+\S.*?,[ \t]+branch[ \t]+\x60([^\x60\s]+)\x60[ \t]*$`)
+	workClaimDaemon       = regexp.MustCompile(`^\*\*Claim:\*\*[ \t]+(freeside-task-\S+)[ \t]*$`)
+	workExpiresPattern    = regexp.MustCompile(`(?m)^\*\*Expires:\*\*[ \t]*(.*?)[ \t]*$`)
 	planPattern           = regexp.MustCompile(`(?m)^Plan:[ \t]*#([0-9]+)[ \t]*$`)
 	stackedPattern        = regexp.MustCompile(`(?im)^.*stacked-on[ \t]*:?[ \t]*(?:(PR)[ \t]+)?#([0-9]+).*$`)
 	identityPattern       = regexp.MustCompile(`^[^/\s]+/[^/\s]+$`)
@@ -151,7 +157,7 @@ func maskHTMLComments(body string) string {
 	inComment := false
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(strings.TrimRight(line, "\r\n"))
-		if !inComment && (trimmed == claimMarker || trimmed == releaseMarker || trimmed == reservationMarker) {
+		if !inComment && (trimmed == claimMarker || trimmed == workClaimMarker || trimmed == releaseMarker || trimmed == reservationMarker) {
 			result.WriteString(line)
 			continue
 		}
