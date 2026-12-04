@@ -21,12 +21,12 @@ event's macOS job to be skipped, then verifies the test evidence against the
 shard set declared for the event (`verify --shards darwin` on a PR; on a
 push, the default full coverage of every package and family). The PR's
 `required` check also rejects an unexpected skip of a selected component. A
-darwin-only regression outside the darwin selection therefore surfaces as a
-failed `daemon CI` run on main after its merge, which GitHub reports to the
-account that pushed the merge. The lander reads PR checks only, so nothing
-hands a landing back for it, and a later push in a landing batch cancels an
-earlier push's run, so the batch's last tip carries the macOS evidence for
-the whole batch.
+darwin-sensitive regression outside the darwin selection therefore surfaces
+as a failed `daemon CI` run on main after its merge, which GitHub reports to
+the account that pushed the merge. The lander reads PR checks only, so
+nothing hands a landing back for it, and a later push in a landing batch
+cancels an earlier push's run, so the batch's last tip carries the macOS
+evidence for the whole batch.
 
 The rest shard passes its heaviest packages to `go test` first, in the order
 of `REST_PACKAGE_ORDER` in `scripts/daemon-test-shards.py`, so `-p` starts
@@ -38,9 +38,13 @@ The darwin shard runs `DARWIN_SELECTION` in `scripts/daemon-test-shards.py`:
 the tests whose behaviour differs on macOS through a build tag, the
 filesystem (case-insensitive APFS, the `/var` to `/private` link), or
 loopback and bind rules. Each entry names a package, either whole or by its
-top-level test families, and the reason. A listed package or family that
-discovery cannot find fails the shard. A new darwin-sensitive test runs on a
-PR's macOS job only once its family is added there.
+top-level test families, and the reason. Every top-level test in a test file
+that builds on darwin and not on linux (by its file name or its `//go:build`
+line) joins the selection without an entry, so a new darwin-only test runs
+on PRs. A listed package or family that discovery cannot find fails the
+shard. Any other darwin-sensitive test, such as one that compares a path
+under `/var` with its resolved form, runs on a PR's macOS job only once its
+family is added there.
 
 `bash scripts/check.sh daemon test` still runs the full local suite with its
 existing slot limiter and Git wrapper. Shard runs refuse go test arguments

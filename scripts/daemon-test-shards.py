@@ -20,7 +20,10 @@ ROOT = Path(__file__).resolve().parent.parent
 # to the daemon module. `families` names top-level tests, or None takes the
 # whole package, which suits only cheap packages. A listed package or family
 # that no longer exists fails the shard: update the list, never drop the check.
-# A new darwin-sensitive test is covered on PRs only once it is listed here.
+# Every top-level test in a darwin-only test file joins the selection without
+# a listing (darwin_only_families); any other darwin-sensitive test, such as
+# one whose behaviour depends on the filesystem, is covered on PRs only once
+# it is listed here.
 DARWIN_SELECTION = [
     {"package": "internal/atomicfile", "families": None,
      "reason": "build tag: rename_noreplace_darwin.go"},
@@ -33,9 +36,11 @@ DARWIN_SELECTION = [
     {"package": "cmd/freesided", "families": [
         "TestPairingControlRejectsUnauthorizedPeers",
         "TestSetupCommandKeepsRegistrationCodeOutOfProcessArgumentsAndOutput",
-        "TestUnderRootAcceptsAPFSFirmlinkAlias", "TestEnvironmentPaths"],
+        "TestUnderRootAcceptsAPFSFirmlinkAlias", "TestEnvironmentPaths",
+        "TestAuthAddAdoptsTheStoreEnrollCodexEnrolled",
+        "TestControlSocketAppliesTheReadinessGateToSubmissions"],
      "reason": "build tag (pairing_peer_darwin.go, setup_process_other_test.go), "
-               "filesystem (APFS firmlinks)"},
+               "filesystem (APFS firmlinks, a TMPDIR under the /var link)"},
     {"package": "internal/daemonshell", "families": [
         "TestListenPrivileged", "TestListenPrivilegedAcceptsOnlyTailscaleOwnedAddresses",
         "TestConnectionModeOfBoundListener", "TestLoopbackTwinAddr", "TestListenLoopbackTwin"],
@@ -191,8 +196,9 @@ def filters_tests(goflags):
     return any(re.match(r"-{1,2}(test\.)?(run|skip|list)(=|$)", word) for word in goflags.split())
 
 
-def darwin_packages(packages):
-    """Map each DARWIN_SELECTION entry to its import path and families."""
+def darwin_packages(packages, daemon):
+    """Map each DARWIN_SELECTION entry to its import path and families, then
+    add every package's darwin-only families (darwin_only_families)."""
     selection = {}
     for entry in DARWIN_SELECTION:
         matches = [p for p in packages if p.endswith("/" + entry["package"])]
@@ -200,7 +206,75 @@ def darwin_packages(packages):
         # A repeated entry would silently replace the earlier one's families.
         require(matches[0] not in selection, f"duplicate darwin package: {entry['package']}")
         selection[matches[0]] = entry["families"]
+    for package, families in darwin_only_families(packages, daemon).items():
+        if package not in selection:
+            selection[package] = families
+        elif selection[package] is not None:
+            selection[package] = sorted(set(selection[package]) | set(families))
     return selection
+
+
+# GOOS values a file name can carry (go tool dist list). A known OS other
+# than darwin or linux reads as off on both, so such a file is never
+# darwin-only.
+KNOWN_GOOS = {"aix", "android", "darwin", "dragonfly", "freebsd", "hurd", "illumos", "ios", "js",
+              "linux", "netbsd", "openbsd", "plan9", "solaris", "wasip1", "windows", "zos"}
+# Build tags each platform's CI satisfies beyond its GOOS. An architecture
+# or go1.N tag reads as on everywhere, and any other tag, such as an opt-in
+# suite's, as off, since CI doesn't set it.
+PLATFORM_TAGS = {"darwin": {"darwin", "unix", "cgo", "gc"}, "linux": {"linux", "unix", "cgo", "gc"}}
+KNOWN_GOARCH = {"386", "amd64", "arm", "arm64", "loong64", "mips", "mips64", "mips64le", "mipsle",
+                "ppc64", "ppc64le", "riscv64", "s390x", "wasm"}
+# A top-level test, by Go's rule: Test followed by nothing or a non-lowercase
+# character, taking only *testing.T, so TestMain is never one.
+TEST_FUNC = re.compile(r"^func (Test(?![a-z])\w*)\(\s*\w+\s+\*testing\.T\s*\)", re.M)
+
+
+def builds_on(file, platform):
+    """Whether a test file is compiled into the package's tests on platform,
+    by its name's OS suffix and its //go:build line."""
+    parts = file.name[:-len("_test.go")].split("_")[1:]
+    if parts and parts[-1] in KNOWN_GOARCH:
+        parts = parts[:-1]
+    if parts and parts[-1] in KNOWN_GOOS and parts[-1] != platform:
+        return False
+    for line in file.read_text().splitlines():
+        if line.startswith("package "):
+            break
+        if line.startswith("//go:build "):
+            expression = line[len("//go:build "):]
+            tokens = re.findall(r"&&|\|\||!|\(|\)|[\w.]+|\S", expression)
+            words = {"&&": "and", "||": "or", "!": "not", "(": "(", ")": ")"}
+            python = []
+            for token in tokens:
+                if token in words:
+                    python.append(words[token])
+                else:
+                    require(re.fullmatch(r"[\w.]+", token), f"malformed build constraint in {file}")
+                    on = (token in PLATFORM_TAGS[platform] or token in KNOWN_GOARCH
+                          or token.startswith("go1."))
+                    python.append(str(on))
+            # Only True, False, and, or, not, and parentheses reach eval.
+            return bool(eval(" ".join(python), {"__builtins__": {}}))
+    return True
+
+
+def darwin_only_families(packages, daemon):
+    """The top-level tests in each package's test files that build on darwin
+    and not on linux: Linux CI never runs them, so only the macOS job can."""
+    module = (Path(daemon) / "go.mod").read_text().splitlines()[0].removeprefix("module ").strip()
+    selected = {}
+    for package in packages:
+        if package != module and not package.startswith(module + "/"):
+            continue
+        directory = Path(daemon) / package[len(module):].lstrip("/")
+        names = set()
+        for file in sorted(directory.glob("*_test.go")):
+            if builds_on(file, "darwin") and not builds_on(file, "linux"):
+                names.update(TEST_FUNC.findall(file.read_text()))
+        if names:
+            selected[package] = sorted(names)
+    return selected
 
 
 def rest_order(packages):
@@ -322,7 +396,7 @@ def run(args):
         require(not filters_tests(os.environ.get("GOFLAGS", "")), "GOFLAGS filters the rest shard's tests")
         commands = [base + rest_order(rest)]
     else:
-        darwin = darwin_packages(packages) if args.kind == "darwin" else None
+        darwin = darwin_packages(packages, args.daemon) if args.kind == "darwin" else None
         only = None
         if args.kind == "darwin":
             only = list(darwin)
@@ -462,7 +536,7 @@ def latest_attempts(paths):
     return [path for _, path, _ in kept], [report for _, _, report in kept]
 
 
-def verify_reports(paths, shards="all"):
+def verify_reports(paths, shards="all", daemon=ROOT / "daemon"):
     # A platform's shard set is declared by the workflow: PRs run the darwin
     # selection alone on macOS and a push to main runs every shard there, so
     # each gate verifies full coverage of its declared set and still rejects
@@ -524,7 +598,7 @@ def verify_reports(paths, shards="all"):
             require(set(discovered) == {freesided} and selected == discovered,
                     "freesided shard omitted a package or family")
         elif report["kind"] == "darwin":
-            darwin = darwin_packages(packages)
+            darwin = darwin_packages(packages, daemon)
             require(set(discovered) == set(darwin) and selected == darwin_families(darwin, discovered),
                     "darwin shard omitted a package or family")
         else:
@@ -549,7 +623,7 @@ def verify_reports(paths, shards="all"):
             cases[key] = case["outcome"]
     require(all(p == partitions[0] for p in partitions), "inconsistent shard partitions")
     if shards == "darwin":
-        covered = set(darwin_packages(packages))
+        covered = set(darwin_packages(packages, daemon))
     else:
         covered = {"all": set(packages), "rest": set(packages) - {package}, "integration": {package}}[shards]
     require(set(inventory) == covered, "missing package discovery")
@@ -629,6 +703,8 @@ def main():
     verification = commands.add_parser("verify")
     verification.add_argument("--shards", choices=("all", "rest", "integration", "darwin"), default="all",
                               help="the shard set the workflow declares for this gate")
+    verification.add_argument("--daemon", type=Path, default=ROOT / "daemon",
+                              help="the module whose darwin-only test files the darwin set adds")
     verification.add_argument("reports", type=Path, nargs="+")
     identity = commands.add_parser("metadata")
     identity.add_argument("--evidence-dir", type=Path, required=True)
@@ -645,7 +721,7 @@ def main():
         if args.command == "compare":
             compare(args)
         elif args.command == "verify":
-            verify_reports(args.reports, args.shards)
+            verify_reports(args.reports, args.shards, args.daemon)
         elif args.command == "metadata":
             metadata(args)
         else:
