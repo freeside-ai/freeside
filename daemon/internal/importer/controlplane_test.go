@@ -386,3 +386,16 @@ func TestControlPlaneConfigAliasNormalization(t *testing.T) {
 		}
 	}
 }
+
+func TestCategoryForRefusesNonControlPlaneKinds(t *testing.T) {
+	t.Parallel()
+	controlPlane := map[FindingKind]bool{}
+	for _, cl := range controlPlaneClasses {
+		controlPlane[cl.kind] = true
+	}
+	for _, k := range AllFindingKinds {
+		if _, ok := categoryFor(k); ok != controlPlane[k] {
+			t.Errorf("categoryFor(%q) ok = %v, want %v", k, ok, controlPlane[k])
+		}
+	}
+}

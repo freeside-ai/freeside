@@ -252,3 +252,15 @@ func TestImportCaseCollisionBlocksNothingButFlags(t *testing.T) {
 		t.Fatalf("got %d collision findings, want 2 (both members)", flagged)
 	}
 }
+
+func TestDetectCollisionsSkipsNonRegularAdds(t *testing.T) {
+	t.Parallel()
+	base := map[string]treeEntry{"README.md": {mode: "100644", oid: "aaa"}}
+	changes := []plannedChange{
+		{path: "readme.md", kind: ChangeAdded},
+		{path: "Readme.md", kind: ChangeAdded},
+	}
+	if got := detectCollisions(changes, base); len(got) != 0 {
+		t.Fatalf("non-regular adds flagged: %+v", got)
+	}
+}

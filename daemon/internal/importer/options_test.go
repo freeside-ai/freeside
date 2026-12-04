@@ -1,9 +1,11 @@
 package importer
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
@@ -65,5 +67,66 @@ func TestOptionsValidate(t *testing.T) {
 				t.Fatalf("validate() = %v, want %v", err, ErrInvalidOptions)
 			}
 		})
+	}
+}
+
+func TestDefaultCapsAcceptWhatTheDefaultExporterEmits(t *testing.T) {
+	t.Parallel()
+	exp := export.DefaultOptions()
+	p := Policy{}.withDefaults()
+	if p.MaxBlobBytes != exp.MaxBlobBytes || p.MaxTotalBytes != exp.MaxTotalBlobBytes ||
+		p.MaxEntries != exp.MaxEntries || p.MaxEvidenceBlobBytes != exp.MaxEvidenceBlobBytes ||
+		p.MaxEvidenceTotalBytes != exp.MaxEvidenceTotalBytes {
+		t.Fatalf("importer default caps %+v differ from the exporter defaults %+v", p, exp)
+	}
+}
+
+func TestNilFindingProfileEncodesAsAnAbsentKey(t *testing.T) {
+	t.Parallel()
+	absent, err := json.Marshal(Policy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(absent), "FindingProfile") {
+		t.Fatalf("nil FindingProfile encoded a key: %s", absent)
+	}
+	set, err := json.Marshal(Policy{FindingProfile: profilePtr(FindingProfileSpecification)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(set), `"FindingProfile":"specification"`) {
+		t.Fatalf("set FindingProfile missing from encoding: %s", set)
+	}
+}
+
+func TestEvidenceCreatedAtPrefersNowThenCommitDate(t *testing.T) {
+	t.Parallel()
+	east := time.FixedZone("east", 5*60*60)
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, east)
+	commit := time.Date(2025, 6, 7, 8, 9, 10, 0, east)
+	if got := (Options{Now: now, CommitDate: commit}).evidenceCreatedAt(); !got.Equal(now) || got.Location() != time.UTC {
+		t.Errorf("with Now pinned: %v, want %v in UTC", got, now)
+	}
+	if got := (Options{CommitDate: commit}).evidenceCreatedAt(); !got.Equal(commit) || got.Location() != time.UTC {
+		t.Errorf("with only CommitDate pinned: %v, want %v in UTC", got, commit)
+	}
+	before := time.Now()
+	if got := (Options{}).evidenceCreatedAt(); got.Before(before) || got.Location() != time.UTC {
+		t.Errorf("with nothing pinned: %v, want the current time in UTC", got)
+	}
+}
+
+func TestImportRefValidRefusesSpecialRefCharacters(t *testing.T) {
+	t.Parallel()
+	for _, ref := range []string{
+		"refs/freeside/a b", "refs/freeside/a~1", "refs/freeside/a^", "refs/freeside/a:b",
+		"refs/freeside/a?", "refs/freeside/a*", "refs/freeside/a[", "refs/freeside/a\\b", "refs/freeside/a\nb",
+	} {
+		if importRefValid(ref) {
+			t.Errorf("importRefValid(%q) = true, want false", ref)
+		}
+	}
+	if !importRefValid("refs/freeside/imports/x") {
+		t.Fatal("plain qualified ref refused")
 	}
 }

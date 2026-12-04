@@ -693,3 +693,40 @@ func samplePath(pattern string) string {
 	}
 	return strings.Join(segments, "/")
 }
+
+func TestApplyPolicyEmptyAllowlistFlagsEveryChange(t *testing.T) {
+	t.Parallel()
+	changes := []plannedChange{
+		{path: "docs/guide.md", kind: ChangeModified, size: 3},
+		{path: "old.txt", kind: ChangeDeleted},
+	}
+	findings := applyPolicy(changes, Policy{Allowlist: []string{}}.withDefaults())
+	if len(findings) != 2 || findings[0].Kind != FindingAllowlistViolation || findings[1].Kind != FindingAllowlistViolation {
+		t.Fatalf("empty allowlist findings = %+v, want an allowlist_violation for each change", findings)
+	}
+}
+
+func TestExtraGitMetadataPatternsKeepTheDefaults(t *testing.T) {
+	t.Parallel()
+	pol := Policy{ExtraGitMetadataPatterns: []string{"custom.meta"}}.withDefaults()
+	got := map[string]FindingKind{}
+	for _, f := range applyPolicy([]plannedChange{
+		{path: ".gitmodules", kind: ChangeAdded, size: 1},
+		{path: "custom.meta", kind: ChangeAdded, size: 1},
+	}, pol) {
+		got[f.Path] = f.Kind
+	}
+	if got[".gitmodules"] != FindingGitMetadataPath || got["custom.meta"] != FindingGitMetadataPath {
+		t.Fatalf("git-metadata findings = %v, want the default .gitmodules and the extra custom.meta", got)
+	}
+}
+
+func TestMatchesAllowlistIsCaseSensitive(t *testing.T) {
+	t.Parallel()
+	if !MatchesAllowlist([]string{"docs/**"}, "docs/a.md") {
+		t.Fatal("exact-case path did not match")
+	}
+	if MatchesAllowlist([]string{"docs/**"}, "DOCS/a.md") {
+		t.Fatal("a case-folded path matched the allowlist")
+	}
+}
