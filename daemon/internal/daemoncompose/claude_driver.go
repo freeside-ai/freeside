@@ -233,7 +233,8 @@ func (c ClaudeDriverConfig) Validate() error {
 		return fmt.Errorf("-publication-state-dir and -publication-credentials-dir are required in claude driver mode")
 	case c.OperatingMode == domain.ModeUnattended &&
 		(c.ReviewImage == "" || c.ReviewInputRoot == "" ||
-			c.ReviewAuthSnapshot == "" || c.ReviewInstructions == "" || c.ReviewWorkspaceSizeMB <= 0):
+			(c.ReviewAuthSnapshot == "") != (c.ReviewAuthMode == ward.CodexAuthCLIHeld) ||
+			c.ReviewInstructions == "" || c.ReviewWorkspaceSizeMB <= 0):
 		return fmt.Errorf("review configuration is required in claude driver mode")
 	case c.OperatingMode == domain.ModeUnattended && domain.ImageRef(c.ReviewImage).Validate() != nil:
 		return fmt.Errorf("-review-image must be digest-pinned")
@@ -1164,6 +1165,25 @@ func composeClaudeDriver(
 		}
 		claudeReviewRecovery = claudeRecovery.Reconcile
 	}
+	var (
+		antigravityLifecycle      *ward.CodexReviewLifecycle
+		antigravityReviewRecovery func(context.Context) error
+	)
+	if cfg.OperatingMode == domain.ModeUnattended && cfg.ReviewProvider.Vendor == domain.AgentVendorAntigravity {
+		antigravityLifecycle, lifecycleErr = ward.NewAntigravityReviewLifecycle(
+			runtime, wardConfig, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile),
+		)
+		if lifecycleErr != nil {
+			return nil, fmt.Errorf("compose Antigravity review lifecycle: %w", lifecycleErr)
+		}
+		antigravityRecovery, recoveryErr := ward.NewCodexReviewRecovery(
+			antigravityLifecycle, adapters.Journal, volumeLeaser, cfg.ReviewInputRoot,
+		)
+		if recoveryErr != nil {
+			return nil, fmt.Errorf("compose Antigravity review recovery: %w", recoveryErr)
+		}
+		antigravityReviewRecovery = antigravityRecovery.Reconcile
+	}
 	var shadowReviewSource exec.ReviewSource
 	// Each composed review role, with the allowlist its proxy admits, which a
 	// review admission snapshot records for the role.
@@ -1195,7 +1215,10 @@ func composeClaudeDriver(
 		}
 	}
 	if cfg.OperatingMode == domain.ModeUnattended {
-		forbiddenInstructionPaths := []string{cfg.ReviewAuthSnapshot}
+		var forbiddenInstructionPaths []string
+		if cfg.ReviewAuthSnapshot != "" {
+			forbiddenInstructionPaths = append(forbiddenInstructionPaths, cfg.ReviewAuthSnapshot)
+		}
 		if cfg.ShadowReviewAuthSnapshot != "" {
 			forbiddenInstructionPaths = append(forbiddenInstructionPaths, cfg.ShadowReviewAuthSnapshot)
 		}
@@ -1215,7 +1238,7 @@ func composeClaudeDriver(
 			ReasoningEffort: cfg.ReviewReasoningEffort,
 			AuthStoreLeaser: adapters.Leaser, AuthState: adapters.AuthState,
 			Now: func() time.Time { return time.Now().UTC() }, Journal: adapters.Journal,
-			VolumeLifecycleLeaser: volumeLeaser,
+			VolumeLifecycleLeaser: volumeLeaser, CLIHeldHome: routedCLIHeldHome(cfg.ReviewProvider, adapters.Leaser),
 		})
 		sourceConfig := ward.CodexReviewSourceConfig{
 			Lifecycle: reviewLifecycle, Review: reviewConfig, Journal: adapters.Journal,
@@ -1232,7 +1255,8 @@ func composeClaudeDriver(
 				Now: utcNow,
 			}.Read),
 		}
-		reviewSource, err = newRoutedReviewSource(cfg.ReviewProvider, sourceConfig, claudeLifecycle)
+		reviewSource, err = newRoutedReviewSource(
+			cfg.ReviewProvider, sourceConfig, claudeLifecycle, antigravityLifecycle)
 		if err != nil {
 			return nil, fmt.Errorf("compose %s review source: %w", cfg.ReviewProvider.HarnessClient, err)
 		}
@@ -1514,6 +1538,9 @@ func composeClaudeDriver(
 			if claudeReviewRecovery != nil {
 				err = errors.Join(err, claudeReviewRecovery(recoveryCtx))
 			}
+			if antigravityReviewRecovery != nil {
+				err = errors.Join(err, antigravityReviewRecovery(recoveryCtx))
+			}
 			return err
 		},
 		ReviewConfigurationDigest: reviewConfigurationDigest, ContainerBin: cfg.ContainerBin,
@@ -1755,9 +1782,16 @@ func startClaudeConformance(
 // newRoutedReviewSource builds the routed review source on the provider the
 // reviewer line selected. sourceConfig carries the Codex lifecycle; a Claude
 // source runs on claudeLifecycle, the one the shadow source shares.
+func routedCLIHeldHome(provider ward.RoutedReviewProvider, gate ward.CLIHeldHomeGate) ward.CLIHeldHomeGate {
+	if provider.Vendor != domain.AgentVendorAntigravity {
+		return nil
+	}
+	return gate
+}
+
 func newRoutedReviewSource(
 	provider ward.RoutedReviewProvider, sourceConfig ward.CodexReviewSourceConfig,
-	claudeLifecycle *ward.CodexReviewLifecycle,
+	claudeLifecycle, antigravityLifecycle *ward.CodexReviewLifecycle,
 ) (exec.ReviewSource, error) {
 	switch provider.Vendor {
 	case domain.AgentVendorCodex:
@@ -1768,7 +1802,8 @@ func newRoutedReviewSource(
 		sourceConfig.Lifecycle = claudeLifecycle
 		return ward.NewClaudeReviewSource(sourceConfig)
 	case domain.AgentVendorAntigravity:
-		// No Antigravity review source exists yet; the fallback refuses it.
+		sourceConfig.Lifecycle = antigravityLifecycle
+		return ward.NewAntigravityReviewSource(sourceConfig)
 	}
 	return nil, fmt.Errorf("no routed review provider for vendor %q", provider.Vendor)
 }

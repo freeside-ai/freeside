@@ -42,6 +42,11 @@ func TestClaudeDriverConfigRequiresExplicitBindings(t *testing.T) {
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid config rejected: %v", err)
 	}
+	cliHeld := valid
+	cliHeld.ReviewAuthMode, cliHeld.ReviewAuthSnapshot = ward.CodexAuthCLIHeld, ""
+	if err := cliHeld.Validate(); err != nil {
+		t.Fatalf("a CLI-held review with no snapshot rejected: %v", err)
+	}
 	// Every binding that lands in a durable admission record must be
 	// operator-supplied: a default would record an unaudited value.
 	tests := map[string]func(*ClaudeDriverConfig){
@@ -74,10 +79,13 @@ func TestClaudeDriverConfigRequiresExplicitBindings(t *testing.T) {
 		"review input root shape": func(c *ClaudeDriverConfig) { c.ReviewInputRoot = "relative" },
 		"review auth mode":        func(c *ClaudeDriverConfig) { c.ReviewAuthMode = "" },
 		"review auth snapshot":    func(c *ClaudeDriverConfig) { c.ReviewAuthSnapshot = "" },
-		"review instructions":     func(c *ClaudeDriverConfig) { c.ReviewInstructions = "" },
-		"review workspace size":   func(c *ClaudeDriverConfig) { c.ReviewWorkspaceSizeMB = 0 },
-		"credentials dir":         func(c *ClaudeDriverConfig) { c.CredentialsDir = "" },
-		"allowed paths":           func(c *ClaudeDriverConfig) { c.AllowedPaths = nil },
+		"review auth snapshot under a CLI-held home": func(c *ClaudeDriverConfig) {
+			c.ReviewAuthMode = ward.CodexAuthCLIHeld
+		},
+		"review instructions":   func(c *ClaudeDriverConfig) { c.ReviewInstructions = "" },
+		"review workspace size": func(c *ClaudeDriverConfig) { c.ReviewWorkspaceSizeMB = 0 },
+		"credentials dir":       func(c *ClaudeDriverConfig) { c.CredentialsDir = "" },
+		"allowed paths":         func(c *ClaudeDriverConfig) { c.AllowedPaths = nil },
 		// Match-everything equivalents do not name the paths unattended work
 		// may rewrite, even when their spelling is not the literal "**".
 		"match-everything allowlist": func(c *ClaudeDriverConfig) { c.AllowedPaths = []string{"**/*"} },

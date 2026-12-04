@@ -218,8 +218,7 @@ func RoutedReviewEndpoints(provider ward.RoutedReviewProvider, mode ward.CodexAu
 		}
 		return []string{"chatgpt.com:443"}
 	case domain.AgentVendorAntigravity:
-		// No routed review provider carries this vendor yet, so it admits
-		// no endpoint.
+		return ward.AntigravityReviewEndpoints()
 	}
 	return nil
 }
@@ -229,8 +228,11 @@ func RoutedReviewEndpoints(provider ward.RoutedReviewProvider, mode ward.CodexAu
 // Claude setup token carries no lifetime and takes none (the shadow source's
 // shape).
 func RoutedReviewConfig(provider ward.RoutedReviewProvider, cfg ward.CodexReviewConfig) ward.CodexReviewConfig {
-	if provider.Vendor == domain.AgentVendorCodex {
+	switch provider.Vendor {
+	case domain.AgentVendorCodex:
 		cfg.AccessTokenLifetimeFloor, cfg.AccessTokenRefreshThreshold = time.Hour, 2*time.Hour
+	case domain.AgentVendorClaude:
+	case domain.AgentVendorAntigravity:
 	}
 	return cfg
 }
