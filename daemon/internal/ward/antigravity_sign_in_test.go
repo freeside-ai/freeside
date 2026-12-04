@@ -647,6 +647,23 @@ func TestReSignInAntigravity(t *testing.T) {
 				len(rt.specs), store.ended, len(store.generations))
 		}
 	})
+	t.Run("a running review on the home refuses", func(t *testing.T) {
+		t.Parallel()
+		rt := newAgyStandIn(t)
+		rt.seedHome(agyTestVolume, nil)
+		rt.ctrs["review-run"] = &fakeCtr{started: true, spec: ContainerSpec{
+			Name: "review-run", Mounts: []Mount{{Type: MountVolume, Source: agyTestVolume, Target: claudeReviewHome, ReadOnly: true}},
+		}}
+		cfg, store, leaser := newAgyReSignIn(t, rt)
+		cfg.CallApproval = []domain.AntigravityCallKind{domain.AntigravityCallReview}
+		if _, err := ReSignInAntigravity(t.Context(), cfg); !errors.Is(err, ErrAntigravityHomeInUse) {
+			t.Fatalf("re-sign-in = %v, want ErrAntigravityHomeInUse", err)
+		}
+		if len(rt.roles) != 0 || len(store.generations) != 1 || !leaser.released {
+			t.Errorf("refused re-sign-in ran %v, left %d generation(s), lease released %v",
+				rt.roles, len(store.generations), leaser.released)
+		}
+	})
 	t.Run("a failed sign-in keeps the previous generation and the home", func(t *testing.T) {
 		t.Parallel()
 		rt := newAgyStandIn(t)

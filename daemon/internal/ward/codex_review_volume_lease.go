@@ -126,22 +126,16 @@ func (l *RuntimeCodexReviewVolumeLeaser) reconstructTransferLocked(
 		if report.ID != container.ID || !report.AllowlistFieldsObserved {
 			return CodexReviewVolumeLeaseTransfer{}, false, ErrCodexReviewVolumeLeaseForeignOwner
 		}
-		// The review container multi-mounts one leased volume (the .agents shadow)
-		// at many targets plus the snapshot and workspace once each, so the count
-		// of volume mounts is not the count of leased volumes. The invariant is
-		// coarser: every leased volume is attached at least once, and no non-leased
-		// volume is attached. A container touching none of the leased volumes is
-		// unrelated and skipped; one touching some-but-not-all, or any foreign
-		// volume, is not the atomic transfer and fails closed.
 		attached := make(map[string]struct{}, len(volumes))
 		attachesForeignVolume := false
 		for _, mount := range report.Mounts {
 			if mount.Type != MountVolume {
 				continue
 			}
-			if slices.Contains(volumes, mount.Source) {
+			switch {
+			case slices.Contains(volumes, mount.Source):
 				attached[mount.Source] = struct{}{}
-			} else {
+			case !mount.ReadOnly:
 				attachesForeignVolume = true
 			}
 		}

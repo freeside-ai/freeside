@@ -419,12 +419,12 @@ func baseProofForAbsentGitDir(nonce string) []byte {
 		baseProofTreeKey)
 }
 
-// snapshotProofFor renders the proof the review snapshot observer would write:
-// valid only when the volume holds exactly one registered provider's two named
-// files, with their sha256 digests. A missing, extra, mixed, or renamed entry
-// reports invalid.
 func snapshotProofFor(nonce string, files map[string][]byte) []byte {
 	for _, provider := range allReviewProviders() {
+		if instr, ok := files[provider.snapshotInstructionName()]; ok && len(files) == 1 {
+			instrSum := sha256.Sum256(instr)
+			return fmt.Appendf(nil, "nonce=%s\nvalid=valid\ninstr=sha256:%x\n", nonce, instrSum)
+		}
 		auth, hasAuth := files[provider.snapshotCredentialName()]
 		instr, hasInstr := files[provider.snapshotInstructionName()]
 		if !hasAuth || !hasInstr || len(files) != 2 {

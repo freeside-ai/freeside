@@ -204,14 +204,12 @@ type CodexReviewLaunchSpec struct {
 	Boundary             CodexReviewBoundary
 	AuthMode             CodexAuthMode
 	AuthIdentityID       domain.AuthIdentityID
-	// AuthSnapshot is the host snapshot of the identity's credential, under
-	// the input root. Credential replaces it for an identity that has none
-	// (#1981); exactly one of the two is set.
-	AuthSnapshot       string
-	Credential         *ReviewCredential
-	Instructions       VendorInstructions
-	InstructionFile    string
-	InstructionBinding exec.ReviewInstructionBinding
+	AuthSnapshot         string
+	Credential           *ReviewCredential
+	Home                 *ReviewHome
+	Instructions         VendorInstructions
+	InstructionFile      string
+	InstructionBinding   exec.ReviewInstructionBinding
 	// ConfigurationDigest is the trust-profile configuration digest the
 	// launch is approved under; the journal binding records it.
 	ConfigurationDigest domain.Digest
@@ -629,7 +627,8 @@ func (b *CodexReviewLifecycle) codexReview(
 		Workspace: workspace, Network: network, Prompt: launch.Prompt, Boundary: launch.Boundary,
 		BaseSHA:  launch.ExpectedBase,
 		AuthMode: launch.AuthMode, AuthIdentityID: launch.AuthIdentityID,
-		AuthSnapshot: launch.AuthSnapshot, Credential: launch.Credential, Instructions: launch.Instructions,
+		AuthSnapshot: launch.AuthSnapshot, Credential: launch.Credential, Home: cloneReviewHome(launch.Home),
+		Instructions:    launch.Instructions,
 		InstructionFile: launch.InstructionFile, InstructionBinding: launch.InstructionBinding,
 		AgentsShadow: shadow, Snapshot: snapshot, ConfigurationDigest: launch.ConfigurationDigest,
 		Inputs: slices.Clone(launch.Inputs), InputVolume: inputs,
@@ -888,8 +887,8 @@ func validateCodexReviewLaunchShape(provider reviewProvider, cfg CodexReviewConf
 		return fmt.Errorf("%w: %w", ErrInvalidCodexReviewSpec, ErrCodexReviewContinuityRefused)
 	case !launch.AuthMode.valid() || launch.AuthIdentityID == "":
 		return fmt.Errorf("%w: auth identity is invalid", ErrInvalidCodexReviewSpec)
-	case (launch.AuthSnapshot == "") == (launch.Credential == nil):
-		return fmt.Errorf("%w: exactly one of a host snapshot and a credential is required", ErrInvalidCodexReviewSpec)
+	case checkReviewCredentialSource(provider, launch.AuthMode, launch.AuthSnapshot, launch.Credential, launch.Home) != nil:
+		return fmt.Errorf("%w: the launch's credential source does not match its provider", ErrInvalidCodexReviewSpec)
 	// A credential read for one launch has no host file for a refresh to
 	// rewrite, so only a setup token, which takes no refresh, is delivered so.
 	case launch.Credential != nil && launch.AuthMode != CodexAuthSetupToken:
@@ -945,18 +944,17 @@ func validateCodexReviewLaunchStructure(provider reviewProvider, cfg CodexReview
 	if err := validateCodexReviewLaunchShape(provider, cfg, launch); err != nil {
 		return err
 	}
-	authPath, authBody, err := readReviewAuth(cfg.InputRoot, launch.AuthSnapshot, launch.Credential)
+	authPath, _, _, err := admittedReviewAuth(
+		provider, cfg.InputRoot, launch.AuthMode, launch.AuthSnapshot, launch.Credential,
+	)
 	if err != nil {
-		return fmt.Errorf("%w: auth snapshot: %w", ErrInvalidCodexReviewSpec, err)
-	}
-	if _, _, err := provider.inspectAgentAuthSnapshot(launch.AuthMode, authBody); err != nil {
 		return fmt.Errorf("%w: auth snapshot is invalid", ErrInvalidCodexReviewSpec)
 	}
 	instructionPath, instructionBody, err := readCodexReviewInput(
 		cfg.InputRoot, launch.InstructionFile, domain.MaxVendorInstructionBytes,
 	)
 	if err != nil || !bytes.Equal(instructionBody, launch.Instructions.Body) ||
-		authPath == instructionPath {
+		authPath != "" && authPath == instructionPath {
 		return fmt.Errorf("%w: instruction snapshot is invalid", ErrInvalidCodexReviewSpec)
 	}
 	return nil
@@ -966,11 +964,9 @@ func validateCodexReviewLaunch(provider reviewProvider, cfg CodexReviewConfig, l
 	if err := validateCodexReviewLaunchStructure(provider, cfg, launch); err != nil {
 		return err
 	}
-	_, authBody, err := readReviewAuth(cfg.InputRoot, launch.AuthSnapshot, launch.Credential)
-	if err != nil {
-		return fmt.Errorf("%w: auth snapshot: %w", ErrInvalidCodexReviewSpec, err)
-	}
-	_, expires, err := provider.inspectAgentAuthSnapshot(launch.AuthMode, authBody)
+	_, _, expires, err := admittedReviewAuth(
+		provider, cfg.InputRoot, launch.AuthMode, launch.AuthSnapshot, launch.Credential,
+	)
 	if err != nil {
 		return fmt.Errorf("%w: auth snapshot: %w", ErrInvalidCodexReviewSpec, err)
 	}
@@ -1002,6 +998,7 @@ func codexReviewIntentDigest(cfg CodexReviewConfig, launch CodexReviewLaunchSpec
 		ApprovedImage, ObserverImage, WorkspaceTarget, Model, ReasoningEffort string
 		ProviderEndpoints                                                     []string
 		Inputs                                                                []InputFile `json:"Inputs,omitempty"`
+		Home                                                                  *ReviewHome `json:"Home,omitempty"`
 	}{
 		ExpectedBase: launch.ExpectedBase,
 		RunID:        launch.RunID, Image: launch.Image, WorkspaceSourceRunID: launch.WorkspaceSourceRunID,
@@ -1012,6 +1009,7 @@ func codexReviewIntentDigest(cfg CodexReviewConfig, launch CodexReviewLaunchSpec
 		WorkspaceTarget: cfg.WorkspaceTarget, Model: cfg.Model, ReasoningEffort: cfg.ReasoningEffort,
 		ProviderEndpoints: slices.Clone(cfg.ProviderEndpoints),
 		Inputs:            slices.Clone(launch.Inputs),
+		Home:              cloneReviewHome(launch.Home),
 	}
 	data, err := json.Marshal(shape)
 	if err != nil {
@@ -1871,17 +1869,6 @@ func (b *CodexReviewLifecycle) initializeCodexReviewShadow(
 	})
 }
 
-// codexReviewSnapshotStagePath is the deterministic, runID-keyed host directory
-// where seedCodexReviewSnapshot stages the two admitted files before copying
-// them into the networkless seeder. Its root is the trusted daemon-owned
-// ExportRoot (b.cfg.ExportRoot: validated cleanAbs at init, stable across
-// restart, independent of the mutable -review-input-root), so both seeding and
-// recoverCodexReviewIntent re-derive the exact same path from the same trusted
-// Backend config, never from the journal. That trusted-and-stable derivation is
-// what lets recovery reap a crashed run's plaintext-credential residue that the
-// seeder's defer wipe could not, and it fails closed (recovery always knows the
-// one root). runID is runIDPattern-validated upstream, so it carries no path
-// separators.
 func codexReviewSnapshotStagePath(exportRoot, runID string) string {
 	return filepath.Join(exportRoot, ".codex-review-snapshot-stage-"+runID)
 }
@@ -1917,23 +1904,14 @@ func createPrivateStageDir(path string) error {
 	return nil
 }
 
-// seedCodexReviewSnapshot places exactly the two admitted files onto the fresh
-// read-only credential volume using the running-seeder + CopyIntoContainer
-// pattern, so the credential bytes transit only a ward-owned, networkless,
-// pinned-image container that is proven absent afterward. The host stage is a
-// private 0700 directory with 0400 files at a deterministic, recovery-reapable
-// path, wiped on return; a crash before that wipe is swept by
-// recoverCodexReviewIntent.
 func (b *CodexReviewLifecycle) seedCodexReviewSnapshot(
 	ctx context.Context, cfg CodexReviewConfig, launch CodexReviewLaunchSpec, volume string, owner Label,
 	mark func(CodexReviewIntentResource) error,
 ) (retErr error) {
 	provider := b.reviewProvider()
-	_, hostAuthBody, err := readReviewAuth(cfg.InputRoot, launch.AuthSnapshot, launch.Credential)
-	if err != nil {
-		return failf(CheckCredentialSeparation, "Codex review auth snapshot changed before snapshot seeding")
-	}
-	authBody, _, err := provider.inspectAgentAuthSnapshot(launch.AuthMode, hostAuthBody)
+	_, authBody, _, err := admittedReviewAuth(
+		provider, cfg.InputRoot, launch.AuthMode, launch.AuthSnapshot, launch.Credential,
+	)
 	if err != nil {
 		return failf(CheckCredentialSeparation, "Codex review auth snapshot changed before snapshot seeding")
 	}
@@ -1966,8 +1944,10 @@ func (b *CodexReviewLifecycle) seedCodexReviewSnapshot(
 			))
 		}
 	}()
-	if err := os.WriteFile(filepath.Join(dir, provider.snapshotCredentialName()), authBody, 0o400); err != nil {
-		return codexReviewOperationalCheckf(CheckCredentialSeparation, "stage Codex review snapshot auth: %v", err)
+	if name := provider.snapshotCredentialName(); name != "" {
+		if err := os.WriteFile(filepath.Join(dir, name), authBody, 0o400); err != nil {
+			return codexReviewOperationalCheckf(CheckCredentialSeparation, "stage Codex review snapshot auth: %v", err)
+		}
 	}
 	if err := os.WriteFile(filepath.Join(dir, provider.snapshotInstructionName()), instructionBody, 0o400); err != nil {
 		return codexReviewOperationalCheckf(CheckCredentialSeparation, "stage Codex review snapshot instructions: %v", err)
@@ -2313,11 +2293,9 @@ func (b *CodexReviewLifecycle) verifyCodexReviewWorkspaceExclusive(
 func validateCodexReviewStartLifetime(
 	provider reviewProvider, cfg CodexReviewConfig, launch CodexReviewLaunchSpec,
 ) error {
-	_, authBody, err := readReviewAuth(cfg.InputRoot, launch.AuthSnapshot, launch.Credential)
-	if err != nil {
-		return failf(CheckCredentialSeparation, "Codex review auth snapshot changed before start")
-	}
-	_, expires, err := provider.inspectAgentAuthSnapshot(launch.AuthMode, authBody)
+	_, _, expires, err := admittedReviewAuth(
+		provider, cfg.InputRoot, launch.AuthMode, launch.AuthSnapshot, launch.Credential,
+	)
 	if err != nil {
 		return failf(CheckCredentialSeparation, "Codex review auth snapshot changed before start")
 	}

@@ -113,7 +113,7 @@ func agentBinding() domain.AdmissionAgentBinding {
 		LineupRevision:       "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
 		EnrollmentID:         "enroll-1",
 		EnrollmentGeneration: 1,
-		StoreManifestDigest:  manifestDigest,
+		StoreManifestDigest:  new(manifestDigest),
 		EffectiveEgress:      []string{"chatgpt.com"},
 	}
 }
@@ -158,6 +158,21 @@ func TestAdmissionAgentBindingValidate(t *testing.T) {
 		{"no pricing revision", func(b *domain.AdmissionAgentBinding) { b.PricingRevision = "" }, domain.ErrEmptyField},
 		{"no enrollment", func(b *domain.AdmissionAgentBinding) { b.EnrollmentID = "" }, domain.ErrEmptyID},
 		{"zero generation", func(b *domain.AdmissionAgentBinding) { b.EnrollmentGeneration = 0 }, domain.ErrNonPositive},
+		{"cli-held volume and no digest", func(b *domain.AdmissionAgentBinding) {
+			b.StoreManifestDigest, b.AuthStoreVolume = nil, "agy-store"
+		}, nil},
+		{
+			"a digest and a volume", func(b *domain.AdmissionAgentBinding) { b.AuthStoreVolume = "agy-store" },
+			domain.ErrInvalidAdmissionStoreBinding,
+		},
+		{
+			"neither a digest nor a volume", func(b *domain.AdmissionAgentBinding) { b.StoreManifestDigest = nil },
+			domain.ErrInvalidAdmissionStoreBinding,
+		},
+		{
+			"store digest is a name", func(b *domain.AdmissionAgentBinding) { b.StoreManifestDigest = new(domain.Digest("store-a")) },
+			domain.ErrInvalidDigest,
+		},
 		{"no egress", func(b *domain.AdmissionAgentBinding) { b.EffectiveEgress = nil }, domain.ErrEmptyField},
 		{"empty authority", func(b *domain.AdmissionAgentBinding) { b.EffectiveEgress = []string{""} }, domain.ErrEmptyField},
 		{"unsorted egress", func(b *domain.AdmissionAgentBinding) {
@@ -395,7 +410,7 @@ func selectionClosure(t *testing.T) (
 		LineupRevision:       "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
 		EnrollmentID:         resolution.Enrollment.ID,
 		EnrollmentGeneration: generationEntry.Ordinal,
-		StoreManifestDigest:  *generationEntry.StoreManifestDigest,
+		StoreManifestDigest:  generationEntry.StoreManifestDigest,
 		EffectiveEgress:      route.InferenceAuthorities,
 		RouteModelID:         model, NativeEffort: nativeEffort,
 		SelectionDigest: selection.Digest, SelectionModelID: selection.ModelID, SelectionEffort: selection.Effort,
@@ -448,6 +463,9 @@ func TestValidateAdmissionSelectionDerivations(t *testing.T) {
 		{"generation ordinal disagrees with the binding", func(_ *domain.AdmissionAgentBinding, _ *domain.ClientEnrollment, g *domain.EnrollmentGeneration) {
 			g.Ordinal = 2
 		}},
+		{"store manifest disagrees with the generation", func(b *domain.AdmissionAgentBinding, _ *domain.ClientEnrollment, _ *domain.EnrollmentGeneration) {
+			b.StoreManifestDigest = new(otherSelectionDigest)
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -459,6 +477,59 @@ func TestValidateAdmissionSelectionDerivations(t *testing.T) {
 				enrollment, generationEntry, identity)
 			if !errors.Is(err, domain.ErrAdmissionDerivationMismatch) {
 				t.Fatalf("ValidateAdmissionSelectionDerivations = %v, want a derivation mismatch", err)
+			}
+		})
+	}
+}
+
+func TestCheckAdmissionStoreBinding(t *testing.T) {
+	digested := generation()
+	cliHeld := generation()
+	cliHeld.AuthStoreVolume, cliHeld.StoreManifestDigest, cliHeld.TokenExpiry = "agy-store", nil, nil
+	withStore := func(digest *domain.Digest, volume string) domain.AdmissionAgentBinding {
+		b := agentBinding()
+		b.StoreManifestDigest, b.AuthStoreVolume = digest, volume
+		return b
+	}
+	cases := []struct {
+		name       string
+		binding    domain.AdmissionAgentBinding
+		method     domain.AuthMethod
+		generation domain.EnrollmentGeneration
+		wantErr    error
+	}{
+		{"digested binding", withStore(new(manifestDigest), ""), domain.AuthMethodOAuth, digested, nil},
+		{
+			"digested binding with a volume", withStore(new(manifestDigest), digested.AuthStoreVolume),
+			domain.AuthMethodOAuth, digested, domain.ErrAdmissionDerivationMismatch,
+		},
+		{
+			"digested binding without a digest", withStore(nil, ""),
+			domain.AuthMethodSetupToken, digested, domain.ErrAdmissionDerivationMismatch,
+		},
+		{
+			"digested binding with another digest", withStore(new(otherSelectionDigest), ""),
+			domain.AuthMethodOAuth, digested, domain.ErrAdmissionDerivationMismatch,
+		},
+		{
+			"digested generation without a digest", withStore(new(manifestDigest), ""),
+			domain.AuthMethodOAuth, cliHeld, domain.ErrGenerationUndigested,
+		},
+		{"cli-held binding", withStore(nil, "agy-store"), domain.AuthMethodCLIHeld, cliHeld, nil},
+		{
+			"cli-held binding with a digest", withStore(new(manifestDigest), "agy-store"),
+			domain.AuthMethodCLIHeld, cliHeld, domain.ErrAdmissionDerivationMismatch,
+		},
+		{
+			"cli-held binding naming another volume", withStore(nil, "other-store"),
+			domain.AuthMethodCLIHeld, cliHeld, domain.ErrAdmissionDerivationMismatch,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := domain.CheckAdmissionStoreBinding(tc.binding, tc.method, tc.generation)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("CheckAdmissionStoreBinding = %v, want %v", err, tc.wantErr)
 			}
 		})
 	}

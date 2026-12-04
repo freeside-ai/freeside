@@ -688,11 +688,15 @@ func TestProbeLineupImageRefusesAnExportWithoutAStatus(t *testing.T) {
 func TestProbeLineupImageRefusesBeforeCreatingAnything(t *testing.T) {
 	t.Parallel()
 	for name, change := range map[string]func(*LineupProbe){
-		"tag-only image":          func(p *LineupProbe) { p.Image = "registry.example/agent:latest" },
-		"option-shaped model":     func(p *LineupProbe) { p.Model = "--dangerously-skip-permissions" },
-		"spaced effort":           func(p *LineupProbe) { p.NativeEffort = "high --x" },
-		"codex credential":        func(p *LineupProbe) { p.Credential = codexReviewerProbe().Credential },
-		"no credential":           func(p *LineupProbe) { p.Credential = LineupProbeCredential{} },
+		"tag-only image":      func(p *LineupProbe) { p.Image = "registry.example/agent:latest" },
+		"option-shaped model": func(p *LineupProbe) { p.Model = "--dangerously-skip-permissions" },
+		"spaced effort":       func(p *LineupProbe) { p.NativeEffort = "high --x" },
+		"codex credential":    func(p *LineupProbe) { p.Credential = codexReviewerProbe().Credential },
+		"no credential":       func(p *LineupProbe) { p.Credential = LineupProbeCredential{} },
+		"CLI-held home": func(p *LineupProbe) {
+			home := testCLIHeldHome
+			p.Credential = LineupProbeCredential{mode: CodexAuthCLIHeld, home: &home}
+		},
 		"unknown harness":         func(p *LineupProbe) { p.Harness = "gemini_cli" },
 		"codex without a model":   func(p *LineupProbe) { *p = codexReviewerProbe(); p.Model = "" },
 		"initialize with a model": func(p *LineupProbe) { p.Initialize = true; p.NativeEffort = "" },
@@ -810,6 +814,10 @@ func TestReviewSnapshotProbeCredential(t *testing.T) {
 	}
 	if _, err := ReviewSnapshotProbeCredential(domain.HarnessClientClaudeCode, CodexAuthSubscription, root, token, now); err == nil {
 		t.Fatal("a Claude reviewer accepted a Codex auth mode")
+	}
+	if _, err := ReviewSnapshotProbeCredential(domain.HarnessClientClaudeCode, CodexAuthCLIHeld, root, token, now); err == nil ||
+		!strings.Contains(err.Error(), "CLIHeldHomeProbeCredential") {
+		t.Fatalf("a CLI-held mode read as a snapshot: %v", err)
 	}
 }
 

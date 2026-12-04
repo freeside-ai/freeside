@@ -109,7 +109,15 @@ type reviewProvider interface {
 	// newCredentialStrategy binds this provider's credential-delivery strategy
 	// to the lifecycle that will invoke it during launch.
 	newCredentialStrategy(lc *CodexReviewLifecycle) credentialStrategy
+	credentialDelivery() reviewCredentialDelivery
 }
+
+type reviewCredentialDelivery string
+
+const (
+	deliverSnapshot    reviewCredentialDelivery = "snapshot"
+	deliverCLIHeldHome reviewCredentialDelivery = "cli_held_home"
+)
 
 // credentialStrategy is the provider's credential-delivery seam, invoked by the
 // neutral launch skeleton at two points before any container starts: a
@@ -218,6 +226,8 @@ func (codexReviewProvider) inspectAgentAuthSnapshot(
 func (codexReviewProvider) newCredentialStrategy(lc *CodexReviewLifecycle) credentialStrategy {
 	return codexCredentialStrategy{lc: lc}
 }
+
+func (codexReviewProvider) credentialDelivery() reviewCredentialDelivery { return deliverSnapshot }
 
 // codexCredentialStrategy delivers Codex credentials: subscription mode holds
 // the OAuth host-refresh lease across start, api-key mode holds none. It is a

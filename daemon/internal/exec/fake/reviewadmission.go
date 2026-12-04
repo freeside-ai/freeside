@@ -32,7 +32,7 @@ func ReviewAdmission(
 			AgentDigest: digest("a"), LaunchDigest: digest("b"), TreatmentDigest: digest("d"),
 			PricingRevision: "fake-pricing", LineupRevision: digest("c"),
 			EnrollmentID: "fake-review-enrollment", EnrollmentGeneration: 1,
-			StoreManifestDigest: digest("9"),
+			StoreManifestDigest: new(digest("9")),
 			EffectiveEgress:     []string{"review.fake.example:443"},
 			RouteModelID:        "fake", RequestedEffort: domain.EffortHigh, NativeEffort: "review-v1",
 			SelectionSource: domain.AgentSelectionSourceLineup,

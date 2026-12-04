@@ -81,6 +81,7 @@ const (
 	// finding; any status but 0 and these two is inconclusive.
 	antigravityTrustFound      = 3
 	antigravityTrustUnreadable = 4
+	antigravityCreditsFound    = 5
 	// antigravityACPUnauthenticated is the ACP error code `session/new`
 	// answers signed out with (spike item 6).
 	antigravityACPUnauthenticated = -32000
@@ -116,6 +117,16 @@ var antigravityTrustScript = fmt.Sprintf(`f=%s
 grep -q -F -e trustedWorkspaces -- "$f"
 case $? in 0) exit %d ;; 1) exit 0 ;; *) exit %d ;; esac
 `, antigravitySettingsFile, antigravityTrustUnreadable, antigravityTrustFound, antigravityTrustUnreadable)
+
+var antigravityRunSettingsScript = fmt.Sprintf(`f=%s
+[ -e "$f" ] || [ -L "$f" ] || exit 0
+[ -f "$f" ] || exit %d
+grep -q -F -e trustedWorkspaces -- "$f"
+case $? in 0) exit %d ;; 1) ;; *) exit %d ;; esac
+grep -q -F -e useG1Credits -- "$f"
+case $? in 0) exit %d ;; 1) exit 0 ;; *) exit %d ;; esac
+`, antigravitySettingsFile, antigravityTrustUnreadable, antigravityTrustFound, antigravityTrustUnreadable,
+	antigravityCreditsFound, antigravityTrustUnreadable)
 
 // ACP requests the tier guest sends, one per line.
 const (
@@ -154,6 +165,10 @@ var (
 	ErrAntigravityTrustedWorkspace = errors.New(
 		"the Antigravity home's settings.json names trustedWorkspaces, which would trust every later workspace; " +
 			"sign in again without opening the full-screen interface on this home")
+	ErrAntigravityCreditsOn = errors.New(
+		"the Antigravity home's settings.json names useG1Credits, which lets the CLI spend paid credits; " +
+			"turn credits off on this home before a run uses it")
+	ErrAntigravitySettingsUnreadable = errors.New("the Antigravity home's settings.json could not be read")
 	// ErrAntigravityHomeInUse refuses a home another container mounts.
 	ErrAntigravityHomeInUse = errors.New("another container mounts the Antigravity home volume")
 )
@@ -244,6 +259,11 @@ var (
 		command: []string{"/bin/sh", "-c", antigravityTrustScript},
 		timeout: antigravityGuestTimeout,
 	}
+	antigravityRunSettingsGuest = antigravityGuest{
+		role: wardname.AgySettings, label: "Antigravity run-settings guest",
+		command: []string{"/bin/sh", "-c", antigravityRunSettingsScript},
+		timeout: antigravityGuestTimeout,
+	}
 	antigravityCheckGuest = antigravityGuest{
 		role: wardname.AgyCheck, label: "Antigravity sign-in check guest",
 		command:   []string{antigravityBinary, "models"},
@@ -296,6 +316,27 @@ func CheckAntigravityTrust(ctx context.Context, home AntigravityHome) error {
 		return ErrAntigravityTrustedWorkspace
 	}
 	return fmt.Errorf("%w: the trust guest exited %d", ErrAntigravityCheckInconclusive, status)
+}
+
+func CheckAntigravityRunSettings(ctx context.Context, home AntigravityHome) error {
+	if err := home.validate(); err != nil {
+		return err
+	}
+	status, err := runAntigravityGuest(ctx, home, antigravityRunSettingsGuest, antigravityStreams{})
+	if err != nil {
+		return err
+	}
+	switch status {
+	case 0:
+		return nil
+	case antigravityTrustFound:
+		return ErrAntigravityTrustedWorkspace
+	case antigravityCreditsFound:
+		return ErrAntigravityCreditsOn
+	case antigravityTrustUnreadable:
+		return ErrAntigravitySettingsUnreadable
+	}
+	return fmt.Errorf("%w: the run-settings guest exited %d", ErrAntigravityCheckInconclusive, status)
 }
 
 // CheckAntigravitySignIn runs `agy models` on the home, read-only, and reads

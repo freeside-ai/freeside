@@ -271,6 +271,8 @@
 //     export) plus PreJob
 //   - lineup_probe.go  one lineup probe call through an image, and the
 //     credentials a probe container reads
+//   - lineup_probe_home.go a lineup probe on a CLI-held home, mounted
+//     read-only under a read hold
 //   - claude_model_discovery.go the initialize probe's model report, decoded
 //     into an enrollment's discovered model catalog, and the report checks
 //     both harnesses share
@@ -281,9 +283,9 @@
 //   - auth_adoption.go adopting a flag-era identity's existing store as an
 //     enrollment
 //   - antigravity_sign_in.go, antigravity_auth_enrollment.go
-//     the Antigravity guests (sign-in, trust, sign-in check, tier) that run
-//     the CLI on its home volume without the daemon reading it, and
-//     enrollment and re-sign-in over them
+//     the Antigravity guests (sign-in, trust, sign-in check, tier, run
+//     settings) that run the CLI on its home volume without the daemon
+//     reading it, and enrollment and re-sign-in over them
 //   - claude_auth_enrollment.go, claude_auth_probe.go
 //     the redacting Claude SetupToken and the enrollment probe's verdict
 //   - codex_auth_enrollment.go, codex_auth_refresh.go, codex_auth_renewal.go
@@ -298,6 +300,8 @@
 //     the Codex provider
 //   - claude_review.go the Claude review provider and its setup-token
 //     credential strategy
+//   - cli_held_review.go the CLI-held credential strategy: the home gate,
+//     the read hold a launch takes, and the checks it runs under it
 //   - codex_review.go, codex_review_lifecycle.go, codex_review_lifecycle_owner.go
 //     the review topology request and its refusals, the durable launch
 //     journal and intent states, and CodexReviewLifecycle, the runtime owner

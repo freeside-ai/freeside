@@ -406,6 +406,8 @@ var (
 	// CLI-held sign-in's) records no digest.
 	ErrGenerationUndigested = errors.New(
 		"enrollment generation records no store manifest digest")
+	ErrInvalidAdmissionStoreBinding = errors.New(
+		"admission agent binding must record exactly one of a store manifest digest and an auth store volume")
 	ErrGenerationExpiryInsufficient = errors.New(
 		"enrollment generation token expiry does not cover the attempt deadline plus margin")
 	// ErrAntigravityCallNotApproved refuses an Antigravity call no person

@@ -640,7 +640,10 @@ lists only the names resolved against it. All under `daemon/`:
   unattended minimum), `internal/domain/conformance.go`
   (`ProvableCapabilities`, the class ceiling the store refuses over-claims
   against), `internal/store/conformance.go` (whether a backend's durable
-  proof lets it run unattended), `internal/macverify/` (the host
+  proof lets it run unattended), `internal/store/execution.go` (the
+  admission write, which re-checks an admission's agent binding against
+  the enrollment generation whose credential it runs on),
+  `internal/macverify/` (the host
   verification executor's backend and its declaration),
   `internal/engine/host_verification_admission.go` (admits a verification
   job onto the host executor and never a ward role),

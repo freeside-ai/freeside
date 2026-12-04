@@ -984,12 +984,8 @@ func (tx *ReadTx) gateAdmissionWithReviewConfigurationRecovery(
 			return fmt.Errorf("admission %q names enrollment generation %q/%d: %w",
 				admission.InvocationID, binding.EnrollmentID, binding.EnrollmentGeneration, err)
 		}
-		// An admission still requires a digest (#3947 decides how a CLI-held
-		// generation is admitted), so a generation with none refuses.
-		if generation.StoreManifestDigest == nil || *generation.StoreManifestDigest != binding.StoreManifestDigest {
-			return fmt.Errorf("admission %q store manifest %q, generation records %s: %w",
-				admission.InvocationID, binding.StoreManifestDigest, digestOrNone(generation.StoreManifestDigest),
-				domain.ErrAdmissionDerivationMismatch)
+		if err := domain.CheckAdmissionStoreBinding(*binding, enrollment.AuthMethod, generation); err != nil {
+			return fmt.Errorf("admission %q: %w", admission.InvocationID, err)
 		}
 		if _, err := tx.gateTaskLineSelection(ctx, admission.InvocationID, admission.RunID, *binding); err != nil {
 			return err

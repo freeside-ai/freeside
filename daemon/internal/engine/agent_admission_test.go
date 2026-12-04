@@ -324,7 +324,7 @@ func TestLineupAdmissionBindsTheRolesAgent(t *testing.T) {
 		binding.LaunchDigest != launch.Digest ||
 		binding.LineupRevision != f.selection.LineupRevision ||
 		binding.EnrollmentID != f.enrollment.ID || binding.EnrollmentGeneration != f.generation.Ordinal ||
-		binding.StoreManifestDigest != *f.generation.StoreManifestDigest ||
+		*binding.StoreManifestDigest != *f.generation.StoreManifestDigest || binding.AuthStoreVolume != "" ||
 		binding.PricingRevision != "" ||
 		!slices.Equal(binding.EffectiveEgress, agentTestEgress) {
 		t.Fatalf("agent binding = %+v", *binding)

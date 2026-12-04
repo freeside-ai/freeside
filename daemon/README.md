@@ -4502,6 +4502,51 @@ freesided auth re-enroll \
   -agent-image <digest-pinned-agent-agy-image> -approve-calls review,model_list
 ```
 
+**How a review and a lineup probe use the home.** Ward can launch a review
+or a lineup probe on a CLI-held home (#3947). It mounts the home read-only
+at the CLI's `HOME` and delivers no credential: nothing is copied into a
+container that mounts the home. A review's result is collected as every
+review's is, from the stopped container's root filesystem, which the home,
+a separate volume, is not part of, and only the named result files are
+read from it. A probe exports nothing: it reads its call's output from the
+attached streams. A review's snapshot volume holds the instruction file
+alone. Its network
+admits the same three Google hosts the sign-in guest does. Settings
+validation still refuses an Antigravity reviewer, and no daemon path
+launches one, until the provider is composed (#3952); the operator probe
+and the adapter proof take the home once #4042 wires them.
+
+- **Sharing rule.** Any number of runs read one home at once. A sign-in,
+  the home's only writer, never runs beside them.
+- **Launch gate.** Before anything starts, one store transaction checks
+  that a live approval names `review` (`proof_launch` for a probe), that
+  the enrollment's current generation and home volume are the ones
+  admission recorded, and that the enrollment belongs to the run's
+  identity. The same transaction opens a read hold on the identity's store.
+  A sign-in's mutation lease refuses the launch, and the hold refuses a
+  sign-in.
+- **Home checks.** Under the hold, the launch refuses while any container
+  mounts the home writable. A networkless guest then reads `settings.json`
+  with the home mounted read-only. It refuses a file naming
+  `trustedWorkspaces`, a file naming `useG1Credits` (which lets the CLI
+  spend the account's paid credits once the plan's quota runs out), and a
+  file it can't read.
+- **Before the container starts.** Once the run's container exists, one
+  read checks the approval, generation, and identity again and that the
+  hold is still live. A withdrawn approval (`auth withdraw-approval`), a
+  moved home, or a lapsed hold refuses the start.
+- **After the container starts.** The hold ends once the container runs.
+  From then on, a sign-in's check for any container mounting the home keeps
+  it out until the run's container is removed.
+- **What admission records.** A CLI-held review's admission records no
+  credential digest and no expiry. Its admission agent binding names the
+  generation's home volume (`auth_store_volume`, set only on CLI-held
+  bindings) instead of a store manifest digest. The review's journal binding records the enrollment, the
+  generation, and the home volume, mounted read-only, and requires no
+  mutation lease.
+- **No refresh.** Freeside never refreshes a CLI-held sign-in. When it
+  lapses, sign in again with `auth re-enroll`.
+
 **Adopt a signed-in home.** `freesided auth adopt` records an Antigravity
 home that already exists, alongside the identities it adopts, when all five
 of `-antigravity-auth-identity`, `-antigravity-cost-owner`,
