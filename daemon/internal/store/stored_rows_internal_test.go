@@ -2,9 +2,12 @@ package store
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
 // TestStoredRowKindsCoverEveryTable is the ratchet on the decode walk: every
@@ -188,5 +191,76 @@ func TestDecodeStoredRowsReadsFiledFollowUpIssues(t *testing.T) {
 	}
 	if !slices.Equal(report.Failed, []string{"follow-up filing"}) {
 		t.Fatalf("Failed = %v, want the follow-up filing kind", report.Failed)
+	}
+}
+
+func TestDecodeStoredRowsPassesIndependentReviewProofWithoutRunAuthority(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "store.db")
+	opts := Options{TrustedRequirementSets: map[domain.Digest][]domain.RequirementDefinition{
+		"sha256:requirements": {{
+			Key: "independent-review", Class: domain.CheckClassIndependentReview,
+			Kind: domain.RequirementRequired, Applicable: true,
+		}},
+	}}
+	resolution := storeReadinessResolution(t, "independent-review", domain.CheckClassIndependentReview, domain.RequirementRequired, true)
+	proof, err := domain.NewCheckProof(resolution, "head", nil, "sha256:review-recipe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := openTemplateStoreAt(t, path, opts)
+	if err := st.Write(ctx, func(tx *WriteTx) error {
+		if err := tx.RecordRequirementResolution(ctx, resolution); err != nil {
+			return err
+		}
+		tx.AuthorizeIndependentReviewRecipe("sha256:review-recipe")
+		return tx.RecordCheckProof(ctx, proof)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st = openTemplateStoreAt(t, path, opts)
+	defer st.Close() //nolint:errcheck // test cleanup; assertions report failures
+	report, err := st.DecodeStoredRows(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Failed) != 0 {
+		t.Fatalf("Failed = %v, want none", report.Failed)
+	}
+}
+
+func TestDecodeStoredRowsFailsUndecodableCheckProof(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := openTestStore(t)
+	conn, err := st.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const body = `{"broken`
+	for _, statement := range []string{
+		`PRAGMA foreign_keys = OFF`,
+		`INSERT INTO check_proofs (digest, requirement_resolution_digest, candidate_head, recipe_digest, body_digest, body)
+		 VALUES ('sha256:proof', 'sha256:resolution', 'head', 'sha256:recipe', '` + readinessBodyDigest(body) + `', '` + body + `')`,
+		`PRAGMA foreign_keys = ON`,
+	} {
+		if _, err := conn.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("seed %q: %v", statement, err)
+		}
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	report, err := st.DecodeStoredRows(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(report.Failed, []string{"check proof"}) {
+		t.Fatalf("Failed = %v, want the check proof kind", report.Failed)
 	}
 }

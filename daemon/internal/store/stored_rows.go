@@ -57,8 +57,8 @@ func (kind storedRowKind) run(ctx context.Context, s *Store) (err error) {
 }
 
 // storedRowKind is one kind of stored row: the tables its walk covers and the
-// walk itself, which calls existing reads only. A child table a parent read
-// already decodes is listed under the parent's kind.
+// walk itself. A child table a parent read already decodes is listed under the
+// parent's kind.
 type storedRowKind struct {
 	name   string
 	tables []string
@@ -336,7 +336,7 @@ var storedRowKinds = []storedRowKind{
 		})},
 	{"check proof", []string{"check_proofs"}, eachKey(`SELECT digest FROM check_proofs`, "s",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
-			return discard(tx.GetCheckProof(ctx, domain.Digest(k.s[0])))
+			return tx.decodeStoredCheckProof(ctx, domain.Digest(k.s[0]))
 		})},
 	{"requirement resolution", []string{"requirement_resolutions"}, eachKey(`SELECT digest FROM requirement_resolutions`, "s",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {

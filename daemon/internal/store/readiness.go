@@ -183,36 +183,60 @@ func (tx *InternalTx) RecordCheckProof(ctx context.Context, proof domain.CheckPr
 }
 
 func (tx *ReadTx) GetCheckProof(ctx context.Context, digest domain.Digest) (domain.CheckProof, error) {
+	proof, resolution, err := tx.reconstructCheckProof(ctx, digest)
+	if err != nil {
+		return domain.CheckProof{}, err
+	}
+	if err := tx.gateCheckProofRecipe(ctx, resolution, proof); err != nil {
+		return domain.CheckProof{}, fmt.Errorf("get check proof %q recipe gate: %w", digest, err)
+	}
+	return proof, nil
+}
+
+func (tx *ReadTx) decodeStoredCheckProof(ctx context.Context, digest domain.Digest) error {
+	proof, resolution, err := tx.reconstructCheckProof(ctx, digest)
+	if err != nil {
+		return err
+	}
+	switch resolution.CheckClass {
+	case domain.CheckClassIndependentReview:
+		return nil
+	case domain.CheckClassCleanVerification, domain.CheckClassRepoChangePolicy:
+		return tx.gateCheckProofRecipe(ctx, resolution, proof)
+	}
+	return tx.gateCheckProofRecipe(ctx, resolution, proof)
+}
+
+func (tx *ReadTx) reconstructCheckProof(
+	ctx context.Context, digest domain.Digest,
+) (domain.CheckProof, domain.RequirementResolution, error) {
 	var resolutionDigest, head, recipe, bodyDigest string
 	var body []byte
 	err := tx.tx.QueryRowContext(ctx, `SELECT requirement_resolution_digest,
         candidate_head, recipe_digest, body_digest, body FROM check_proofs WHERE digest = ?`, digest).
 		Scan(&resolutionDigest, &head, &recipe, &bodyDigest, &body)
 	if err != nil {
-		return domain.CheckProof{}, fmt.Errorf("get check proof %q: %w", digest, notFoundOr(err))
+		return domain.CheckProof{}, domain.RequirementResolution{}, fmt.Errorf("get check proof %q: %w", digest, notFoundOr(err))
 	}
 	if bodyDigest != readinessBodyDigest(string(body)) {
-		return domain.CheckProof{}, fmt.Errorf("get check proof %q: %w", digest, errRowInconsistent)
+		return domain.CheckProof{}, domain.RequirementResolution{}, fmt.Errorf("get check proof %q: %w", digest, errRowInconsistent)
 	}
 	proof, err := decode[domain.CheckProof](body)
 	if err != nil {
-		return domain.CheckProof{}, fmt.Errorf("get check proof %q: %w", digest, err)
+		return domain.CheckProof{}, domain.RequirementResolution{}, fmt.Errorf("get check proof %q: %w", digest, err)
 	}
 	if proof.Digest != digest || string(proof.RequirementResolutionDigest) != resolutionDigest ||
 		proof.CandidateHead != head || string(proof.RecipeDigest) != recipe {
-		return domain.CheckProof{}, fmt.Errorf("get check proof %q: %w", digest, errRowInconsistent)
+		return domain.CheckProof{}, domain.RequirementResolution{}, fmt.Errorf("get check proof %q: %w", digest, errRowInconsistent)
 	}
 	resolution, err := tx.GetRequirementResolution(ctx, proof.RequirementResolutionDigest)
 	if err != nil {
-		return domain.CheckProof{}, err
+		return domain.CheckProof{}, domain.RequirementResolution{}, err
 	}
 	if _, err := domain.NewPassedCheckState(resolution, proof); err != nil {
-		return domain.CheckProof{}, fmt.Errorf("get check proof %q binding: %w", digest, err)
+		return domain.CheckProof{}, domain.RequirementResolution{}, fmt.Errorf("get check proof %q binding: %w", digest, err)
 	}
-	if err := tx.gateCheckProofRecipe(ctx, resolution, proof); err != nil {
-		return domain.CheckProof{}, fmt.Errorf("get check proof %q recipe gate: %w", digest, err)
-	}
-	return proof, nil
+	return proof, resolution, nil
 }
 
 const putDegradedWaiverSQL = `
