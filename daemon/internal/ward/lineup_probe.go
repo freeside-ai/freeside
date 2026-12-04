@@ -132,6 +132,8 @@ const (
 type LineupProbeCredential struct {
 	mode CodexAuthMode
 	body []byte
+	home *ReviewHome
+	hold *cliHeldHomeLease
 }
 
 // SetupTokenProbeCredential wraps the Claude setup token a writer or a
@@ -149,6 +151,10 @@ func SetupTokenProbeCredential(token SetupToken) LineupProbeCredential {
 func ReviewSnapshotProbeCredential(
 	harness domain.HarnessClientKind, mode CodexAuthMode, inputRoot, snapshot string, now time.Time,
 ) (LineupProbeCredential, error) {
+	if mode == CodexAuthCLIHeld {
+		return LineupProbeCredential{}, errors.New(
+			"a CLI-held sign-in has no auth snapshot; take its home with CLIHeldHomeProbeCredential")
+	}
 	provider, err := lineupProbeProvider(harness)
 	if err != nil {
 		return LineupProbeCredential{}, err
@@ -216,6 +222,8 @@ func (p LineupProbe) validate() error {
 		return errors.New("an initialize probe sends no model or effort")
 	case !lineupProbeValue(p.Model) || !lineupProbeValue(p.NativeEffort):
 		return errors.New("lineup probe model or effort is not a single option value")
+	case p.Credential.home != nil:
+		return errors.New("a CLI-held home is probed mounted read-only, never copied into a probe")
 	case len(p.Credential.body) == 0 || !provider.acceptsAuthMode(p.Credential.mode):
 		return fmt.Errorf("lineup probe credential does not fit the %s harness", p.Harness)
 	}
@@ -437,24 +445,8 @@ func (r *lineupProbeRun) probe(ctx context.Context, p LineupProbe) (LineupProbeO
 	if err != nil {
 		return LineupProbeOutput{}, err
 	}
-	r.networkObj.attempted = true
-	if err := r.rt.CreateNetwork(ctx, r.network, slices.Clone(r.labels)); err != nil {
-		return LineupProbeOutput{}, fmt.Errorf("create lineup probe network: %w", err)
-	}
-	r.networkObj.owned = true
-	report, err := r.rt.InspectNetwork(ctx, r.network)
-	if err != nil {
-		return LineupProbeOutput{}, fmt.Errorf("inspect lineup probe network: %w", err)
-	}
-	if r.networkObj.fingerprint, err = attestHostOnlyNetwork(report, r.network, r.owner, "lineup probe"); err != nil {
+	if err := r.openEgress(ctx, p.Credential.mode.providerEndpoints()); err != nil {
 		return LineupProbeOutput{}, err
-	}
-	r.proxy, err = startConnectProxy(
-		context.WithoutCancel(ctx), report.IPv4Gateway, report.IPv4Subnet,
-		p.Credential.mode.providerEndpoints(), r.cfg.EgressProxyTimeout, r.cfg.EgressDialContext, time.Now,
-	)
-	if err != nil {
-		return LineupProbeOutput{}, fmt.Errorf("start lineup probe proxy: %w", err)
 	}
 	spec := ContainerSpec{
 		Name: r.name, Image: p.Image,
@@ -483,6 +475,29 @@ func (r *lineupProbeRun) probe(ctx context.Context, p LineupProbe) (LineupProbeO
 	// The container has stopped, and the proxy stays open until teardown.
 	out.ProviderReached = !r.proxy.LastProviderByte().IsZero()
 	return out, nil
+}
+
+func (r *lineupProbeRun) openEgress(ctx context.Context, endpoints []string) error {
+	r.networkObj.attempted = true
+	if err := r.rt.CreateNetwork(ctx, r.network, slices.Clone(r.labels)); err != nil {
+		return fmt.Errorf("create lineup probe network: %w", err)
+	}
+	r.networkObj.owned = true
+	report, err := r.rt.InspectNetwork(ctx, r.network)
+	if err != nil {
+		return fmt.Errorf("inspect lineup probe network: %w", err)
+	}
+	if r.networkObj.fingerprint, err = attestHostOnlyNetwork(report, r.network, r.owner, "lineup probe"); err != nil {
+		return err
+	}
+	r.proxy, err = startConnectProxy(
+		context.WithoutCancel(ctx), report.IPv4Gateway, report.IPv4Subnet,
+		endpoints, r.cfg.EgressProxyTimeout, r.cfg.EgressDialContext, time.Now,
+	)
+	if err != nil {
+		return fmt.Errorf("start lineup probe proxy: %w", err)
+	}
+	return nil
 }
 
 // deliver copies the credential, then the ready sentinel, into the running

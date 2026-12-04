@@ -761,3 +761,117 @@ func TestAntigravitySignInApproval(t *testing.T) {
 		}
 	})
 }
+
+func TestAcquireCLIHeldHomeRead(t *testing.T) {
+	ctx := context.Background()
+	enroll := func(r *probeRig, kinds ...domain.AntigravityCallKind) domain.ClientEnrollmentID {
+		identity, bootstrap := antigravityEnrollmentFixture("agy-main", "agy-main-home")
+		lease, err := r.adapters.Claude.Begin(ctx, identity, bootstrap, "enroll", r.clock, r.clock.Add(time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.adapters.Claude.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
+			EnrollmentID: bootstrap.Enrollment.ID, AuthStoreVolume: "agy-main-home", LeaseFence: lease.Fence,
+			AccountBinding: identity.AccountBinding, RecordedAt: r.clock,
+		}, kinds, r.clock); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.adapters.Leaser.Release(ctx, identity.ID, "enroll", lease.Fence, r.clock); err != nil {
+			t.Fatal(err)
+		}
+		return bootstrap.Enrollment.ID
+	}
+	acquire := func(
+		r *probeRig, home ward.ReviewHome, identity domain.AuthIdentityID, holder domain.InvocationID,
+	) (domain.AuthStoreReadHold, error) {
+		return r.adapters.Leaser.AcquireCLIHeldHomeRead(
+			ctx, home, identity, domain.AntigravityCallReview, holder, r.clock, r.clock.Add(time.Minute),
+		)
+	}
+
+	t.Run("launches share the approved home", func(t *testing.T) {
+		r := newProbeRig(t)
+		id := enroll(r, domain.AntigravityCallReview)
+		home := ward.ReviewHome{EnrollmentID: id, Generation: 1, Volume: "agy-main-home"}
+		for _, holder := range []domain.InvocationID{"review-1", "review-2"} {
+			hold, err := acquire(r, home, "agy-main", holder)
+			if err != nil || hold.Holder != holder || !hold.HeldAt(r.clock) {
+				t.Fatalf("acquire %s = %+v, %v", holder, hold, err)
+			}
+		}
+	})
+
+	t.Run("the recheck before start sees a withdrawn approval", func(t *testing.T) {
+		r := newProbeRig(t)
+		id := enroll(r, domain.AntigravityCallReview)
+		home := ward.ReviewHome{EnrollmentID: id, Generation: 1, Volume: "agy-main-home"}
+		taken, err := acquire(r, home, "agy-main", "review-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		recheck := func() (domain.AuthStoreReadHold, error) {
+			return r.adapters.Leaser.GetCLIHeldHomeRead(ctx, home, "agy-main", domain.AntigravityCallReview, "review-1")
+		}
+		if hold, err := recheck(); err != nil || !hold.AcquiredAt.Equal(taken.AcquiredAt) {
+			t.Fatalf("recheck under the approval = %+v, %v", hold, err)
+		}
+		if err := r.st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+			_, err := tx.EndAntigravityCallApproval(ctx, id, r.clock)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := recheck(); !errors.Is(err, domain.ErrAntigravityCallNotApproved) {
+			t.Fatalf("recheck after the withdrawal = %v, want %v", err, domain.ErrAntigravityCallNotApproved)
+		}
+	})
+
+	for _, tc := range []struct {
+		name    string
+		arrange func(*probeRig, *ward.ReviewHome, *domain.AuthIdentityID)
+		want    error
+	}{
+		{"the call is not approved", func(r *probeRig, h *ward.ReviewHome, _ *domain.AuthIdentityID) {
+			h.EnrollmentID = enroll(r, domain.AntigravityCallModelList)
+		}, domain.ErrAntigravityCallNotApproved},
+		{"a re-sign-in withdrew the approval", func(r *probeRig, h *ward.ReviewHome, _ *domain.AuthIdentityID) {
+			h.EnrollmentID = enroll(r, domain.AntigravityCallReview)
+			if _, _, _, err := r.adapters.Claude.BeginReSignIn(
+				ctx, h.EnrollmentID, "re-sign-in", r.clock, r.clock.Add(time.Minute),
+			); err != nil {
+				t.Fatal(err)
+			}
+		}, domain.ErrAntigravityCallNotApproved},
+		{"admission recorded another generation", func(r *probeRig, h *ward.ReviewHome, _ *domain.AuthIdentityID) {
+			h.EnrollmentID = enroll(r, domain.AntigravityCallReview)
+			h.Generation = 2
+		}, ward.ErrCLIHeldHomeMoved},
+		{"admission recorded another home", func(r *probeRig, h *ward.ReviewHome, _ *domain.AuthIdentityID) {
+			h.EnrollmentID = enroll(r, domain.AntigravityCallReview)
+			h.Volume = "agy-other-home"
+		}, ward.ErrCLIHeldHomeMoved},
+		{"another identity", func(r *probeRig, h *ward.ReviewHome, identity *domain.AuthIdentityID) {
+			h.EnrollmentID = enroll(r, domain.AntigravityCallReview)
+			*identity = "agy-other"
+		}, domain.ErrEnrollmentPairing},
+		{"a sign-in holds the home", func(r *probeRig, h *ward.ReviewHome, _ *domain.AuthIdentityID) {
+			h.EnrollmentID = enroll(r, domain.AntigravityCallReview)
+			if _, err := r.adapters.Leaser.Acquire(ctx, "agy-main", "sign-in", r.clock, r.clock.Add(time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+		}, ward.ErrCLIHeldHomeSigningIn},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newProbeRig(t)
+			home := ward.ReviewHome{Generation: 1, Volume: "agy-main-home"}
+			identity := domain.AuthIdentityID("agy-main")
+			tc.arrange(r, &home, &identity)
+			if _, err := acquire(r, home, identity, "review-1"); !errors.Is(err, tc.want) {
+				t.Fatalf("acquire = %v, want %v", err, tc.want)
+			}
+			if hold, err := r.adapters.Leaser.GetRead(ctx, "agy-main", "review-1"); err == nil {
+				t.Errorf("a refused launch left read hold %+v", hold)
+			}
+		})
+	}
+}

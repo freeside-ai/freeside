@@ -156,6 +156,8 @@ func (claudeReviewProvider) newCredentialStrategy(*CodexReviewLifecycle) credent
 	return claudeCredentialStrategy{}
 }
 
+func (claudeReviewProvider) credentialDelivery() reviewCredentialDelivery { return deliverSnapshot }
+
 // inspectClaudeSetupToken derives the container-facing setup token from the host
 // snapshot body. It trims exactly one trailing newline (the shape a keychain or
 // file export commonly carries), then requires a non-empty, control-character-

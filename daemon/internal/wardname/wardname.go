@@ -87,10 +87,11 @@ const (
 // Antigravity guest roles: the guests that run the Antigravity CLI against
 // its own sign-in home, one per job, under a fresh owner slice.
 const (
-	AgySignIn = "sign-in"
-	AgyCheck  = "check"
-	AgyTier   = "tier"
-	AgyTrust  = "trust"
+	AgySignIn   = "sign-in"
+	AgyCheck    = "check"
+	AgyTier     = "tier"
+	AgyTrust    = "trust"
+	AgySettings = "settings"
 )
 
 // Name is a role's runtime name under prefix and id.
@@ -206,7 +207,7 @@ func RigShapes() []Shape {
 		{Prefix: LineupProbePrefix, RunID: ownerSlice, BareContainer: true, Networks: []string{Egress}},
 		{
 			Prefix: AntigravityGuestPrefix, RunID: ownerSlice,
-			Containers: []string{AgySignIn, AgyCheck, AgyTier, AgyTrust},
+			Containers: []string{AgySignIn, AgyCheck, AgyTier, AgyTrust, AgySettings},
 			Networks:   []string{Egress},
 		},
 	}

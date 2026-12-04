@@ -42,17 +42,11 @@ const (
 	// Apple container 1.1.0 rejects single-file bind sources (#591), and volumes
 	// are ward's one live-proven read-only delivery transport. The two entries
 	// carry fixed basenames on the volume regardless of their host source names.
-	codexReviewSnapshotTarget      = "/var/lib/freeside/codex-snapshot"
-	codexReviewSnapshotAuthName    = "auth.json"
-	codexReviewSnapshotInstrName   = "AGENTS.md"
-	codexReviewSnapshotAuthSource  = codexReviewSnapshotTarget + "/" + codexReviewSnapshotAuthName
-	codexReviewSnapshotInstrSource = codexReviewSnapshotTarget + "/" + codexReviewSnapshotInstrName
-	// codexReviewSnapshotSeedTarget is the read-write mount where the networkless
-	// seeder places the two admitted files onto the fresh snapshot volume, and
-	// codexReviewSnapshotObserverTarget is where the separate read-only observer
-	// proves exactly those two files landed. The seed and observe roles use
-	// distinct VMs and distinct targets for the same reason the workspace seeder
-	// and observer do: the writer must never vouch for its own write.
+	codexReviewSnapshotTarget         = "/var/lib/freeside/codex-snapshot"
+	codexReviewSnapshotAuthName       = "auth.json"
+	codexReviewSnapshotInstrName      = "AGENTS.md"
+	codexReviewSnapshotAuthSource     = codexReviewSnapshotTarget + "/" + codexReviewSnapshotAuthName
+	codexReviewSnapshotInstrSource    = codexReviewSnapshotTarget + "/" + codexReviewSnapshotInstrName
 	codexReviewSnapshotSeedTarget     = "/freeside-codex-snapshot-seed"
 	codexReviewSnapshotObserverTarget = "/freeside-codex-snapshot"
 	codexReviewSnapshotProofPath      = "/freeside-codex-snapshot-proof.txt"
@@ -145,14 +139,17 @@ const (
 	// static OAuth token with no host-side refresh and no access-token expiry.
 	// The type keeps its Codex-era name until the de-Codexing rename (#874).
 	CodexAuthSetupToken CodexAuthMode = "setup_token"
+	CodexAuthCLIHeld    CodexAuthMode = "cli_held"
 )
 
 // AllCodexAuthModes is the single registration point for review auth modes.
-var AllCodexAuthModes = []CodexAuthMode{CodexAuthSubscription, CodexAuthAPIKey, CodexAuthSetupToken}
+var AllCodexAuthModes = []CodexAuthMode{
+	CodexAuthSubscription, CodexAuthAPIKey, CodexAuthSetupToken, CodexAuthCLIHeld,
+}
 
 func (m CodexAuthMode) valid() bool {
 	switch m {
-	case CodexAuthSubscription, CodexAuthAPIKey, CodexAuthSetupToken:
+	case CodexAuthSubscription, CodexAuthAPIKey, CodexAuthSetupToken, CodexAuthCLIHeld:
 		return true
 	default:
 		return false
@@ -167,6 +164,8 @@ func (m CodexAuthMode) providerEndpoints() []string {
 		return []string{"api.openai.com:443"}
 	case CodexAuthSetupToken:
 		return []string{"api.anthropic.com:443"}
+	case CodexAuthCLIHeld:
+		return slices.Clone(antigravityEgressHosts)
 	}
 	return nil
 }
@@ -200,6 +199,7 @@ type CodexReviewConfig struct {
 	// VolumeLifecycleLeaser holds exclusive attachment authority for the
 	// workspace and .agents shadow through an atomic transfer into Start.
 	VolumeLifecycleLeaser CodexReviewVolumeLifecycleLeaser
+	CLIHeldHome           CLIHeldHomeGate
 }
 
 // CodexReviewVolumeLifecycleLeaser is the deployment/runtime seam that owns
@@ -329,12 +329,6 @@ func (o CodexReviewShadowObservation) verifyFresh(fresh CodexReviewShadowObserva
 	return nil
 }
 
-// CodexReviewSnapshotObservation is opaque evidence from a pinned, networkless,
-// read-only observer that the ward-owned snapshot volume holds exactly the two
-// admitted files (auth.json and AGENTS.md), both regular and unsymlinked, and
-// carries their sha256 digests. Callers cannot construct it by copying identity
-// or digest strings into a request; BuildCodexReviewAgentSpec ties the recorded
-// digests back to the bytes admission re-read from the host.
 type CodexReviewSnapshotObservation struct {
 	volume              string
 	fingerprint         string
@@ -346,7 +340,7 @@ type CodexReviewSnapshotObservation struct {
 
 func (o CodexReviewSnapshotObservation) valid() bool {
 	return o.volume != "" && cliSafe(o.volume) && o.fingerprint != "" && o.observerFingerprint != "" &&
-		contentaddr.Valid(o.authDigest) && contentaddr.Valid(o.instructionDigest) &&
+		(o.authDigest == "" || contentaddr.Valid(o.authDigest)) && contentaddr.Valid(o.instructionDigest) &&
 		digestPinnedImagePattern.MatchString(o.observerImage)
 }
 
@@ -410,6 +404,7 @@ type CodexReviewSpec struct {
 	AuthIdentityID       domain.AuthIdentityID
 	AuthSnapshot         string
 	Credential           *ReviewCredential
+	Home                 *ReviewHome
 	Instructions         VendorInstructions
 	InstructionFile      string
 	InstructionBinding   exec.ReviewInstructionBinding
@@ -426,9 +421,6 @@ type CodexReviewSpec struct {
 	// authorizes cleanup.
 	AgentsShadow CodexReviewShadowObservation
 
-	// Snapshot is the runtime-backed observation of the ward-owned read-only
-	// volume that delivers exactly the two admitted files (auth.json, AGENTS.md)
-	// to the review container. Its digests are tied to the admitted bodies.
 	Snapshot CodexReviewSnapshotObservation
 
 	// Inputs are the operator files the reviewer reads at
@@ -516,6 +508,18 @@ type CodexReviewJournalBinding struct {
 	InputsObserverFingerprint         string `json:"inputs_observer_fingerprint,omitempty"`
 	InputsPreStartObserverFingerprint string `json:"inputs_pre_start_observer_fingerprint,omitempty"`
 	InputsReadOnly                    bool   `json:"inputs_read_only,omitempty"`
+
+	HomeEnrollmentID domain.ClientEnrollmentID `json:"home_enrollment_id,omitempty"`
+	HomeGeneration   int                       `json:"home_generation,omitempty"`
+	HomeVolume       string                    `json:"home_volume,omitempty"`
+	HomeReadOnly     bool                      `json:"home_read_only,omitempty"`
+}
+
+func (b CodexReviewJournalBinding) reviewHome() *ReviewHome {
+	if b.HomeVolume == "" {
+		return nil
+	}
+	return &ReviewHome{EnrollmentID: b.HomeEnrollmentID, Generation: b.HomeGeneration, Volume: b.HomeVolume}
 }
 
 // BuildCodexReviewShadowObserverSpec returns the exact networkless helper
@@ -611,11 +615,6 @@ func ObserveCodexReviewShadow(
 	}, nil
 }
 
-// BuildCodexReviewSnapshotObserverSpec returns the pinned, networkless,
-// read-only observer whose proof establishes that the snapshot volume holds
-// exactly the two admitted files and reports their sha256 digests. It is a
-// topology constructor for conformance tests; CodexReviewLifecycle.CodexReview owns the safe
-// runtime lifecycle.
 func BuildCodexReviewSnapshotObserverSpec(
 	cfg CodexReviewConfig,
 	runID, volume string,
@@ -724,7 +723,9 @@ func observeReviewSnapshot(
 	observerFingerprint := codexReviewObserverFingerprint(
 		observerCreationFingerprint, observerOwnershipLabel,
 	)
-	authDigest, instructionDigest, err := parseCodexReviewSnapshotProof(proof, observerOwnershipLabel.Value)
+	authDigest, instructionDigest, err := parseCodexReviewSnapshotProof(
+		proof, observerOwnershipLabel.Value, provider.snapshotCredentialName() != "",
+	)
 	if err != nil {
 		return CodexReviewSnapshotObservation{}, err
 	}
@@ -735,23 +736,19 @@ func observeReviewSnapshot(
 	}, nil
 }
 
-// snapshotEntriesListing renders the exact `find . ! -name . | sort` listing a
-// snapshot volume must show for one provider's two credential and instruction
-// basenames. The observer and seeder gate on this byte-for-byte, so the sort
-// must match the container's LC_ALL=C ordering (Go's default string sort is the
-// same C/byte order).
 func snapshotEntriesListing(credentialName, instructionName string) string {
+	if credentialName == "" {
+		return "./" + instructionName
+	}
 	entries := []string{"./" + credentialName, "./" + instructionName}
 	slices.Sort(entries)
 	return strings.Join(entries, "\n")
 }
 
-// codexReviewSnapshotObserverScript lists the snapshot volume and gates on it
-// holding exactly the provider's two files (Codex: {AGENTS.md, auth.json}) as
-// regular, unsymlinked files, then emits their sha256 digests. Any extra,
-// missing, non-regular, or symlinked entry leaves valid=invalid, which the
-// proof parser fails closed on.
 func codexReviewSnapshotObserverScript(nonce, targetPath, proofPath, credentialName, instructionName string) string {
+	if credentialName == "" {
+		return instructionOnlySnapshotObserverScript(nonce, targetPath, proofPath, instructionName)
+	}
 	target := shellQuote(targetPath)
 	auth := shellQuote(targetPath + "/" + credentialName)
 	instr := shellQuote(targetPath + "/" + instructionName)
@@ -768,10 +765,21 @@ func codexReviewSnapshotObserverScript(nonce, targetPath, proofPath, credentialN
 		shellQuote(nonce) + " \"$valid\" \"$authsum\" \"$instrsum\" > " + proof
 }
 
-// parseCodexReviewSnapshotProof validates the nonce-bound proof and returns the
-// two digests. It fails closed unless the observer proved exactly the two files
-// (valid=valid) and reported two well-formed sha256 digests.
-func parseCodexReviewSnapshotProof(proof []byte, nonce string) (string, string, error) {
+func instructionOnlySnapshotObserverScript(nonce, targetPath, proofPath, instructionName string) string {
+	target := shellQuote(targetPath)
+	instr := shellQuote(targetPath + "/" + instructionName)
+	proof := shellQuote(proofPath)
+	return "set -u; LC_ALL=C; export LC_ALL; valid=invalid; instrsum=; " +
+		"entries=\"$(cd " + target + " 2>/dev/null && find . ! -name . -print | sort)\"; " +
+		"if [ \"$entries\" = '" + snapshotEntriesListing("", instructionName) + "' ] && " +
+		"[ -f " + instr + " ] && [ ! -L " + instr + " ]; then " +
+		"instrsum=\"$(sha256sum " + instr + " | cut -d' ' -f1)\"; " +
+		"if [ -n \"$instrsum\" ]; then valid=valid; fi; fi; " +
+		"printf 'nonce=%s\\nvalid=%s\\ninstr=sha256:%s\\n' " +
+		shellQuote(nonce) + " \"$valid\" \"$instrsum\" > " + proof
+}
+
+func parseCodexReviewSnapshotProof(proof []byte, nonce string, wantAuth bool) (string, string, error) {
 	if len(proof) == 0 || len(proof) > maxBaseProofBytes {
 		return "", "", failf(CheckCredentialSeparation, "Codex review snapshot proof has an invalid size")
 	}
@@ -797,7 +805,7 @@ func parseCodexReviewSnapshotProof(proof []byte, nonce string) (string, string, 
 			}
 			valid = true
 		case "auth":
-			if authDigest != "" || !contentaddr.Valid(value) {
+			if !wantAuth || authDigest != "" || !contentaddr.Valid(value) {
 				return "", "", failf(CheckCredentialSeparation, "Codex review snapshot proof auth digest is invalid")
 			}
 			authDigest = value
@@ -808,19 +816,16 @@ func parseCodexReviewSnapshotProof(proof []byte, nonce string) (string, string, 
 			instructionDigest = value
 		}
 	}
-	if !sawNonce || !valid || authDigest == "" || instructionDigest == "" {
+	if !sawNonce || !valid || (authDigest == "") == wantAuth || instructionDigest == "" {
 		return "", "", failf(CheckCredentialSeparation, "Codex review snapshot proof is incomplete")
 	}
 	return authDigest, instructionDigest, nil
 }
 
-// codexReviewSnapshotSeederScript is the fixed, gate-authored command that a
-// networkless seeder runs in the pinned observer image: it waits for the host's
-// completion sentinel, refuses a staged tree that is not exactly the two files,
-// clears the volume's filesystem lost+found, and copies the two files onto the
-// read-write-mounted snapshot volume. A separate read-only observer, in its own
-// VM, is the proof; this writer never vouches for its own write.
 func codexReviewSnapshotSeederScript(cfg Config, volumeTarget, credentialName, instructionName string) string {
+	if credentialName == "" {
+		return instructionOnlySnapshotSeederScript(cfg, volumeTarget, instructionName)
+	}
 	ready := shellQuote(path.Join(cfg.SeedReadyDir, seedReadyFile))
 	stage := shellQuote(cfg.SeedStageDir)
 	stageAuth := shellQuote(cfg.SeedStageDir + "/" + credentialName)
@@ -839,6 +844,24 @@ func codexReviewSnapshotSeederScript(cfg Config, volumeTarget, credentialName, i
 		"if [ ! -f " + stageInstr + " ] || [ -L " + stageInstr + " ]; then exit 94; fi; " +
 		"rm -rf " + lostFound + "; " +
 		"cp " + stageAuth + " " + volAuth + "; " +
+		"cp " + stageInstr + " " + volInstr + "; sync"
+}
+
+func instructionOnlySnapshotSeederScript(cfg Config, volumeTarget, instructionName string) string {
+	ready := shellQuote(path.Join(cfg.SeedReadyDir, seedReadyFile))
+	stage := shellQuote(cfg.SeedStageDir)
+	stageInstr := shellQuote(cfg.SeedStageDir + "/" + instructionName)
+	volInstr := shellQuote(volumeTarget + "/" + instructionName)
+	lostFound := shellQuote(volumeTarget + "/" + lostFoundDir)
+	ticks := seederScriptTicks(cfg)
+	return "set -eu; i=0; " +
+		"while [ ! -f " + ready + " ]; do " +
+		"i=$((i+1)); if [ \"$i\" -gt " + fmt.Sprintf("%d", ticks) + " ]; then exit 91; fi; " +
+		"sleep 1; done; " +
+		"staged=\"$(cd " + stage + " && find . ! -name . -print | sort)\"; " +
+		"if [ \"$staged\" != '" + snapshotEntriesListing("", instructionName) + "' ]; then exit 92; fi; " +
+		"if [ ! -f " + stageInstr + " ] || [ -L " + stageInstr + " ]; then exit 94; fi; " +
+		"rm -rf " + lostFound + "; " +
 		"cp " + stageInstr + " " + volInstr + "; sync"
 }
 
@@ -1054,11 +1077,9 @@ func buildReviewAgentSpec(
 	if err := validateCodexReviewRequest(provider, cfg, req); err != nil {
 		return ContainerSpec{}, CodexReviewJournalBinding{}, err
 	}
-	authPath, hostAuthBody, err := readReviewAuth(cfg.InputRoot, req.AuthSnapshot, req.Credential)
-	if err != nil {
-		return ContainerSpec{}, CodexReviewJournalBinding{}, fmt.Errorf("%w: auth snapshot: %w", ErrInvalidCodexReviewSpec, err)
-	}
-	authBody, accessExpiry, err := provider.inspectAgentAuthSnapshot(req.AuthMode, hostAuthBody)
+	authPath, authBody, accessExpiry, err := admittedReviewAuth(
+		provider, cfg.InputRoot, req.AuthMode, req.AuthSnapshot, req.Credential,
+	)
 	if err != nil {
 		return ContainerSpec{}, CodexReviewJournalBinding{}, fmt.Errorf("%w: auth snapshot: %w", ErrInvalidCodexReviewSpec, err)
 	}
@@ -1082,19 +1103,14 @@ func buildReviewAgentSpec(
 			ErrInvalidCodexReviewSpec,
 		)
 	}
-	if authPath == instructionPath {
+	if authPath != "" && authPath == instructionPath {
 		return ContainerSpec{}, CodexReviewJournalBinding{}, fmt.Errorf(
 			"%w: auth and instruction snapshots must be distinct files",
 			ErrInvalidCodexReviewSpec,
 		)
 	}
 
-	// The two admitted bodies are delivered on one ward-owned read-only volume.
-	// The snapshot observation proves that volume already holds exactly these two
-	// files; tie its per-file digests to the bytes admission just re-read so a
-	// seeded volume that diverged from the admitted body cannot start.
-	authSum := sha256.Sum256(authBody)
-	wantAuthDigest := contentaddr.Format(authSum[:])
+	wantAuthDigest := reviewAuthDigest(provider, authBody)
 	instructionSum := sha256.Sum256(instructionBody)
 	wantInstructionDigest := contentaddr.Format(instructionSum[:])
 	if req.Snapshot.authDigest != wantAuthDigest || req.Snapshot.instructionDigest != wantInstructionDigest {
@@ -1122,6 +1138,11 @@ func buildReviewAgentSpec(
 	if len(req.Inputs) > 0 {
 		mounts = append(mounts, Mount{
 			Type: MountVolume, Source: req.InputVolume.volume, Target: InputFilesTarget, ReadOnly: true,
+		})
+	}
+	if req.Home != nil {
+		mounts = append(mounts, Mount{
+			Type: MountVolume, Source: req.Home.Volume, Target: provider.homeTarget(), ReadOnly: true,
 		})
 	}
 	spec := ContainerSpec{
@@ -1157,7 +1178,7 @@ func buildReviewAgentSpec(
 		AuthSnapshotDigest:              wantAuthDigest,
 		AccessTokenExpiresAt:            accessExpiry,
 		AuthReadOnly:                    true,
-		AuthStoreMutationLeaseRequired:  true,
+		AuthStoreMutationLeaseRequired:  req.Home == nil,
 		InstructionDigest:               req.Instructions.Digest,
 		InstructionCompositionVersion:   req.InstructionBinding.CompositionVersion,
 		HostInstructionDigest:           cloneOptionalDigest(req.InstructionBinding.HostDigest),
@@ -1183,7 +1204,7 @@ func buildReviewAgentSpec(
 		ProviderNetworkGateway:          req.Network.gateway,
 		ProviderNetworkSubnet:           req.Network.subnet,
 		ProviderProxyAuthority:          req.Network.proxyAuthority,
-		RefreshEndpointReachable:        false,
+		RefreshEndpointReachable:        req.Home != nil,
 		PublicationCredentials:          false,
 		LauncherEnvironmentDigest:       digestEnvironment(env),
 		CommandDigest:                   digestStrings(command),
@@ -1197,6 +1218,12 @@ func buildReviewAgentSpec(
 		binding.InputsObserverImage = req.InputVolume.observerImage
 		binding.InputsObserverFingerprint = req.InputVolume.observerFingerprint
 		binding.InputsReadOnly = true
+	}
+	if req.Home != nil {
+		binding.HomeEnrollmentID = req.Home.EnrollmentID
+		binding.HomeGeneration = req.Home.Generation
+		binding.HomeVolume = req.Home.Volume
+		binding.HomeReadOnly = true
 	}
 	if err := validateReviewAgentSpec(provider, cfg, req, spec, binding); err != nil {
 		return ContainerSpec{}, CodexReviewJournalBinding{}, err
@@ -1227,10 +1254,13 @@ func (b CodexReviewJournalBinding) validate(
 	if b.TopologyVersion != provider.topologyVersion() ||
 		!runIDPattern.MatchString(b.RunID) ||
 		b.Boundary != CodexReviewFreshStart || !b.FreshContext || b.ContinuityMounted ||
-		!b.WorkspaceReadOnly || !b.AuthReadOnly || !b.AuthStoreMutationLeaseRequired ||
+		!b.WorkspaceReadOnly || !b.AuthReadOnly ||
 		!b.InstructionReadOnly || !b.SnapshotReadOnly || !b.AgentsShadowReadOnly ||
-		b.RefreshEndpointReachable || b.PublicationCredentials {
+		b.PublicationCredentials {
 		return errors.New("codex review journal posture is invalid")
+	}
+	if err := b.validateCredentialPosture(provider); err != nil {
+		return err
 	}
 	if !runIDPattern.MatchString(b.WorkspaceSourceRunID) ||
 		b.WorkspaceVolume == "" || !cliSafe(b.WorkspaceVolume) || !cleanAbs(b.WorkspaceTarget) ||
@@ -1254,8 +1284,7 @@ func (b CodexReviewJournalBinding) validate(
 			b.WorkspacePreStartObserverFingerprint == b.WorkspaceObserverFingerprint) {
 		return errors.New("codex review journal omits distinct pre-start workspace evidence")
 	}
-	if !b.AuthMode.valid() || b.AuthIdentityID == "" ||
-		!contentaddr.Valid(b.AuthSnapshotDigest) || b.instructionBinding().Validate() != nil {
+	if !b.AuthMode.valid() || b.AuthIdentityID == "" || b.instructionBinding().Validate() != nil {
 		return errors.New("codex review journal credential or instruction binding is invalid")
 	}
 	if b.AuthMode == CodexAuthSubscription && b.AccessTokenExpiresAt == nil {
@@ -1305,6 +1334,27 @@ func (b CodexReviewJournalBinding) validate(
 		return errors.New("codex review journal egress, environment, or command binding is invalid")
 	}
 	return nil
+}
+
+func (b CodexReviewJournalBinding) validateCredentialPosture(provider reviewProvider) error {
+	switch provider.credentialDelivery() {
+	case deliverSnapshot:
+		if b.AuthMode == CodexAuthCLIHeld || !b.AuthStoreMutationLeaseRequired || b.RefreshEndpointReachable ||
+			!contentaddr.Valid(b.AuthSnapshotDigest) || b.HomeEnrollmentID != "" || b.HomeGeneration != 0 ||
+			b.HomeVolume != "" || b.HomeReadOnly {
+			return errors.New("codex review journal credential posture is invalid")
+		}
+		return nil
+	case deliverCLIHeldHome:
+		home := b.reviewHome()
+		if b.AuthMode != CodexAuthCLIHeld || b.AuthStoreMutationLeaseRequired || !b.RefreshEndpointReachable ||
+			b.AuthSnapshotDigest != "" || b.AccessTokenExpiresAt != nil || home == nil || home.validate() != nil ||
+			!b.HomeReadOnly {
+			return errors.New("codex review journal CLI-held home posture is invalid")
+		}
+		return nil
+	}
+	return errors.New("codex review provider names no credential delivery")
 }
 
 // validateInputs holds the input fields to all or none. A binding that has
@@ -1400,6 +1450,9 @@ func validateCodexReviewRequest(provider reviewProvider, cfg CodexReviewConfig, 
 		return fmt.Errorf("%w: provider_only endpoints do not exactly match auth mode", ErrInvalidCodexReviewSpec)
 	case slices.Contains(cfg.ProviderEndpoints, "auth.openai.com:443"):
 		return fmt.Errorf("%w: refresh endpoint is forbidden in the review profile", ErrInvalidCodexReviewSpec)
+	}
+	if err := checkReviewCredentialSource(provider, req.AuthMode, req.AuthSnapshot, req.Credential, req.Home); err != nil {
+		return err
 	}
 	if _, err := proxyAddress(cfg.ProxyURL); err != nil {
 		return fmt.Errorf("%w: ProxyURL is invalid", ErrInvalidCodexReviewSpec)
@@ -1663,6 +1716,8 @@ func inspectCodexHostAuth(
 		// (claudeReviewProvider.inspectAgentAuthSnapshot); it is never a Codex
 		// host-auth.json shape, so this Codex parser rejects it fail-closed.
 		return codexAuthFile{}, nil, errors.New("setup-token auth is not a Codex host-auth mode")
+	case CodexAuthCLIHeld:
+		return codexAuthFile{}, nil, errors.New("CLI-held auth is not a Codex host-auth mode")
 	}
 	return codexAuthFile{}, nil, errors.New("unsupported auth mode")
 }
@@ -2149,7 +2204,9 @@ func validateReviewAgentSpec(
 	if err := validateCodexReviewRequest(provider, cfg, req); err != nil {
 		return err
 	}
-	_, hostAuthBody, err := readReviewAuth(cfg.InputRoot, req.AuthSnapshot, req.Credential)
+	_, authBody, expires, err := admittedReviewAuth(
+		provider, cfg.InputRoot, req.AuthMode, req.AuthSnapshot, req.Credential,
+	)
 	if err != nil {
 		return failf(CheckCredentialSeparation, "Codex review auth snapshot changed after admission")
 	}
@@ -2159,15 +2216,10 @@ func validateReviewAgentSpec(
 	if err != nil || !bytes.Equal(instructionBody, req.Instructions.Body) {
 		return failf(CheckControlPlaneIsolation, "Codex review instruction snapshot changed after admission")
 	}
-	authBody, expires, err := provider.inspectAgentAuthSnapshot(req.AuthMode, hostAuthBody)
-	if err != nil {
-		return failf(CheckCredentialSeparation, "Codex review auth snapshot changed after admission")
-	}
 	if expires != nil && expires.Sub(cfg.Now()) < cfg.AccessTokenLifetimeFloor {
 		return failf(CheckCredentialSeparation, "Codex review access token fell below its lifetime floor")
 	}
-	authSum := sha256.Sum256(authBody)
-	wantAuthDigest := contentaddr.Format(authSum[:])
+	wantAuthDigest := reviewAuthDigest(provider, authBody)
 	instructionSum := sha256.Sum256(instructionBody)
 	wantInstructionDigest := contentaddr.Format(instructionSum[:])
 	// Re-tie the snapshot observation's per-file digests to the bytes admission
@@ -2189,15 +2241,24 @@ func validateReviewAgentSpec(
 		return failf(CheckControlPlaneIsolation, "Codex review environment is malformed or duplicates a key")
 	}
 	wantTargets := codexAgentsShadowTargets(cfg.WorkspaceTarget, req.Workspace.agentsEntry)
-	inputMounts := 0
+	inputMounts, homeMounts := 0, 0
 	if len(req.Inputs) > 0 {
 		inputMounts = 1
 	}
-	if len(spec.Mounts) != 2+len(wantTargets)+inputMounts {
+	if req.Home != nil {
+		homeMounts = 1
+	}
+	if len(spec.Mounts) != 2+len(wantTargets)+inputMounts+homeMounts {
 		return failf(CheckControlPlaneIsolation, "Codex review carries an unexpected mount count")
 	}
-	if inputMounts == 1 {
+	if homeMounts == 1 {
 		m := spec.Mounts[len(spec.Mounts)-1]
+		if m.Type != MountVolume || m.Source != req.Home.Volume || m.Target != provider.homeTarget() || !m.ReadOnly {
+			return failf(CheckCredentialSeparation, "Codex review home is not the admitted read-only mount")
+		}
+	}
+	if inputMounts == 1 {
+		m := spec.Mounts[len(spec.Mounts)-1-homeMounts]
 		if m.Type != MountVolume || m.Source != req.InputVolume.volume || m.Target != InputFilesTarget || !m.ReadOnly {
 			return failf(CheckControlPlaneIsolation, "Codex review input volume is not the admitted read-only mount")
 		}
@@ -2233,9 +2294,10 @@ func validateReviewAgentSpec(
 		binding.WorkspaceObserverImage != req.Workspace.observerImage ||
 		binding.WorkspaceObserverFingerprint != req.Workspace.observerFingerprint ||
 		binding.WorkspacePreStartObserverFingerprint != "" ||
-		!binding.WorkspaceReadOnly || !binding.AuthReadOnly || !binding.AuthStoreMutationLeaseRequired ||
+		!binding.WorkspaceReadOnly || !binding.AuthReadOnly || binding.AuthStoreMutationLeaseRequired != (req.Home == nil) ||
 		!binding.InstructionReadOnly ||
-		!binding.AgentsShadowReadOnly || binding.RefreshEndpointReachable || binding.PublicationCredentials ||
+		!binding.AgentsShadowReadOnly || binding.RefreshEndpointReachable != (req.Home != nil) ||
+		binding.PublicationCredentials ||
 		binding.HomeTarget != provider.homeTarget() || binding.CodexHomeTarget != provider.configHomeTarget() ||
 		binding.AuthMode != req.AuthMode || binding.AuthIdentityID != req.AuthIdentityID ||
 		binding.AuthSnapshotDigest != wantAuthDigest || !sameOptionalTime(binding.AccessTokenExpiresAt, expires) ||
@@ -2264,7 +2326,8 @@ func validateReviewAgentSpec(
 		binding.CommandDigest != digestStrings(wantCommand) ||
 		binding.ConfigurationDigest != req.ConfigurationDigest ||
 		!reviewInputsBindingMatches(binding, req) ||
-		!contentaddr.Valid(binding.AuthSnapshotDigest) || !contentaddr.Valid(string(binding.InstructionDigest)) {
+		!sameReviewHome(binding.reviewHome(), req.Home) || binding.HomeReadOnly != (req.Home != nil) ||
+		!contentaddr.Valid(string(binding.InstructionDigest)) {
 		return failf(CheckControlPlaneIsolation, "Codex review journal binding diverged from the admitted topology")
 	}
 	return nil
@@ -2283,6 +2346,24 @@ func reviewInputsBindingMatches(binding CodexReviewJournalBinding, req CodexRevi
 		binding.InputsObserverImage == req.InputVolume.observerImage &&
 		binding.InputsObserverFingerprint == req.InputVolume.observerFingerprint &&
 		binding.InputsPreStartObserverFingerprint == "" && binding.InputsReadOnly
+}
+
+func reviewAuthDigest(provider reviewProvider, authBody []byte) string {
+	switch provider.credentialDelivery() {
+	case deliverSnapshot:
+		sum := sha256.Sum256(authBody)
+		return contentaddr.Format(sum[:])
+	case deliverCLIHeldHome:
+		return ""
+	}
+	return "invalid"
+}
+
+func sameReviewHome(a, b *ReviewHome) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 func sameOptionalTime(a, b *time.Time) bool {

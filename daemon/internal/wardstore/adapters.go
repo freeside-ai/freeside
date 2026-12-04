@@ -1288,6 +1288,81 @@ func (a *Leaser) AcquireRead(
 	return hold, nil
 }
 
+var _ ward.CLIHeldHomeGate = (*Leaser)(nil)
+
+func (a *Leaser) AcquireCLIHeldHomeRead(
+	ctx context.Context,
+	home ward.ReviewHome,
+	identity domain.AuthIdentityID,
+	kind domain.AntigravityCallKind,
+	holder domain.InvocationID,
+	now, expiresAt time.Time,
+) (domain.AuthStoreReadHold, error) {
+	var hold domain.AuthStoreReadHold
+	err := a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		if err := checkCLIHeldHome(ctx, &tx.ReadTx, home, identity, kind); err != nil {
+			return err
+		}
+		var err error
+		hold, err = tx.AcquireAuthStoreReadHold(ctx, identity, holder, now, expiresAt)
+		var held *store.LeaseHeldError
+		if errors.As(err, &held) {
+			return fmt.Errorf("%w: %w", ward.ErrCLIHeldHomeSigningIn, err)
+		}
+		return err
+	})
+	if err != nil {
+		return domain.AuthStoreReadHold{}, err
+	}
+	return hold, nil
+}
+
+func (a *Leaser) GetCLIHeldHomeRead(
+	ctx context.Context,
+	home ward.ReviewHome,
+	identity domain.AuthIdentityID,
+	kind domain.AntigravityCallKind,
+	holder domain.InvocationID,
+) (domain.AuthStoreReadHold, error) {
+	var hold domain.AuthStoreReadHold
+	err := a.store.Read(ctx, func(tx *store.ReadTx) error {
+		if err := checkCLIHeldHome(ctx, tx, home, identity, kind); err != nil {
+			return err
+		}
+		var err error
+		hold, err = tx.GetAuthStoreReadHold(ctx, identity, holder)
+		return err
+	})
+	if err != nil {
+		return domain.AuthStoreReadHold{}, err
+	}
+	return hold, nil
+}
+
+func checkCLIHeldHome(
+	ctx context.Context, tx *store.ReadTx, home ward.ReviewHome, identity domain.AuthIdentityID,
+	kind domain.AntigravityCallKind,
+) error {
+	current, err := tx.AntigravityCallApproved(ctx, home.EnrollmentID, kind)
+	if err != nil {
+		return err
+	}
+	if current.Ordinal != home.Generation || current.AuthStoreVolume != home.Volume {
+		return fmt.Errorf("%w: enrollment %s is at generation %d on %q, admission recorded %d on %q",
+			ward.ErrCLIHeldHomeMoved, home.EnrollmentID, current.Ordinal, current.AuthStoreVolume,
+			home.Generation, home.Volume)
+	}
+	enrollment, err := tx.GetClientEnrollment(ctx, home.EnrollmentID)
+	if err != nil {
+		return err
+	}
+	if enrollment.AuthIdentityID != identity {
+		return fmt.Errorf("enrollment %s belongs to identity %q, not %q: %w",
+			home.EnrollmentID, enrollment.AuthIdentityID, identity, domain.ErrEnrollmentPairing)
+	}
+	return nil
+}
+
 // GetRead reconstructs holder's current read hold row.
 func (a *Leaser) GetRead(
 	ctx context.Context, id domain.AuthIdentityID, holder domain.InvocationID,

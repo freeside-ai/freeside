@@ -2039,6 +2039,8 @@ func (productionPreflightEnvironment) InspectDatabase(
 		case ward.CodexAuthAPIKey:
 			// An API key is read from the snapshot; no identity holds a store
 			// for it to inspect.
+		case ward.CodexAuthCLIHeld:
+			inspection.ReviewCredentialError = errors.New("preflight does not inspect a CLI-held review identity")
 		}
 		inspection.ProjectImage, inspection.ProjectImageFound, inspection.ProjectImageError = tx.GetProjectImageByRef(ctx, domain.ImageRef(cfg.AgentImage))
 		if inspection.ProjectImageError == nil {
