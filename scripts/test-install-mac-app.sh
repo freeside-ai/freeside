@@ -640,6 +640,10 @@ PLIST
 # STUB_SNAPSHOT_FAILS. undo-update records its arguments, refuses as a held
 # daemon lock for its first STUB_UNDO_LOCKED calls, then exits with
 # STUB_UNDO_RC and, on 0, deletes the checkpoint as freesided does.
+# execution records its arguments in execution-calls and, with
+# STUB_EXECUTION=running, records its step and answers with the next line of
+# $STUB_CASE_DIR/execution-statuses, repeating the last; a line reading fail
+# fails the call. Unset, it fails as a daemon without the route does.
 STUB_DAEMON=$TMP/freesided-stub
 cat >"$STUB_DAEMON" <<'STUB'
 #!/usr/bin/env bash
@@ -672,6 +676,21 @@ undo-update)
         echo "freesided undo-update: refused" >&2
     fi
     exit "$rc"
+    ;;
+execution)
+    printf '%s\n' "$*" >>"$STUB_CASE_DIR/execution-calls"
+    if [[ "${STUB_EXECUTION:-}" != running ]]; then
+        echo 'freesided: control call /execution-pause: 404 page not found' >&2
+        exit 1
+    fi
+    printf 'execution %s\n' "$2" >>"$STUB_CASE_DIR/install-steps"
+    calls=$(wc -l <"$STUB_CASE_DIR/execution-calls")
+    total=$(wc -l <"$STUB_CASE_DIR/execution-statuses")
+    ((calls <= total)) || calls=$total
+    answer=$(sed -n "${calls}p" "$STUB_CASE_DIR/execution-statuses")
+    [[ "$answer" != fail ]] || exit 1
+    printf '%s\n' "$answer"
+    exit 0
     ;;
 check-database)
     printf '%s\n' "$@" >"$STUB_CASE_DIR/check-database-args"
@@ -828,6 +847,7 @@ begin_case() {
     unset STUB_UNDO_RC
     unset STUB_APP_START_RC
     unset STUB_NEW_DAEMON_EXITS
+    unset STUB_EXECUTION
     unset FREESIDE_MAC_REOPEN_TIMEOUT
     unset RUN_STATE_ROOT
     echo "case: $CASE"
@@ -2622,6 +2642,101 @@ assert_contains "the previous update's new freesided reopened; removed its check
 assert_contains "the new freesided started and lifted the drain"
 assert_absent "$checkpoint_dir"
 assert_absent "$destination.install-superseded"
+
+# Installer success for a daemon that executed (#3999). The old daemon's
+# status is read before the drain request, the new one's once it has lifted
+# the drain, both with the tier's database.
+EXECUTES='{"pause":null,"readiness":{"ready":true,"drain":null,"blockers":[]},"executes":true,"restarting":false}'
+SERVES_ONLY='{"pause":null,"readiness":{"ready":true,"drain":null,"blockers":[]},"executes":false,"restarting":false}'
+execution_statuses() {
+    printf '%s\n' "$@" >"$CASE_DIR/execution-statuses"
+}
+
+begin_update_case "an update of an executing daemon whose new daemon executes succeeds" execution-kept
+export STUB_EXECUTION=running
+execution_statuses "$EXECUTES" "$EXECUTES"
+drain_statuses "$READY" "$LIFTED"
+run_built_installer
+assert_rc 0
+assert_contains "the running daemon executes; the new one must execute too"
+assert_contains "the new freesided started and lifted the drain; removed the checkpoint"
+assert_steps 'go build' 'execution status' 'drain request' 'drain status' 'defaults read' \
+    'defaults delete' pgrep snapshot 'defaults delete' "open $destination" 'drain status' \
+    'execution status'
+if [[ "$(cat "$CASE_DIR/execution-calls" 2>/dev/null)" == "$(printf 'execution status -db %s\n' "$prod_db" "$prod_db")" ]]; then
+    pass=$((pass + 1))
+else
+    report_failure "execution calls: $(cat "$CASE_DIR/execution-calls" 2>/dev/null), want two status reads of $prod_db"
+fi
+assert_app_is new
+assert_absent "$checkpoint_dir"
+assert_absent "$destination.install-superseded"
+
+# The new daemon lifted the drain but serves without executing, as after a
+# failed composition: it stays, nothing is restored, and the install fails.
+begin_update_case "an executing daemon replaced by one that doesn't execute fails" execution-lost
+export STUB_EXECUTION=running
+execution_statuses "$EXECUTES" "$SERVES_ONLY"
+drain_statuses "$READY" "$LIFTED"
+run_built_installer
+assert_rc 1
+assert_contains "it serves without
+  executing, and the daemon it replaced executed. Nothing was restored"
+assert_contains "execution status -db"
+assert_omits "removed the checkpoint and the previous app"
+assert_app_is new
+assert_absent "$checkpoint_dir"
+assert_absent "$destination.install-superseded"
+assert_absent "$CASE_DIR/undo-calls"
+
+# A new daemon whose status can't be read counts as not executing.
+begin_update_case "an unreadable new execution status fails the update" execution-unreadable
+export STUB_EXECUTION=running
+execution_statuses "$EXECUTES" fail
+drain_statuses "$READY" "$LIFTED"
+run_built_installer
+assert_rc 1
+assert_contains "it serves without
+  executing"
+assert_app_is new
+assert_absent "$checkpoint_dir"
+assert_absent "$CASE_DIR/undo-calls"
+
+# An old daemon that gave no execution status (a tier other than prod, or a
+# build without the route) is not compared: the update succeeds as before.
+begin_update_case "an old daemon with no execution status skips the check" execution-unknown
+drain_statuses "$READY" "$LIFTED"
+run_built_installer
+assert_rc 0
+assert_omits "the running daemon executes"
+if [[ "$(wc -l <"$CASE_DIR/execution-calls" 2>/dev/null | tr -d '[:space:]')" == 1 ]]; then
+    pass=$((pass + 1))
+else
+    report_failure "execution calls: $(cat "$CASE_DIR/execution-calls" 2>/dev/null), want only the old daemon's read"
+fi
+assert_app_is new
+assert_absent "$checkpoint_dir"
+
+# A first install that drained an executing daemon running elsewhere takes
+# no checkpoint, but its new daemon must execute too.
+begin_case "a first install replacing an executing daemon that doesn't execute fails" \
+    execution-lost-first-install
+destination=$CASE_DIR/Applications/Freeside.app
+export STUB_BUILD_SUCCEEDS=true
+export STUB_DRAIN=running
+export STUB_EXECUTION=running
+export FREESIDE_MAC_REOPEN_TIMEOUT=10
+execution_statuses "$EXECUTES" "$SERVES_ONLY"
+drain_statuses "$READY" "$LIFTED"
+run_built_installer
+assert_rc 1
+assert_contains "no update checkpoint: a first install has no previous app to restore"
+assert_contains "the new freesided serves without executing, and the daemon it
+  replaced executed"
+assert_omits "the new freesided is serving"
+assert_steps 'go build' 'execution status' 'drain request' 'drain status' 'defaults read' \
+    'defaults delete' pgrep 'defaults delete' 'new app daemon start' 'drain status' \
+    'execution status'
 
 # A checkpoint left before the swap never put the database at risk.
 begin_update_case "a checkpoint left before its swap is removed" undo-stale-checkpoint
