@@ -762,3 +762,17 @@ func TestUnitReportsADaemonClaim(t *testing.T) {
 		}
 	}
 }
+
+func TestUnitMemberClosedByAnOutsidersPullRequestIsUnknown(t *testing.T) {
+	fixture := newContractFixture()
+	fixture.issue(10, "Wave 8")
+	fixture.pullRequest(400, "feat/ten", canonicalRepository, 10)
+	fixture.openedBy("NONE", map[string]any{"__typename": "User", "login": "someone"})
+	snapshot := collectUnit(t, fixture, 10)
+	if got := unknownCodes(snapshot); got != "untrusted-pr-author(pull request #400)" {
+		t.Fatalf("unknowns = %s", got)
+	}
+	if member := unitMember(t, snapshot, 10); member.State != MemberUnknown || len(member.LegacyPullRequests) != 0 {
+		t.Fatalf("member = %#v", member)
+	}
+}

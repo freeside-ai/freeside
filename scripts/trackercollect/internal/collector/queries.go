@@ -57,6 +57,8 @@ const openPullRequestsQuery = `query OpenPullRequests($owner: String!, $name: St
       nodes {
         id databaseId number title state merged updatedAt headRefName baseRefName isDraft body
         headRepository { nameWithOwner }
+        authorAssociation
+        author { __typename login ... on Bot { databaseId } }
       }
       pageInfo { hasNextPage endCursor }
     }

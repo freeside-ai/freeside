@@ -93,9 +93,10 @@ type ContractUnit struct {
 	Claims        []ContractClaim `json:"claims"`
 	// LegacyPullRequests are the open PRs whose closing issues include the
 	// unit while no claim comment keeps it active.
-	LegacyPullRequests []int                 `json:"legacy_pull_requests"`
-	Reservations       []ContractReservation `json:"reservations"`
-	Stamp              ForgeStamp            `json:"stamp"`
+	LegacyPullRequests    []int                 `json:"legacy_pull_requests"`
+	Reservations          []ContractReservation `json:"reservations"`
+	Stamp                 ForgeStamp            `json:"stamp"`
+	UntrustedPullRequests []OpenPullRequest     `json:"-"`
 }
 
 type ContractClaim struct {
@@ -228,6 +229,7 @@ func CollectContracts(ctx context.Context, config ContractsConfig, runner QueryR
 		if err != nil {
 			return ContractsSnapshot{}, err
 		}
+		c.reportUntrustedPullRequests(unit)
 		unit.Trackers = append([]int{}, listedBy[issue.Number]...)
 		snapshot.Contracts = append(snapshot.Contracts, unit)
 		switch {
@@ -293,6 +295,13 @@ func (c *collector) countsMarker(marker MarkerComment) bool {
 	return false
 }
 
+func (c *collector) reportUntrustedPullRequests(unit ContractUnit) {
+	for _, pr := range unit.UntrustedPullRequests {
+		c.ambiguous("untrusted-pr-author", fmt.Sprintf("pull request #%d", pr.Number),
+			fmt.Sprintf("open PR closing issue #%d has author association %s, not OWNER, MEMBER, or COLLABORATOR, and is not the Freeside App; it is not counted as a claim", unit.Number, pr.AuthorAssociation))
+	}
+}
+
 const daemonTaskPrefix = "freeside-task-"
 
 func postedByApp(botID, appAccountID int64) bool {
@@ -301,6 +310,10 @@ func postedByApp(botID, appAccountID int64) bool {
 
 func daemonClaim(marker MarkerComment, appAccountID int64) bool {
 	return postedByApp(marker.AuthorBotID, appAccountID) && marker.Kind == "claim" && strings.HasPrefix(marker.Branch, daemonTaskPrefix)
+}
+
+func trustedPullRequestAuthor(pr OpenPullRequest, appAccountID int64) bool {
+	return trustedMarkerAuthor(pr.AuthorAssociation) || postedByApp(pr.AuthorBotID, appAccountID)
 }
 
 func trustedMarkerAuthor(association string) bool {
@@ -375,8 +388,13 @@ func deriveContractState(issue graphIssue, markers []MarkerComment, openPullRequ
 
 	closesUnit := make(map[int]bool)
 	for _, pr := range openPullRequests {
-		if pullRequestClosesIssue(pr, issue) {
+		if !pullRequestClosesIssue(pr, issue) {
+			continue
+		}
+		if trustedPullRequestAuthor(pr, appAccountID) {
 			closesUnit[pr.Number] = true
+		} else {
+			unit.UntrustedPullRequests = append(unit.UntrustedPullRequests, pr)
 		}
 	}
 	released := make(map[int64]bool)

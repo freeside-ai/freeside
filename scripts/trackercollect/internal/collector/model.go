@@ -134,16 +134,18 @@ type RepositoryIdentity struct {
 }
 
 type OpenPullRequest struct {
-	Number         int                `json:"number"`
-	Title          string             `json:"title"`
-	HeadRef        string             `json:"head_ref"`
-	BaseRef        string             `json:"base_ref"`
-	HeadRepository RepositoryIdentity `json:"head_repository"`
-	Draft          bool               `json:"draft"`
-	Body           string             `json:"body"`
-	ScopeLine      string             `json:"scope_line"`
-	Stamp          ForgeStamp         `json:"stamp"`
-	LinkedIssues   []LinkedIssueScope `json:"linked_issues"`
+	Number            int                `json:"number"`
+	Title             string             `json:"title"`
+	HeadRef           string             `json:"head_ref"`
+	BaseRef           string             `json:"base_ref"`
+	HeadRepository    RepositoryIdentity `json:"head_repository"`
+	Draft             bool               `json:"draft"`
+	Body              string             `json:"body"`
+	ScopeLine         string             `json:"scope_line"`
+	Stamp             ForgeStamp         `json:"stamp"`
+	LinkedIssues      []LinkedIssueScope `json:"linked_issues"`
+	AuthorAssociation string             `json:"-"`
+	AuthorBotID       int64              `json:"-"`
 }
 
 type LinkedIssueScope struct {

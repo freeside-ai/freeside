@@ -62,6 +62,7 @@ func (f *contractFixture) pullRequest(number int, branch, repository string, clo
 		"title": fmt.Sprintf("PR %d", number), "state": "OPEN", "merged": false,
 		"updatedAt": "2026-08-25T09:00:00Z", "headRefName": branch, "baseRefName": "main",
 		"isDraft": false, "body": "", "headRepository": map[string]any{"nameWithOwner": repository},
+		"authorAssociation": "MEMBER", "author": map[string]any{"__typename": "User", "login": "member"},
 	})
 	f.closing[number] = []map[string]any{}
 	for _, issue := range closes {
@@ -93,6 +94,12 @@ func (f *contractFixture) postedByBot(issue int, id int64) {
 func (f *contractFixture) daemonClaim(issue int, id int64, age time.Duration, task string) {
 	f.claim(issue, id, age, "freeside-task-"+task)
 	f.postedByBot(issue, testAppAccountID)
+}
+
+func (f *contractFixture) openedBy(association string, author map[string]any) {
+	latest := f.prs[len(f.prs)-1]
+	latest["authorAssociation"] = association
+	latest["author"] = author
 }
 
 // postedBy sets the author association of the issue's latest comment.
@@ -1027,5 +1034,42 @@ func TestContractDaemonClaim(t *testing.T) {
 		if unit := contractUnit(t, snapshot, 10); unit.State != ContractIdle || len(unit.Claims) != 0 || len(snapshot.Ambiguities) != 0 {
 			t.Fatalf("unit=%#v ambiguities=%#v", unit, snapshot.Ambiguities)
 		}
+	})
+}
+
+func TestContractClosingPullRequestCountsOnlyFromATrustedAuthor(t *testing.T) {
+	closedBy := func(association string, author map[string]any) *contractFixture {
+		fixture := newContractFixture()
+		fixture.issue(10, "Wave 8", contractLabel, contractActiveLabel)
+		fixture.issue(20, "Wave 8")
+		fixture.pullRequest(400, "feat/ten", canonicalRepository, 10)
+		fixture.openedBy(association, author)
+		return fixture
+	}
+	user := map[string]any{"__typename": "User", "login": "someone"}
+	t.Run("an outsider's PR is reported and not counted", func(t *testing.T) {
+		snapshot := runContractsWith(t, contractsConfig(""), closedBy("CONTRIBUTOR", user), 2)
+		onlyAmbiguity(t, snapshot.Ambiguities, "untrusted-pr-author", "pull request #400", "open PR closing issue #10 has author association CONTRIBUTOR,")
+		if unit := contractUnit(t, snapshot, 10); unit.State != ContractIdle || len(unit.LegacyPullRequests) != 0 {
+			t.Fatalf("unit = %#v", unit)
+		}
+	})
+	t.Run("the App's PR counts", func(t *testing.T) {
+		snapshot := runContractsWith(t, contractsConfig(""), closedBy("CONTRIBUTOR", botAuthor(testAppAccountID)), 0)
+		if unit := contractUnit(t, snapshot, 10); unit.State != ContractActivePRLegacy || fmt.Sprint(unit.LegacyPullRequests) != "[400]" {
+			t.Fatalf("unit = %#v", unit)
+		}
+	})
+	t.Run("a collaborator's PR counts", func(t *testing.T) {
+		snapshot := runContractsWith(t, contractsConfig(""), closedBy("COLLABORATOR", user), 0)
+		if unit := contractUnit(t, snapshot, 10); unit.State != ContractActivePRLegacy {
+			t.Fatalf("unit = %#v", unit)
+		}
+	})
+	t.Run("an outsider's PR closing no contract unit is not reported", func(t *testing.T) {
+		fixture := closedBy("COLLABORATOR", user)
+		fixture.pullRequest(401, "feat/twenty", canonicalRepository, 20)
+		fixture.openedBy("NONE", user)
+		runContractsWith(t, contractsConfig(""), fixture, 0)
 	})
 }

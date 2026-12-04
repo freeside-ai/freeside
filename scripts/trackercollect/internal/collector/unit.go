@@ -391,6 +391,7 @@ func (c *collector) collectMember(ctx context.Context, issue graphIssue, openPul
 	if err != nil {
 		return UnitMember{}, err
 	}
+	c.reportUntrustedPullRequests(unit)
 	member := UnitMember{
 		Number: unit.Number, Title: unit.Title, State: unit.State, Milestone: unit.Milestone, Deferral: unit.Deferral,
 		OrderingClaim: unit.OrderingClaim, Claims: unit.Claims, LegacyPullRequests: unit.LegacyPullRequests,

@@ -82,19 +82,21 @@ type graphCloser struct {
 }
 
 type graphPullRequest struct {
-	ID             string          `json:"id"`
-	DatabaseID     int64           `json:"databaseId"`
-	Number         int             `json:"number"`
-	Title          string          `json:"title"`
-	State          string          `json:"state"`
-	Merged         bool            `json:"merged"`
-	UpdatedAt      string          `json:"updatedAt"`
-	HeadRefName    string          `json:"headRefName"`
-	BaseRefName    string          `json:"baseRefName"`
-	IsDraft        bool            `json:"isDraft"`
-	Body           string          `json:"body"`
-	HeadRepository json.RawMessage `json:"headRepository"`
-	MergeCommit    *struct {
+	ID                string          `json:"id"`
+	DatabaseID        int64           `json:"databaseId"`
+	Number            int             `json:"number"`
+	Title             string          `json:"title"`
+	State             string          `json:"state"`
+	Merged            bool            `json:"merged"`
+	UpdatedAt         string          `json:"updatedAt"`
+	HeadRefName       string          `json:"headRefName"`
+	BaseRefName       string          `json:"baseRefName"`
+	IsDraft           bool            `json:"isDraft"`
+	Body              string          `json:"body"`
+	HeadRepository    json.RawMessage `json:"headRepository"`
+	AuthorAssociation string          `json:"authorAssociation"`
+	Author            *graphActor     `json:"author"`
+	MergeCommit       *struct {
 		OID string `json:"oid"`
 	} `json:"mergeCommit"`
 	titlePresent  bool
@@ -924,6 +926,7 @@ func (c *collector) fetchOpenPullRequests(ctx context.Context) ([]OpenPullReques
 				Number: pr.Number, Title: pr.Title, HeadRef: pr.HeadRefName, BaseRef: pr.BaseRefName,
 				HeadRepository: identity, Draft: pr.IsDraft, Body: pr.Body,
 				ScopeLine: scopeLine, Stamp: prStamp(pr),
+				AuthorAssociation: pr.AuthorAssociation, AuthorBotID: pr.Author.botID(),
 			})
 		}
 		next, more, err := c.nextCursor("open pull requests", page, pageInfo)
