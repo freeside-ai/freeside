@@ -1530,7 +1530,8 @@ the PEM-copy pattern that can be detected from one machine.
 ## Running a Dev Daemon
 
 Agents and scripts run the `ephemeral` tier and nothing else, apart from
-the `prod` lifecycle commands an owner's delegation covers in one proof
+the `prod` commands an owner's delegation covers in one proof run: its
+lifecycle commands and the commands that set up, submit, and watch the
 run. The
 [environment rules](../docs/plan.md#environments-prod-dev-and-ephemeral) are
 the authority; this section says which command to reach for.
@@ -1577,8 +1578,8 @@ the authority; this section says which command to reach for.
 **Production resources.** Only the operator touches these: through the
 `prod` install, or through the operator-only acts above, such as the
 `FreesideMacProd` scheme. The one exception is a proof session the owner
-delegated `prod`'s lifecycle commands to, through those commands only and
-for that run ([plan §10](../docs/plan.md#environments-prod-dev-and-ephemeral),
+delegated `prod`'s lifecycle and run-setup commands to, through those
+commands only and for that run ([plan §10](../docs/plan.md#environments-prod-dev-and-ephemeral),
 Rules). Other agent, script, and `ephemeral` work never does; this is a
 rule, not an enforced boundary. The values are the `prod` column
 of the plan's derived identifiers table, where `<root>` is the state root:
