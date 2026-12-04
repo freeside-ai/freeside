@@ -2,7 +2,10 @@ package importer
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -282,6 +285,29 @@ func TestImportSecretScanSkipsUnchanged(t *testing.T) {
 	for _, f := range res.Findings {
 		if f.Kind == FindingSecret {
 			t.Fatalf("unchanged base secret must not be re-flagged: %+v", f)
+		}
+	}
+}
+
+func TestReadScanBlobRefusesASnapshotThatNoLongerMatches(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	digest := sha256Digest("hello\n")
+	for name, tc := range map[string]struct {
+		content string
+		size    int64
+		want    error
+	}{
+		"altered":   {"jello\n", 6, ErrDigestMismatch},
+		"truncated": {"hell", 6, ErrSizeMismatch},
+		"grown":     {"hello\nmore", 6, ErrSizeMismatch},
+	} {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(tc.content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readScanBlob(blobInfo{size: tc.size, verifiedPath: path}, digest); !errors.Is(err, tc.want) {
+			t.Errorf("%s: readScanBlob = %v, want %v", name, err, tc.want)
 		}
 	}
 }

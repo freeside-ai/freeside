@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -435,5 +436,89 @@ func TestVerifyBlobsRejectsConflictingSizes(t *testing.T) {
 	_, err := verifyBlobsForTest(t, dir, m, Policy{}.withDefaults())
 	if !errors.Is(err, ErrSizeMismatch) {
 		t.Fatalf("verifyBlobs error = %v, want %v", err, ErrSizeMismatch)
+	}
+}
+
+func TestVerifyBlobsTreatsABlobStoreWithoutSHA256DirAsMissing(t *testing.T) {
+	t.Parallel()
+	dir := buildHandoff(t, []blobSpec{{path: "a.txt", content: "hello\n"}})
+	if err := os.RemoveAll(filepath.Join(dir, "blobs", "sha256")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifyBlobsForTest(t, dir, loadFixtureManifest(t, dir), Policy{}.withDefaults()); !errors.Is(err, ErrMissingBlob) {
+		t.Fatalf("verifyBlobs = %v, want ErrMissingBlob", err)
+	}
+}
+
+func TestScanOpenDirBatchedStopsWithoutReadingTheRestOfTheListing(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for i := range 6 {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%d", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, err := openDirectory(dir, ErrHandoffUnreadable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.Close() }()
+	stop := errors.New("stop")
+	seen := 0
+	err = scanOpenDirBatched(d, dir, 2, ErrHandoffUnreadable, func(os.DirEntry) error {
+		seen++
+		return stop
+	})
+	if !errors.Is(err, stop) || seen != 1 {
+		t.Fatalf("scan = %v after %d entries, want the first fn error after 1", err, seen)
+	}
+	rest, err := d.ReadDir(-1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rest) != 4 {
+		t.Fatalf("%d entries left unread, want 4: the scan must read only one batch of 2", len(rest))
+	}
+}
+
+type countingWriter struct{ n int64 }
+
+func (w *countingWriter) Write(p []byte) (int, error) {
+	w.n += int64(len(p))
+	return len(p), nil
+}
+
+func TestVerifyBlobToReadsAtMostOneBytePastTheClaimedSize(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	digest := sha256Digest("hello\n")
+	big := append([]byte("hello\n"), make([]byte, 8<<20)...)
+	if err := os.WriteFile(filepath.Join(dir, string(digest)[len("sha256:"):]), big, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := openDirectory(dir, ErrHandoffUnreadable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.Close() }()
+	var dst countingWriter
+	if _, err := verifyBlobTo(d, digest, 6, &dst); !errors.Is(err, ErrSizeMismatch) {
+		t.Fatalf("verifyBlobTo = %v, want ErrSizeMismatch", err)
+	}
+	if dst.n != 7 {
+		t.Fatalf("streamed %d bytes of an oversized blob, want 7 (claimed size plus one)", dst.n)
+	}
+}
+
+func TestAccumulateNeededRefusesATotalPastTheCapWithoutWrapping(t *testing.T) {
+	t.Parallel()
+	needed := map[export.Digest]int64{}
+	var total int64
+	half := int64(math.MaxInt64/2 + 1)
+	if err := accumulateNeeded(needed, &total, sha256Digest("a"), half, math.MaxInt64, math.MaxInt64); err != nil {
+		t.Fatalf("first blob: %v", err)
+	}
+	if err := accumulateNeeded(needed, &total, sha256Digest("b"), half, math.MaxInt64, math.MaxInt64); !errors.Is(err, ErrBlobTooLarge) {
+		t.Fatalf("second blob = %v, want %v", err, ErrBlobTooLarge)
 	}
 }
