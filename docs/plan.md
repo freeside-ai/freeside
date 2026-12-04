@@ -924,8 +924,8 @@ not built yet, tracker #3113). An update drains the daemon before it replaces
 the build: the daemon keeps accepting submissions, starts no new launch, and
 lets running launches finish. A drain is not the durable operator stop. It
 exists only so an update can swap builds, so the new build's start ends it:
-the drain lifts by itself when a different build starts, as the last step of
-startup and before any launch or publication. A restart of the same build
+the drain lifts by itself when a different build starts, before that start's
+first launch and before any publication. A restart of the same build
 keeps the drain, so a crash in the middle of a drain can't resume launches in
 the middle of a swap. An update that is abandoned or undone (Section
 [10](#10-operations-and-onboarding), Environments) ends its own drain. Lifting

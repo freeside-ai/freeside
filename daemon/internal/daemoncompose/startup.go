@@ -174,6 +174,11 @@ type ClaudeStartupConfig struct {
 	DoctorInterval time.Duration
 	// Now is the attention service clock; nil is the wall clock.
 	Now func() time.Time
+	// LiftUpdateDrain lifts a drain a different build requested. The
+	// start's ward proof calls it just before it launches (#3999). Start
+	// lifts again after the stored-state steps, which covers a start that
+	// runs no proof and does nothing after an earlier lift.
+	LiftUpdateDrain func(context.Context) error
 }
 
 // ClaudeWorkflow is what the Claude composition hands the rest of startup.
@@ -232,7 +237,8 @@ func ComposeClaudeWorkflow(
 		cfg.Logger.Warn("sweep leftover image scratch", "seed_root", cfg.Claude.SeedRoot, "error", err)
 	}
 	work := daemonWorkRunner{store: st, running: running, memory: memory, containerPath: cfg.Claude.ContainerBin}
-	claudeWiring, err = composeClaudeDriver(ctx, st, blobs, *cfg.Claude, work, claudeUsageCaptures, cfg.Logger)
+	claudeWiring, err = composeClaudeDriver(
+		ctx, st, blobs, *cfg.Claude, work, claudeUsageCaptures, cfg.LiftUpdateDrain, cfg.Logger)
 	if err != nil {
 		// A review role the lineup cannot fill stops startup: the review
 		// sources cannot be composed without its identity. Leave the

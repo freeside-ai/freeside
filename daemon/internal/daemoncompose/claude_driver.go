@@ -987,10 +987,11 @@ func followerProve(
 // engine loop starts.
 // usage receives an unattended writer turn's Claude usage capture when its
 // export is recorded; nil, as for a daemon without the Claude collector,
-// drops it with a warning.
+// drops it with a warning. liftDrain lifts a drain a different build
+// requested; the start's ward proof calls it first (liftThenProve).
 func composeClaudeDriver(
 	ctx context.Context, st *store.Store, blobs *signet.BlobStore, cfg ClaudeDriverConfig,
-	work daemonWorkRunner, usage engine.ClaudeUsageSink, logger *slog.Logger,
+	work daemonWorkRunner, usage engine.ClaudeUsageSink, liftDrain func(context.Context) error, logger *slog.Logger,
 ) (_ *ClaudeComposition, err error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -1240,12 +1241,12 @@ func composeClaudeDriver(
 		return runClaudeConformance(runCtx, st, transport, backend, cfg, conformanceLeaser, work, image, wait)
 	}
 	startImage, startOverran, unreadable, err := startClaudeConformance(ctx, st, backend, cfg, started.tips, baseInputs, started.seeds(),
-		func(runCtx context.Context, image domain.ImageRef) error {
+		liftThenProve(liftDrain, func(runCtx context.Context, image domain.ImageRef) error {
 			// The start never waits for memory: nothing frees any until the
 			// engine runs. A refusal fails the start, which the operator
 			// asked to prove ward now.
 			return proveImage(runCtx, image, false)
-		}, logger)
+		}), logger)
 	if err != nil {
 		return nil, err
 	}
@@ -1590,6 +1591,24 @@ func runningConfigurationDigestFor(
 type startupProofs interface {
 	proofRestorer
 	ProvenImages() []string
+}
+
+// liftThenProve returns the start's ward proof: it lifts a drain a different
+// build requested, then runs prove. The start's proof is the first thing a
+// start launches, so a new build's lifted row is recorded before its first
+// launch, which is what the undo gate (store.CheckUpdateUndo) relies on. The
+// proof itself stays behind the drain (daemonWorkRunner.run): a drain this
+// build requested is not lifted and still refuses it (#3999). Only the start's
+// proof goes through here; later proofs never lift.
+func liftThenProve(
+	lift func(context.Context) error, prove func(context.Context, domain.ImageRef) error,
+) func(context.Context, domain.ImageRef) error {
+	return func(ctx context.Context, image domain.ImageRef) error {
+		if err := lift(ctx); err != nil {
+			return err
+		}
+		return prove(ctx, image)
+	}
 }
 
 // startClaudeConformance restores ward's proofs and, with -run-conformance,
