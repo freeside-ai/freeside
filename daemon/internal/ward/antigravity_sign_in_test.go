@@ -233,7 +233,7 @@ func agyTestHome(rt *agyStandIn) AntigravityHome {
 // store and leaser the Claude enrollment tests use.
 type agyEnrollFixture struct {
 	rt             *agyStandIn
-	store          *fakeClaudeEnrollmentStore
+	store          *fakeAgyEnrollmentStore
 	leaser         *fakeLeaser
 	stdout, stderr bytes.Buffer
 	cfg            AntigravityEnrollmentConfig
@@ -242,7 +242,7 @@ type agyEnrollFixture struct {
 func newAgyEnrollFixture(t *testing.T) *agyEnrollFixture {
 	t.Helper()
 	fx := &agyEnrollFixture{rt: newAgyStandIn(t), leaser: &fakeLeaser{}}
-	fx.store = &fakeClaudeEnrollmentStore{leaser: fx.leaser}
+	fx.store = &fakeAgyEnrollmentStore{fakeClaudeEnrollmentStore: &fakeClaudeEnrollmentStore{leaser: fx.leaser}}
 	fx.rt.seedHome(agyTestVolume, nil)
 	base := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	fx.cfg = AntigravityEnrollmentConfig{
@@ -262,11 +262,31 @@ func (fx *agyEnrollFixture) enroll(t *testing.T) (AntigravityEnrollmentResult, e
 	return EnrollAntigravity(t.Context(), fx.cfg)
 }
 
-// fakeAgyReSignInStore holds one enrollment with its current generation.
+// fakeAgyEnrollmentStore is the Claude enrollment fake with the
+// Antigravity append, which keeps the approval each generation was given.
+type fakeAgyEnrollmentStore struct {
+	*fakeClaudeEnrollmentStore
+	approvals [][]domain.AntigravityCallKind
+}
+
+func (s *fakeAgyEnrollmentStore) AppendSignedInGeneration(
+	ctx context.Context, generation domain.EnrollmentGeneration, kinds []domain.AntigravityCallKind, now time.Time,
+) (domain.EnrollmentGeneration, error) {
+	stamped, err := s.AppendGeneration(ctx, generation, now)
+	if err == nil {
+		s.approvals = append(s.approvals, kinds)
+	}
+	return stamped, err
+}
+
+// fakeAgyReSignInStore holds one enrollment with its current generation and
+// the approval each generation was given; BeginReSignIn ends the live one.
 type fakeAgyReSignInStore struct {
 	leaser      *fakeLeaser
 	enrollment  domain.ClientEnrollment
 	generations []domain.EnrollmentGeneration
+	approvals   [][]domain.AntigravityCallKind
+	ended       bool
 	appendErr   error
 }
 
@@ -284,17 +304,19 @@ func (s *fakeAgyReSignInStore) BeginReSignIn(
 			EnrollmentID: id, AuthStoreVolume: current.AuthStoreVolume, Generation: current.Ordinal,
 		},
 	}
+	s.ended = true
 	return s.leaser.lease, s.enrollment, current, nil
 }
 
-func (s *fakeAgyReSignInStore) AppendGeneration(
-	_ context.Context, generation domain.EnrollmentGeneration, _ time.Time,
+func (s *fakeAgyReSignInStore) AppendSignedInGeneration(
+	_ context.Context, generation domain.EnrollmentGeneration, kinds []domain.AntigravityCallKind, _ time.Time,
 ) (domain.EnrollmentGeneration, error) {
 	if s.appendErr != nil {
 		return domain.EnrollmentGeneration{}, s.appendErr
 	}
 	generation.Ordinal = len(s.generations) + 1
 	s.generations = append(s.generations, generation)
+	s.approvals = append(s.approvals, kinds)
 	return generation, nil
 }
 
@@ -308,6 +330,7 @@ func newAgyReSignIn(t *testing.T, rt *agyStandIn) (AntigravityReSignInConfig, *f
 			EnrollmentID: "agy-main/antigravity_cli", Ordinal: 1, AuthStoreVolume: agyTestVolume,
 			AccountBinding: "operator@example.test",
 		}},
+		approvals: [][]domain.AntigravityCallKind{{domain.AntigravityCallReview}},
 	}
 	if _, ok := rt.vols[agyTestVolume]; !ok {
 		if err := rt.CreateVolume(t.Context(), agyTestVolume, antigravityHomeVolumeSizeMB, nil); err != nil {
@@ -558,6 +581,38 @@ func TestEnrollAntigravityFailsOnALeftBehindTierGuest(t *testing.T) {
 	}
 }
 
+// TestEnrollAntigravityCallApproval: enrollment records the approval the
+// owner gave with generation one, and a malformed one refuses before
+// anything is recorded or any guest starts.
+func TestEnrollAntigravityCallApproval(t *testing.T) {
+	t.Parallel()
+	t.Run("records the approval with the generation", func(t *testing.T) {
+		t.Parallel()
+		fx := newAgyEnrollFixture(t)
+		fx.cfg.CallApproval = []domain.AntigravityCallKind{domain.AntigravityCallReview, domain.AntigravityCallProofLaunch}
+		if _, err := fx.enroll(t); err != nil {
+			t.Fatalf("enroll = %v", err)
+		}
+		if len(fx.store.approvals) != 1 || !slices.Equal(fx.store.approvals[0], fx.cfg.CallApproval) {
+			t.Fatalf("recorded approvals %v, want [%v]", fx.store.approvals, fx.cfg.CallApproval)
+		}
+	})
+	// The domain owns the approval's refusals; one case shows the flow
+	// applies them before it begins or starts any guest.
+	t.Run("refuses a malformed approval first", func(t *testing.T) {
+		t.Parallel()
+		fx := newAgyEnrollFixture(t)
+		fx.cfg.CallApproval = []domain.AntigravityCallKind{"writer"}
+		if _, err := fx.enroll(t); !errors.Is(err, domain.ErrAntigravityCallKindUnknown) {
+			t.Fatalf("enroll with a writer kind = %v, want ErrAntigravityCallKindUnknown", err)
+		}
+		if len(fx.rt.specs) != 0 || fx.store.identity.ID != "" || len(fx.store.generations) != 0 {
+			t.Errorf("refused enrollment ran %d guest(s), began %q, recorded %d generation(s)",
+				len(fx.rt.specs), fx.store.identity.ID, len(fx.store.generations))
+		}
+	})
+}
+
 func TestReSignInAntigravity(t *testing.T) {
 	t.Parallel()
 	t.Run("appends the next generation on the same home", func(t *testing.T) {
@@ -565,12 +620,31 @@ func TestReSignInAntigravity(t *testing.T) {
 		rt := newAgyStandIn(t)
 		rt.seedHome(agyTestVolume, nil)
 		cfg, store, leaser := newAgyReSignIn(t, rt)
+		cfg.CallApproval = []domain.AntigravityCallKind{domain.AntigravityCallModelList}
 		result, err := ReSignInAntigravity(t.Context(), cfg)
 		if err != nil || result.Generation != 2 || result.AuthStoreVolume != agyTestVolume || !leaser.released {
 			t.Fatalf("re-sign-in = %+v, %v (released %v)", result, err, leaser.released)
 		}
 		if g := store.generations[1]; g.AuthStoreVolume != agyTestVolume || g.LeaseFence != 9 || g.StoreManifestDigest != nil {
 			t.Errorf("generation two = %+v", g)
+		}
+		if !store.ended || !slices.Equal(store.approvals[1], cfg.CallApproval) {
+			t.Errorf("re-sign-in ended the old approval %v and recorded %v; want true and %v",
+				store.ended, store.approvals[1], cfg.CallApproval)
+		}
+	})
+	t.Run("an unknown call kind refuses before the lease or any guest", func(t *testing.T) {
+		t.Parallel()
+		rt := newAgyStandIn(t)
+		rt.seedHome(agyTestVolume, nil)
+		cfg, store, _ := newAgyReSignIn(t, rt)
+		cfg.CallApproval = []domain.AntigravityCallKind{domain.AntigravityCallReview, "writer"}
+		if _, err := ReSignInAntigravity(t.Context(), cfg); !errors.Is(err, domain.ErrAntigravityCallKindUnknown) {
+			t.Fatalf("re-sign-in = %v, want ErrAntigravityCallKindUnknown", err)
+		}
+		if len(rt.specs) != 0 || store.ended || len(store.generations) != 1 {
+			t.Errorf("refused re-sign-in ran %d guest(s), ended the approval %v, left %d generation(s)",
+				len(rt.specs), store.ended, len(store.generations))
 		}
 	})
 	t.Run("a failed sign-in keeps the previous generation and the home", func(t *testing.T) {

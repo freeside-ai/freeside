@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
@@ -26,6 +27,7 @@ func authReEnrollArgs(dbPath string) []string {
 		"-db", dbPath, "-client", "antigravity_cli", "-auth-identity", "google-main",
 		"-account", "acct-fixture-0003",
 		"-agent-image", "example.test/agy@sha256:" + strings.Repeat("2", 64),
+		"-approve-calls", "review,model_list",
 	}
 }
 
@@ -56,6 +58,8 @@ func TestAuthReEnrollRefusesBeforeOpeningTheStore(t *testing.T) {
 		"tag-only image":  {args: replaced("-agent-image", "example.test/agy:latest"), message: "digest-pinned"},
 		"no terminal":     {args: args, terminal: noTerminal, want: errAntigravityNeedsTerminal},
 		"positional args": {args: append(slices.Clone(args), "extra"), message: "unexpected positional"},
+		"no approval":     {args: without("-approve-calls"), message: "-approve-calls is required"},
+		"writer kind":     {args: replaced("-approve-calls", "writer"), want: domain.ErrAntigravityCallKindUnknown},
 	} {
 		t.Run(name, func(t *testing.T) {
 			terminal := tc.terminal

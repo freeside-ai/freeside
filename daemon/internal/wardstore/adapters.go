@@ -1657,6 +1657,7 @@ var (
 	_ ward.LeasedHandoffOpener   = (*Journal)(nil)
 	_ ward.ReadHeldHandoffOpener = (*Journal)(nil)
 
-	_ ward.ClaudeAuthEnrollmentStore = (*ClaudeEnrollment)(nil)
-	_ ward.AntigravityReSignInStore  = (*ClaudeEnrollment)(nil)
+	_ ward.ClaudeAuthEnrollmentStore  = (*ClaudeEnrollment)(nil)
+	_ ward.AntigravityReSignInStore   = (*ClaudeEnrollment)(nil)
+	_ ward.AntigravityEnrollmentStore = (*ClaudeEnrollment)(nil)
 )

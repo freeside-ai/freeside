@@ -21,18 +21,44 @@ const antigravityHomeVolumeSizeMB = 512
 var ErrAntigravitySignInIncomplete = errors.New(
 	"the Antigravity sign-in did not complete: the CLI reports it is not signed in")
 
+// AntigravitySignInRecorder records an Antigravity sign-in's generation
+// under the live bound lease together with the standing call approval the
+// owner gave at that sign-in (#3946), in one transaction, so a generation is
+// never current with an approval it wasn't given at. Empty kinds records
+// the generation with no approval. It is the only append either Antigravity
+// port offers, so no sign-in records a generation without passing the
+// owner's answer.
+type AntigravitySignInRecorder interface {
+	AppendSignedInGeneration(
+		ctx context.Context, generation domain.EnrollmentGeneration, kinds []domain.AntigravityCallKind, now time.Time,
+	) (domain.EnrollmentGeneration, error)
+}
+
+// AntigravityEnrollmentStore is ward's persistence port for an Antigravity
+// enrollment: Begin is the Claude enrollment's, and the generation is
+// appended with its approval.
+type AntigravityEnrollmentStore interface {
+	Begin(
+		ctx context.Context,
+		identity domain.AuthIdentity,
+		bootstrap EnrollmentBootstrap,
+		holder domain.InvocationID,
+		now, expiresAt time.Time,
+	) (domain.AuthStoreMutationLease, error)
+	AntigravitySignInRecorder
+}
+
 // AntigravityReSignInStore is ward's persistence port for an Antigravity
 // re-sign-in. BeginReSignIn takes the identity's mutation lease bound to the
-// enrollment's current generation, with no store digest, and returns the
-// lease with the enrollment and that generation; AppendGeneration records
-// the next generation under it.
+// enrollment's current generation, with no store digest, ends the standing
+// call approval the earlier sign-in gave, and returns the lease with the
+// enrollment and that generation; the next generation is appended under it
+// with the new sign-in's approval.
 type AntigravityReSignInStore interface {
 	BeginReSignIn(
 		ctx context.Context, enrollment domain.ClientEnrollmentID, holder domain.InvocationID, now, expiresAt time.Time,
 	) (domain.AuthStoreMutationLease, domain.ClientEnrollment, domain.EnrollmentGeneration, error)
-	AppendGeneration(
-		ctx context.Context, generation domain.EnrollmentGeneration, now time.Time,
-	) (domain.EnrollmentGeneration, error)
+	AntigravitySignInRecorder
 }
 
 // AntigravityTerminal is the operator's terminal the sign-in guest attaches.
@@ -59,8 +85,12 @@ type AntigravityEnrollmentConfig struct {
 	Runtime    AttachedRuntime
 	AgentImage string
 	Terminal   AntigravityTerminal
+	// CallApproval lists the kinds of Antigravity call the owner approves
+	// on this sign-in, with no person behind them (#3946). Empty records
+	// no approval.
+	CallApproval []domain.AntigravityCallKind
 
-	Store           ClaudeAuthEnrollmentStore
+	Store           AntigravityEnrollmentStore
 	AuthStoreLeaser AuthStoreLeaser
 	Now             func() time.Time
 
@@ -80,6 +110,9 @@ type AntigravityReSignInConfig struct {
 	Runtime        AttachedRuntime
 	AgentImage     string
 	Terminal       AntigravityTerminal
+	// CallApproval is the new sign-in's approval, as enrollment takes it.
+	// The earlier sign-in's ends when the re-sign-in begins.
+	CallApproval []domain.AntigravityCallKind
 
 	Store           AntigravityReSignInStore
 	AuthStoreLeaser AuthStoreLeaser
@@ -107,10 +140,11 @@ type AntigravityEnrollmentResult struct {
 // first generation, creates the home volume, has the operator sign in
 // through the sign-in guest, then proves the home trusts no workspace and
 // the CLI reports itself signed in, reads the tier for display, and appends
-// generation one with no digest and no expiry. Any failure after the volume
-// exists deletes it, so a failed enrollment leaves no home and no
-// generation, even when the operator had signed in; the recorded enrollment
-// stays and a retry reuses it.
+// generation one with no digest and no expiry, together with the owner's
+// call approval. Any failure after the volume exists deletes it, so a failed
+// enrollment leaves no home, no generation, and no approval, even when the
+// operator had signed in; the recorded enrollment stays and a retry reuses
+// it.
 func EnrollAntigravity(
 	ctx context.Context, cfg AntigravityEnrollmentConfig,
 ) (_ AntigravityEnrollmentResult, retErr error) {
@@ -168,10 +202,10 @@ func EnrollAntigravity(
 	if err != nil {
 		return removeVolume(err)
 	}
-	generation, err := cfg.Store.AppendGeneration(ctx, domain.EnrollmentGeneration{
+	generation, err := cfg.Store.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
 		EnrollmentID: cfg.EnrollmentID, AuthStoreVolume: cfg.Volume, LeaseFence: lease.Fence,
 		AccountBinding: cfg.AccountBinding, RecordedAt: cfg.Now(),
-	}, cfg.Now())
+	}, cfg.CallApproval, cfg.Now())
 	if err != nil {
 		return removeVolume(fmt.Errorf("record Antigravity enrollment generation: %w", err))
 	}
@@ -182,12 +216,14 @@ func EnrollAntigravity(
 }
 
 // ReSignInAntigravity signs an enrolled Antigravity home in again, on the
-// same volume. It takes the lease bound to the current generation, refuses a
-// label other than the enrollment's, runs the same guests as enrollment, and
-// appends the next generation. A failure deletes nothing and appends
-// nothing, so the previous generation stays current in the records; the
-// home may still have changed, since the sign-in guest writes it before the
-// checks run, and a later sign-in check reports its real state.
+// same volume. It takes the lease bound to the current generation, which
+// ends the earlier sign-in's call approval, refuses a label other than the
+// enrollment's, runs the same guests as enrollment, and appends the next
+// generation with the new approval. A failure deletes nothing and appends
+// nothing, so the previous generation stays current in the records, with no
+// approval; the home may still have changed, since the sign-in guest writes
+// it before the checks run, and a later sign-in check reports its real
+// state.
 func ReSignInAntigravity(
 	ctx context.Context, cfg AntigravityReSignInConfig,
 ) (_ AntigravityEnrollmentResult, retErr error) {
@@ -230,10 +266,10 @@ func ReSignInAntigravity(
 	if err != nil {
 		return AntigravityEnrollmentResult{}, err
 	}
-	generation, err := cfg.Store.AppendGeneration(ctx, domain.EnrollmentGeneration{
+	generation, err := cfg.Store.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
 		EnrollmentID: enrollment.ID, AuthStoreVolume: current.AuthStoreVolume, LeaseFence: lease.Fence,
 		AccountBinding: enrollment.AccountBinding, RecordedAt: cfg.Now(),
-	}, cfg.Now())
+	}, cfg.CallApproval, cfg.Now())
 	if err != nil {
 		return AntigravityEnrollmentResult{}, fmt.Errorf("record Antigravity enrollment generation: %w", err)
 	}
@@ -345,7 +381,7 @@ func normalizeAntigravityEnrollmentConfig(cfg *AntigravityEnrollmentConfig) erro
 		return errors.New("antigravity auth enrollment configuration is incomplete")
 	}
 	if err := normalizeAntigravityFlow(
-		cfg.Runtime, cfg.AgentImage, cfg.Terminal, &cfg.Now, &cfg.LeaseDuration, &cfg.TeardownTimeout,
+		cfg.Runtime, cfg.AgentImage, cfg.Terminal, cfg.CallApproval, &cfg.Now, &cfg.LeaseDuration, &cfg.TeardownTimeout,
 	); err != nil {
 		return err
 	}
@@ -360,17 +396,21 @@ func normalizeAntigravityReSignInConfig(cfg *AntigravityReSignInConfig) error {
 		return errors.New("antigravity re-sign-in configuration is incomplete")
 	}
 	return normalizeAntigravityFlow(
-		cfg.Runtime, cfg.AgentImage, cfg.Terminal, &cfg.Now, &cfg.LeaseDuration, &cfg.TeardownTimeout)
+		cfg.Runtime, cfg.AgentImage, cfg.Terminal, cfg.CallApproval, &cfg.Now, &cfg.LeaseDuration, &cfg.TeardownTimeout)
 }
 
 // normalizeAntigravityFlow checks and defaults what both flows share. The
 // lease is the Claude enrollment's 30 minutes: it covers the operator's
 // 20-minute sign-in and three short guests, and a flow that outlives it
-// fails closed at the generation's append.
+// fails closed at the generation's append. A malformed approval refuses
+// here, before any guest starts or anything is recorded.
 func normalizeAntigravityFlow(
-	rt AttachedRuntime, image string, terminal AntigravityTerminal,
+	rt AttachedRuntime, image string, terminal AntigravityTerminal, approval []domain.AntigravityCallKind,
 	now *func() time.Time, lease, teardown *time.Duration,
 ) error {
+	if err := domain.ValidateAntigravityCallKinds(approval); err != nil {
+		return err
+	}
 	if rt == nil {
 		return errors.New("antigravity auth needs a container runtime that attaches a terminal")
 	}
