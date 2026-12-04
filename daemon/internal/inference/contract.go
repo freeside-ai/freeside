@@ -1,6 +1,14 @@
 // Package inference owns daemon-side model calls made at explicit judgment
 // sites. It is separate from execution drivers: requests carry no tool,
 // workspace, or ward capability.
+//
+// A Driver performs one structured completion without tools or a workspace.
+// It must stop provider work and return when its context is canceled; Client
+// also keeps a non-conforming driver from accumulating more than one orphaned
+// call per site. A driver may name why a call failed by returning a
+// *DriverFailure, directly or wrapped, and Client keeps that cause only when
+// it is one of AllDriverFailureCauses. Any other error is a plain driver
+// failure, and Client classifies a deadline from its own context too.
 package inference
 
 import (
@@ -499,12 +507,6 @@ type Response struct {
 	Observed     Observed
 }
 
-// Driver performs one structured completion without tools or a workspace.
-// Implementations must stop provider work and return when ctx is canceled;
-// Client additionally prevents a non-conforming driver from accumulating
-// more than one orphaned call per site. A returned error's identity is not
-// part of the contract: a driver may return one opaque error for every
-// failure, and Client classifies a deadline from its own context too.
 type Driver interface {
 	Complete(context.Context, Request, Secret) (Response, error)
 }
@@ -646,6 +648,7 @@ type CallResult struct {
 	// AuthorOutputRefusalReason is set only for a classified explain-site refusal.
 	// It contains fixed field/category text, never a provider or validator error.
 	AuthorOutputRefusalReason string
+	DriverCause               DriverFailureCause
 	// Identity is set once the call has a ledger record, whether it answered
 	// or fell back after that point; it is nil for a fail-safe returned
 	// before one existed.

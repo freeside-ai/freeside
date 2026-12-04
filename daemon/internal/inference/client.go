@@ -315,6 +315,9 @@ func (c *Client) Call(ctx context.Context, siteID, project, root string, fields 
 			"site", siteID, "project", project, "root_lineage", root,
 			"producer", result.Producer, "reason", result.Reason,
 		}
+		if result.DriverCause != "" {
+			attrs = append(attrs, "driver_cause", string(result.DriverCause))
+		}
 		if result.Identity != nil {
 			attrs = append(attrs, "record_id", result.Identity.RecordID)
 		}
@@ -444,7 +447,9 @@ func (c *Client) Call(ctx context.Context, siteID, project, root string, fields 
 			if errors.Is(result.err, context.DeadlineExceeded) || errors.Is(callCtx.Err(), context.DeadlineExceeded) {
 				return fail(FallbackDeadlineExceeded), nil
 			}
-			return fail(FallbackDriverFailed), nil
+			failed := fail(FallbackDriverFailed)
+			failed.DriverCause = driverFailureCause(result.err)
+			return failed, nil
 		}
 		response = result.response
 	case <-callCtx.Done():
@@ -699,4 +704,12 @@ func (c *Client) Maintain(ctx context.Context) error {
 
 func decodeStrictObject(data []byte, dst any, max int) error {
 	return strictjson.Decode(data, dst, strictjson.RejectInvalidUTF8, strictjson.Limit(max))
+}
+
+func driverFailureCause(err error) DriverFailureCause {
+	var failure *DriverFailure
+	if errors.As(err, &failure) && failure.Cause.valid() {
+		return failure.Cause
+	}
+	return ""
 }
