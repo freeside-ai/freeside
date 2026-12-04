@@ -62,9 +62,10 @@ gets one state, the first that applies:
 
 | State | Rule |
 | --- | --- |
-| `active-pr` | An unreleased claim comment, of any age, whose branch has an open PR from the canonical repository that closes the issue. |
+| `active-daemon` | A daemon claim: the Freeside App's claim comment naming a `freeside-task-` task, of any age, whose marker is still present. |
+| `active-pr` | An unreleased claim comment, of any age, whose branch has an open PR from the canonical repository, by an author the claimant rule below counts, that closes the issue. |
 | `active-lease` | An unreleased claim comment less than 48 hours old. |
-| `active-pr-legacy` | An open PR that closes the issue with no unreleased claim comment behind it. |
+| `active-pr-legacy` | An open PR, by an author the claimant rule below counts, that closes the issue with no unreleased claim comment behind it. |
 | `reserved` | A planning reservation comment less than 48 hours old. |
 | `dormant` | A `deferral` with no milestone. |
 | `expired` | An unreleased claim comment 48 hours old or older. |
@@ -82,16 +83,42 @@ claimed branch that does neither is named and keeps no lease alive. For an
 `active-pr` or `active-lease` unit the report prints the ordering claim: the
 earliest unreleased, unexpired claim comment by `created_at`, then ID.
 
-A marker counts only when the forge gives its comment's author association
-as `OWNER`, `MEMBER`, or `COLLABORATOR`. Anyone can comment on a public
-repository's issues, and the claim protocol trusts collaborator comments
-without saying what anyone else's marker means. The report doesn't settle
-that: a claim, release, or reservation marker from any other author is not
-counted and adds an `AMBIGUOUS untrusted-marker-author` entry naming the
-comment and its association. The merged-PR collection above reads a marker
-whoever posted it.
+A daemon claim has no lease and no PR handoff, and a release comment naming
+it releases nothing: it stands until an edit removes its marker or the
+comment is deleted. It wins arbitration over any other claim on the unit, so
+an `active-daemon` unit's ordering claim is its earliest daemon claim
+whatever the order of the others, and its status in the claim list is
+`daemon`.
 
-The three `active-*` states count toward the cap and expect the label.
+The claimant rule (`docs/coordination.md`, Claiming) decides which markers
+count. A marker counts when the forge gives its comment's author association
+as `OWNER`, `MEMBER`, or `COLLABORATOR`, or when its author is the Freeside
+App's bot account and the marker is a daemon claim. Any other marker, and
+any other marker the App posts, is not counted and adds an
+`AMBIGUOUS untrusted-marker-author` entry naming the comment. An open PR that
+closes the issue follows the same author rule: it counts only when its
+author association is one of the three or its author is the App. Any other
+such PR is not counted and adds an `AMBIGUOUS untrusted-pr-author` entry
+naming the PR, the unit it closes, and its association. Only a PR closing a
+unit the report derives is judged, so an outsider's PR against an unrelated
+issue adds nothing. The merged-PR collection above applies the marker rule
+too: an uncounted marker is left out of `marker_comments` and its entry makes
+the run exit 2.
+
+`--app-account-id N` names the App's bot account by its numeric account ID
+on the merged-PR collection and the `contracts`, `unit`, and `claims`
+subcommands. The default is this repository's App,
+`freeside-bennelsonweiss[bot]`, account 308829240. `0` trusts no App, so
+every App marker and App PR is reported. A stale default fails safe the same
+way: if the App is registered again under a new account, its markers and PRs
+read as untrusted until the flag or the default names the new account. Look
+the ID up from the `app/<slug>` author of the daemon's PRs:
+
+```sh
+gh api 'users/<slug>%5Bbot%5D' --jq .id
+```
+
+The four `active-*` states count toward the cap and expect the label.
 `reserved` is counted separately and expects none. The findings are
 `missing-label` (an `active-*` unit without the label) and `stale-label` (the
 label on any other unit). An active count over the cap is stated and is not a
@@ -104,8 +131,8 @@ written), and 1 for a hard failure, including a usage error. With any
 `AMBIGUOUS` entry the report states no active count, finding count, or clean
 verdict, and `contracts.json` carries `complete: false` with null counts. The
 entries are a truncated inventory, PR list, closing-issue list, or comment
-page, a malformed marker comment, a marker comment from an author who is
-not an owner, member, or collaborator, an issue with more labels than one
+page, a malformed marker comment, a marker comment or closing PR the
+claimant rule doesn't count, an issue with more labels than one
 page holds, and a tracker whose Units section is missing, repeated, or holds
 an invalid issue number.
 
@@ -118,12 +145,6 @@ Known limits:
   hours still reads `active-lease`, so it can show a false `missing-label`.
 - A released claim whose PR stays open with the close keyword reads
   `active-pr-legacy`: the PR would still close the issue on merge.
-- A claim posted through a GitHub App or bot account reads as `AMBIGUOUS`
-  when the forge gives that account an association outside the trusted
-  three. No claimant posts that way today.
-- The author check covers marker comments only. An open PR that closes
-  the issue counts toward `active-pr-legacy` whoever opened it, from a fork
-  included.
 - Only the forge's current state is read. A claim whose PR arrived, or
   gained its close keyword, after the claim's 48 hours reads `active-pr`
   with the claim comment as its ordering key, though the protocol calls that
@@ -185,8 +206,9 @@ read or not understood:
   closing issues, or a member's comments. Partial evidence is kept.
 - A failed read of the open-PR list, a PR's closing issues, or a member's
   comments. The `contracts` command stops on these; this one keeps going.
-- A malformed marker comment, or a marker from an author who is not an
-  owner, member, or collaborator, among a member's comments.
+- A malformed marker comment, or a marker the claimant rule doesn't count,
+  among a member's comments, or an open PR closing a member whose author
+  that rule doesn't count.
 - An issue with more labels than one page holds, and a tracker whose Units
   section is missing, repeated, or holds an invalid issue number.
 - A `kind:contract` issue. Its contract conflict set and the cap are not
@@ -301,16 +323,17 @@ release, lease, and marker-author rules match theirs.
 
 | Finding | Rule |
 | --- | --- |
-| `fenced-but-claimed` | A unit the diagram fences is `active-pr`, `active-lease`, or `active-pr-legacy`. Someone is working on it anyway, which often means a fence was lifted somewhere the tracker doesn't record. |
-| `stale-claim` | A unit has a claim whose 48-hour lease ran out, no live or PR-backed claim, and no open PR closing it. The finding names each expired claim's comment ID, branch, and `created_at`. |
+| `fenced-but-claimed` | A unit the diagram fences is `active-daemon`, `active-pr`, `active-lease`, or `active-pr-legacy`. Someone is working on it anyway, which often means a fence was lifted somewhere the tracker doesn't record. |
+| `stale-claim` | A unit has a claim whose 48-hour lease ran out, no daemon, live, or PR-backed claim, and no open PR closing it. The finding names each expired claim's comment ID, branch, and `created_at`. |
 
-An expired claim behind a newer live one is no finding: the unit is
-occupied.
+An expired claim beside a daemon claim or behind a newer live one is no
+finding: the unit is occupied.
 
 These are `UNKNOWN` entries, never findings, for what they affect:
 
 - **A unit:** an unreadable comment or PR page, a page cap reached, a
-  malformed or untrusted marker, or truncated labels.
+  malformed or untrusted marker, a closing PR from an untrusted author, or
+  truncated labels.
 - **A whole tracker:** a repeated Units section, an invalid unit number, a
   task-list line in Units that isn't `- [ ] #N`, a missing or repeated
   Status section or Mermaid block on a tracker that lists units, a
@@ -332,5 +355,3 @@ Known limits:
 
 - A tracker with no Units section lists nothing and is skipped, as the
   wave tracker is before Close Out.
-- A claim the Freeside App posts reads as an untrusted marker author, an
-  `UNKNOWN` entry, until #1738 lands.
