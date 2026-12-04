@@ -92,6 +92,7 @@ const (
 	AgyTier     = "tier"
 	AgyTrust    = "trust"
 	AgySettings = "settings"
+	AgyUsage    = "usage"
 )
 
 // Name is a role's runtime name under prefix and id.
@@ -207,7 +208,7 @@ func RigShapes() []Shape {
 		{Prefix: LineupProbePrefix, RunID: ownerSlice, BareContainer: true, Networks: []string{Egress}},
 		{
 			Prefix: AntigravityGuestPrefix, RunID: ownerSlice,
-			Containers: []string{AgySignIn, AgyCheck, AgyTier, AgyTrust, AgySettings},
+			Containers: []string{AgySignIn, AgyCheck, AgyTier, AgyTrust, AgySettings, AgyUsage},
 			Networks:   []string{Egress},
 		},
 	}

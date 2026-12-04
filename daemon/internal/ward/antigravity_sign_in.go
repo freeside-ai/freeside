@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -20,28 +21,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 )
 
-// The Antigravity guests (#3945) are the only containers that touch an
-// Antigravity home volume outside a run. The CLI holds its own Google
-// sign-in in that home (plan §5.4, Antigravity: A Sign-In the CLI Holds), so
-// the daemon never reads, copies, stages, or refreshes it: every guest runs a
-// fixed, daemon-authored command on the digest-pinned agy image, and the
-// daemon learns only an exit status, a fixed phrase's presence, or the plan
-// tier's name. No guest uses ExportRootFS, CopyIntoContainer, or ExecRead.
-//
-//   - The sign-in guest mounts the home writable, alone, with the operator's
-//     terminal attached, and runs `agy acp --login`. Its exit status decides
-//     nothing; the next two guests do.
-//   - The trust guest is networkless and reads the home's settings.json for
-//     a trustedWorkspaces key, which an interactive session can write to
-//     widen trust for every later run (spike item 2).
-//   - The check guest runs `agy models` and reads whether the CLI is signed
-//     in from its status and one fixed phrase.
-//   - The tier guest opens an ACP session and reads the plan tier's name,
-//     which is display text only.
-//
-// Every guest but the sign-in guest mounts the home read-only. Each runs
-// under its own fresh ownership label, inside its own timeout, and is proved
-// deleted, with its network, before the next one starts.
 const (
 	antigravityHomeTarget = "/root"
 	antigravityBinary     = "/usr/local/bin/agy"
@@ -176,12 +155,13 @@ var (
 // AntigravityHome names one Antigravity home volume and the runtime and
 // digest-pinned agy image its guests run on.
 type AntigravityHome struct {
-	Runtime AttachedRuntime
-	Image   string
-	Volume  string
-	// config carries test seams (the proxy's upstream dialer); production
-	// leaves it zero.
-	config Config
+	Runtime   AttachedRuntime
+	Image     string
+	Volume    string
+	config    Config
+	authorize RuntimeResourceAuthorizer
+	release   RuntimeResourceReleaser
+	logger    *slog.Logger
 }
 
 func (h AntigravityHome) validate() error {
@@ -540,6 +520,11 @@ func runAntigravityGuest(
 	}
 	slice := owner.Value[:12]
 	names := antigravityGuestNames(slice, guest)
+	if home.authorize != nil {
+		if err := home.authorize(ctx, names); err != nil {
+			return 0, err
+		}
+	}
 	run := &antigravityGuestRun{
 		ops: newRuntimeOps(home.Runtime, cfg), rt: home.Runtime, owner: owner,
 		labels: append(runLabels("agy-"+slice), owner),
@@ -554,6 +539,8 @@ func runAntigravityGuest(
 	if cleanupErr := run.teardown(cleanupCtx); cleanupErr != nil {
 		return 0, errors.Join(runErr, cleanupErr)
 	}
+	releaseAfterClose(ctx, home.Runtime, home.release, max(cfg.TeardownTimeout, time.Second), home.logger,
+		"agy-"+slice, names)
 	if runErr != nil {
 		return 0, runErr
 	}

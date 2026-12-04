@@ -8,12 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// UsageCollector asks a provider what it reports about a usage pool's
-// allowance under one enrollment's own credential (plan §10, usage collection
-// rules). The lifecycle in internal/usagecollect calls it outside any store
-// transaction and decides what reaches the record. An implementation reads
-// only: it never redeems a reset credit, refreshes a token, or writes the auth
-// store, and it never answers for an enrollment other than the one asked.
 type UsageCollector interface {
 	// CollectUsage returns the provider's full report. An error means the
 	// attempt failed and says nothing about the windows; a *UsageThrottleError
