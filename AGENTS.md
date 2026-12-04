@@ -871,7 +871,9 @@ lists only the names resolved against it. All under `daemon/`:
   decides what reaches those gates).
 - **Verification verdicts, recipe approval, and trusted export:**
   `internal/verify/`, `internal/export/`, `cmd/freeside-export/`,
-  `internal/store/entities.go`,
+  `internal/store/entities.go`, `internal/store/readiness.go` (re-runs
+  the check-proof recipe gate on write and read, and holds the decode-only
+  read the pre-update database check walks proofs with),
   `internal/domain/artifact.go`, and `internal/procbound/killgroup*.go`
   (decides whether a canceled step's group reads as done).
 - **Build caches a verification starts from:** `internal/buildcache/`
