@@ -112,3 +112,6 @@ f511bd6d3b0baa53d107517ee005dce0c730c23b
 
 # Rename the app's specification version helpers (#3065)
 500bd008171b125cdfa8a227ffa9219a4394c744
+
+# Strip comments from the scheduler and exec/fake (#4027)
+c1a0373dfd04ef4be42203b6cc0f463256e8ea9d
