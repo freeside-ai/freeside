@@ -127,7 +127,7 @@ func usageEngineFixtureWith(t *testing.T, cfg usageFixtureConfig) (*Engine, doma
 		TreatmentDigest: domain.Digest("sha256:" + strings.Repeat("d", 64)), PricingRevision: "pricing-2026-01",
 		LineupRevision: domain.Digest("sha256:" + strings.Repeat("c", 64)),
 		EnrollmentID:   enrollment.ID, EnrollmentGeneration: generation.Ordinal,
-		StoreManifestDigest: *generation.StoreManifestDigest,
+		StoreManifestDigest: generation.StoreManifestDigest,
 		EffectiveEgress:     []string{"chatgpt.com"},
 	}
 	if !cfg.bound {

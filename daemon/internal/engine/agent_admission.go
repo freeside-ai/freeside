@@ -1458,11 +1458,9 @@ func selectionBinding(
 	if err != nil {
 		return domain.AdmissionAgentBinding{}, err
 	}
-	// An admission still records the digest of the store it mounts; #3947
-	// decides how a CLI-held generation, which has none, is admitted.
-	if agent.Generation.StoreManifestDigest == nil {
-		return domain.AdmissionAgentBinding{}, fmt.Errorf("enrollment %s generation %d: %w",
-			agent.Enrollment.ID, agent.Generation.Ordinal, domain.ErrGenerationUndigested)
+	digest, volume, err := domain.AdmissionStoreBinding(agent.Enrollment.AuthMethod, agent.Generation)
+	if err != nil {
+		return domain.AdmissionAgentBinding{}, err
 	}
 	model, nativeEffort := selection.LaunchValues(adapter.ClientKind)
 	source, record := agent.SelectionSource()
@@ -1470,9 +1468,9 @@ func selectionBinding(
 		AgentDigest: selection.Digest, LaunchDigest: launch.Digest, TreatmentDigest: treatment,
 		LineupRevision: lineupRevision,
 		EnrollmentID:   agent.Enrollment.ID, EnrollmentGeneration: agent.Generation.Ordinal,
-		StoreManifestDigest: *agent.Generation.StoreManifestDigest,
-		EffectiveEgress:     slices.Clone(egress),
-		RouteModelID:        model, NativeEffort: nativeEffort,
+		StoreManifestDigest: digest, AuthStoreVolume: volume,
+		EffectiveEgress: slices.Clone(egress),
+		RouteModelID:    model, NativeEffort: nativeEffort,
 		SelectionSource: source, SelectionRecordID: record,
 		SelectionDigest: selection.Digest, SelectionModelID: selection.ModelID, SelectionEffort: selection.Effort,
 		HarnessClient: adapter.ClientKind, LineageGroup: domain.LineageGroupOf(adapter.ClientKind, selection.ModelID),

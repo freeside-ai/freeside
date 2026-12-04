@@ -50,7 +50,7 @@ func TestGolden(t *testing.T) {
 				AgentDigest: execStageDigest("a"), LaunchDigest: execStageDigest("b"),
 				TreatmentDigest: execStageDigest("d"), PricingRevision: "2026-08",
 				LineupRevision: execStageDigest("c"), EnrollmentID: "enroll-openai-A-codex",
-				EnrollmentGeneration: 2, StoreManifestDigest: execStageDigest("6"),
+				EnrollmentGeneration: 2, StoreManifestDigest: new(execStageDigest("6")),
 				EffectiveEgress: []string{"chatgpt.com:443"},
 				RouteModelID:    "gpt-5.2-codex", RequestedEffort: domain.EffortHigh, NativeEffort: "high",
 				SelectionSource: domain.AgentSelectionSourceLineup,

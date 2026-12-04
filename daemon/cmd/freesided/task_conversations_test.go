@@ -62,7 +62,7 @@ func addRecordV15Facts(ctx context.Context, tx *store.WriteTx, id domain.TaskID)
 		AgentBinding: domain.AdmissionAgentBinding{
 			AgentDigest: digest("a"), LaunchDigest: digest("b"), TreatmentDigest: digest("d"),
 			PricingRevision: "pricing-2026-01", LineupRevision: digest("c"),
-			EnrollmentID: "anthropic-a/claude_code", EnrollmentGeneration: 2, StoreManifestDigest: digest("9"),
+			EnrollmentID: "anthropic-a/claude_code", EnrollmentGeneration: 2, StoreManifestDigest: new(digest("9")),
 			EffectiveEgress: []string{"api.anthropic.com:443"},
 			RouteModelID:    "claude-opus-5-5", RequestedEffort: domain.EffortMax, NativeEffort: "max",
 			SelectionSource: domain.AgentSelectionSourceTaskLine, SelectionRecordID: line.ID,

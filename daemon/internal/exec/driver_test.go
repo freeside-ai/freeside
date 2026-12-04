@@ -24,7 +24,7 @@ func agentBinding() *domain.AdmissionAgentBinding {
 		AgentDigest: execStageDigest("a"), LaunchDigest: execStageDigest("b"),
 		TreatmentDigest: execStageDigest("d"), PricingRevision: "pricing-2026-01",
 		LineupRevision: execStageDigest("c"), EnrollmentID: "enroll-1",
-		EnrollmentGeneration: 1, StoreManifestDigest: execStageDigest("9"),
+		EnrollmentGeneration: 1, StoreManifestDigest: new(execStageDigest("9")),
 		EffectiveEgress: []string{"api.anthropic.com"},
 	}
 }

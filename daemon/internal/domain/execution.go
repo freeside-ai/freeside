@@ -317,7 +317,8 @@ type AdmissionAgentBinding struct {
 	LineupRevision       Digest             `json:"lineup_revision"`
 	EnrollmentID         ClientEnrollmentID `json:"enrollment_id"`
 	EnrollmentGeneration int                `json:"enrollment_generation"`
-	StoreManifestDigest  Digest             `json:"store_manifest_digest"`
+	StoreManifestDigest  *Digest            `json:"store_manifest_digest,omitempty"`
+	AuthStoreVolume      string             `json:"auth_store_volume,omitempty"`
 	// EffectiveEgress is the canonical (sorted, deduplicated) allowlist of
 	// authorities the writer's proxy admitted for this attempt.
 	EffectiveEgress []string `json:"effective_egress"`
@@ -370,11 +371,24 @@ func (b AdmissionAgentBinding) Validate() error {
 	for field, digest := range map[string]Digest{
 		"agent_digest": b.AgentDigest, "launch_digest": b.LaunchDigest,
 		"treatment_digest": b.TreatmentDigest,
-		"lineup_revision":  b.LineupRevision, "store_manifest_digest": b.StoreManifestDigest,
+		"lineup_revision":  b.LineupRevision,
 	} {
 		if !contentaddr.Valid(string(digest)) {
 			return fmt.Errorf("admission agent binding %s %q: %w", field, digest, ErrInvalidDigest)
 		}
+	}
+	switch {
+	case b.StoreManifestDigest != nil && b.AuthStoreVolume != "":
+		return fmt.Errorf("admission agent binding records both a store manifest digest and an auth store volume: %w",
+			ErrInvalidAdmissionStoreBinding)
+	case b.StoreManifestDigest != nil:
+		if !contentaddr.Valid(string(*b.StoreManifestDigest)) {
+			return fmt.Errorf("admission agent binding store_manifest_digest %q: %w",
+				*b.StoreManifestDigest, ErrInvalidDigest)
+		}
+	case b.AuthStoreVolume == "":
+		return fmt.Errorf("admission agent binding records neither a store manifest digest nor an auth store volume: %w",
+			ErrInvalidAdmissionStoreBinding)
 	}
 	if b.EnrollmentID == "" {
 		return fmt.Errorf("admission agent binding enrollment_id: %w", ErrEmptyID)
@@ -1537,14 +1551,8 @@ func validateSelectionClosure(
 	if generation.Ordinal != binding.EnrollmentGeneration {
 		return fail("generation ordinal %d, binding names %d", generation.Ordinal, binding.EnrollmentGeneration)
 	}
-	// The admission binding still requires a digest (#3947 decides how a
-	// CLI-held generation is admitted), so a generation with none refuses.
-	if generation.StoreManifestDigest == nil {
-		return fail("generation records no store manifest, binding names %s", binding.StoreManifestDigest)
-	}
-	if *generation.StoreManifestDigest != binding.StoreManifestDigest {
-		return fail("store manifest %s, binding names %s",
-			*generation.StoreManifestDigest, binding.StoreManifestDigest)
+	if err := CheckAdmissionStoreBinding(binding, enrollment.AuthMethod, generation); err != nil {
+		return fail("%v", err)
 	}
 	if identity.ID != enrollment.AuthIdentityID {
 		return fail("identity %s is not the enrollment's identity %s", identity.ID, enrollment.AuthIdentityID)
@@ -1559,4 +1567,40 @@ func validateSelectionClosure(
 		return fail("binding records cost owner %q, the identity carries %q", binding.CostOwner, identity.CostOwner)
 	}
 	return nil
+}
+
+func AdmissionStoreBinding(method AuthMethod, generation EnrollmentGeneration) (*Digest, string, error) {
+	if !method.StoreDigested() {
+		return nil, generation.AuthStoreVolume, nil
+	}
+	if generation.StoreManifestDigest == nil {
+		return nil, "", fmt.Errorf("enrollment %s generation %d: %w",
+			generation.EnrollmentID, generation.Ordinal, ErrGenerationUndigested)
+	}
+	return new(*generation.StoreManifestDigest), "", nil
+}
+
+func CheckAdmissionStoreBinding(binding AdmissionAgentBinding, method AuthMethod, generation EnrollmentGeneration) error {
+	digest, volume, err := AdmissionStoreBinding(method, generation)
+	if err != nil {
+		return err
+	}
+	if binding.AuthStoreVolume != volume {
+		return fmt.Errorf("auth store volume %q, the %s generation derives %q: %w",
+			binding.AuthStoreVolume, method, volume, ErrAdmissionDerivationMismatch)
+	}
+	if (binding.StoreManifestDigest == nil) != (digest == nil) ||
+		(digest != nil && *binding.StoreManifestDigest != *digest) {
+		return fmt.Errorf("store manifest %s, the %s generation derives %s: %w",
+			optionalDigestText(binding.StoreManifestDigest), method, optionalDigestText(digest),
+			ErrAdmissionDerivationMismatch)
+	}
+	return nil
+}
+
+func optionalDigestText(d *Digest) string {
+	if d == nil {
+		return "none"
+	}
+	return string(*d)
 }

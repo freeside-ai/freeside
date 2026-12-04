@@ -70,7 +70,7 @@ func seedHeldReviewSlot(t *testing.T, st *store.Store) {
 		AgentBinding: domain.AdmissionAgentBinding{
 			AgentDigest: digest("a"), LaunchDigest: digest("b"), TreatmentDigest: digest("d"),
 			PricingRevision: "pricing-2026-01", LineupRevision: digest("c"),
-			EnrollmentID: "enroll-1", EnrollmentGeneration: 1, StoreManifestDigest: digest("9"),
+			EnrollmentID: "enroll-1", EnrollmentGeneration: 1, StoreManifestDigest: new(digest("9")),
 			EffectiveEgress: []string{"chatgpt.com:443"},
 			RouteModelID:    "gpt-5.2-codex", RequestedEffort: domain.EffortHigh, NativeEffort: "high",
 			SelectionSource: domain.AgentSelectionSourceLineup,

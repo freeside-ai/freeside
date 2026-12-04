@@ -1681,7 +1681,7 @@ func TestGolden(t *testing.T) {
 			LineupRevision:       stageDigest("c"),
 			EnrollmentID:         agentEnrollment.ID,
 			EnrollmentGeneration: 2,
-			StoreManifestDigest:  stageDigest("9"),
+			StoreManifestDigest:  new(stageDigest("9")),
 			EffectiveEgress:      goldenRoute.InferenceAuthorities,
 			SelectionSource:      domain.AgentSelectionSourceLineup,
 		},
@@ -1781,7 +1781,7 @@ func TestGolden(t *testing.T) {
 			LineupRevision:       stageDigest("c"),
 			EnrollmentID:         "anthropic-A/claude",
 			EnrollmentGeneration: 1,
-			StoreManifestDigest:  stageDigest("9"),
+			StoreManifestDigest:  new(stageDigest("9")),
 			EffectiveEgress:      []string{"api.anthropic.com"},
 			RouteModelID:         "claude-opus-5-5",
 			RequestedEffort:      domain.EffortMax,
@@ -1807,7 +1807,7 @@ func TestGolden(t *testing.T) {
 			LineupRevision:       stageDigest("c"),
 			EnrollmentID:         agentEnrollment.ID,
 			EnrollmentGeneration: 2,
-			StoreManifestDigest:  stageDigest("9"),
+			StoreManifestDigest:  new(stageDigest("9")),
 			EffectiveEgress:      []string{"chatgpt.com:443"},
 			RouteModelID:         "gpt-5.2-codex",
 			RequestedEffort:      domain.EffortHigh,
@@ -1900,6 +1900,19 @@ func TestGolden(t *testing.T) {
 	selectedReviewAdmission.AgentBinding = selected(reviewAdmission.AgentBinding, domain.HarnessClientCodexCLI, "gpt-5.2-codex", "high")
 	selectedReviewAdmission.LineageGroup = selectedReviewAdmission.AgentBinding.LineageGroup
 	if err := selectedReviewAdmission.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	cliHeldReviewAdmission := selectedReviewAdmission
+	cliHeldBase := reviewAdmission.AgentBinding
+	cliHeldBase.EnrollmentID = cliHeldGeneration.EnrollmentID
+	cliHeldBase.EnrollmentGeneration = cliHeldGeneration.Ordinal
+	cliHeldBinding := selected(cliHeldBase, domain.HarnessClientAntigravityCLI, "gemini-3-pro", "high")
+	cliHeldBinding.StoreManifestDigest, cliHeldBinding.AuthStoreVolume = nil, cliHeldGeneration.AuthStoreVolume
+	cliHeldBinding.RouteModelID = "gemini-3-pro"
+	cliHeldBinding.EffectiveEgress = []string{"daily-cloudcode-pa.googleapis.com:443", "oauth2.googleapis.com:443", "www.googleapis.com:443"}
+	cliHeldReviewAdmission.AgentBinding = cliHeldBinding
+	cliHeldReviewAdmission.LineageGroup = cliHeldBinding.LineageGroup
+	if err := cliHeldReviewAdmission.Validate(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -3105,6 +3118,7 @@ func TestGolden(t *testing.T) {
 		{"project_readiness_file_settings", ready},
 		{"execution_admission_agent_explicit_model", selectedClaudeAdmission},
 		{"review_admission", selectedReviewAdmission},
+		{"review_admission_cli_held", cliHeldReviewAdmission},
 		{"execution_admission_task_line", selectedTaskLineAdmission},
 		{"execution_admission_recorded_facts", recordedFactsAdmission},
 		{"review_admission_recorded_facts", recordedFactsReview},

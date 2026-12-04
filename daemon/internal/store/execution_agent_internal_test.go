@@ -118,7 +118,7 @@ func agentBoundAdmission(t *testing.T, generation domain.EnrollmentGeneration) d
 			LineupRevision:       "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
 			EnrollmentID:         generation.EnrollmentID,
 			EnrollmentGeneration: generation.Ordinal,
-			StoreManifestDigest:  *generation.StoreManifestDigest,
+			StoreManifestDigest:  generation.StoreManifestDigest,
 			EffectiveEgress:      []string{"chatgpt.com"},
 		},
 		AdmittedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),

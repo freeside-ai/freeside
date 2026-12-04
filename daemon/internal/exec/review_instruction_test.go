@@ -348,7 +348,7 @@ func testReviewAdmission(runID domain.RunID) domain.ReviewAdmission {
 			AgentDigest: digest("a"), LaunchDigest: digest("b"), TreatmentDigest: digest("d"),
 			PricingRevision: "2026-08", LineupRevision: digest("c"),
 			EnrollmentID: "enroll-openai-A-codex", EnrollmentGeneration: 2,
-			StoreManifestDigest: digest("9"), EffectiveEgress: []string{"chatgpt.com:443"},
+			StoreManifestDigest: new(digest("9")), EffectiveEgress: []string{"chatgpt.com:443"},
 			RouteModelID: "gpt-5.2-codex", RequestedEffort: domain.EffortHigh, NativeEffort: "high",
 			SelectionSource: domain.AgentSelectionSourceLineup,
 		},

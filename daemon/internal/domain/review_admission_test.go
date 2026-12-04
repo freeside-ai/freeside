@@ -239,7 +239,7 @@ func TestValidateReviewAdmissionDerivations(t *testing.T) {
 		{"store manifest disagrees with the generation", func(a *domain.ReviewAdmission, _ *domain.AgentSelection,
 			_ *domain.ClientEnrollment, _ *domain.EnrollmentGeneration,
 		) {
-			a.AgentBinding.StoreManifestDigest = a.AgentBinding.AgentDigest
+			a.AgentBinding.StoreManifestDigest = new(a.AgentBinding.AgentDigest)
 		}},
 		{"a selection the binding does not record", func(_ *domain.ReviewAdmission, s *domain.AgentSelection,
 			_ *domain.ClientEnrollment, _ *domain.EnrollmentGeneration,
