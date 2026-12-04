@@ -1,8 +1,8 @@
 ---
 title: Freeside Project Plan
-revision: 146
+revision: 147
 status: active
-updated: 2026-12-02
+updated: 2026-12-04
 ---
 
 # Freeside
@@ -7958,8 +7958,8 @@ per-database lock refuses a second daemon on the same `-db` and nothing else.
 - **`ephemeral`:** any number of instances, unsupervised: a foreground run per
   worktree or `mktemp -d` root, listening on `127.0.0.1:0` by default, with no
   launchd registration and no installed app bundle. Agents run this tier and
-  no other, apart from the `prod` lifecycle commands an owner's delegation
-  covers (Rules below; revision 139). The operator's attended run of an
+  no other, apart from the `prod` commands an owner's delegation covers
+  (Rules below; revisions 139 and 147). The operator's attended run of an
   unreleased build (`freesided deputy`) is also `ephemeral`; it shares the
   `prod` App's publication authority under Rules below.
   A debug app build is `ephemeral`.
@@ -8162,30 +8162,51 @@ scopes are not the Workflow settings layers of Section
   `ai.freeside.daemon`; a delegated session acts on it only through the
   commands its delegation covers, whose kill of the daemon for launchd to
   restart is the fourth path.
-- **The owner may delegate `prod`'s lifecycle commands to a proof session
-  for one run** (revision 139). The owner grants it in their own words in
-  that run's session. Nothing else grants it: not an issue, a label, a
-  tracker line, or an earlier run's grant. It ends when the run's close-out
-  is recorded or the session ends, whichever comes first. It covers a
-  closed list, each item acting on `prod` on the daemon's host: the
-  installer, from a build of a default-branch commit; the installed app's
-  `daemon start|stop|status`; killing the `prod` daemon process for launchd
-  to restart; `freesided execution pause`, `resume`, and `status`; a backup
-  of `prod`'s database; and a restart of the Apple `container` service. It
-  never covers approving changed trusted content (the onboarding approval),
-  merging real-work pull requests, or exit dispositions. Because the list
-  is closed, it covers nothing it doesn't name: no other command against
-  `prod`'s database, no direct `launchctl`, no edit under `prod`'s state
-  root, nothing on the `dev` tier or a physical device. The installer's
-  default-branch build is the session's to check, since a permission rule
-  matches a command's text, not the commit it builds. Before its first
-  command that changes `prod`, the session backs up `prod`'s database,
-  never deletes the backup, and names its path only to the owner. At
-  close-out it resumes a `prod` it paused, leaves the daemon running, and
-  reports any pause or stop it leaves in force. The owner's harness
+- **The owner may delegate `prod`'s lifecycle commands, and the `prod`
+  commands that set up, submit, and watch a proof run, to a proof session
+  for one run** (revisions 139 and 147). The owner grants it in their own
+  words in that run's session. Nothing else grants it: not an issue, a
+  label, a tracker line, or an earlier run's grant. It ends when the run's
+  close-out is recorded or the session ends, whichever comes first. It
+  covers a closed list, each item acting on `prod` on the daemon's host:
+  the installer, from a build of a default-branch commit; the installed
+  app's `daemon start|stop|status`; killing the `prod` daemon process with
+  `TERM` for launchd to restart; `freesided execution pause`, `resume`, and
+  `status`; a backup of `prod`'s database; a restart of the Apple
+  `container` service; and, against `prod`'s database, `freesided settings
+  set` and `settings set -clear` for the sections the proof's contract
+  names, `execution-host-count set` and `clear`, `set-pool-limit`, `submit`
+  of a new task for the issues the owner or the proof's contract names,
+  and the read-only `settings show`, `inspect`, `auth list`, and
+  `execution-host list`. It never covers approving changed trusted content
+  (`freesided onboard` and the onboarding approval, including a `settings
+  set` of a project's approved recipe or recipe binding, which approves a
+  recipe as onboarding does), merging real-work pull requests, exit
+  dispositions, the go-ahead to change `prod` or to submit, or the choice
+  of which issues to submit. Because the list is closed, it covers nothing
+  it doesn't name: no `kill -9`; no other command against `prod`'s
+  database, including every `auth` command but `auth list`, `renew-codex`,
+  `rig recover`, `execution-host add` and `remove`, `settings import`, and
+  `submit` with `-replace`, `-retry-submission-id`, `-task-line`, or
+  `-attach`; no `execution-host public-key`; no direct
+  `launchctl`; no edit under `prod`'s state root; nothing on the `dev` tier
+  or a physical device. The installer's default-branch build, and that a
+  settings section or a submitted issue is one the contract or the owner
+  names, are the session's to check, since a permission rule matches a
+  command's text, not what it builds or means. Before its first command
+  that changes `prod`, the session backs up `prod`'s database, never
+  deletes the backup, and names its path only to the owner. Before its
+  first change to a settings section, a host's count, or a pool's limits,
+  it records the current value, and at close-out it restores each one
+  unless the proof's contract says to keep the new value, and reports any
+  value it couldn't restore. At close-out it also resumes a `prod` it
+  paused, leaves the daemon running, and reports any pause or stop it
+  leaves in force. The owner's harness
   permission rules enforce the delegation: the repository stores no grant,
   and the daemon checks none. In a delegated run this replaces revision
-  125's rule that only the operator runs `execution pause` and `resume`.
+  125's rule that only the operator runs `execution pause` and `resume`,
+  and Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)'s
+  rule that the operator records each pool's limits.
   The grant's wording, the command lines, and the record live in the
   exit-run skill (`.claude/skills/exit-run/`). Revisit once Stage 1 of
   tracker #3201 lands and `prod` carries real work.
@@ -9046,75 +9067,50 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 146 ("Antigravity Runs on a Sign-In Its CLI Holds"):
+Revision 147 ("A Delegated Proof Session Sets Up, Submits, and Watches Its Run"):
 
-1. **Antigravity's CLI is a third harness, on the owner's personal plan
-   sign-in** (Section
-   [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity:
-   A Sign-In the CLI Holds; Section
-   [5.3](#53-execution-stagedriver-and-reviewsource)): the reviewer and the
-   shadow reviewer over headless `-p` now (the reviewer phase), on the
-   conditions #3939's spike note sets, and a writer over ACP (the writer
-   phase) planned for Phase 2 (Section
-   [11](#11-roadmap-build-order-and-coordination)), starting after the reviewer
-   phase's exit proof and the owner's go. A launch that ends in a structured answer
-   uses `-p`; an open-ended writer run uses ACP.
-2. **The daemon never reads, refreshes, copies, stages, or substitutes an
-   Antigravity credential.** The unmodified, pinned CLI signs in and renews,
-   on a Freeside-owned home that every run mounts read-only and only a
-   sign-in mounts writable, alone, kept apart from every run by the
-   identity's lease. The daemon-authored volume, the account binding read
-   from the credential, the manifest digest and expiry, admission's store
-   clauses in steps 3 to 5, the account probe's account facts, and the
-   integrity probe each give way to a stated replacement (Sections
-   [5.4](#54-credential-modes-egress-profiles-and-concurrency),
-   [5.8](#58-control-plane-trust), and
-   [10](#10-operations-and-onboarding)).
-3. **One Google account per deployment,** with no pool, rotation, or routing
-   across Antigravity accounts (Section
-   [5.4](#54-credential-modes-egress-profiles-and-concurrency),
-   Multi-Subscription per Provider).
-4. **A reviewed repository's Antigravity configuration never runs or governs
-   its review:** the launch removes the CLI's configuration files from the
-   reviewed tree, and git history keeps them (Sections
-   [5.4](#54-credential-modes-egress-profiles-and-concurrency),
-   [5.8](#58-control-plane-trust), and
-   [12](#12-exit-criteria-definitions)).
-5. **No run spends purchased credits, telemetry stays off on the account,
-   and a private repository's content reaches Antigravity only for a project
-   whose owner chose that** (Section
-   [5.4](#54-credential-modes-egress-profiles-and-concurrency)).
-6. **One standing approval per enrollment** names each kind of call the
-   daemon makes without a person: in the reviewer phase, a review, a model list, a usage
-   reading, and a proof launch. Every real sign-in waits for the owner.
-7. **Google models only; judgment calls, specification runs, the
-   researcher, and review steering stay off Antigravity; and it runs only in
-   a ward on the daemon's host** (Sections
-   [5.4](#54-credential-modes-egress-profiles-and-concurrency) and
-   [5.13](#513-deterministic-components-judgment-calls-and-the-effect-registry)).
-8. **Provider-side web search and subagents are accepted for an Antigravity
-   review** (owner, 2026-12-02), which settles #1659 for it, and **a review
-   with no structured answer is a failed review** (Section
-   [7](#7-review-policy)).
-9. **Proposed, for the owner to accept or drop in review: a usage
-   ceiling** that marks an Antigravity window exhausted at 10% remaining
-   (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)).
-10. **Section [14](#14-risks) carries the terms risk,** with the terms read
-    on 2026-12-02 and their silence on unattended use, **and the CLI-held
-    sign-in's residuals,** including what the spike left unproved.
+1. **The one-run delegation also covers the `prod` commands that set up,
+   submit, and watch a proof run** (Section
+   [10](#10-operations-and-onboarding), Environments). Against `prod`'s
+   database: `freesided settings set` and `settings set -clear` for the
+   sections the proof's contract names, `execution-host-count set` and
+   `clear`, `set-pool-limit`, `submit` of a new task for the issues the
+   owner or the proof's contract names, and the read-only `settings
+   show`, `inspect`, `auth list`, and `execution-host list`. The grant stays
+   one run long, in the owner's own words in that run's session, enforced
+   by the owner's harness permission rules, and closed. It replaces
+   Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)'s
+   rule that the operator records each pool's limits.
+2. **The session restores what it changed** (Section
+   [10](#10-operations-and-onboarding), Environments). Before its first
+   change to a settings section, a host's count, or a pool's limits, it
+   records the current value; at close-out it restores each one unless the
+   proof's contract says to keep the new value, and reports any value it
+   couldn't restore.
+3. **The owner keeps the rest** (Section
+   [10](#10-operations-and-onboarding), Environments): `kill -9`,
+   `freesided onboard` and its approval, including a `settings set` of a
+   project's approved recipe or recipe binding, every `auth` command but
+   `auth list`, `renew-codex`, `rig recover`, `execution-host add`,
+   `remove`, and `public-key`, `settings import`, `submit` with
+   `-replace`, `-retry-submission-id`, `-task-line`, or `-attach`,
+   `launchctl`, edits under `prod`'s state root, the `dev` tier, physical
+   devices, merging real-work pull requests, exit dispositions, the
+   go-ahead to change `prod` or to submit, and the choice of which issues
+   to submit.
 
-Rejected: a daemon-held token with daemon refresh, as Codex has (the terms
-forbid using the credential outside the official runtime); substituting the
-token at the proxy (the same ban, and the ban on modifying or bypassing the
-runtime); a Gemini API key (a different route under different terms, not the
-plan sign-in); several accounts (the owner's reading of the ban on pooling
-entitlements); a fourth credential mode (the mode says who holds the token,
-which is still the CLI); and a revision written and held before the spike.
+Rejected: the owner pasting the commands at set points during the run,
+which keeps the owner at the keyboard for steps that need no judgment;
+and covering the other `execution-host` verbs, since `add` and `remove` add or
+drop a host the daemon trusts, and `public-key` prints the daemon's own
+key, writing one under its state directory when none exists, which a
+run's setup doesn't need.
 
-(Owner decisions of 2026-12-01 and 2026-12-02, recorded in #3938, on #3939's
-[spike note](../devlog/2026-12-02-1100-antigravity-spike.md); the owner
-accepts the revision by merging its pull request;
-[decision note](../devlog/2026-12-02-1149-antigravity-third-harness.md).)
+(Owner decision of 2026-12-04, in the `Plan #3475` session, on the owner's
+2026-12-03 answers in
+[`devlog/2026-12-03-1119-proof-substitution-answers.md`](../devlog/2026-12-03-1119-proof-substitution-answers.md);
+#4040; the owner accepts the revision by merging its pull request;
+[decision note](../devlog/2026-12-04-0957-delegate-prod-run-setup.md).)
 
 ## 14. Risks
 
