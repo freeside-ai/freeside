@@ -9,15 +9,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// ReviewAdmissionAt is the admission instant every fixture snapshot carries.
 var ReviewAdmissionAt = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-// ReviewAdmission is a fixed, valid admission snapshot for one review
-// invocation: the fixture a request, a result, or a record carries where the
-// test is not about admission. Two calls with the same arguments are equal,
-// so a source that returns the request's snapshot matches what the engine
-// stored. The shadow arm names another agent and lineage group, so a test
-// that crosses the arms shows it.
 func ReviewAdmission(
 	role domain.RoleName, runID domain.RunID, id domain.InvocationID,
 ) domain.ReviewAdmission {
@@ -49,9 +42,6 @@ func ReviewAdmission(
 	return admission
 }
 
-// ReviewIdentities are the identities the ReviewAdmission fixture names. A
-// review admission takes a slot on its identity's usage pool, so a store under
-// a workflow composed over the fake must record them.
 func ReviewIdentities() []domain.AuthIdentity {
 	return []domain.AuthIdentity{
 		{ID: "fake-review-identity", Provider: domain.AuthProviderOpenAI},
@@ -59,8 +49,6 @@ func ReviewIdentities() []domain.AuthIdentity {
 	}
 }
 
-// RecordAdmission is the ReviewAdmission fixture as a review record carries
-// it.
 func RecordAdmission(
 	role domain.RoleName, runID domain.RunID, id domain.InvocationID,
 ) *domain.ReviewAdmission {
@@ -68,9 +56,6 @@ func RecordAdmission(
 	return &admission
 }
 
-// SeededReviewAdmission is RecordAdmission under the lineage group, model,
-// and effort a seeded store shows for its reviewer, so a seeded round reads
-// like a real one.
 func SeededReviewAdmission(
 	runID domain.RunID, id domain.InvocationID,
 ) *domain.ReviewAdmission {
@@ -80,9 +65,6 @@ func SeededReviewAdmission(
 	return &admission
 }
 
-// AdmitReview admits every review invocation with the ReviewAdmission
-// fixture. It has the shape of the engine's review admitter, for a workflow
-// composed over the fake review source.
 func AdmitReview(
 	_ context.Context, role domain.RoleName, runID domain.RunID,
 	id domain.InvocationID, _ time.Time,

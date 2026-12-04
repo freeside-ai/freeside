@@ -14,34 +14,14 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// ErrStaleConsumption abandons a consumption from inside its committing
-// transaction: a handler's Commit returns it when the transactional re-read
-// contradicts the decision the handler computed outside the transaction (an
-// operator concluded the item after the handler's read, say). The whole
-// transaction rolls back, the occurrence stays durably pending, and the
-// next pass revalidates the fire against the state that won the
-// serialization — never an error, and never a silently recorded stale
-// outcome.
 var ErrStaleConsumption = errors.New("scheduler: consumption is stale; redeliver")
 
-// Consumption is a handler's durable outcome for one fired occurrence. The
-// scheduler commits it atomically with the occurrence's consumed mark:
-// Schedule (when non-nil) replaces the aggregate — a conclusion or a
-// re-arm — and Commit (when non-nil) applies any further synced outcome
-// (an item fact) inside the same transaction. Commit may return
-// ErrStaleConsumption to abandon the consumption entirely.
 type Consumption struct {
 	Outcome  domain.ScheduleOccurrenceOutcome
 	Schedule *domain.Schedule
 	Commit   func(context.Context, *store.WriteTx) error
 }
 
-// Handler consumes one fired occurrence. Long or external work (a janitor
-// cycle, a doctor pass, a GitHub read) runs here, outside any store
-// transaction; the returned Consumption is what commits. A returned error
-// is a correctness or persistent-health failure and stops the scheduler. A
-// transient external failure is an OutcomeObserveFailed consumption, so a
-// recurring schedule retries at its next nominal fire.
 type Handler func(ctx context.Context, ev domain.ScheduleEvent, s domain.Schedule) (Consumption, error)
 
 type Registration struct {
@@ -55,8 +35,6 @@ type Scheduler struct {
 	clock func() time.Time
 	kinds map[domain.ScheduleKind]Registration
 
-	// logger reports what the due-scan loop does. Never nil after New, so
-	// Run logs without checking; SetLogger replaces it before Run starts.
 	logger *slog.Logger
 
 	mu       sync.Mutex
@@ -65,7 +43,6 @@ type Scheduler struct {
 	errs     chan error
 }
 
-// New builds a scheduler over the store for the given operating mode.
 func New(
 	st *store.Store,
 	mode domain.OperatingMode,
@@ -97,9 +74,6 @@ func New(
 	}, nil
 }
 
-// SetLogger installs the loop logger, which the daemon composition does at
-// wiring time; call it before Run. A nil logger leaves records discarded,
-// which is what every test wants and no unattended daemon does.
 func (s *Scheduler) SetLogger(logger *slog.Logger) {
 	if logger == nil {
 		return
@@ -107,9 +81,6 @@ func (s *Scheduler) SetLogger(logger *slog.Logger) {
 	s.logger = logger.With("subsystem", "scheduler")
 }
 
-// RegisteredKinds enumerates the kinds this scheduler drives, sorted, for
-// composition coverage tests: the union is closed, so a composition that
-// owns every kind can prove it against domain.AllScheduleKinds.
 func (s *Scheduler) RegisteredKinds() []domain.ScheduleKind {
 	kinds := make([]domain.ScheduleKind, 0, len(s.kinds))
 	for kind := range s.kinds {
@@ -119,8 +90,6 @@ func (s *Scheduler) RegisteredKinds() []domain.ScheduleKind {
 	return kinds
 }
 
-// Arm converges the stored schedule onto desired within its own
-// transaction; see Converge.
 func (s *Scheduler) Arm(ctx context.Context, desired domain.Schedule, firstFireAt time.Time) error {
 	return s.store.Write(ctx, func(tx *store.WriteTx) error {
 		return Converge(ctx, tx, desired, firstFireAt)
@@ -145,9 +114,6 @@ func Converge(ctx context.Context, tx *store.WriteTx, desired domain.Schedule, f
 		return err
 	}
 	if existing.Status == domain.ScheduleArmed && sameShape(existing, desired) {
-		// Keep the live generation and its clock; re-seed only a missing
-		// timer (a pre-crash row always committed with one, but converging
-		// here costs nothing and fails safe).
 		if !existing.Kind.OneShot() {
 			if _, _, ok, err := tx.GetScheduleTimer(ctx, existing.ID); err != nil {
 				return err
@@ -185,9 +151,6 @@ func seedTimer(
 	return tx.SetScheduleTimer(ctx, schedule.ID, schedule.Generation, firstFireAt)
 }
 
-// sameShape reports whether the stored schedule already encodes the desired
-// binding and cadence; CreatedAt and Generation are deliberately excluded,
-// since a restart re-arming an unchanged schedule must not churn either.
 func sameShape(a, b domain.Schedule) bool {
 	normalize := func(s domain.Schedule) domain.Schedule {
 		s.Generation = 1
@@ -218,14 +181,9 @@ func (s *Scheduler) Run(ctx context.Context, interval time.Duration) error {
 				s.logger.Info("scheduler stopped during shutdown")
 				return nil
 			}
-			// Recorded here rather than left to the caller: a pass error stops
-			// this scheduler instance, and the channel it travels on may not
-			// outlive it.
 			s.logger.Error("scheduling pass failed", "error", err)
 			return err
 		}
-		// Per-pass at debug: this ticks forever, so an info record per scan
-		// is a log an operator stops reading.
 		s.logger.Debug("scheduling pass complete")
 		select {
 		case <-ctx.Done():
@@ -243,9 +201,6 @@ func (s *Scheduler) Run(ctx context.Context, interval time.Duration) error {
 	}
 }
 
-// pass performs one scheduling pass: redeliver pending occurrences, then
-// fire due schedules. Exported to the composition only through Run; tests
-// drive it via RunOnce.
 func (s *Scheduler) pass(ctx context.Context) error {
 	now := s.clock().UTC()
 	type pendingState struct {
@@ -288,8 +243,6 @@ func (s *Scheduler) pass(ctx context.Context) error {
 			continue
 		}
 		if !p.found {
-			// The aggregate is gone but its fire survived: record the proof
-			// rather than redelivering against nothing.
 			if err := s.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 				_, err := tx.ConsumeScheduleOccurrence(ctx,
 					p.occurrence.ScheduleID, p.occurrence.Generation,
@@ -333,10 +286,6 @@ func (s *Scheduler) pass(ctx context.Context) error {
 	return nil
 }
 
-// RunOnce performs one synchronous pass and waits for every fire it
-// dispatched to consume: the deterministic form Run loops over, used by
-// compositions that drive the scheduler to a condition (the onboarding
-// CLI) and by tests.
 func (s *Scheduler) RunOnce(ctx context.Context) error {
 	if err := s.pass(ctx); err != nil {
 		return err
@@ -350,10 +299,6 @@ func (s *Scheduler) RunOnce(ctx context.Context) error {
 	}
 }
 
-// fire validates one due schedule (§5.16 fire-time validation), converges
-// its pending occurrence onto the latest nominal fire with a recorded gap,
-// and dispatches the handler. redelivered is the already-pending occurrence
-// when this fire is a redelivery, nil when the occurrence must be created.
 func (s *Scheduler) fire(
 	ctx context.Context,
 	schedule domain.Schedule,
@@ -362,24 +307,14 @@ func (s *Scheduler) fire(
 ) error {
 	reg := s.kinds[schedule.Kind]
 
-	// Operating-mode eligibility: an ineligible kind simply does not fire;
-	// the schedule stays armed and a later eligible pass coalesces the
-	// missed fires with a recorded gap.
 	if !schedule.Kind.EligibleIn(s.mode) {
 		return nil
 	}
 
-	// Authority is reconstructed from durable state on every fire, before any
-	// terminal outcome can consume the schedule. Workload kinds must lead
-	// through their item to the exact run and authenticated resolved policy it
-	// is bound to; installation intent and permanent trusted-config jobs use
-	// their own closed authority classes instead of a per-run policy.
 	if err := s.validateFireAuthority(ctx, schedule); err != nil {
 		return err
 	}
 
-	// Expiry precedes event construction: an expired schedule terminates
-	// durably, and any pending fire is recorded as no longer applicable.
 	if schedule.ExpiresAt != nil && !now.Before(*schedule.ExpiresAt) {
 		expired, err := schedule.Concluded(domain.ScheduleExpired, domain.ResolutionIntentExpired, now)
 		if err != nil {
@@ -388,9 +323,6 @@ func (s *Scheduler) fire(
 		return s.conclude(ctx, expired, now)
 	}
 
-	// Subject existence and project binding. A dead subject records its
-	// proof (§5.16: never silently discarded); a binding that contradicts
-	// the aggregate is corruption and fails loud.
 	live, err := s.subjectLive(ctx, reg, schedule)
 	if err != nil {
 		return err
@@ -429,20 +361,12 @@ func (s *Scheduler) fire(
 	return nil
 }
 
-// validateFireAuthority proves the kind-specific authority immediately
-// before event construction. The switch is intentionally exhaustive: adding
-// a schedule kind must state whether its authority is a run-bound resolved
-// policy, the installation authority document, or daemon-owned trusted
-// configuration.
 func (s *Scheduler) validateFireAuthority(ctx context.Context, schedule domain.Schedule) error {
 	switch schedule.Kind {
 	case domain.SchedulePRChecksDeadline,
 		domain.ScheduleReviewWaitThreshold:
 		return s.validateResolvedPolicy(ctx, schedule)
 	case domain.ScheduleInstallationPoll:
-		// subjectLive will revalidate the pending envelope's registration,
-		// active epoch, and durable intent revision before event construction.
-		// That authority document, not a workflow run, owns installation intent.
 		return nil
 	case domain.ScheduleDoctor, domain.ScheduleJanitor, domain.ScheduleImageUpkeep, domain.ScheduleAgentBaseBump:
 		return nil
@@ -450,10 +374,6 @@ func (s *Scheduler) validateFireAuthority(ctx context.Context, schedule domain.S
 	return fmt.Errorf("schedule %s: kind %q has no authority class", schedule.ID, schedule.Kind)
 }
 
-// validateResolvedPolicy follows an attention-item schedule's immutable
-// subject binding to its run, then authenticates the stored policy content
-// and the run's digest binding. Every mismatch is corruption, not a dead
-// subject: fail loud without constructing or consuming an event.
 func (s *Scheduler) validateResolvedPolicy(ctx context.Context, schedule domain.Schedule) error {
 	return s.store.Read(ctx, func(tx *store.ReadTx) error {
 		item, err := tx.GetAttentionItem(ctx, *schedule.Subject.ItemID)
@@ -497,11 +417,6 @@ func (s *Scheduler) validateResolvedPolicy(ctx context.Context, schedule domain.
 	})
 }
 
-// convergeOccurrence produces the pending occurrence to deliver: the latest
-// nominal fire at or before now, coalescing an older pending occurrence and
-// missed recurring fires into one with a recorded gap. deliverable is false
-// when the identity was already consumed (a completed fire re-observed
-// before its schedule advanced).
 func (s *Scheduler) convergeOccurrence(
 	ctx context.Context,
 	schedule domain.Schedule,
@@ -523,12 +438,6 @@ func (s *Scheduler) convergeOccurrence(
 	deliverable := true
 	if err := s.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		if next != nil {
-			// Transactional form of the clock checks above: between that read
-			// and this write the timer could have been re-armed (a different
-			// generation) or advanced past now by a concurrent scheduler
-			// process, and creating the occurrence or advancing the clock
-			// here would deliver a future nominal early or overwrite the
-			// other generation's cadence.
 			timerGeneration, timerNext, ok, err := tx.GetScheduleTimer(ctx, schedule.ID)
 			if err != nil {
 				return err
@@ -539,8 +448,6 @@ func (s *Scheduler) convergeOccurrence(
 			}
 		}
 		if redelivered != nil {
-			// The older pending fire is superseded by the latest nominal
-			// occurrence, which carries the folded gap.
 			if _, err := tx.ConsumeScheduleOccurrence(ctx,
 				redelivered.ScheduleID, redelivered.Generation,
 				redelivered.NominalFireAt, domain.OutcomeCoalesced, now); err != nil {
@@ -572,14 +479,6 @@ func (s *Scheduler) convergeOccurrence(
 	return occ, deliverable, nil
 }
 
-// latestNominal computes the §5.16 coalescing: the latest nominal fire at
-// or before now, the recorded gap it carries, and (for recurring kinds) the
-// advanced next-nominal clock. live reports whether the clock still belongs
-// to this schedule generation: a concurrent re-arm (the onboarding CLI
-// replacing an installation intent while the daemon scheduler runs) can
-// replace the timer between the due scan and this read, and firing from —
-// or later overwriting — the new generation's clock would silently corrupt
-// its cadence.
 func (s *Scheduler) latestNominal(
 	ctx context.Context,
 	schedule domain.Schedule,
@@ -587,8 +486,6 @@ func (s *Scheduler) latestNominal(
 	now time.Time,
 ) (nominal time.Time, gap *domain.ScheduleFireGap, next *time.Time, live bool, err error) {
 	if schedule.Kind.OneShot() {
-		// A one-shot deadline has exactly one nominal instant; lateness is
-		// delivery delay, not missed occurrences.
 		return *schedule.FireAt, cloneGap(redelivered), nil, true, nil
 	}
 	interval := time.Duration(*schedule.IntervalSeconds) * time.Second
@@ -605,10 +502,6 @@ func (s *Scheduler) latestNominal(
 				"schedule %s: recurring schedule has no timer", schedule.ID)
 		}
 		if timerGeneration != schedule.Generation || timerNext.After(now) {
-			// A different generation's clock, or one another scheduler
-			// process already advanced past now (the daemon and a resumed
-			// onboarding CLI can drive the same installation poll): either
-			// way this scan's fire is stale, not due.
 			return time.Time{}, nil, nil, false, nil
 		}
 		base = timerNext
@@ -650,10 +543,6 @@ func (s *Scheduler) readTimer(
 	return generation, next, ok, err
 }
 
-// consume commits a handler's outcome atomically with the occurrence's
-// consumed mark (§5.16). A one-shot fire must terminate or re-arm its
-// schedule — "one-shot deadlines always terminate fired-and-handled or
-// explicitly resolved" is enforced here, not trusted to handlers.
 func (s *Scheduler) consume(
 	ctx context.Context,
 	schedule domain.Schedule,
@@ -667,14 +556,6 @@ func (s *Scheduler) consume(
 	}
 	now := s.clock().UTC()
 	apply := func(tx *store.WriteTx) error {
-		// The aggregate is re-read before the handler's snapshot is written:
-		// a re-arm or conclusion that serialized between the handler's
-		// return and this transaction makes the fire stale, and writing the
-		// old generation's outcome would be rejected as a stale transition
-		// and needlessly stop the scheduler. (A committed re-arm or
-		// conclusion also settles the pending occurrence in its own
-		// transaction, so these settles are usually no-ops kept for the
-		// window where the occurrence still stands.)
 		current, err := tx.GetSchedule(ctx, schedule.ID)
 		if errors.Is(err, store.ErrNotFound) {
 			_, err := tx.ConsumeScheduleOccurrence(ctx,
@@ -697,8 +578,6 @@ func (s *Scheduler) consume(
 			return err
 		}
 		if !consumed {
-			// Raced or replayed: the occurrence already settled; applying the
-			// outcome again would double-commit it.
 			return nil
 		}
 		if c.Schedule != nil {
@@ -742,8 +621,6 @@ func (s *Scheduler) consume(
 	}
 	if err := s.store.Write(ctx, apply); err != nil {
 		if errors.Is(err, ErrStaleConsumption) {
-			// The transaction rolled back whole: the occurrence is still
-			// pending and the next pass revalidates it.
 			return nil
 		}
 		return err
@@ -751,13 +628,6 @@ func (s *Scheduler) consume(
 	return nil
 }
 
-// conclude terminates a schedule outside a handler (expiry, dead subject):
-// the aggregate change, its timer removal, and the recorded proof on any
-// pending occurrence commit together. The aggregate is re-read inside the
-// transaction: a concurrent re-arm (or conclusion) between the due scan and
-// this write means the scanned snapshot was a stale fire, and the current
-// generation owns its own lifecycle — attempting the old transition would
-// be rejected as stale and needlessly stop the scheduler.
 func (s *Scheduler) conclude(ctx context.Context, concluded domain.Schedule, now time.Time) error {
 	return s.store.Write(ctx, func(tx *store.WriteTx) error {
 		current, err := tx.GetSchedule(ctx, concluded.ID)
@@ -781,8 +651,6 @@ func (s *Scheduler) conclude(ctx context.Context, concluded domain.Schedule, now
 	})
 }
 
-// settlePending settles every pending occurrence of one schedule with the
-// given proof outcome, inside the caller's transaction.
 func settlePending(
 	ctx context.Context, tx *store.InternalTx, id domain.ScheduleID,
 	outcome domain.ScheduleOccurrenceOutcome, now time.Time,
@@ -803,10 +671,6 @@ func settlePending(
 	return nil
 }
 
-// subjectLive resolves the fire-time subject check: the registration's own
-// check when supplied, the built-in per-subject-type checks otherwise. A
-// project binding that contradicts the subject is corruption, not a dead
-// subject, and fails loud.
 func (s *Scheduler) subjectLive(
 	ctx context.Context, reg Registration, schedule domain.Schedule,
 ) (bool, error) {
