@@ -240,8 +240,7 @@ prompt text itself.
      - a credential that can reach a log, an error, a workspace, or
        agent-visible output;
      - a delete or cleanup that can act outside the names it owns;
-     - a new Tier A gate whose doc comment doesn't name what it
-       re-checks;
+     - a new Tier A gate with no test named for what it re-checks;
      - a file that does Tier A work and is missing from the Tier A
        Paths list.
 

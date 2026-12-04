@@ -342,6 +342,35 @@ bare `go test`, which skips the run limit, git change, and decoy and may not
 reuse their cached results. Run the full `bash scripts/check.sh daemon` once
 before push. Detail: `daemon/README.md` (Local Test Runs on a Shared Machine).
 
+## Code Comments
+
+Write no code comments or docstrings, in any language. A comment can't be
+enforced, costs context on every read, and can excuse a shortcut. At
+`78ba59f53`, comments were 32% of the bytes of the daemon's production Go,
+and their share of lines was rising. Decision record:
+`devlog/2026-12-04-0839-no-code-comments.md`.
+
+- **Survivors:** directives a tool reads (build constraints, `//go:`
+  directives, `nolint` and `#nosec` lines with their explanations, cgo
+  preambles, generated-file markers, the SQL `-- drop:` line, shebangs), a
+  package doc in `doc.go`, and a shell script's file header.
+- **Where the content goes:** a rule or reason goes in a test named for
+  it; failing that, in a helper or constant name that carries the intent;
+  failing that, in the package's `doc.go`. History and issue numbers go in
+  the commit body; unfinished work goes in an issue.
+- **Existing comments:** delete or convert a comment when you change the
+  code it describes. Leave the rest to the drain units on #4031.
+- **A false claim is a finding.** When a comment claims what the code
+  doesn't do, file an issue; don't write a test that passes around it.
+- **Enforcement is this instruction alone.** No hook or check fails on a
+  comment. Re-running the strip tool clears comments that come back.
+- **Tools:** run from `daemon/`.
+  `go run ./cmd/freeside-comment-strip <file>...` removes every comment
+  but the survivors from the named Go files.
+  `go run ./cmd/freeside-comment-proof <base> <head> <path>...` proves
+  that the change between two revisions touched nothing but comments.
+  Detail: `daemon/internal/gocomment/doc.go`.
+
 ## Daemon Coding Conventions
 
 Binding for new and changed `daemon/` Go code; the detail lives at point of
@@ -467,8 +496,9 @@ engineering. Decision record: `devlog/2026-11-03-1442-assurance-tiers.md`.
 
 - **By path.** A change that touches any Tier A path below is Tier A, even
   when most of it is Tier B, apart from the test-only files the next rule
-  names. A new Tier A gate's doc comment names what it re-checks, so a
-  reviewer can see a path that skips it.
+  names and the proven comment-only changes below. A new Tier A gate has a
+  test named for what it re-checks, so a reviewer can see a path that
+  skips it.
   `scripts/tier-a-lookup.sh <path>...` (or `--range <base> <head>`)
   reports which entry, if any, lists a path.
 - **Test-only files don't make a change Tier A by path.** A `_test.go`
@@ -497,6 +527,14 @@ engineering. Decision record: `devlog/2026-11-03-1442-assurance-tiers.md`.
   - Changing how a test reads, uses, or prints a real credential, or what
     it writes to a real external service, as the opt-in live suites
     (`*_live_test.go`) do.
+- **A proven comment-only change is Tier B.** A change to a Tier A path is
+  Tier B when `freeside-comment-proof` (Code Comments) passes on that
+  path's files: the code with comments skipped and the kept directives are
+  unchanged, so the change grants and screens nothing new. Such a change to
+  a shared package isn't a `kind:contract` unit (Contract Changes). A
+  proof that fails or didn't run leaves the change at its path's tier.
+  Record the proof's command and output in the PR's Verification. Decision
+  record: `devlog/2026-12-04-0839-no-code-comments.md`.
 - **An unlisted file joins the list.** Work in a file the list misses is
   still Tier A when it does what a Tier A category names (grants
   authority, stores or injects a credential, deletes real state, rewrites
@@ -1641,7 +1679,9 @@ also carry its first behavioral consumer, under the conditions in
 `docs/coordination.md` (Splitting a Unit); all other downstream feature work
 waits for the merge. Other work never edits shared packages in passing:
 needing a contract change means filing the contract issue and listing it as
-`starts-after`.
+`starts-after`. A change to a shared package that `freeside-comment-proof`
+passes changes no contract and needs no `kind:contract` unit (Assurance
+Tiers, Classification).
 
 Contract units need no coordination rule beyond rule 3, because of how a
 contract change is made:
