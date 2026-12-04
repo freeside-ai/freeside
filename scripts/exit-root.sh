@@ -142,7 +142,17 @@
 # configuration surface without the operator. It shares step 1's refusals
 # and fetch, step 3's build (which also builds freeside-project-image), and
 # step 4's render, then:
-#   a. Stops before the image build, so neither stop spends an attempt
+#   a. Checks the submit inputs it rendered under <root>/inputs with
+#      `freesided check-submission` (#4004), prelaunch's inputs submission
+#      check alone: what submit refuses of a new submission before it saves
+#      anything, plus the policy's paths against the rendered settings'
+#      repository.allowed_paths, which submit leaves to admission. It reads
+#      the settings and the four files and nothing else. Inputs it refuses
+#      stop the rehearsal with exit 2 before the reviewer check and the
+#      build, so the template is corrected without spending an attempt or
+#      reaching the operator's checkpoint. A build whose source has no
+#      check-submission verb can't be rehearsed and exits 1.
+#   b. Stops before the image build, so neither stop spends an attempt
 #      (#3967), when a Codex reviewer's store is missing, with
 #      approval=codex_enrollment (exit 3) as step 5 does, or when its access
 #      token has under an hour left (`freesided probe-lineup
@@ -150,7 +160,7 @@
 #      renew-codex command, whose <root> and <approved_recipe> are the root
 #      whose database enrolled the reviewer. Any other failure of that check
 #      exits 1 before the build.
-#   b. Reads .freeside/verify.json at the fetched tip, the bytes
+#   c. Reads .freeside/verify.json at the fetched tip, the bytes
 #      `freesided onboard` reads, and builds the project image with
 #      freeside-project-image, which runs the recipe's project_image
 #      commands that don't ask for history in the image. It first reuses an
@@ -176,7 +186,7 @@
 #      registry no onboarding pushes to. It has no token source, so it
 #      clones anonymously and a private repository's build fails; that
 #      project's recipe is proven at onboarding instead.
-#   c. Renders the settings again with images.agent set to the built image
+#   d. Renders the settings again with images.agent set to the built image
 #      and runs `freesided probe-lineup` with no rig token, whose writer
 #      calls take the probe path `auth add` takes, and whose reviewer call
 #      still refuses a token that aged under its ten-minute floor during
@@ -194,9 +204,10 @@
 # before submit, and, on a ready root, submit=<command>, which submits the
 # pass's inputs once the deputy is started. A scenario pass prints its
 # approval= line, then dev-instance.sh's own root= (the instance), api_url=,
-# and task= lines. A rehearsal prints root=, then its one approval= line
-# when a reviewer stop comes before the build, or image=<ref> once the
-# image builds, image_source=reused or image_source=built right after it,
+# and task= lines. A rehearsal prints root=, then nothing more when the
+# submit-input check refuses, its one approval= line when a reviewer stop
+# comes before the build, or image=<ref> once the image builds,
+# image_source=reused or image_source=built right after it,
 # probe=<root>/daemon/lineup-probe.json once the probe passes, and
 # rehearsal=passed last.
 # Progress goes to stderr; logs go to <root>/logs.
@@ -205,8 +216,11 @@
 # 2 on a usage error or refusal, 1 on any other failure, including a failed
 # fetch of the base ref and a tip no recorded image serves yet. A scenario
 # pass exits with dev-instance.sh's code. A rehearsal exits 0 only when both
-# the image build and the probe passed, 3 when a reviewer stop came before
-# the build, and 1 when the reviewer check, the build, or the probe failed.
+# the image build and the probe passed, 2 when the submit-input check
+# refused the template's inputs or could not load the settings rendered
+# from the template and machine file, 3 when a reviewer stop came before the
+# build, and 1 when the input check could not run (including a build
+# without it), or the reviewer check, the build, or the probe failed.
 #
 # Bash 3.2 compatible (macOS /bin/bash). Needs jq, git, go, and lsof.
 set -euo pipefail
@@ -1098,10 +1112,26 @@ if [[ "$rehearse" == true ]]; then
     tail -n 20 "$logs/verify-recipe.err" >&2
     die "$base_ref's tip $base_tip in $repo_checkout has no readable .freeside/verify.json, which onboarding would refuse too"
   }
-  # Both reviewer stops come before the build, so neither spends the
-  # attempt the build costs. This render pins the placeholder image, which
-  # neither check reads.
+  # The input check and both reviewer stops come before the build, so none
+  # spends the attempt the build costs. This render pins the placeholder
+  # image, which none of them reads.
   render_settings
+  # An older freesided would read the unknown verb as the daemon's own
+  # command line, so a build without it is refused from its source instead.
+  grep -qF 'case "check-submission":' "$src/daemon/cmd/freesided/main.go" ||
+    die "the build at $build_sha has no freesided check-submission (#4004), so its rehearsal can't check the submit inputs; rehearse on a build that has it"
+  say "checking the submit inputs in $root/inputs as submit would (log: $logs/check-submission.err)"
+  check_rc=0
+  "$freesided" check-submission -root "$root" -task "$root/inputs/task.md" \
+    -policy "$root/inputs/policy.json" -publication "$root/inputs/publication.json" \
+    -work-unit "$root/inputs/work-unit.json" >"$logs/check-submission.err" 2>&1 || check_rc=$?
+  if [[ "$check_rc" -eq 1 ]]; then
+    tail -n 20 "$logs/check-submission.err" >&2
+    refuse "the template's submit inputs fail the check submit would make; correct the template or the machine file, then rehearse again on a new root"
+  elif [[ "$check_rc" -ne 0 ]]; then
+    tail -n 20 "$logs/check-submission.err" >&2
+    die "check-submission did not run (status $check_rc); see $logs/check-submission.err"
+  fi
   require_review_store
   require_review_lifetime
   # The catalog outlives this root, so it sits beside the roots, never in

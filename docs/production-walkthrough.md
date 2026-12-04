@@ -439,7 +439,10 @@ the run. The daemon guide's settings table
 ([Run An Unreleased Build With The Deputy](../daemon/README.md#run-an-unreleased-build-with-the-deputy))
 is the authority for the settings, and it changes. The pre-spend record's
 `inputs` checks apply `submit`'s refusals to the files
-([Run The Pre-Spend Checks Before A Launch](../daemon/README.md#run-the-pre-spend-checks-before-a-launch)).
+([Run The Pre-Spend Checks Before A Launch](../daemon/README.md#run-the-pre-spend-checks-before-a-launch)),
+and a real-configuration rehearsal runs the `inputs` `submission` check on
+the real template's files with `freesided check-submission`
+([Rehearse Before The Real Run](#rehearse-before-the-real-run)).
 
 **CLI mode.**
 
@@ -546,7 +549,7 @@ bash scripts/exit-root.sh --rehearse --pass <label> --template <real-run templat
 on the SHA the fixture pass and the real run use, with the real run's
 template. On a new root it fetches the template's `repository.base_ref`,
 builds `freesided` and `freeside-project-image` at `<sha>`, checks the
-reviewer's credential (below), reads
+submit inputs (below), checks the reviewer's credential (below), reads
 `.freeside/verify.json` at the fetched tip, and builds the project image
 with the same builder `freesided onboard -approve` runs, which runs the
 recipe's `project_image` commands that don't ask for history in the image
@@ -559,6 +562,24 @@ path `auth add` probes a new token on. Stdout carries `root=`, `image=`,
 `probe=` (the path of `lineup-probe.json`), and `rehearsal=passed` last;
 it exits 0 only when the build and the probe both pass, and 1 when either
 fails, with the failure's log tail.
+
+**The submit inputs.** The rehearsal renders the template's `task.md`,
+`policy.json`, `publication.json` (with the machine file's
+`exit_root.commit_author`), and `work-unit.json` under `<root>/inputs`, the
+files the installed-prod proof submits, and checks them first with
+`freesided check-submission` (#4004). The installed-prod proof submits with
+no prelaunch, so without this check `submit` first sees the real template
+after the operator's checkpoint, as the #3208 attempt's policy, which
+lacked `specification.max_iterations` and `budgets.stage_active_time`,
+showed. The check is prelaunch's `inputs` `submission` check alone: what
+`submit` refuses of a new submission before it saves anything, and also the
+policy's `paths` against the rendered settings'
+`repository.allowed_paths`, which `submit` leaves to admission. A refusal
+exits 2 with the check's evidence and fix in
+`<root>/logs/check-submission.err`, before the reviewer check, the image
+build, and the probe, so it spends no attempt: correct the template or the
+machine file, then rehearse again on a new root. A build whose source has
+no `check-submission` verb can't be rehearsed and exits 1 before the check.
 
 **The reviewer's credential.** A Codex reviewer's checks run before the
 image build, so neither stop spends the attempt the build costs (#3967).

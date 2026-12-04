@@ -587,6 +587,8 @@ docs/production-walkthrough.md's default (Choose The Real Run's Writers).
    session records nothing. The next `<k>` is one past the highest in any
    record or root, so it numbers runs; the attempts used are counted
    separately, since a run that stopped before the image build spent none.
+   A template whose submit inputs the check refuses stops there, before the
+   image build, so it spends no attempt: correct it and rehearse again.
 
    A private repository's run stops at the builder's first read of it,
    because the build has no token. Only when `logs/project-image.err`
@@ -1012,7 +1014,10 @@ machine key.
   `--template`. An owner-run proof such as #3208 runs the same rehearsal,
   with a template naming its project and lineup.
 - **What it covers:** `bash scripts/exit-root.sh --rehearse --pass <label>
-  --template <dir> --build <sha> <name>` builds the real project's image
+  --template <dir> --build <sha> <name>` first checks the template's
+  submit inputs, rendered under `<root>/inputs` with the machine file's
+  commit author, with `freesided check-submission`, the check `submit`
+  would make of a new submission (#4004). It then builds the real project's image
   at the base ref's fetched tip, which runs its `.freeside/verify.json`'s
   `project_image` commands, except those that ask for history, in the
   image as root, then runs `freesided probe-lineup` on that image with
@@ -1033,7 +1038,12 @@ machine key.
   add`, never mints or holds a setup token, and never reads one itself:
   the probe reads the token inside its container.
 - **A failure:** Prepare Without The Owner says what to file, record, and
-  ask. Each root is single-use, so each attempt keeps its own record. An
+  ask. Each root is single-use, so each attempt keeps its own record. A
+  refused input check exits 2 and names the failing rule from
+  `<root>/logs/check-submission.err`: the template or the machine file is
+  wrong, and the real run's `submit` would refuse it after the operator's
+  checkpoint, as #3208's did. A build with no `check-submission` verb
+  exits 1 and can't be rehearsed. An
   `approval=codex_enrollment` or `approval=codex_renewal` stop is one of
   preparation's stops: its one ask is the enrollment or renewal command
   the script prints.
