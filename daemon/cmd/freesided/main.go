@@ -240,6 +240,11 @@ func main() {
 		case "prelaunch":
 			runPrelaunchMain(os.Args[2:])
 			return
+		// scripts/exit-root.sh greps this exact case line to tell a build
+		// that has the verb from an older one; keep it on one line here.
+		case "check-submission":
+			runCheckSubmissionMain(os.Args[2:])
+			return
 		case "probe-lineup":
 			runProbeLineupMain(os.Args[2:])
 			return
