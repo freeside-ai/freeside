@@ -23,10 +23,11 @@ push, the default full coverage of every package and family). The PR's
 `required` check also rejects an unexpected skip of a selected component. A
 darwin-sensitive regression outside the darwin selection therefore surfaces
 as a failed `daemon CI` run on main after its merge, which GitHub reports to
-the account that pushed the merge. The lander reads PR checks only, so
-nothing hands a landing back for it, and a later push in a landing batch
-cancels an earlier push's run, so the batch's last tip carries the macOS
-evidence for the whole batch.
+the account that pushed the merge. On main, each shard after the first runs
+even when an earlier one failed, so one run reports every failing shard.
+The lander reads PR checks only, so nothing hands a landing back for it, and
+a later push in a landing batch cancels an earlier push's run, so the
+batch's last tip carries the macOS evidence for the whole batch.
 
 The rest shard passes its heaviest packages to `go test` first, in the order
 of `REST_PACKAGE_ORDER` in `scripts/daemon-test-shards.py`, so `-p` starts

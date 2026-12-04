@@ -338,6 +338,16 @@ class Coverage(unittest.TestCase):
         self.assertEqual(shard_steps, [('rest', '1', '1', '3', 'rest'), ('freesided', '1', '1', '3', 'freesided')] +
                          [('integration', str(i), '3', '3', f'integration-{i}') for i in range(1, 4)])
         self.assertEqual(main.count('bash scripts/check.sh daemon test'), 5)
+        # Every shard after the first runs once the compile step passed, even
+        # when an earlier shard failed, so one run reports all of them (#3824).
+        main_steps = dict(re.findall(r'^      - name: (.*?)\n(.*?)(?=^      - |\Z)', main, re.M | re.S))
+        self.assertIn('        id: compile\n', main_steps['Compile every test binary'])
+        keep_going = "        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}\n"
+        shard_titles = [title for title in main_steps if title.startswith('test, ')]
+        self.assertEqual(len(shard_titles), 5)
+        self.assertNotIn('        if:', main_steps[shard_titles[0]])
+        for title in shard_titles[1:]:
+            self.assertIn(keep_going, main_steps[title])
         self.assertIn('for shard in rest freesided integration-1 integration-2 integration-3; do\n', main)
         self.assertIn('metadata --evidence-dir "evidence/$shard"', main)
         upload = re.search(r'^      - name: Upload test evidence\n(.*?)(?=^      - )', main, re.M | re.S).group(1)
