@@ -338,6 +338,16 @@ class Coverage(unittest.TestCase):
         self.assertEqual(shard_steps, [('rest', '1', '1', '3', 'rest'), ('freesided', '1', '1', '3', 'freesided')] +
                          [('integration', str(i), '3', '3', f'integration-{i}') for i in range(1, 4)])
         self.assertEqual(main.count('bash scripts/check.sh daemon test'), 5)
+        # Every shard after the first runs once the compile step passed, even
+        # when an earlier shard failed, so one run reports all of them (#3824).
+        main_steps = dict(re.findall(r'^      - name: (.*?)\n(.*?)(?=^      - |\Z)', main, re.M | re.S))
+        self.assertIn('        id: compile\n', main_steps['Compile every test binary'])
+        keep_going = "        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}\n"
+        shard_titles = [title for title in main_steps if title.startswith('test, ')]
+        self.assertEqual(len(shard_titles), 5)
+        self.assertNotIn('        if:', main_steps[shard_titles[0]])
+        for title in shard_titles[1:]:
+            self.assertIn(keep_going, main_steps[title])
         self.assertIn('for shard in rest freesided integration-1 integration-2 integration-3; do\n', main)
         self.assertIn('metadata --evidence-dir "evidence/$shard"', main)
         upload = re.search(r'^      - name: Upload test evidence\n(.*?)(?=^      - )', main, re.M | re.S).group(1)
@@ -1031,10 +1041,51 @@ fi
             self.assertIn('a_test.go:3: undefined: thing\n', call(2, inventory, SHARD_LIST='fail').stderr)
             self.assertIn('5 partitions exceed 4 integration families', call(5, inventory).stderr)
 
-    def test_darwin_selection_runs_declared_families_and_fails_closed(self):
-        selection = {'module/' + e['package']: e['families'] for e in shards.DARWIN_SELECTION}
+    def test_darwin_only_files_by_name_and_build_constraint(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
+            (directory / 'go.mod').write_text('module module\n')
+            # Each file's constraint, and whether it is darwin-only: Linux CI
+            # never compiles it, and macOS CI does.
+            files = {
+                'probe_darwin_test.go': ('', True), 'probe_darwin_arm64_test.go': ('', True),
+                'tagged_test.go': ('//go:build darwin && cgo', True), 'notlinux_test.go': ('//go:build !linux', True),
+                'unix_test.go': ('//go:build unix', False), 'either_test.go': ('//go:build darwin || linux', False),
+                'live_test.go': ('//go:build darwin && live', False), 'probe_linux_test.go': ('', False),
+                'probe_windows_test.go': ('', False), 'darwin_test.go': ('', False), 'arch_arm64_test.go': ('', False),
+            }
+            package = directory / 'internal/pkg'
+            package.mkdir(parents=True)
+            expected = ['TestLate']
+            for index, (name, (constraint, darwin_only)) in enumerate(files.items()):
+                (package / name).write_text(constraint + '\npackage pkg\n\nimport "testing"\n\n'
+                                            f'func TestFile{index}(t *testing.T) {{}}\n')
+                expected += [f'TestFile{index}'] if darwin_only else []
+            # A late //go:build is a comment, TestMain and Testable aren't
+            # tests, and a darwin-only file's helpers are never selected.
+            (package / 'late_darwin_test.go').write_text(
+                'package pkg\n\n//go:build linux\n\nfunc TestMain(m *testing.M) {}\n'
+                'func Testable(t *testing.T) {}\nfunc helper(t *testing.T) {}\nfunc TestLate(t *testing.T) {}\n')
+            (directory / 'internal/plain').mkdir()
+            (directory / 'internal/plain/plain_test.go').write_text('package plain\n')
+            packages = ['module/internal/pkg', 'module/internal/plain', 'elsewhere/pkg']
+            self.assertEqual(shards.darwin_only_families(packages, directory),
+                             {'module/internal/pkg': sorted(expected)})
+            (package / 'bad_test.go').write_text('//go:build darwin & cgo\npackage pkg\n')
+            with self.assertRaisesRegex(ValueError, 'malformed build constraint'):
+                shards.darwin_only_families(packages, directory)
+
+    def test_darwin_selection_runs_declared_families_and_fails_closed(self):
+        selection = {'module/' + e['package']: e['families'] for e in shards.DARWIN_SELECTION}
+        # A package no entry names joins with its darwin-only families alone.
+        selection['module/internal/onlydarwin'] = ['TestOnDarwin']
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            (directory / 'go.mod').write_text('module module\n')
+            only = directory / 'internal/onlydarwin'
+            only.mkdir(parents=True)
+            (only / 'probe_darwin_test.go').write_text('package onlydarwin\n\nfunc TestOnDarwin(t *testing.T) {}\n')
+            (only / 'shared_test.go').write_text('package onlydarwin\n\nfunc TestShared(t *testing.T) {}\n')
             fixture = directory / 'fixture.json'
             fake = directory / 'go'
             fake.write_text(FAKE_GO)
@@ -1054,7 +1105,7 @@ fi
                         'go': 'go version test', 'platform': ['darwin', 'arm64'], 'ImageOS': 'macos26',
                         'GITHUB_RUN_ID': '1', 'GITHUB_RUN_ATTEMPT': '1'}))
                 return result
-            data = darwin_fixture()
+            data = dict(darwin_fixture(), **{'module/internal/onlydarwin': ['TestOnDarwin', 'TestShared']})
             darwin = directory / 'darwin'
             result = call(data, 'darwin', darwin)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -1085,7 +1136,7 @@ fi
             self.assertEqual(call(data, 'darwin', directory / 'split', count='2').returncode, 1)
             with patch.object(shards, 'DARWIN_SELECTION', shards.DARWIN_SELECTION + shards.DARWIN_SELECTION[:1]), \
                     self.assertRaisesRegex(ValueError, 'duplicate darwin package'):
-                shards.darwin_packages(list(data))
+                shards.darwin_packages(list(data), directory)
             # A filtered package that fails after the whole-package command
             # passed still fails the shard and leaves no execution report.
             env['SHARD_EXECUTE'] = 'filtered-fail'
@@ -1102,13 +1153,13 @@ fi
             self.assertEqual(call(data, 'integration', stray).returncode, 0)
             reports = [p / 'execution.json' for p in (darwin, rest, stray)]
             with patch.dict(os.environ, GITHUB_SHA='head', GITHUB_RUN_ID='1', GITHUB_RUN_ATTEMPT='1'):
-                shards.verify_reports(reports[:1], 'darwin')
+                shards.verify_reports(reports[:1], 'darwin', directory)
                 with self.assertRaisesRegex(ValueError, 'darwin-only verification rejects a rest shard'):
-                    shards.verify_reports(reports[:2], 'darwin')
+                    shards.verify_reports(reports[:2], 'darwin', directory)
                 with self.assertRaisesRegex(ValueError, 'missing, duplicate, or unexpected shard'):
-                    shards.verify_reports([reports[0], reports[2]], 'darwin')
+                    shards.verify_reports([reports[0], reports[2]], 'darwin', directory)
                 with self.assertRaisesRegex(ValueError, 'missing, duplicate, or unexpected shard'):
-                    shards.verify_reports([reports[0], own / 'execution.json'], 'darwin')
+                    shards.verify_reports([reports[0], own / 'execution.json'], 'darwin', directory)
                 # A full-coverage gate never accepts the darwin selection.
                 with self.assertRaisesRegex(ValueError, 'exactly one rest shard'):
                     shards.verify_reports(reports[:1])
@@ -1119,7 +1170,7 @@ fi
                 discovered.write_text(json.dumps(dict(json.loads(saved), **{'module/internal/ward':
                                       missing_family['module/internal/ward']})))
                 with self.assertRaisesRegex(ValueError, 'darwin families not discovered'):
-                    shards.verify_reports(reports[:1], 'darwin')
+                    shards.verify_reports(reports[:1], 'darwin', directory)
                 discovered.write_text(saved)
                 execution = reports[0]
                 saved = execution.read_text()
@@ -1127,9 +1178,9 @@ fi
                 narrowed['inventory']['module/internal/verify'] = []
                 execution.write_text(json.dumps(narrowed))
                 with self.assertRaisesRegex(ValueError, 'darwin shard omitted a package or family'):
-                    shards.verify_reports(reports[:1], 'darwin')
+                    shards.verify_reports(reports[:1], 'darwin', directory)
                 execution.write_text(saved)
-                verify = [sys.executable, str(path), 'verify']
+                verify = [sys.executable, str(path), 'verify', '--daemon', str(directory)]
                 self.assertEqual(subprocess.run(verify + ['--shards', 'darwin', str(reports[0])],
                                                 capture_output=True).returncode, 0)
                 self.assertNotEqual(subprocess.run(verify + ['--shards', 'darwin', str(reports[1])],
