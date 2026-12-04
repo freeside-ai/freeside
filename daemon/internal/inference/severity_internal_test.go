@@ -57,6 +57,10 @@ func TestNormalizedSeverityMappings(t *testing.T) {
 		{"claude_local", "P2", "medium"},
 		{"claude_local", "P3", "low"},
 		{"claude_local", "P0", contract.UnknownSeverityFallback},
+		{"antigravity_local", "P1", "high"},
+		{"antigravity_local", "P2", "medium"},
+		{"antigravity_local", "P3", "low"},
+		{"antigravity_local", "P0", contract.UnknownSeverityFallback},
 	}
 	for _, test := range tests {
 		t.Run(test.source+"/"+test.native, func(t *testing.T) {
