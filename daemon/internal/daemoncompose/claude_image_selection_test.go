@@ -521,6 +521,90 @@ func TestStartClaudeConformance(t *testing.T) {
 	})
 }
 
+// TestStartProofLiftsAPriorBuildsDrain: the first start after an update
+// proves ward while the old build's drain is still in force (#3999). The
+// start lifts that drain just before its proof, so the proof runs and a
+// failure on its merits still fails the start; a drain the starting build
+// requested itself still refuses the proof.
+func TestStartProofLiftsAPriorBuildsDrain(t *testing.T) {
+	t.Parallel()
+	const (
+		oldBuild = domain.Digest("sha256:1111111111111111111111111111111111111111111111111111111111111111")
+		newBuild = domain.Digest("sha256:2222222222222222222222222222222222222222222222222222222222222222")
+	)
+	pointed := selectorImage(t, strings.Repeat("a", 40), "2", "d")
+	for name, tc := range map[string]struct {
+		drainedBy  domain.Digest
+		proveErr   error
+		wantErr    error
+		wantRan    bool
+		wantDrains bool
+	}{
+		"a proof passes once the prior build's drain lifts": {
+			drainedBy: oldBuild, wantRan: true,
+		},
+		"a proof that fails on its merits fails the start": {
+			drainedBy: oldBuild, proveErr: errProofFixture, wantErr: errProofFixture, wantRan: true,
+		},
+		"a drain this build requested still refuses the proof": {
+			drainedBy: newBuild, wantErr: store.ErrUpdateDrainInForce, wantDrains: true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, _ := newWorkRunner(t, proofPassSize.MemoryMiB*proofPassVMs)
+			st := runner.store
+			seedSelectorImages(t, st, pointed)
+			if _, err := (engine.UpdateDrain{Store: st, Build: tc.drainedBy, Now: time.Now}).Request(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			ward := newFakeWard()
+			ran := false
+			// The new build's lift ahead of the daemon-owned proof pass, as
+			// composition runs them.
+			lift := func(ctx context.Context) error {
+				return liftUpdateDrainAtStart(ctx, engine.UpdateDrain{Store: st, Build: newBuild, Now: time.Now},
+					slog.New(slog.DiscardHandler))
+			}
+			prove := liftThenProve(lift, func(ctx context.Context, image domain.ImageRef) error {
+				return runner.run(ctx, domain.RestartBlockerProofPass, passWork("start-proof"), false,
+					func(context.Context) error {
+						ran = true
+						ward.publish(image, true)
+						return tc.proveErr
+					})
+			})
+			_, _, _, err := startClaudeConformance(t.Context(), st, ward, ClaudeDriverConfig{
+				Repo: selectorRepo, RepositoryID: selectorRepositoryID, RunConformance: true,
+				OperatingMode: domain.ModeUnattended,
+			}, selectorTips, selectorBaseInputs("2", nil), selectorSeeds(pointed), prove,
+				slog.New(slog.DiscardHandler))
+			switch {
+			case tc.wantErr == nil && err != nil:
+				t.Fatalf("start = %v, want it to succeed", err)
+			case tc.wantErr != nil && !errors.Is(err, tc.wantErr):
+				t.Fatalf("start = %v, want %v", err, tc.wantErr)
+			case tc.proveErr != nil && store.NewWorkClosed(err):
+				t.Fatalf("start = %v, a proof that failed on its merits reads as closed to new work", err)
+			}
+			if ran != tc.wantRan {
+				t.Fatalf("proof ran = %t, want %t", ran, tc.wantRan)
+			}
+			var inForce *domain.UpdateDrainTransition
+			if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+				var err error
+				inForce, err = tx.UpdateDrainInForce(t.Context())
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if (inForce != nil) != tc.wantDrains {
+				t.Fatalf("drain in force = %+v, want in force %t", inForce, tc.wantDrains)
+			}
+		})
+	}
+}
+
 // A start with an unserved base succeeds, and its attempts hold on what image
 // upkeep has pending: a rebuild, or nothing, which holds unserved. No pass
 // runs for an unserved base.

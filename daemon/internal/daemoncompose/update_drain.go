@@ -35,9 +35,11 @@ func ExecutableBuild() (domain.Digest, error) {
 	return domain.Digest(contentaddr.Format(sum.Sum(nil))), nil
 }
 
-// liftUpdateDrainAtStart lifts a drain a different build requested. Start
-// calls it after the stored-state steps and before any loop that can launch
-// work. A drain this build requested stays in force, and is logged so the
+// liftUpdateDrainAtStart lifts a drain a different build requested. It runs
+// before a start's first launch: just before the start's ward proof when the
+// start runs one (liftThenProve), and otherwise as Start's last stored step,
+// before any loop that can launch work. Lifting an already lifted drain does
+// nothing. A drain this build requested stays in force, and is logged so the
 // operator sees why nothing launches.
 func liftUpdateDrainAtStart(ctx context.Context, drain engine.UpdateDrain, logger *slog.Logger) error {
 	lifted, err := drain.LiftForBuild(ctx)

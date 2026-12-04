@@ -476,6 +476,10 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 			return nil, err
 		}
 	}
+	updateDrain := engine.UpdateDrain{Store: st, Build: build, Now: cfg.Now}
+	claudeStartup.LiftUpdateDrain = func(ctx context.Context) error {
+		return liftUpdateDrainAtStart(ctx, updateDrain, logger)
+	}
 	// One count of the in-process work a restart would cut short, shared by
 	// every part that starts such work and by the readiness read.
 	running := engine.NewRunningWork()
@@ -572,8 +576,9 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 	}
 	// The last stored step before anything that launches starts: model
 	// discovery, the engine loops, publications, and image upkeep all start
-	// below (issue #3104).
-	updateDrain := engine.UpdateDrain{Store: st, Build: build, Now: cfg.Now}
+	// below (issue #3104). A start that proved ward lifted the drain just
+	// before that proof (#3999), so this lift then does nothing; it is the
+	// lift for a start that runs no proof.
 	if err := liftUpdateDrainAtStart(parent, updateDrain, logger); err != nil {
 		return nil, err
 	}

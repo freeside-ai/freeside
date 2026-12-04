@@ -2525,12 +2525,18 @@ blockers still running by kind.
   daemon's in-process work (verification jobs, image builds, probes, and
   publication passes) all count; with no drain in force the read is never
   ready.
-- **The new build lifts it.** At start, after the stored-state steps and
-  before any loop can launch, a daemon whose executable digest differs from
-  the build that requested the drain records the lift and clears the
-  `update_drain` holds. A restart of the same build stays drained and logs a
-  warning, so a crash in the middle of an update never resumes launches on
-  the old build. An operator stop is a separate gate and survives the lift.
+- **The new build lifts it.** At start, before its first launch, a daemon
+  whose executable digest differs from the build that requested the drain
+  records the lift and clears the `update_drain` holds. A start that proves
+  ward (`-run-conformance`, as stock `prod` does) lifts just before that
+  proof, which stays behind the drain like all daemon-owned work; a start
+  that proves nothing lifts after the stored-state steps, before any loop can
+  launch (#3999). So once the proof begins, `undo-update` refuses and the
+  update is kept, even if the start then fails. A restart of the same build
+  stays drained and logs a warning, so a crash in the middle of an update
+  never resumes launches on the old build; such a start's proof is refused
+  and the start fails until `freesided drain -cancel`. An operator stop is a
+  separate gate and survives the lift.
 - **It needs a running daemon.** On a database no daemon holds it refuses
   without opening the store: there is nothing to drain.
 - **`-force` cancels the running writers.** It records a forced drain
