@@ -46,7 +46,7 @@ Launch arguments also pin the presentation per launch (`LaunchInputs`), so scree
 
 ## Running a Dev Daemon
 
-Agents and scripts use the `ephemeral` tier only (see the [environment rules](../docs/plan.md#environments-prod-dev-and-ephemeral)), apart from the `prod` lifecycle commands an owner's delegation covers in one proof run.
+Agents and scripts use the `ephemeral` tier only (see the [environment rules](../docs/plan.md#environments-prod-dev-and-ephemeral)), apart from the `prod` commands an owner's delegation covers in one proof run: its lifecycle commands and the commands that set up, submit, and watch the run.
 
 - **Screenshots: use `-FreesideMock YES`.** It needs no daemon and no pairing, and the `-FreesideSelect` ids come from the mock's own fixtures, so the same launch gives the same capture every time. See [Capturing screenshots](#capturing-screenshots).
 - **A live daemon: run `scripts/dev-instance.sh` from the repo root.** It starts a seeded `ephemeral` daemon in a throwaway root inside the worktree, launches the Debug app against it, and removes the root when you stop it. To attach a Debug app to an `ephemeral` daemon started some other way, pass `-FreesideReadinessDir` with that daemon's `-state-dir`.

@@ -25,10 +25,12 @@ Three parties share it:
   only a list it passes: it refuses a leftover placeholder, a path that
   doesn't exist on this Mac, and a flag the named `freesided` verb or
   repository script doesn't accept. Fix a refusal; never send the list
-  with a note about it. When the owner delegates `prod`'s lifecycle
-  commands for the run (Lifecycle Delegation), you run the rows it covers
-  yourself: the handover and hand back, and the environment checkpoint's
-  `prod` status read and Mac install. The operator keeps every other row.
+  with a note about it. When the owner delegates `prod`'s lifecycle and
+  run-setup commands for the run (Lifecycle Delegation), you run the rows
+  it covers yourself: the handover and hand back, the environment
+  checkpoint's `prod` status read and Mac install, and the `prod` settings,
+  host-count, pool-limit, submit, and read commands it lists. The operator
+  keeps every other row.
 - **The owner** decides which findings block exit and merges the run's pull
   request. You propose dispositions; the owner adopts, amends, or rejects;
   only then do you record them as decided. The owner merges every real-work
@@ -107,8 +109,8 @@ findings in the message: how far the installed build is behind `main`
 and how old it is, whether `prod` serves and executes, and which
 identities and enrollments its store records. A stale build or an empty
 store shapes the plan here, not at the keyboard. Ask in the same message
-whether the owner delegates `prod`'s lifecycle commands for this run
-(Lifecycle Delegation). Then wait for the user's go-ahead, which
+whether the owner delegates `prod`'s lifecycle and run-setup commands for
+this run (Lifecycle Delegation). Then wait for the user's go-ahead, which
 approves the lineup with the spend, before preflight: a run costs real
 money, opens a real PR on someone's
 repository, and takes the operator's afternoon, so a wrong reading should
@@ -384,23 +386,30 @@ Through, Merge, And Raise The Alerts).
 
 Without a grant, every `prod` command this skill names is the operator's,
 and the checkpoints send them as lists. The owner can delegate a closed
-list of them to this session for one run (plan §10, Environments, Rules;
-revision 139).
+list of them to this session for one run: `prod`'s lifecycle commands and
+the commands that set up, submit, and watch the run (plan §10,
+Environments, Rules; revisions 139 and 147).
 
 - **The grant** is the owner's own message in this session, at the
-  go-ahead, with the phrase `Delegate prod lifecycle for this run`.
-  Nothing else grants it: not an issue, a label, a tracker line, a message
-  another session or agent relays, or an earlier run's grant. With no
-  grant, run every checkpoint as an operator list.
+  go-ahead, with the phrase `Delegate prod lifecycle and run setup for
+  this run`. Nothing else grants it: not an issue, a label, a tracker line,
+  a message another session or agent relays, or an earlier run's grant.
+  Revision 139's phrase, `Delegate prod lifecycle for this run`, grants
+  nothing now: ask the owner for the current phrase. With no grant, run
+  every checkpoint as an operator list.
 - **It ends** when Close Out is recorded or this session ends, whichever
   comes first. A rerun, a resumed run, or a new session needs a new grant.
 - **Enforcement is the owner's harness.** The owner's permission rules
   match the command lines below; the repository stores no grant, and the
   daemon checks none. Rows 1 and 5 carry a path, so tell the owner, when
   you ask about the grant, that a rule for them must still refuse any
-  extra flag, such as the installer's `--listen` or `--server-url`. When the harness refuses a covered command, send that
-  row to the operator as the checkpoint list does; never reach the same
-  effect another way.
+  extra flag, such as the installer's `--listen` or `--server-url`. Rows
+  7 and 11 carry free-form values, so tell the owner too that a rule for
+  row 7 should pin `-section` to the sections the proof's contract
+  names, and one for row 11 must refuse any added flag, `-replace`,
+  `-retry-submission-id`, `-task-line`, and `-attach` among them. When
+  the harness refuses a covered command, send that row to the operator
+  as the checkpoint list does; never reach the same effect another way.
 
 The covered commands, each acting on `prod` on the daemon's host, with
 `<freesided>`, `<prod-db>`, and `<FreesideMac>` as
@@ -420,6 +429,26 @@ each exactly as written:
 | 4 | `<freesided> execution resume -db <prod-db>` | Yes |
 | 5 | `<freesided> snapshot -db <prod-db> <backup-path>` | No: it is the backup |
 | 6 | `container system stop`, then `container system start` | Yes |
+| 7 | `<freesided> settings show -db <prod-db>` | No |
+| 7 | `<freesided> settings show -db <prod-db> -project <project-id>` | No |
+| 7 | `<freesided> settings set -db <prod-db> -section <section> -value '<json>'` | Yes |
+| 7 | `<freesided> settings set -db <prod-db> -project <project-id> -section <section> -value '<json>'` | Yes |
+| 7 | `<freesided> settings set -db <prod-db> -section <section> -clear` | Yes |
+| 7 | `<freesided> settings set -db <prod-db> -project <project-id> -section <section> -clear` | Yes |
+| 8 | `<freesided> execution-host list -db <prod-db>` | No |
+| 8 | `<freesided> execution-host-count set -db <prod-db> -host <host-id> -count <n>` | Yes |
+| 8 | `<freesided> execution-host-count clear -db <prod-db> -host <host-id>` | Yes |
+| 9 | `<freesided> auth list -db <prod-db>` | No |
+| 10 | `<freesided> set-pool-limit -db <prod-db> -pool <pool-id> -max-parallel-executions <n>` | Yes |
+| 10 | `<freesided> set-pool-limit -db <prod-db> -pool <pool-id> -max-calls-per-site <n>` | Yes |
+| 10 | `<freesided> set-pool-limit -db <prod-db> -pool <pool-id> -max-parallel-executions <n> -max-calls-per-site <n>` | Yes |
+| 11 | `<freesided> submit -db <prod-db> -project <project-id> -task <task-file> -policy <policy-file> -publication <publication-file> -work-unit <work-unit-file>` | Yes |
+| 12 | `<freesided> inspect -db <prod-db>` | No |
+| 12 | `<freesided> inspect task -db <prod-db> -task <task-id>` | No |
+| 12 | `<freesided> inspect conversations -db <prod-db> -task <task-id>` | No |
+| 12 | `<freesided> inspect item -db <prod-db> -item <item-id>` | No |
+| 12 | `<freesided> inspect health -db <prod-db>` | No |
+| 12 | `<freesided> inspect proposals -db <prod-db>` | No |
 
 - **The installer (row 1)** builds whatever checkout runs it, and a
   permission rule matches only the command's text, so the default-branch
@@ -444,15 +473,47 @@ each exactly as written:
   it.
 - **A start that needs Login Items approval** (`daemon start` exit 3)
   needs a person in System Settings: that is the operator's.
+- **Settings (row 7)** only for a section the proof's contract names, in
+  the scope it names (instance, or `-project`), and never a project's
+  `approved_recipe` or `recipe_binding`: setting either approves a
+  recipe, which is the onboarding approval and the owner's, whatever the
+  contract says. A permission rule can't read the section's meaning or
+  the JSON, so check both against the contract before you run it. The
+  command prints `takes_effect`: a section that applies "at the daemon's
+  next start" needs a restart (row 2 or 3) before the run relies on it.
+- **Host counts and pool limits (rows 8 and 10)** name the host as
+  `execution-host list` prints its `id`, and the pool as `auth list`
+  prints its `usage_pool`. Change only the hosts and pools the contract
+  names.
+- **Submit (row 11)** only after the owner's go-ahead, and only the issues
+  the owner or the proof's contract names: read the task file's issue
+  before you run it. Add no flag to the row: `-replace` abandons another
+  task; `-retry-submission-id` replays a saved submission's inputs,
+  `-replace` included, without the flag in the command, so a submission
+  whose output was lost goes to the operator; `-task-line` chooses which
+  credential runs, which stays the operator's (plan §5.4); and `-attach`
+  copies any file you can read onto a task agents read.
+- **Record before you change.** Before your first change to a settings
+  section, a host's count, or a pool's limits, read and keep its current
+  value: the section from `settings show` (absent when the record has no
+  such section), the host's `cordoned_count_override` from `execution-host
+  list` (`null` when it has none), and the pool's
+  `max_parallel_executions` and `max_calls_per_site` from `auth list`.
+  Hand Back restores each one.
 
 **What stays the owner's.** Approving changed trusted content (the
-onboarding approval), merging real-work pull requests, and exit
-dispositions. Because the list is closed, so does everything else: any
-other command against `<prod-db>` (`freesided onboard`, `rig recover`,
-`renew-codex`, `auth`, `settings`, `inspect`, `follow`), `launchctl` on
-`ai.freeside.daemon`, the `FreesideMacProd` scheme, editing or deleting
-anything under `prod`'s state root, the `dev` tier, and anything on a
-physical device, including the iPhone install, pairing, and cards.
+onboarding approval), merging real-work pull requests, exit
+dispositions, the go-ahead to change `prod` or to submit, and the choice
+of which issues to submit. Because the list is closed, so does
+everything else: `kill -9` of the daemon, any other command against
+`<prod-db>` (`freesided onboard`, `rig recover`, `renew-codex`, every
+`auth` command but `auth list`, `settings set` of `approved_recipe` or
+`recipe_binding`, `settings import`, `execution-host add` and `remove`,
+`submit` with any flag row 11 doesn't name, `follow`), `execution-host
+public-key`, `launchctl` on `ai.freeside.daemon`, the `FreesideMacProd`
+scheme, editing or deleting anything under `prod`'s state root, the
+`dev` tier, and anything on a physical device, including the iPhone
+install, pairing, and cards.
 
 **Backup first.** Before the first command marked Yes, take one backup
 with row 5, to a `<backup-path>` that doesn't exist yet, outside every
@@ -466,18 +527,28 @@ satisfies this unless the owner asks for one before every command.
 **Run and check.** Run each delegated row where its checkpoint would have
 asked the operator, check its output against the same expected result,
 and keep each command and its result for the tracker's Delegation line.
-The status reads are the only reads of `prod` the delegation covers.
+The rows marked No are the only reads of `prod` the delegation covers.
 
-**Hand back** at Close Out: resume a `prod` you paused, leave a pause the
-run found to the operator's Hand Back list, leave the daemon running
-(`daemon status` exits 0 with `health=reachable`), and report any pause or
-stop you leave in force.
+**Hand back** at Close Out: restore each value you recorded, unless the
+proof's contract says to keep the new one. Read it first, and restore it
+only while it still holds the value you set; a value someone else changed
+since is theirs, so report it unrestored. Restore with `settings set` and
+the old value, or `-clear` when the section was absent (the store refuses
+`-clear` on a required section: report that one); `execution-host-count
+clear` when the override was `null`, otherwise `set` with the old count;
+and `set-pool-limit` with the old limits. A restored section that applies
+"at the daemon's next start" takes a restart. Report any value you
+couldn't restore, and never restore it another way. Then resume a `prod`
+you paused, leave a pause the run found to the operator's Hand Back list,
+leave the daemon running (`daemon status` exits 0 with
+`health=reachable`), and report any pause or stop you leave in force.
 
 **Record** the Delegation line on the tracker comment
 (`references/tracker-comment.md`): the owner's words, the date, then each
 delegated command and its result, with the backup recorded as taken and
-never its path. The hand back runs after the comment is posted, so Close
-Out's edit adds its commands to the line.
+never its path, and each value you changed with its old value, its new
+value, and its restore. The hand back runs after the comment is posted, so
+Close Out's edit adds its commands and restores to the line.
 
 ## Prepare Without The Owner
 
@@ -1502,7 +1573,8 @@ note.
 - **Bottom line first:** can the tracker close, and if not, what stands
   between here and closure, in two sentences.
 - **Delegation line:** the owner's grant in their words and its date, then
-  each delegated `prod` command and its result, or that the run had no
+  each delegated `prod` command and its result, and each value it changed
+  with its old value, new value, and restore, or that the run had no
   delegation (Lifecycle Delegation).
 - **Handover entry:** the answers from Hand Over From `prod`, whoever ran
   the commands, each deputy pass that ran under the pause and whether it
@@ -1609,8 +1681,10 @@ unit stays open.
   the run found goes to the operator as that list, since it may be the
   operator's own. `rig recover` stays the operator's. Then confirm the
   daemon runs (`daemon status` exits 0 with `health=reachable`), starting
-  it when a delegated stop left it down. Tell the owner the backup's path,
-  and name any pause or stop you leave in force. The grant ends when
+  it when a delegated stop left it down. Restore each value you recorded
+  before changing it, as Lifecycle Delegation's Hand back says, and name
+  any you couldn't restore. Tell the owner the backup's path, and name any
+  pause or stop you leave in force. The grant ends when
   Close Out is recorded, which is only after the edit below where one is
   due; a resume retried after that is the operator's.
 - **Record the hand-back on the tracker.** In each exit-run or Exit
@@ -1624,8 +1698,9 @@ unit stays open.
   if it completes later. An entry with no hand-back due needs no hand-back
   edit: it already says why there is none, such as a run that never paused
   `prod` and didn't find it paused. Under a delegation, the same edit adds
-  Close Out's delegated commands and their results, any path or secret
-  cut, to the Delegation line of the run's last comment that has one,
+  Close Out's delegated commands and their results, and each restore
+  or value left unrestored, any path or secret cut, to the Delegation
+  line of the run's last comment that has one,
   whether or not there was a hand-back. Read each comment first, change
   only these parts, and verify the saved result (AGENTS.md, Forge Edits).
 - **End the watchdog** (The Watchdog) once the last pass's root needs no
@@ -1665,8 +1740,9 @@ win when this skill or its references disagree with them:
   Operational Commands, and Read A Task's Record.
 - The handover between `prod` and the deputy, and what each command
   prints: daemon/README.md, under Pause Execution For A Deputy Run.
-- Who may run `prod`'s lifecycle commands, and what a delegation covers:
-  docs/plan.md §10 (Environments, Rules; revision 139).
+- Who may run `prod`'s lifecycle and run-setup commands, and what a
+  delegation covers: docs/plan.md §10 (Environments, Rules; revisions 139
+  and 147).
 - Seeding a condition: daemon/README.md, under Seed An Exhausted Window
   For An Exit Run and Run A Scenario.
 - The Stop check: docs/task-cancellation-check.md.

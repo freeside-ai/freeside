@@ -4837,3 +4837,48 @@ which is still the CLI); and a revision written and held before the spike.
 [spike note](../../devlog/2026-12-02-1100-antigravity-spike.md); the owner
 accepts the revision by merging its pull request;
 [decision note](../../devlog/2026-12-02-1149-antigravity-third-harness.md).)
+
+## Revision 147 ("A Delegated Proof Session Sets Up, Submits, and Watches Its Run"):
+
+1. **The one-run delegation also covers the `prod` commands that set up,
+   submit, and watch a proof run** (Section
+   [10](../plan.md#10-operations-and-onboarding), Environments). Against `prod`'s
+   database: `freesided settings set` and `settings set -clear` for the
+   sections the proof's contract names, `execution-host-count set` and
+   `clear`, `set-pool-limit`, `submit` of a new task for the issues the
+   owner or the proof's contract names, and the read-only `settings
+   show`, `inspect`, `auth list`, and `execution-host list`. The grant stays
+   one run long, in the owner's own words in that run's session, enforced
+   by the owner's harness permission rules, and closed. It replaces
+   Section [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency)'s
+   rule that the operator records each pool's limits.
+2. **The session restores what it changed** (Section
+   [10](../plan.md#10-operations-and-onboarding), Environments). Before its first
+   change to a settings section, a host's count, or a pool's limits, it
+   records the current value; at close-out it restores each one unless the
+   proof's contract says to keep the new value, and reports any value it
+   couldn't restore.
+3. **The owner keeps the rest** (Section
+   [10](../plan.md#10-operations-and-onboarding), Environments): `kill -9`,
+   `freesided onboard` and its approval, including a `settings set` of a
+   project's approved recipe or recipe binding, every `auth` command but
+   `auth list`, `renew-codex`, `rig recover`, `execution-host add`,
+   `remove`, and `public-key`, `settings import`, `submit` with
+   `-replace`, `-retry-submission-id`, `-task-line`, or `-attach`,
+   `launchctl`, edits under `prod`'s state root, the `dev` tier, physical
+   devices, merging real-work pull requests, exit dispositions, the
+   go-ahead to change `prod` or to submit, and the choice of which issues
+   to submit.
+
+Rejected: the owner pasting the commands at set points during the run,
+which keeps the owner at the keyboard for steps that need no judgment;
+and covering the other `execution-host` verbs, since `add` and `remove` add or
+drop a host the daemon trusts, and `public-key` prints the daemon's own
+key, writing one under its state directory when none exists, which a
+run's setup doesn't need.
+
+(Owner decision of 2026-12-04, in the `Plan #3475` session, on the owner's
+2026-12-03 answers in
+[`devlog/2026-12-03-1119-proof-substitution-answers.md`](../../devlog/2026-12-03-1119-proof-substitution-answers.md);
+#4040; the owner accepts the revision by merging its pull request;
+[decision note](../../devlog/2026-12-04-0957-delegate-prod-run-setup.md).)
