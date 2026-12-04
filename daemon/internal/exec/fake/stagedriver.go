@@ -293,9 +293,6 @@ func (d *StageDriver) Inspect(_ context.Context, id domain.InvocationID) (exec.I
 		d.commit(id, s.script.Result, exec.StatusCompleted)
 		status = exec.StatusGone
 	}
-	// The switch dispatches behaviour, so it omits default (exhaustive forces a
-	// new member to be handled). The invalid zero value and any unknown
-	// deserialized outcome fall through here: fail loud, never silently pass.
 	if !s.script.Outcome.valid() {
 		return exec.Inspection{}, fmt.Errorf("fake stage driver inspect %s: unknown outcome %q", id, s.script.Outcome)
 	}
@@ -325,10 +322,6 @@ func (d *StageDriver) Stream(_ context.Context, id domain.InvocationID) (io.Read
 	return io.NopCloser(bytes.NewReader(d.scripts[id].Transcript)), nil
 }
 
-// Cancel stops a live invocation and commits a canceled result carrying the
-// script's transcript-side fields. Canceling an invocation with a committed
-// result is a no-op (the result stands); canceling a lost session is a no-op
-// too (there is nothing left to stop, and nothing to commit).
 func (d *StageDriver) Cancel(_ context.Context, id domain.InvocationID) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()

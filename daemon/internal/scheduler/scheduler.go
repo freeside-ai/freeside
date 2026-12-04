@@ -1,21 +1,3 @@
-// Package scheduler is the §5.16 durable scheduler: one component owns
-// every durable deferred check — PR watches, deadlines, subject-bound
-// polls — as fires over the closed domain.ScheduleKind union. It performs
-// fire-time validation (operating-mode eligibility, expiry, activation
-// state, subject existence, project binding, and resolved-policy authority)
-// before constructing a trusted domain.ScheduleEvent. It coalesces missed
-// fires to the latest nominal occurrence with a recorded gap, and commits
-// each occurrence's consumption and its handler's durable outcome in one
-// store transaction, so a crashed
-// or failed consumption leaves the occurrence durably pending for
-// redelivery.
-//
-// The scheduler owns cadence and delivery only. Handlers own meaning: what
-// a fire does, and whether a stale event re-arms (a new generation with a
-// corrected binding) or records proof the condition no longer applies.
-// Firing never extends or preserves authority — an event carries identity
-// and expectations, and every credential a handler needs comes from its own
-// composition, never from the scheduler.
 package scheduler
 
 import (
@@ -62,22 +44,11 @@ type Consumption struct {
 // recurring schedule retries at its next nominal fire.
 type Handler func(ctx context.Context, ev domain.ScheduleEvent, s domain.Schedule) (Consumption, error)
 
-// Registration wires one schedule kind: its handler, and (for kinds whose
-// subject the scheduler cannot read from the store) the subject
-// liveness/activation check. For attention_item kinds a nil SubjectLive
-// selects the built-in open-item check; for trusted_config kinds the
-// subject is the daemon's own configuration and is always live;
-// installation_poll must supply the §5.9 activation-state check against the
-// authority document.
 type Registration struct {
 	Handle      Handler
 	SubjectLive func(ctx context.Context, s domain.Schedule) (bool, error)
 }
 
-// Scheduler drives the durable schedules of its registered kinds. Kinds
-// without a registration are left untouched, so a composition that owns
-// only one kind (the onboarding CLI's installation poll) can run beside a
-// store carrying others.
 type Scheduler struct {
 	store *store.Store
 	mode  domain.OperatingMode
@@ -156,13 +127,6 @@ func (s *Scheduler) Arm(ctx context.Context, desired domain.Schedule, firstFireA
 	})
 }
 
-// Converge converges the stored schedule onto desired inside the caller's
-// transaction (so an arming can commit atomically with the state that
-// warrants it, e.g. an attention item's creation): absent creates it, an
-// armed row with the same shape is kept (its clock preserved across
-// restarts), and a terminal row or a shape change (a reconfigured interval,
-// a new subject binding) re-arms under the next generation. firstFireAt
-// seeds the recurring clock only when one is created or replaced.
 func Converge(ctx context.Context, tx *store.WriteTx, desired domain.Schedule, firstFireAt time.Time) error {
 	if err := desired.Validate(); err != nil {
 		return fmt.Errorf("arm schedule: %w", err)
@@ -240,11 +204,6 @@ func sameShape(a, b domain.Schedule) bool {
 	return string(aj) == string(bj)
 }
 
-// Run drives passes immediately and then on interval until ctx is
-// canceled, waiting out in-flight handlers on shutdown. A correctness or
-// persistent-health error from a pass, handler, or consumption stops the
-// loop instead of being hidden by retries. The daemon composition consumes
-// that loop exit as a durable in-process stop.
 func (s *Scheduler) Run(ctx context.Context, interval time.Duration) error {
 	if interval <= 0 {
 		return fmt.Errorf("scheduler: interval %s must be positive", interval)
@@ -486,8 +445,6 @@ func (s *Scheduler) validateFireAuthority(ctx context.Context, schedule domain.S
 		// That authority document, not a workflow run, owns installation intent.
 		return nil
 	case domain.ScheduleDoctor, domain.ScheduleJanitor, domain.ScheduleImageUpkeep, domain.ScheduleAgentBaseBump:
-		// These permanent jobs are armed only from daemon-owned trusted
-		// configuration and deliberately have no per-run authority.
 		return nil
 	}
 	return fmt.Errorf("schedule %s: kind %q has no authority class", schedule.ID, schedule.Kind)

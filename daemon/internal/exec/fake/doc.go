@@ -45,6 +45,15 @@
 // Wave 2 engine; NewStageDriverAt's dir is what that harness reuses, with the
 // discard-and-reconstruct here becoming a real SIGKILL and restart.
 //
+// A script whose outcome is outside AllOutcomes, the zero value included,
+// makes Inspect return an error once its scripted pending and running
+// inspections are spent; OutcomeBlocked and OutcomeCancel are stage outcomes,
+// and a review script naming either fails the same way. Cancel of a lost
+// stage session is a no-op: there is nothing left to stop and nothing to
+// commit. A review result's base, admission, instruction digest, and
+// requested time take the request's value when the script leaves them empty;
+// a script that sets its own stands in for a source that returns another.
+//
 // Layout, by concept:
 //
 //   - stagedriver.go    fake.StageDriver and its StageScript

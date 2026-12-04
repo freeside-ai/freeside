@@ -231,9 +231,6 @@ func (s *ReviewSource) Inspect(_ context.Context, id domain.InvocationID) (exec.
 		s.mustPersistLocked("inspect", id)
 		return exec.StatusGone, nil
 	case OutcomeBlocked, OutcomeCancel:
-		// A review never stops on a question (that outcome belongs to the stage
-		// driver) and never ends on a scripted cancellation, so either in a
-		// review script is a fixture defect.
 		return "", fmt.Errorf("fake review source inspect %s: outcome %q is not a review outcome", id, sess.script.Outcome)
 	}
 	return "", fmt.Errorf("fake review source inspect %s: unknown outcome %q", id, sess.script.Outcome)
@@ -295,8 +292,6 @@ func (s *ReviewSource) commit(id domain.InvocationID, r exec.ReviewResult) exec.
 	if r.BaseSHA == "" {
 		r.BaseSHA = intent.BaseSHA
 	}
-	// A real source returns the request's snapshot unchanged; a script that
-	// sets one of its own stands in for a source that returns another.
 	if r.Admission.InvocationID == "" {
 		r.Admission = intent.Admission
 	}
