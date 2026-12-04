@@ -2,8 +2,11 @@ package importer
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -215,5 +218,88 @@ func TestBuildCommitRejectsUnplannedElision(t *testing.T) {
 	_, _, err = buildCommit(t.Context(), g, testImportOptions(base), []plannedChange{change})
 	if !errors.Is(err, ErrTreeMismatch) {
 		t.Fatalf("buildCommit = %v, want %v", err, ErrTreeMismatch)
+	}
+}
+
+func TestBuildCommitRecordsTheDaemonIdentityAsCommitter(t *testing.T) {
+	t.Parallel()
+	checkout, base := initBaseRepo(t, map[string]string{"a.txt": "old\n"})
+	handoff := buildHandoff(t, []blobSpec{{path: "a.txt", content: "new\n"}})
+	blobs, err := verifyBlobsForTest(t, handoff, loadFixtureManifest(t, handoff), Policy{}.withDefaults())
+	if err != nil {
+		t.Fatalf("verifyBlobs: %v", err)
+	}
+	opts := Options{
+		BaseSHA:     base,
+		AuthorName:  "configured-daemon",
+		AuthorEmail: "configured@freeside.invalid",
+		CommitDate:  time.Unix(1700000100, 0).UTC(),
+	}.withDefaults()
+	g := newTestRunner(t, checkout, opts)
+	_, commit, err := buildCommit(t.Context(), g, opts, []plannedChange{plannedFromHandoff(t, blobs, ChangeModified, "a.txt", "new\n")})
+	if err != nil {
+		t.Fatalf("buildCommit: %v", err)
+	}
+	want := "configured-daemon <configured@freeside.invalid>"
+	if got := rungit(t, checkout, "log", "-1", "--format=%an <%ae>", commit); got != want {
+		t.Errorf("author = %q, want %q", got, want)
+	}
+	if got := rungit(t, checkout, "log", "-1", "--format=%cn <%ce>", commit); got != want {
+		t.Errorf("committer = %q, want %q", got, want)
+	}
+}
+
+func TestBuildCommitKeepsPathBytesOutOfRecordParsing(t *testing.T) {
+	t.Parallel()
+	checkout, base := initBaseRepo(t, map[string]string{"a.txt": "old\n"})
+	paths := []string{"\"quoted\".txt", "line\nbreak.txt", "tab\there.txt"}
+	specs := make([]blobSpec, 0, len(paths))
+	for i, p := range paths {
+		specs = append(specs, blobSpec{path: p, content: fmt.Sprintf("content %d\n", i)})
+	}
+	handoff := buildHandoff(t, specs)
+	blobs, err := verifyBlobsForTest(t, handoff, loadFixtureManifest(t, handoff), Policy{}.withDefaults())
+	if err != nil {
+		t.Fatalf("verifyBlobs: %v", err)
+	}
+	changes := make([]plannedChange, 0, len(paths))
+	for i, p := range paths {
+		changes = append(changes, plannedFromHandoff(t, blobs, ChangeAdded, p, fmt.Sprintf("content %d\n", i)))
+	}
+	slices.SortFunc(changes, func(a, b plannedChange) int { return strings.Compare(a.path, b.path) })
+	opts := testImportOptions(base)
+	_, commit, err := buildCommit(t.Context(), newTestRunner(t, checkout, opts), opts, changes)
+	if err != nil {
+		t.Fatalf("buildCommit: %v", err)
+	}
+	got := strings.Split(strings.TrimSuffix(rungit(t, checkout, "ls-tree", "-r", "-z", "--name-only", commit), "\x00"), "\x00")
+	want := append([]string{"a.txt"}, paths...)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("tree paths = %q, want %q", got, want)
+	}
+}
+
+func TestBuildCommitAcceptsAMoveAsADeleteAndAnAdd(t *testing.T) {
+	t.Parallel()
+	content := "moved content that git would pair as a rename\n"
+	checkout, base := initBaseRepo(t, map[string]string{"old.txt": content})
+	handoff := buildHandoff(t, []blobSpec{{path: "new.txt", content: content}})
+	blobs, err := verifyBlobsForTest(t, handoff, loadFixtureManifest(t, handoff), Policy{}.withDefaults())
+	if err != nil {
+		t.Fatalf("verifyBlobs: %v", err)
+	}
+	changes := []plannedChange{
+		plannedFromHandoff(t, blobs, ChangeAdded, "new.txt", content),
+		{path: "old.txt", kind: ChangeDeleted},
+	}
+	opts := testImportOptions(base)
+	_, commit, err := buildCommit(t.Context(), newTestRunner(t, checkout, opts), opts, changes)
+	if err != nil {
+		t.Fatalf("buildCommit: %v", err)
+	}
+	if names := rungit(t, checkout, "ls-tree", "-r", "--name-only", commit); names != "new.txt" {
+		t.Fatalf("tree paths = %q, want new.txt", names)
 	}
 }
