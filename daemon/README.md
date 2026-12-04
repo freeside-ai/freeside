@@ -3183,8 +3183,10 @@ The daemon keeps one usage record per usage pool: what the provider reports
 about the pool's allowance, read under one enrollment's credential, the pool's
 collector. Each scheduled doctor pass starts a collection for every pool, and
 a pool also collects once after a window's reported reset. Collection only
-reads: it never redeems a reset credit, refreshes a token, or writes an auth
-store.
+reads: it never redeems a reset credit or writes an auth store, and the daemon
+never refreshes a token for it. A CLI that holds its own sign-in may renew it
+in memory during its account call; that renewal is the CLI's and is never
+written back.
 
 Claude's collector reads memory, not the provider. Each writer turn ends with
 the CLI's own usage answer and rate-limit events (`claude_usage` on the stage
@@ -3211,6 +3213,24 @@ until a writer turn runs under its collector. That failure keeps the stored
 readings, and `refresh-usage` reports it rather than asking the provider. A
 turn under another enrollment on the pool starts no collection; the pool
 waits for its collector's own turn.
+
+Antigravity's collector asks the CLI. It runs `agy usage --json`, the CLI's
+own account call, which starts no model turn, in a guest of the review image
+with the enrollment's home mounted read-only. It never opens an ACP session.
+Each collection first takes the home's read hold, which needs a standing
+approval naming `usage_reading` on the enrollment's current sign-in; without
+one no guest starts and the attempt fails saying so. The collection keeps
+Google's two windows, `gemini_weekly` (7 days) and `gemini_five_hour` (5
+hours), each with its used share and reset; a reset the CLI reports as the
+Unix epoch reads as unknown. Every other bucket, including the "Claude and GPT
+models" group's, is left out and named in the attempt's detail. An answer
+that reports a model turn or tokens, or that doesn't decode, fails the attempt
+with a fixed reason and keeps the last readings. A signed-out home fails the
+attempt with a detail that says to sign in again with
+`freesided auth re-enroll`. The collector runs only when the daemon's
+reviewer is an unattended CLI-held one, since the review image is the only
+`agy` image the daemon has; no start admits that reviewer yet, so for now an
+Antigravity pool reports no collector.
 
 `freesided auth refresh-usage` asks the running daemon to collect a pool now,
 joining a collection already in flight, and prints the record as JSON with
