@@ -798,3 +798,205 @@ func TestBoundLeaseSurvivesRenewal(t *testing.T) {
 		t.Fatalf("reconstructed lease binding = %+v, want %+v", got.GenerationBinding, binding)
 	}
 }
+
+func appendBootstrapGeneration(t *testing.T, s *Store) {
+	t.Helper()
+	ctx := context.Background()
+	start := time.Date(2026, 1, 2, 3, 2, 0, 0, time.UTC)
+	if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
+		lease, err := tx.AcquireAuthStoreMutationLeaseBound(
+			ctx, "auth-1", "inv-refresh", &domain.LeaseGenerationBinding{
+				EnrollmentID: "enroll-1", Generation: 0,
+				AuthStoreVolume: "codex-store", StoreManifestDigest: new(enrollmentManifest),
+			}, start, start.Add(10*time.Minute))
+		if err != nil {
+			return err
+		}
+		_, err = tx.AppendEnrollmentGeneration(ctx, enrollmentEntry(lease.Fence), start.Add(time.Minute))
+		return err
+	}); err != nil {
+		t.Fatalf("bootstrap append: %v", err)
+	}
+}
+
+func secondCodexEnrollment(id domain.ClientEnrollmentID) domain.ClientEnrollment {
+	e := codexEnrollment()
+	e.ID, e.Route = id, "openai_api"
+	return e
+}
+
+func TestRecordClientEnrollmentRefusesAnUnrecordedIdentity(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openEnrollmentStore(t)
+	err := s.Write(ctx, func(tx *WriteTx) error {
+		return tx.RecordClientEnrollment(ctx, codexEnrollment(),
+			time.Date(2026, 1, 2, 3, 1, 0, 0, time.UTC))
+	})
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("enrollment under an unrecorded identity = %v, want ErrNotFound", err)
+	}
+}
+
+func TestGetClientEnrollmentCrossChecksRecordedAt(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openEnrollmentStore(t)
+	recordEnrollmentFixtures(t, s)
+	if _, err := s.db.ExecContext(ctx, `
+UPDATE client_enrollments SET recorded_at = '2026-01-02T03:09:00Z' WHERE id = 'enroll-1'`); err != nil {
+		t.Fatalf("tamper: %v", err)
+	}
+	err := s.Read(ctx, func(tx *ReadTx) error {
+		_, err := tx.GetClientEnrollment(ctx, "enroll-1")
+		return err
+	})
+	if !errors.Is(err, errRowInconsistent) {
+		t.Fatalf("recorded_at column off its body = %v, want errRowInconsistent", err)
+	}
+}
+
+func TestListClientEnrollmentsInIDOrder(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openEnrollmentStore(t)
+	recordEnrollmentFixtures(t, s)
+	if err := s.Write(ctx, func(tx *WriteTx) error {
+		return tx.RecordClientEnrollment(ctx, secondCodexEnrollment("enroll-0"),
+			time.Date(2026, 1, 2, 3, 2, 0, 0, time.UTC))
+	}); err != nil {
+		t.Fatalf("record second enrollment: %v", err)
+	}
+	var listed []domain.ClientEnrollment
+	if err := s.Read(ctx, func(tx *ReadTx) error {
+		var err error
+		listed, err = tx.ListClientEnrollments(ctx, "auth-1")
+		return err
+	}); err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(listed) != 2 || listed[0].ID != "enroll-0" || listed[1].ID != "enroll-1" {
+		t.Fatalf("listed = %+v, want enroll-0 then enroll-1", listed)
+	}
+}
+
+func TestAppendEnrollmentGenerationRefusesABindingForAnotherEnrollment(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openEnrollmentStore(t)
+	recordEnrollmentFixtures(t, s)
+	if err := s.Write(ctx, func(tx *WriteTx) error {
+		return tx.RecordClientEnrollment(ctx, secondCodexEnrollment("enroll-2"),
+			time.Date(2026, 1, 2, 3, 2, 0, 0, time.UTC))
+	}); err != nil {
+		t.Fatalf("record second enrollment: %v", err)
+	}
+	start := time.Date(2026, 1, 2, 3, 3, 0, 0, time.UTC)
+	err := s.WriteInternal(ctx, func(tx *InternalTx) error {
+		lease, err := tx.AcquireAuthStoreMutationLeaseBound(
+			ctx, "auth-1", "inv-refresh", &domain.LeaseGenerationBinding{
+				EnrollmentID: "enroll-2", Generation: 0,
+				AuthStoreVolume: "codex-store", StoreManifestDigest: new(enrollmentManifest),
+			}, start, start.Add(10*time.Minute))
+		if err != nil {
+			return err
+		}
+		_, err = tx.AppendEnrollmentGeneration(ctx, enrollmentEntry(lease.Fence), start.Add(time.Minute))
+		return err
+	})
+	if !errors.Is(err, ErrEnrollmentLeaseBindingMismatch) {
+		t.Fatalf("append under another enrollment's binding = %v, want %v", err, ErrEnrollmentLeaseBindingMismatch)
+	}
+}
+
+func TestEnrollmentGenerationReadReGatesTheAccount(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openEnrollmentStore(t)
+	recordEnrollmentFixtures(t, s)
+	appendBootstrapGeneration(t, s)
+	if _, err := s.db.ExecContext(ctx, `
+UPDATE client_enrollment_generations
+SET account_binding = 'acct-stolen',
+    body = json_set(body, '$.account_binding', 'acct-stolen')
+WHERE enrollment_id = 'enroll-1' AND ordinal = 1`); err != nil {
+		t.Fatalf("tamper: %v", err)
+	}
+	err := s.Read(ctx, func(tx *ReadTx) error {
+		_, err := tx.GetEnrollmentGeneration(ctx, "enroll-1", 1)
+		return err
+	})
+	if !errors.Is(err, domain.ErrAccountBindingMismatch) {
+		t.Fatalf("generation re-homed to another account = %v, want %v", err, domain.ErrAccountBindingMismatch)
+	}
+}
+
+func TestEnrollmentGenerationReadCrossChecksColumns(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openEnrollmentStore(t)
+	recordEnrollmentFixtures(t, s)
+	appendBootstrapGeneration(t, s)
+	if _, err := s.db.ExecContext(ctx, `
+UPDATE client_enrollment_generations SET lease_fence = 7
+WHERE enrollment_id = 'enroll-1' AND ordinal = 1`); err != nil {
+		t.Fatalf("tamper: %v", err)
+	}
+	err := s.Read(ctx, func(tx *ReadTx) error {
+		_, err := tx.CurrentEnrollmentGeneration(ctx, "enroll-1")
+		return err
+	})
+	if !errors.Is(err, errRowInconsistent) {
+		t.Fatalf("lease_fence column off its body = %v, want errRowInconsistent", err)
+	}
+}
+
+func TestGetClientEnrollmentCrossChecksEveryKeyColumn(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, tc := range []struct{ field, value string }{
+		{"id", `"enroll-2"`},
+		{"auth_identity_id", `"auth-2"`},
+		{"auth_method", `"setup_token"`},
+		{"credential_mode", `"local_trusted"`},
+		{"refresh_strategy", `"refresh_external"`},
+		{"supports_read_only_auth_snapshot", `false`},
+		{"account_binding", `"acct-2"`},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			t.Parallel()
+			s := openEnrollmentStore(t)
+			recordEnrollmentFixtures(t, s)
+			if _, err := s.db.ExecContext(ctx, `UPDATE client_enrollments
+SET body = json_set(body, ?, json(?))
+WHERE id = 'enroll-1'`, "$.enrollment."+tc.field, tc.value); err != nil {
+				t.Fatalf("tamper: %v", err)
+			}
+			err := s.Read(ctx, func(tx *ReadTx) error {
+				_, err := tx.GetClientEnrollment(ctx, "enroll-1")
+				return err
+			})
+			if !errors.Is(err, errRowInconsistent) {
+				t.Fatalf("body %s disagreeing with its column = %v, want %v", tc.field, err, errRowInconsistent)
+			}
+		})
+	}
+}
+
+func TestGetClientEnrollmentCrossChecksTheHarnessColumn(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openEnrollmentStore(t)
+	recordEnrollmentFixtures(t, s)
+	if _, err := s.db.ExecContext(ctx, `UPDATE client_enrollments SET harness_client = 'claude_code'
+WHERE id = 'enroll-1'`); err != nil {
+		t.Fatalf("tamper: %v", err)
+	}
+	err := s.Read(ctx, func(tx *ReadTx) error {
+		_, err := tx.GetClientEnrollment(ctx, "enroll-1")
+		return err
+	})
+	if !errors.Is(err, errRowInconsistent) {
+		t.Fatalf("harness column disagreeing with its body = %v, want %v", err, errRowInconsistent)
+	}
+}

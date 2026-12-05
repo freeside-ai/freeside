@@ -718,3 +718,127 @@ func TestEffectiveWorkUnitPRBindingRegatesRebaseProof(t *testing.T) {
 		t.Fatal("a stale proof still covered the published head")
 	}
 }
+
+func TestEffectiveWorkUnitHeadIgnoresAProofOfAnotherHeadOrPullRequest(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	open := func(t *testing.T, path string) *store.Store {
+		t.Helper()
+		policy, err := domain.NewResolvedPolicy("run-1", []domain.PolicyKey{{
+			Key: "paths", Value: "daemon/,devlog/",
+			Provenance: domain.KeyProvenance{
+				Source: domain.ProvenanceOverride, Digest: domain.Digest("sha256:" + strings.Repeat("cd", 32)),
+			},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := newAdmissionFixture(t, nil)
+		f.run.PolicyDigest = policy.Digest
+		s := openWithFixtureAt(t, path, f, store.Options{AdmissionFloors: attendedFloors()})
+		if err := s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutResolvedPolicy(ctx, policy) }); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	effectiveHead := func(t *testing.T, s *store.Store, unit domain.WorkUnitID) string {
+		t.Helper()
+		var head string
+		if err := s.Read(ctx, func(tx *store.ReadTx) error {
+			effective, err := tx.EffectiveWorkUnitPRBinding(ctx, unit)
+			head = effective.HeadSHA
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return head
+	}
+	seed := func(t *testing.T, path string, proof func(domain.WorkUnitPRBinding) domain.WorkUnitRebaseProof) (*store.Store, domain.WorkUnitPRBinding, domain.WorkUnitRebaseProof) {
+		t.Helper()
+		s := open(t, path)
+		decl, binding, _, _ := captureFixture(t)
+		p := proof(binding)
+		if err := writeInternal(t, s, func(tx *store.InternalTx) error {
+			if err := tx.RecordWorkUnitDeclaration(ctx, decl); err != nil {
+				return err
+			}
+			if err := tx.RecordWorkUnitPRBinding(ctx, binding); err != nil {
+				return err
+			}
+			return tx.RecordWorkUnitRebaseProof(ctx, p)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		putCleanReview(t, s, 1, p.ReviewedBaseSHA, p.ReviewedHeadSHA)
+		return s, binding, p
+	}
+
+	t.Run("a proof of a head the unit did not publish", func(t *testing.T) {
+		t.Parallel()
+		s, binding, _ := seed(t, tempDBPath(t), func(binding domain.WorkUnitPRBinding) domain.WorkUnitRebaseProof {
+			proof := rebaseProofFixture(binding)
+			proof.ReviewedHeadSHA = "0ddba11e"
+			return proof
+		})
+		if got := effectiveHead(t, s, binding.UnitID); got != binding.HeadSHA {
+			t.Fatalf("head = %q, want the published %q", got, binding.HeadSHA)
+		}
+	})
+
+	for name, field := range map[string]string{
+		"a row for another pull request": "$.pr_number",
+		"a row for another repository":   "$.repository_id",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			path := tempDBPath(t)
+			s, binding, proof := seed(t, path, rebaseProofFixture)
+			if got := effectiveHead(t, s, binding.UnitID); got != proof.ProvenHeadSHA {
+				t.Fatalf("before the rewrite: head = %q, want the proven %q", got, proof.ProvenHeadSHA)
+			}
+			s = tamperStore(t, path, s,
+				`UPDATE work_unit_rebase_proofs SET body = json_set(body, '`+field+`', 9) WHERE unit_id = ?`, binding.UnitID)
+			if got := effectiveHead(t, s, binding.UnitID); got != binding.HeadSHA {
+				t.Fatalf("head = %q, want the published %q", got, binding.HeadSHA)
+			}
+		})
+	}
+}
+
+func TestRequireIncompletePublicationRefusesDamagedCompletionEvidence(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := tempDBPath(t)
+	policy, err := domain.NewResolvedPolicy("run-1", []domain.PolicyKey{{
+		Key: "paths", Value: "daemon/,devlog/",
+		Provenance: domain.KeyProvenance{
+			Source: domain.ProvenanceOverride, Digest: domain.Digest("sha256:" + strings.Repeat("cd", 32)),
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newAdmissionFixture(t, nil)
+	f.run.PolicyDigest = policy.Digest
+	s := openWithFixtureAt(t, path, f, store.Options{AdmissionFloors: attendedFloors()})
+	decl, _, _, _ := captureFixture(t)
+	if err := s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutResolvedPolicy(ctx, policy) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeInternal(t, s, func(tx *store.InternalTx) error {
+		return tx.RecordWorkUnitDeclaration(ctx, decl)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	require := func(s *store.Store) error {
+		return s.Read(ctx, func(tx *store.ReadTx) error { return tx.RequireIncompletePublication(ctx, "run-1") })
+	}
+	if err := require(s); err != nil {
+		t.Fatalf("before any completion: %v", err)
+	}
+	s = tamperStore(t, path, s, `INSERT INTO work_unit_completions (unit_id, body, recorded_at) VALUES (?, 'damaged', ?)`,
+		decl.ID, "2026-01-02T03:04:05Z")
+	if err := require(s); !errors.Is(err, store.ErrPublicationCompleted) {
+		t.Fatalf("over a damaged completion row = %v, want ErrPublicationCompleted", err)
+	}
+}

@@ -316,3 +316,85 @@ func TestHandoffCheckUnchangedTipTakesNoMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestHandoffTipRefusesARunWhoseAdmissionsNameTwoTargets(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, check, _ := handoffCheckFixture(t)
+	var admitted domain.ExecutionAdmission
+	if err := st.Read(ctx, func(tx *ReadTx) error {
+		admissions, err := tx.listRunExecutionAdmissions(ctx, check.RunID, false)
+		if err != nil {
+			return err
+		}
+		admitted = admissions[0]
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	other := admitted
+	other.InvocationID = "inv-handoff-other"
+	other.Base.Repo = "o/other"
+	id, err := other.ComputeID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.ID = id
+	body, err := encode(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.ExecContext(ctx, `INSERT INTO execution_admissions
+		(invocation_id, id, run_id, stage_id, attempt_id, operating_mode, admitted_at, body)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		other.InvocationID, other.ID, other.RunID, other.StageID, other.AttemptID,
+		other.OperatingMode, formatTime(other.AdmittedAt), body); err != nil {
+		t.Fatal(err)
+	}
+	check.WorkflowAuditID = recordHandoffAudit(t, st, "o/other", "main", check.TipSHA)
+	at := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
+	err = st.WriteInternal(ctx, func(tx *InternalTx) error { return tx.SealHandoffTip(ctx, check, at) })
+	if !errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Fatalf("sealing a run whose admissions name two targets error = %v, want ErrParentKeyMismatch", err)
+	}
+}
+
+func TestHandoffMergeRefusesARecordedProofOfAnotherHeadOrTip(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, check, proof := handoffCheckFixture(t)
+	at := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
+	if err := st.WriteInternal(ctx, func(tx *InternalTx) error {
+		return tx.SealHandoffTip(ctx, check, at)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var resolution domain.RequirementResolution
+	if err := st.Read(ctx, func(tx *ReadTx) error {
+		var err error
+		resolution, err = tx.GetRequirementResolution(ctx, proof.RequirementResolutionDigest)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for name, identity := range map[string]domain.ProspectiveMergeIdentity{
+		"another head": {BaseSHA: check.TipSHA, HeadSHA: "head-other", MergeSHA: "merge-1"},
+		"another tip":  {BaseSHA: "base-other", HeadSHA: check.HeadSHA, MergeSHA: "merge-1"},
+	} {
+		wrong, err := domain.NewProspectiveMergeCheckProof(resolution, identity,
+			domain.BaseRevision{Repo: "o/r", RepositoryID: 1, BaseRef: "main", BaseSHA: identity.BaseSHA}, proof.RecipeDigest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Write(ctx, func(tx *WriteTx) error { return tx.RecordCheckProof(ctx, wrong) }); err != nil {
+			t.Fatalf("%s: record proof: %v", name, err)
+		}
+		err = st.WriteInternal(ctx, func(tx *InternalTx) error {
+			return tx.ProveHandoffMerge(ctx, check.RunID, check.PublicationID,
+				domain.HandoffMerge{MergeSHA: "merge-1", VerificationProofDigest: wrong.Digest}, at)
+		})
+		if !errors.Is(err, domain.ErrParentKeyMismatch) {
+			t.Errorf("%s proof error = %v, want ErrParentKeyMismatch", name, err)
+		}
+	}
+}

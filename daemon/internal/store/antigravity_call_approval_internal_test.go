@@ -236,3 +236,102 @@ func TestRecordAntigravityCallApprovalRefusals(t *testing.T) {
 		}
 	})
 }
+
+func TestRecordAntigravityCallApprovalRefusesAnInvalidOrWithdrawnApproval(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openEnrollmentStore(t)
+	recordCLIHeldFixtures(t, s)
+	signInAntigravity(t, s, 1)
+	if err := recordApproval(s, 1); !errors.Is(err, domain.ErrAntigravityCallApprovalInvalid) {
+		t.Fatalf("approval naming no kind = %v, want ErrAntigravityCallApprovalInvalid", err)
+	}
+	withdrawn := approvalClock.Add(time.Minute)
+	err := s.WriteInternal(ctx, func(tx *InternalTx) error {
+		return tx.RecordAntigravityCallApproval(ctx, domain.AntigravityCallApproval{
+			EnrollmentID: "enroll-1", Generation: 1, Kinds: []domain.AntigravityCallKind{domain.AntigravityCallReview},
+			ApprovedAt: approvalClock, WithdrawnAt: &withdrawn,
+		})
+	})
+	if !errors.Is(err, domain.ErrAntigravityCallApprovalInvalid) {
+		t.Fatalf("approval recorded already withdrawn = %v, want ErrAntigravityCallApprovalInvalid", err)
+	}
+	if _, err := gateCall(s, domain.AntigravityCallReview); !errors.Is(err, domain.ErrAntigravityCallNotApproved) {
+		t.Fatalf("gate after refused records = %v, want ErrAntigravityCallNotApproved", err)
+	}
+}
+
+func TestEndAntigravityCallApprovalEndsEveryLiveApproval(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := approvedAntigravityStore(t, domain.AntigravityCallReview)
+	signInAntigravity(t, s, 2)
+	if err := recordApproval(s, 2, domain.AntigravityCallReview); err != nil {
+		t.Fatalf("record generation 2 approval: %v", err)
+	}
+	end := approvalClock.Add(5 * time.Hour)
+	if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
+		_, err := tx.EndAntigravityCallApproval(ctx, "enroll-1", end)
+		return err
+	}); err != nil {
+		t.Fatalf("end approvals: %v", err)
+	}
+	for _, generation := range []int{1, 2} {
+		var got domain.AntigravityCallApproval
+		if err := s.Read(ctx, func(tx *ReadTx) error {
+			var err error
+			got, err = tx.GetAntigravityCallApproval(ctx, "enroll-1", generation)
+			return err
+		}); err != nil {
+			t.Fatalf("get generation %d approval: %v", generation, err)
+		}
+		if got.WithdrawnAt == nil || !got.WithdrawnAt.Equal(end) {
+			t.Fatalf("generation %d approval withdrawn_at = %v, want %s", generation, got.WithdrawnAt, end)
+		}
+	}
+}
+
+func TestAntigravityCallApprovedRefusesAnUnknownEnrollment(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := approvedAntigravityStore(t, domain.AllAntigravityCallKinds...)
+	err := s.Read(ctx, func(tx *ReadTx) error {
+		_, err := tx.AntigravityCallApproved(ctx, "enroll-missing", domain.AntigravityCallReview)
+		return err
+	})
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("gate on an unknown enrollment = %v, want ErrNotFound", err)
+	}
+}
+
+func TestAntigravityCallApprovedReGatesTheIdentityBinding(t *testing.T) {
+	t.Parallel()
+	s := approvedAntigravityStore(t, domain.AllAntigravityCallKinds...)
+	if _, err := s.db.ExecContext(context.Background(), `
+UPDATE auth_identities
+SET account_binding = 'acct-stolen',
+    body = json_set(body, '$.identity.account_binding', 'acct-stolen')
+WHERE id = 'auth-1'`); err != nil {
+		t.Fatalf("tamper: %v", err)
+	}
+	if _, err := gateCall(s, domain.AntigravityCallReview); !errors.Is(err, domain.ErrAccountBindingMismatch) {
+		t.Fatalf("gate over a re-homed enrollment = %v, want ErrAccountBindingMismatch", err)
+	}
+}
+
+func TestGetAntigravityCallApprovalRefusesAnApprovalNamingNoKind(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := approvedAntigravityStore(t, domain.AllAntigravityCallKinds...)
+	if _, err := s.db.ExecContext(ctx,
+		`DELETE FROM antigravity_call_approval_kinds WHERE enrollment_id = 'enroll-1'`); err != nil {
+		t.Fatalf("tamper: %v", err)
+	}
+	err := s.Read(ctx, func(tx *ReadTx) error {
+		_, err := tx.GetAntigravityCallApproval(ctx, "enroll-1", 1)
+		return err
+	})
+	if !errors.Is(err, domain.ErrAntigravityCallApprovalInvalid) {
+		t.Fatalf("approval with its kinds deleted = %v, want ErrAntigravityCallApprovalInvalid", err)
+	}
+}

@@ -1,9 +1,17 @@
 package store
 
 import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
 // TestParseTime pins the store's one RFC3339Nano reader: it normalizes any
@@ -51,4 +59,189 @@ func TestParseTime(t *testing.T) {
 			t.Errorf("error = %q, want the uniform parse prefix", err)
 		}
 	})
+}
+
+func TestParseTimeErrorAddsNoCopyOfTheValue(t *testing.T) {
+	t.Parallel()
+	_, err := parseTime("not-a-timestamp")
+	if err == nil {
+		t.Fatal("parseTime of garbage returned a nil error")
+	}
+	_, parseErr := time.Parse(time.RFC3339Nano, "not-a-timestamp")
+	if got, want := strings.Count(err.Error(), "not-a-timestamp"), strings.Count(parseErr.Error(), "not-a-timestamp"); got != want {
+		t.Errorf("error %q names the value %d times, want the %d times time.Parse already does", err, got, want)
+	}
+}
+
+func TestStoreSQLCallsNoSQLiteClockFunction(t *testing.T) {
+	t.Parallel()
+	clock := regexp.MustCompile(`(?i)\b(current_timestamp|current_date|current_time|datetime\s*\(|strftime\s*\(|julianday\s*\(|unixepoch\s*\(|date\s*\(|time\s*\()`)
+	sources := map[string][]byte{}
+	sqlFiles, err := fs.Glob(migrations.FS, "*.sql")
+	if err != nil || len(sqlFiles) == 0 {
+		t.Fatalf("glob migrations: %v (%d files)", err, len(sqlFiles))
+	}
+	for _, name := range sqlFiles {
+		raw, err := fs.ReadFile(migrations.FS, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sources["migrations/"+name] = raw
+	}
+	packageDir := os.DirFS(".")
+	entries, err := fs.ReadDir(packageDir, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		raw, err := fs.ReadFile(packageDir, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sources[name] = raw
+	}
+	sqlLiteral := regexp.MustCompile("(?s)`[^`]*`")
+	for name, raw := range sources {
+		text := string(raw)
+		if strings.HasSuffix(name, ".go") {
+			text = strings.Join(sqlLiteral.FindAllString(text, -1), "\n")
+		}
+		if match := clock.FindString(text); match != "" {
+			t.Errorf("%s calls the SQLite clock (%q); timestamps are written from Go by formatTime", name, match)
+		}
+	}
+}
+
+func TestConsumePairingCodeLeavesExpiryToTheService(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := openTestStore(t)
+	minted := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	code := domain.PairingCode{
+		CodeHash:  domain.Digest("sha256:" + strings.Repeat("ab", 32)),
+		CreatedAt: minted, ExpiresAt: minted.Add(10 * time.Minute),
+	}
+	device := domain.Device{ID: "device-late", DisplayName: "Late", Status: domain.DeviceActive, PairedAt: minted}
+	if err := st.Write(ctx, func(tx *WriteTx) error {
+		if err := tx.PutDevice(ctx, device); err != nil {
+			return err
+		}
+		if err := tx.MintPairingCode(ctx, code); err != nil {
+			return err
+		}
+		return tx.ConsumePairingCode(ctx, code.CodeHash, device.ID, code.ExpiresAt.Add(time.Hour))
+	}); err != nil {
+		t.Fatalf("consume after expiry: %v", err)
+	}
+}
+
+type pairingTamperFixture struct {
+	st       *Store
+	consumed domain.PairingCode
+	fresh    domain.PairingCode
+}
+
+func newPairingTamperFixture(t *testing.T) pairingTamperFixture {
+	t.Helper()
+	ctx := context.Background()
+	st := openTestStore(t)
+	minted := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	consumedAt := minted.Add(time.Minute)
+	consumed := domain.PairingCode{
+		CodeHash:  domain.Digest("sha256:" + strings.Repeat("aa", 32)),
+		CreatedAt: minted, ExpiresAt: minted.Add(10 * time.Minute),
+	}
+	fresh := domain.PairingCode{
+		CodeHash:  domain.Digest("sha256:" + strings.Repeat("bb", 32)),
+		CreatedAt: minted, ExpiresAt: minted.Add(10 * time.Minute),
+	}
+	if err := st.Write(ctx, func(tx *WriteTx) error {
+		for _, id := range []domain.DeviceID{"device-paired", "device-other"} {
+			if err := tx.PutDevice(ctx, domain.Device{ID: id, DisplayName: string(id), Status: domain.DeviceActive, PairedAt: minted}); err != nil {
+				return err
+			}
+		}
+		for _, code := range []domain.PairingCode{consumed, fresh} {
+			if err := tx.MintPairingCode(ctx, code); err != nil {
+				return err
+			}
+		}
+		return tx.ConsumePairingCode(ctx, consumed.CodeHash, "device-paired", consumedAt)
+	}); err != nil {
+		t.Fatalf("seed pairing codes: %v", err)
+	}
+	device := domain.DeviceID("device-paired")
+	consumed.ConsumedAt, consumed.DeviceID = &consumedAt, &device
+	return pairingTamperFixture{st: st, consumed: consumed, fresh: fresh}
+}
+
+func TestGetPairingCodeRefusesAColumnTheBodyDoesNotBack(t *testing.T) {
+	t.Parallel()
+	movedHash := domain.Digest("sha256:" + strings.Repeat("cc", 32))
+	for name, tamper := range map[string]struct {
+		consumedRow bool
+		update      string
+	}{
+		"code_hash":              {true, `UPDATE pairing_codes SET code_hash = '` + string(movedHash) + `' WHERE code_hash = ?`},
+		"created_at moved":       {false, `UPDATE pairing_codes SET created_at = '2026-01-02T03:05:05Z' WHERE code_hash = ?`},
+		"created_at unparsable":  {false, `UPDATE pairing_codes SET created_at = 'yesterday' WHERE code_hash = ?`},
+		"expires_at moved":       {false, `UPDATE pairing_codes SET expires_at = '2026-01-02T05:04:05Z' WHERE code_hash = ?`},
+		"consumed_at moved":      {true, `UPDATE pairing_codes SET consumed_at = '2026-01-02T03:09:05Z' WHERE code_hash = ?`},
+		"consumption cleared":    {true, `UPDATE pairing_codes SET consumed_at = NULL, device_id = NULL WHERE code_hash = ?`},
+		"consumption fabricated": {false, `UPDATE pairing_codes SET consumed_at = '2026-01-02T03:05:05Z', device_id = 'device-other' WHERE code_hash = ?`},
+		"device_id swapped":      {true, `UPDATE pairing_codes SET device_id = 'device-other' WHERE code_hash = ?`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			f := newPairingTamperFixture(t)
+			target := f.fresh.CodeHash
+			if tamper.consumedRow {
+				target = f.consumed.CodeHash
+			}
+			if _, err := f.st.db.ExecContext(ctx, tamper.update, string(target)); err != nil {
+				t.Fatalf("tamper: %v", err)
+			}
+			read := target
+			if name == "code_hash" {
+				read = movedHash
+			}
+			err := f.st.Read(ctx, func(tx *ReadTx) error {
+				_, err := tx.GetPairingCode(ctx, read)
+				return err
+			})
+			if !errors.Is(err, ErrRowInconsistent) {
+				t.Fatalf("GetPairingCode after %s = %v, want ErrRowInconsistent", name, err)
+			}
+		})
+	}
+}
+
+func TestGetDeviceCredentialRefusesAForgedKind(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := openTestStore(t)
+	device := domain.Device{
+		ID: "device-forged", DisplayName: "Forged", Status: domain.DeviceActive,
+		PairedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+	}
+	if err := st.Write(ctx, func(tx *WriteTx) error { return tx.PutDevice(ctx, device) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.ExecContext(ctx,
+		`INSERT INTO device_credentials (device_id, credential_kind, credential) VALUES (?, 'plaintext', 'fsd1.secret')`,
+		string(device.ID)); err != nil {
+		t.Fatalf("forge credential row: %v", err)
+	}
+	err := st.Read(ctx, func(tx *ReadTx) error {
+		_, err := tx.GetDeviceCredential(ctx, device.ID)
+		return err
+	})
+	if !errors.Is(err, domain.ErrInvalidCredentialKind) {
+		t.Fatalf("GetDeviceCredential of a forged kind = %v, want ErrInvalidCredentialKind", err)
+	}
 }

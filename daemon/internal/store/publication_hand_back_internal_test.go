@@ -437,3 +437,27 @@ func TestHandBackReadyBinding(t *testing.T) {
 		t.Fatalf("an external review's ready item after a published hand-back is due: %#v", ready)
 	}
 }
+
+func TestHandBackSealRefusesAPullRequestClosedOrMergedSinceOnTheHead(t *testing.T) {
+	t.Parallel()
+	for name, edit := range map[string]func(*domain.PullMergeFact){
+		"closed": func(p *domain.PullMergeFact) { p.State = domain.PullRequestClosed },
+		"merged": func(p *domain.PullMergeFact) {
+			p.State, p.Merged, p.MergeCommitSHA = domain.PullRequestClosed, true, strings.Repeat("d", 40)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := seedHandBack(t, handBackOptions{})
+			later := f.openPullFact(handBackHead, 20)
+			edit(&later)
+			appendPullFact(t, f.st, later)
+			if err := f.gate(f.authority); err != nil {
+				t.Fatalf("the every-read gate refused a head the pull request was open on: %v", err)
+			}
+			if err := f.record(t, f.authority); !errors.Is(err, domain.ErrParentKeyMismatch) {
+				t.Fatalf("seal on a pull request %s since: %v, want ErrParentKeyMismatch", name, err)
+			}
+		})
+	}
+}

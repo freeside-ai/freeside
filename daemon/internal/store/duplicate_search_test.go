@@ -154,3 +154,71 @@ func forgeDuplicateTarget(
 		string(body), contentaddr.Sum(body), string(forged.Digest),
 		string(source.AdjudicationDigest), string(source.FindingID))
 }
+
+func TestDuplicateSearchReplayReconstructsTheStoredRow(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "store.db")
+	st := storetest.Open(t, path, store.Options{})
+	fx := seedFiling(t, ctx, st, "project-1")
+	search := duplicateRecord(t, fx, fx.findings[3].ID, domain.FollowUpSourceDeferredDisposition)
+	if err := putDuplicateSearch(ctx, st, search); err != nil {
+		t.Fatal(err)
+	}
+	st = tamperStore(t, path, st, `UPDATE duplicate_searches SET run_id = 'project-2-run'
+		WHERE adjudication_digest = ? AND finding_id = ?`, string(search.AdjudicationDigest), string(search.FindingID))
+	if err := putDuplicateSearch(ctx, st, search); !errors.Is(err, store.ErrRowInconsistent) {
+		t.Fatalf("replay over a corrupted lookup column = %v, want ErrRowInconsistent", err)
+	}
+}
+
+func TestDuplicateSearchReadTrustsNoCopiedColumn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		tamper func(domain.DuplicateSearch) (string, []any)
+		want   error
+	}{
+		{"body digest", func(domain.DuplicateSearch) (string, []any) {
+			return `UPDATE duplicate_searches SET body_digest = ?`, []any{contentaddr.Sum([]byte("other body"))}
+		}, store.ErrRowInconsistent},
+		{"content digest column", func(domain.DuplicateSearch) (string, []any) {
+			return `UPDATE duplicate_searches SET content_digest = ?`, []any{contentaddr.Sum([]byte("other record"))}
+		}, store.ErrRowInconsistent},
+		{"run column", func(domain.DuplicateSearch) (string, []any) {
+			return `UPDATE duplicate_searches SET run_id = 'project-2-run'`, nil
+		}, store.ErrRowInconsistent},
+		{"body and columns moved to another run", func(search domain.DuplicateSearch) (string, []any) {
+			search.RunID = "project-2-run"
+			digest, err := search.ComputeDigest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			search.Digest = digest
+			body, err := json.Marshal(search)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return `UPDATE duplicate_searches SET run_id = ?, content_digest = ?, body = ?, body_digest = ?`,
+				[]any{string(search.RunID), string(search.Digest), string(body), contentaddr.Sum(body)}
+		}, domain.ErrParentKeyMismatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			path := filepath.Join(t.TempDir(), "store.db")
+			st := storetest.Open(t, path, store.Options{})
+			fx := seedFiling(t, ctx, st, "project-1")
+			search := duplicateRecord(t, fx, fx.findings[3].ID, domain.FollowUpSourceDeferredDisposition)
+			if err := putDuplicateSearch(ctx, st, search); err != nil {
+				t.Fatal(err)
+			}
+			query, args := tc.tamper(search)
+			args = append(args, string(search.AdjudicationDigest), string(search.FindingID))
+			st = tamperStore(t, path, st, query+" WHERE adjudication_digest = ? AND finding_id = ?", args...)
+			if _, err := getDuplicateSearch(ctx, st, search.AdjudicationDigest, search.FindingID); !errors.Is(err, tc.want) {
+				t.Fatalf("read = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}

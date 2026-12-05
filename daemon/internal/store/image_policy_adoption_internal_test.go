@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"path/filepath"
@@ -671,6 +672,306 @@ func TestNoAdoptionLeavesRecipeSetUnchanged(t *testing.T) {
 		operator := map[domain.Digest]bool{domain.EffectProposalRecipeDigest: true}
 		if !maps.Equal(recipes, operator) || !maps.Equal(stored, operator) {
 			t.Errorf("effective %v, store %v; want the operator's set %v", recipes, stored, operator)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestImagePolicyAdoptionRepeatKeepsTheFirstRecordAcrossAProjectRename(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fx := newAdoptionFixture(t)
+	first := fx.adopt(t)
+	renamed, err := domain.NewProject(adoptingProjectID, "owner/renamed", adoptingRepositoryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.s.WriteInternal(ctx, func(tx *InternalTx) error { return tx.RegisterProject(ctx, renamed) }); err != nil {
+		t.Fatal(err)
+	}
+	again, err := fx.record(t, first.ProposalInstanceID, adoptionAt.Add(5*time.Hour))
+	if err != nil || again.ID != first.ID || again.Repository != "owner/adopt" || !again.RecordedAt.Equal(first.RecordedAt) {
+		t.Fatalf("record after the rename = %+v, %v; want the first record %+v", again, err, first)
+	}
+}
+
+func TestImagePolicyAdoptionRowWithOtherFactsThanItsCardFailsClosed(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	otherRecipe := domain.Digest("sha256:" + strings.Repeat("7b", 32))
+	for name, forge := range map[string]func(adoptionFixture, *domain.ImagePolicyAdoption){
+		"other project": func(_ adoptionFixture, a *domain.ImagePolicyAdoption) { a.ProjectID = otherProjectID },
+		"other refusal": func(fx adoptionFixture, a *domain.ImagePolicyAdoption) {
+			a.RefusalRecordID = fx.recordRefusal(t, adoptingRepositoryID, domain.ImageUpkeepRefusalPolicy,
+				domain.RebuildRefusalRecipeChanged).ID
+		},
+		"other recipe": func(_ adoptionFixture, a *domain.ImagePolicyAdoption) { a.RecipeDigest = &otherRecipe },
+		"other hosts": func(_ adoptionFixture, a *domain.ImagePolicyAdoption) {
+			a.RegistryAuthorities = []string{"registry.npmjs.org"}
+		},
+		"other repository": func(_ adoptionFixture, a *domain.ImagePolicyAdoption) {
+			a.RepositoryID, a.Repository = otherRepositoryID, "owner/other"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fx := newAdoptionFixture(t)
+			adoption := fx.adopt(t)
+			forge(fx, &adoption)
+			id, err := adoption.ComputeID()
+			if err != nil {
+				t.Fatal(err)
+			}
+			adoption.ID = id
+			body, err := encode(adoption)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := fx.s.db.ExecContext(ctx, `DELETE FROM image_policy_adoptions`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := fx.s.db.ExecContext(ctx, recordImagePolicyAdoptionSQL,
+				adoption.ID, adoption.RepositoryID, adoption.ProposalInstanceID, adoption.RefusalRecordID,
+				formatTime(adoption.RecordedAt), body); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := fx.record(t, adoption.ProposalInstanceID, adoptionAt.Add(5*time.Hour)); !errors.Is(err, errRowInconsistent) {
+				t.Fatalf("record over a row with other facts = %v, want errRowInconsistent", err)
+			}
+		})
+	}
+}
+
+func TestImagePolicyAdoptionWriteRefreshesTheTransactionsRecipeSet(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fx := newAdoptionFixture(t)
+	instance, _, err := fx.admit(t, fx.params())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.decide(t, instance, domain.ActionApprove)
+	if err := fx.s.Write(ctx, func(tx *WriteTx) error {
+		before, err := tx.EffectiveApprovedRecipes(ctx, adoptingRepositoryID)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.RecordImagePolicyAdoption(ctx, instance.ID, adoptionAt.Add(2*time.Hour)); err != nil {
+			return err
+		}
+		after, err := tx.EffectiveApprovedRecipes(ctx, adoptingRepositoryID)
+		if err != nil {
+			return err
+		}
+		if before[adoptedRecipe] || !after[adoptedRecipe] {
+			t.Errorf("adopted recipe in the set before %t, after %t; want only after", before[adoptedRecipe], after[adoptedRecipe])
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestImagePolicyAdoptionNeedsItsOwnBatchAndDigest(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for name, mis := range map[string]struct {
+		batch    domain.SubjectID
+		evidence func(adoptionFixture) (domain.Artifact, error)
+	}{
+		"another batch": {batch: "batch-elsewhere"},
+		"another card's digest": {evidence: func(fx adoptionFixture) (domain.Artifact, error) {
+			params := fx.params()
+			params.RefusalRecordID = fx.recordRefusal(t, adoptingRepositoryID, domain.ImageUpkeepRefusalPolicy,
+				domain.RebuildRefusalRecipeChanged).ID
+			params.RegistryAuthorities = []string{}
+			other, _, err := fx.admit(t, params)
+			if err != nil {
+				return domain.Artifact{}, err
+			}
+			return other.EvidenceArtifact()
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fx := newAdoptionFixture(t)
+			instance, _, err := fx.admit(t, fx.params())
+			if err != nil {
+				t.Fatal(err)
+			}
+			batch := domain.SubjectID(instance.ProposalBatchID)
+			if mis.batch != "" {
+				batch = mis.batch
+			}
+			artifact, err := instance.EvidenceArtifact()
+			if mis.evidence != nil {
+				artifact, err = mis.evidence(fx)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := fx.s.Write(ctx, func(tx *WriteTx) error {
+				if err := tx.PutArtifact(ctx, artifact); err != nil {
+					return err
+				}
+				item, err := domain.NewAttentionItem(domain.AttentionItemInput{
+					ID: domain.ItemID(string(instance.ID) + "/effect"), ProjectID: adoptingProjectID,
+					Subject: domain.Subject{Type: domain.SubjectProposalBatch, ID: batch},
+					Type:    domain.AttentionEffectProposal, Priority: domain.PriorityNormal,
+					Reason:            "Decide whether to adopt the image policy",
+					RequestedDecision: []domain.Action{domain.ActionApprove, domain.ActionDecline},
+					EvidenceSnapshot:  []domain.Artifact{artifact}, ItemVersion: 1,
+					InterruptionClass: domain.InterruptionPlannedGate, Status: domain.StatusOpen,
+				}, map[domain.Digest]bool{domain.EffectProposalRecipeDigest: true})
+				if err != nil {
+					return err
+				}
+				if err := tx.PutAttentionItem(ctx, item); err != nil {
+					return err
+				}
+				if err := tx.BindProposalItem(ctx, item.ID, instance.ID, artifact.Digest, nil); err != nil {
+					return err
+				}
+				command, err := domain.NewCommand(domain.CommandInput{
+					CommandID: "command-approve", DeviceID: "device-1",
+					ItemID: item.ID, ItemVersion: item.ItemVersion,
+					ArtifactDigests: item.ArtifactDigests, Action: domain.ActionApprove,
+				})
+				if err != nil {
+					return err
+				}
+				if err := tx.PutCommand(ctx, command); err != nil {
+					return err
+				}
+				return tx.RecordProposalDecision(ctx, instance.ID, command.CommandID, domain.ActionApprove,
+					&artifact.Digest, adoptionAt.Add(time.Hour))
+			}); err != nil {
+				t.Fatalf("approve through a mis-bound item: %v", err)
+			}
+			if _, err := fx.record(t, instance.ID, adoptionAt.Add(2*time.Hour)); !errors.Is(err, domain.ErrTransitionCommandMismatch) {
+				t.Fatalf("record through a mis-bound item = %v, want ErrTransitionCommandMismatch", err)
+			}
+		})
+	}
+}
+
+func TestDatabaseWithoutTheAdoptionTableHasNoAdoptions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fx := newAdoptionFixture(t)
+	if _, err := fx.s.db.ExecContext(ctx, `DROP TABLE image_policy_adoptions`); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.s.Read(ctx, func(tx *ReadTx) error {
+		recipes, err := tx.EffectiveApprovedRecipes(ctx, adoptingRepositoryID)
+		if err != nil {
+			return err
+		}
+		operator := map[domain.Digest]bool{domain.EffectProposalRecipeDigest: true}
+		if !maps.Equal(recipes, operator) {
+			t.Errorf("effective %v, want the operator's set %v", recipes, operator)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProposalForItemRegatesTheCardAgainstCurrentRows(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fx := newAdoptionFixture(t)
+	instance, _, err := fx.admit(t, fx.params())
+	if err != nil {
+		t.Fatal(err)
+	}
+	itemID := domain.ItemID(string(instance.ID) + "/effect")
+	if err := fx.s.Write(ctx, func(tx *WriteTx) error {
+		artifact, err := instance.EvidenceArtifact()
+		if err != nil {
+			return err
+		}
+		if err := tx.PutArtifact(ctx, artifact); err != nil {
+			return err
+		}
+		item, err := domain.NewAttentionItem(domain.AttentionItemInput{
+			ID: itemID, ProjectID: adoptingProjectID,
+			Subject: domain.Subject{Type: domain.SubjectProposalBatch, ID: domain.SubjectID(instance.ProposalBatchID)},
+			Type:    domain.AttentionEffectProposal, Priority: domain.PriorityNormal,
+			Reason:            "Decide whether to adopt the image policy",
+			RequestedDecision: []domain.Action{domain.ActionApprove, domain.ActionDecline},
+			EvidenceSnapshot:  []domain.Artifact{artifact}, ItemVersion: 1,
+			InterruptionClass: domain.InterruptionPlannedGate, Status: domain.StatusOpen,
+		}, map[domain.Digest]bool{domain.EffectProposalRecipeDigest: true})
+		if err != nil {
+			return err
+		}
+		if err := tx.PutAttentionItem(ctx, item); err != nil {
+			return err
+		}
+		return tx.BindProposalItem(ctx, item.ID, instance.ID, instance.Proposal.Digest, nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() error {
+		return fx.s.Read(ctx, func(tx *ReadTx) error {
+			_, _, err := tx.ProposalForItem(ctx, itemID)
+			return err
+		})
+	}
+	if err := read(); err != nil {
+		t.Fatalf("ProposalForItem over a backed card: %v", err)
+	}
+	if _, err := fx.s.db.ExecContext(ctx, `DELETE FROM image_upkeep_refusals WHERE id = ?`, fx.refusal.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := read(); !errors.Is(err, domain.ErrImagePolicyAdoptionUnbacked) {
+		t.Fatalf("ProposalForItem once the refusal is gone = %v, want ErrImagePolicyAdoptionUnbacked", err)
+	}
+}
+
+func TestEffectiveApprovedRecipesHandsTheCallerACopyOfTheFullBase(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fx := newAdoptionFixture(t)
+	projectRecipe := domain.Digest("sha256:" + strings.Repeat("5b", 32))
+	value, err := json.Marshal(projectRecipe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.s.Write(ctx, func(tx *WriteTx) error {
+		_, err := tx.AppendProjectSettingsRevision(ctx, domain.ProjectSettingsInput{
+			ProjectID: otherProjectID, Section: domain.ProjectSectionApprovedRecipe,
+			Value: value, SetBy: "cli:operator",
+		}, adoptionAt)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := map[domain.Digest]bool{domain.EffectProposalRecipeDigest: true, projectRecipe: true}
+	stray := domain.Digest("sha256:" + strings.Repeat("99", 32))
+	if err := fx.s.Read(ctx, func(tx *ReadTx) error {
+		first, err := tx.EffectiveApprovedRecipes(ctx, adoptingRepositoryID)
+		if err != nil {
+			return err
+		}
+		if !maps.Equal(first, want) {
+			t.Fatalf("effective recipes = %v, want the operator's and every stored project's %v", first, want)
+		}
+		first[stray] = true
+		delete(first, domain.EffectProposalRecipeDigest)
+		again, err := tx.EffectiveApprovedRecipes(ctx, adoptingRepositoryID)
+		if err != nil {
+			return err
+		}
+		stored, err := tx.storeRecipeSet(ctx)
+		if err != nil {
+			return err
+		}
+		if !maps.Equal(again, want) || !maps.Equal(stored, want) {
+			t.Fatalf("after the caller changed its map: effective %v, store %v; want %v", again, stored, want)
 		}
 		return nil
 	}); err != nil {

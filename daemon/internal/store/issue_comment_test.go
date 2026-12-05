@@ -239,3 +239,18 @@ func TestIssueCommentDecisions(t *testing.T) {
 		t.Fatalf("admission after the finding was fixed = %v, want ErrFollowUpFilingSourceStale", err)
 	}
 }
+
+func TestIssueCommentRefusesASearchMadeForAnotherRun(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "store.db"), store.Options{})
+	searched := seedFiling(t, ctx, st, "project-searched")
+	search := seedComment(t, ctx, st, searched)
+	other := seedFiling(t, ctx, st, "project-other")
+	if _, err := allocateFiling(ctx, st, other.commentProposal(t, search), "event-other-run"); !errors.Is(err, domain.ErrIssueCommentSourceMismatch) {
+		t.Fatalf("comment on another run's search = %v, want ErrIssueCommentSourceMismatch", err)
+	}
+	if _, err := allocateFiling(ctx, st, searched.commentProposal(t, search), "event-own-run"); err != nil {
+		t.Fatalf("comment on its own run's search = %v", err)
+	}
+}

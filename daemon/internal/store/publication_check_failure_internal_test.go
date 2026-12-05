@@ -559,3 +559,21 @@ func TestSuccessorProducerAdmitsTheCheckFailureRemediation(t *testing.T) {
 		}
 	})
 }
+
+func TestCheckFailureAuthorityNeverBindsAnInPlaceReentry(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := seedCheckFailure(t, checkFailureOptions{})
+	if err := f.record(t, f.authority); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.Read(ctx, func(tx *ReadTx) error {
+		_, err := tx.reentryPredecessorBinding(ctx, f.authority)
+		if !errors.Is(err, domain.ErrParentKeyMismatch) {
+			t.Fatalf("in-place binding under check_failure = %v, want ErrParentKeyMismatch", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
