@@ -459,3 +459,48 @@ func TestLiveTranscriptLastsOnlyAsLongAsTheHandoff(t *testing.T) {
 		t.Errorf("%d tailers held after the handoff", len(d.live))
 	}
 }
+
+func TestLiveTranscriptWindowTrimsPastItsRecordCount(t *testing.T) {
+	t.Parallel()
+	h := newLiveHarness(t)
+	record := "{}\n"
+	extra := 10
+	h.write(strings.Repeat(record, liveTranscriptWindowRecords+extra))
+	h.follow(t)
+	got := h.read(t, 0)
+	if !got.OmittedBefore || got.Start != int64(extra*len(record)) {
+		t.Fatalf("a client from 0 = start %d, omitted %v; want start %d and omitted", got.Start, got.OmittedBefore, extra*len(record))
+	}
+	if len(got.Records) != liveTranscriptWindowRecords*len(record) {
+		t.Fatalf("window serves %d bytes, want %d records", len(got.Records), liveTranscriptWindowRecords)
+	}
+}
+
+func TestLiveTranscriptReopenReplacesTheRegisteredTailer(t *testing.T) {
+	t.Parallel()
+	h := newLiveHarness(t)
+	h.write(`{"t":"` + liveTestToken + `"}` + "\n")
+	if got := h.read(t, 0); got.State != LiveTranscriptWithheld {
+		t.Fatalf("first handoff = %+v, want withheld", got)
+	}
+	old := h.d.live[liveTestInvocation]
+	h.mu.Lock()
+	h.file = []byte(`{"a":1}` + "\n")
+	h.mu.Unlock()
+	reopen := h.d.openLiveTranscript(liveTestInvocation, h.d.wardLiveTranscript("run-live"))
+	defer reopen()
+	h.write("")
+	if got := h.read(t, 0); got.State != LiveTranscriptLive || got.Start != 0 || string(got.Records) != `{"a":1}`+"\n" {
+		t.Fatalf("the restarted handoff's first read = %+v, want its transcript from 0", got)
+	}
+	old.mu.Lock()
+	closed := old.closed
+	old.mu.Unlock()
+	if !closed {
+		t.Error("the replaced tailer was left open")
+	}
+	h.close()
+	if _, found, err := h.d.LiveTranscript(context.Background(), liveTestInvocation, 0); !found || err != nil {
+		t.Fatalf("after the first handoff's removal = found %v, %v; want the restarted handoff still read", found, err)
+	}
+}
