@@ -4974,3 +4974,64 @@ func TestCodexReviewRetainedCollectionStaysInsideTheBoundsCollectionAdmits(t *te
 		})
 	}
 }
+
+func TestRuntimeCodexReviewVolumeLeaseRefusesAMalformedVolumeSet(t *testing.T) {
+	t.Parallel()
+	for name, volumes := range map[string][]string{
+		"one volume": {"workspace"},
+		"empty name": {"workspace", ""},
+		"duplicate":  {"workspace", "workspace"},
+	} {
+		leaser, err := NewRuntimeCodexReviewVolumeLeaser(newFakeRuntime(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := leaser.AcquireCodexReviewVolumeLease(t.Context(), "owner", volumes); !errors.Is(err, ErrCodexReviewVolumeLeaseForeignOwner) {
+			t.Errorf("%s: acquire %q = %v, want a refusal", name, volumes, err)
+		}
+	}
+}
+
+func TestRuntimeCodexReviewVolumeLeaseHoldsItsLockAcrossStart(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	runtime := newFakeRuntime(t)
+	for _, volume := range []string{"workspace", "shadow"} {
+		if err := runtime.CreateVolume(ctx, volume, 2, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	leaser, err := NewRuntimeCodexReviewVolumeLeaser(runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := leaser.AcquireCodexReviewVolumeLease(ctx, "owner", []string{"workspace", "shadow"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.CreateContainer(ctx, ContainerSpec{
+		Size: testContainerSize, Name: "review", Image: "image", Command: []string{"true"},
+		Labels: []Label{{Key: ownershipLabelKey, Value: "owner"}},
+		Mounts: []Mount{
+			{Type: MountVolume, Source: "workspace", Target: "/workspace", ReadOnly: true},
+			{Type: MountVolume, Source: "shadow", Target: "/.agents", ReadOnly: true},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lockedDuringStart := false
+	runtime.onStart = func(string) error {
+		if leaser.mu.TryLock() {
+			leaser.mu.Unlock()
+			return nil
+		}
+		lockedDuringStart = true
+		return nil
+	}
+	if err := lease.StartCodexReviewContainer(ctx, "review"); err != nil {
+		t.Fatal(err)
+	}
+	if !lockedDuringStart {
+		t.Fatal("the volume leaser's lock was free while the review container started")
+	}
+}
