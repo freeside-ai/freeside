@@ -10,6 +10,8 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
+	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -60,9 +62,6 @@ func TestRepositoryUpkeepPolicyTakesTheProjectsOneRegistrySet(t *testing.T) {
 	}
 }
 
-// Each served repository gets one loop entry with its own projects and its
-// own registry set, so projects on different repositories may declare
-// different sets; projects on one repository still may not.
 func TestRepositoryLoopsGroupProjectsByRepository(t *testing.T) {
 	t.Parallel()
 	registrySet := func(value string) []domain.PolicyKey {
@@ -75,7 +74,7 @@ func TestRepositoryLoopsGroupProjectsByRepository(t *testing.T) {
 	repositories := []loopRepository{
 		{Repo: "owner/a", RepositoryID: 1, BaseRef: "main", Project: "project-a"},
 		{Repo: "owner/b", RepositoryID: 2, BaseRef: "trunk"},
-		{Repo: "owner/a", RepositoryID: 1, BaseRef: "main"},
+		{Repo: "owner/a", RepositoryID: 1, BaseRef: "main", Project: "manual-a"},
 	}
 	intake := []IntakeInitiator{
 		{RepositoryID: 2, ProjectID: "intake-b"},
@@ -98,7 +97,7 @@ func TestRepositoryLoopsGroupProjectsByRepository(t *testing.T) {
 	}
 	a, b := loops[0], loops[1]
 	if a.RepositoryID != 1 || a.Repo != "owner/a" || a.BaseRef != "main" || a.cardProject() != "project-a" ||
-		!reflect.DeepEqual(a.Projects, []domain.ProjectID{"manual-a"}) ||
+		!reflect.DeepEqual(a.Projects, []domain.ProjectID{"manual-a", "project-a"}) ||
 		!reflect.DeepEqual(a.Policy.Keys, npm) {
 		t.Fatalf("repository 1 loop = %+v", a)
 	}
@@ -111,13 +110,11 @@ func TestRepositoryLoopsGroupProjectsByRepository(t *testing.T) {
 		t.Fatalf("repository 2 loop = %+v", b)
 	}
 
-	// With two repositories served, nothing says which is the unbound
-	// project's, so it joins neither, logged; with one it joins that one.
 	if strings.Count(logged.String(), "manual-unbound") != 1 || strings.Contains(logged.String(), "manual-elsewhere") {
 		t.Fatalf("logged %q, want only the unbound project", logged.String())
 	}
 	one, err := repositoryLoops(repositories[:1], nil, manual, logger)
-	if err != nil || len(one) != 1 || !reflect.DeepEqual(one[0].Projects, []domain.ProjectID{"manual-a", "manual-unbound"}) {
+	if err != nil || len(one) != 1 || !reflect.DeepEqual(one[0].Projects, []domain.ProjectID{"manual-a", "manual-unbound", "project-a"}) {
 		t.Fatalf("one repository's loops = %+v, %v; want the unbound project on it", one, err)
 	}
 
@@ -133,5 +130,28 @@ func TestRepositoryLoopsGroupProjectsByRepository(t *testing.T) {
 	if loops, err := repositoryLoops([]loopRepository{{Repo: "owner/c", RepositoryID: 3, BaseRef: "main"}}, nil, nil, logger); err != nil ||
 		len(loops) != 1 || loops[0].cardProject() != SchedulerSystemProjectID {
 		t.Fatalf("a loop with no project: %+v, %v; want the system project's card", loops, err)
+	}
+}
+
+func TestServedLoopsGiveAProjectServedFromSettingsItsAdoptionCards(t *testing.T) {
+	t.Parallel()
+	st := storetest.Open(t, t.TempDir()+"/freesided.db", store.Options{})
+	t.Cleanup(func() { _ = st.Close() })
+	cfg := twoServedProjects()
+	one := cfg.serving(cfg.Served[:1])
+	for name, test := range map[string]struct {
+		intake []IntakeInitiator
+		want   []domain.ProjectID
+	}{
+		"served alone":        {want: []domain.ProjectID{"project-a"}},
+		"served after intake": {intake: []IntakeInitiator{{RepositoryID: 1, ProjectID: "intake-a"}}, want: []domain.ProjectID{"intake-a", "project-a"}},
+	} {
+		loops, err := servedLoops(t.Context(), st, ClaudeStartupConfig{Claude: &one, IntakeInitiators: test.intake}, &ClaudeComposition{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(loops) != 1 || !reflect.DeepEqual(loops[0].Projects, test.want) {
+			t.Fatalf("%s: loops = %+v, want one loop filing adoption cards under %v", name, loops, test.want)
+		}
 	}
 }

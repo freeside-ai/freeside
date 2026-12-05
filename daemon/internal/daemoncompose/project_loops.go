@@ -23,10 +23,7 @@ type repositoryLoop struct {
 	BaseRef      string
 	// Project is the enabled project that names the repository, empty for a
 	// composition from flags.
-	Project domain.ProjectID
-	// Projects are the projects upkeep files adoption cards under: the
-	// label-intake projects on the repository in configuration order, then
-	// its manual-submission projects in ProjectID order.
+	Project  domain.ProjectID
 	Projects []domain.ProjectID
 	// Manual are the repository's manual-submission projects; the first in
 	// ProjectID order takes the repository's image repair tasks
@@ -82,15 +79,6 @@ type boundManualProject struct {
 	Initiator    engine.ManualInitiator
 }
 
-// repositoryLoops turns the served repositories and the configured projects
-// into one loop entry per repository, in the order repositories names them.
-// A repository named twice must name the same branch. A label-intake or
-// manual project joins the entry for its repository, and one on a
-// repository the daemon does not serve joins none. A manual project with no
-// binding yet joins the one entry when the daemon serves one repository, and
-// its later binding must name that repository, or the store refuses its
-// daemon-origin work. With several repositories nothing says which is its
-// own, so it joins none, which is logged.
 func repositoryLoops(
 	repositories []loopRepository, intake []IntakeInitiator, manual []boundManualProject, logger *slog.Logger,
 ) ([]repositoryLoop, error) {
@@ -138,6 +126,12 @@ func repositoryLoops(
 		loops[at].Manual[project.ID] = project.Initiator
 		if !slices.Contains(loops[at].Projects, project.ID) {
 			loops[at].Projects = append(loops[at].Projects, project.ID)
+		}
+	}
+	for _, repository := range repositories {
+		at := index[repository.RepositoryID]
+		if repository.Project != "" && !slices.Contains(loops[at].Projects, repository.Project) {
+			loops[at].Projects = append(loops[at].Projects, repository.Project)
 		}
 	}
 	for at := range loops {
