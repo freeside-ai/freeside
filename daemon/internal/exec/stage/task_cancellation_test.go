@@ -9,6 +9,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -45,6 +46,65 @@ func TestTaskCancellationRunningRecoveryKeepsRegistration(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTaskCancellationEndsThePipelineButTheRequestContextDoesNot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		handoffCtx := make(chan context.Context, 1)
+		gate := &stubGate{handoffCtxFn: func(ctx context.Context, _ ward.HandoffSpec) (*ward.HandoffResult, error) {
+			handoffCtx <- ctx
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}}
+		d := newTestDriver(t, gate, newStubExports())
+		t.Cleanup(func() { _ = d.Close(context.Background()) })
+		request, endRequest := context.WithCancel(context.Background())
+		task, cancelTask := context.WithCancel(context.Background())
+		spec := testStartSpec()
+		inputs := stageInputs(t, &spec)
+		if err := d.StartWithInputs(WithTaskCancellation(request, task), testInvoke, spec,
+			func(context.Context) (exec.StageInputs, error) { return inputs, nil }); err != nil {
+			t.Fatal(err)
+		}
+		running := <-handoffCtx
+		endRequest()
+		synctest.Wait()
+		if running.Err() != nil {
+			t.Fatal("the request context's end canceled the pipeline")
+		}
+		cancelTask()
+		synctest.Wait()
+		if running.Err() == nil {
+			t.Fatal("the task's cancellation left the pipeline running")
+		}
+	})
+}
+
+func TestDriverLifetimeEndsThePipeline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		handoffCtx := make(chan context.Context, 1)
+		gate := &stubGate{handoffCtxFn: func(ctx context.Context, _ ward.HandoffSpec) (*ward.HandoffResult, error) {
+			handoffCtx <- ctx
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}}
+		d := newTestDriver(t, gate, newStubExports())
+		lifetime, endLifetime := context.WithCancel(context.Background())
+		d.lifetime = lifetime
+		t.Cleanup(func() { _ = d.Close(context.Background()) })
+		spec := testStartSpec()
+		inputs := stageInputs(t, &spec)
+		if err := d.StartWithInputs(context.Background(), testInvoke, spec,
+			func(context.Context) (exec.StageInputs, error) { return inputs, nil }); err != nil {
+			t.Fatal(err)
+		}
+		running := <-handoffCtx
+		endLifetime()
+		synctest.Wait()
+		if running.Err() == nil {
+			t.Fatal("the driver's lifetime ended and left the pipeline running")
+		}
+	})
 }
 
 func TestTaskCancellationDuringRecoveryDoesNotRepeatStaleIntent(t *testing.T) {
@@ -115,6 +175,52 @@ func TestCancelOrphanRecordsIntentBeforeWardRecovery(t *testing.T) {
 	result, err := d.Collect(t.Context(), testInvoke)
 	if err != nil || result.Status != exec.StatusCanceled {
 		t.Fatalf("orphan cancellation = %+v, %v", result, err)
+	}
+}
+
+func TestCancelOfAReleasedExportAsksWardNothing(t *testing.T) {
+	t.Parallel()
+	asked := false
+	gate := &stubGate{
+		cancelFn: func(string) error { asked = true; return nil },
+		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+			t.Error("cancel of a released export asked ward to recover it")
+			return nil, errors.New("unexpected recovery")
+		},
+	}
+	d := newTestDriver(t, gate, newStubExports())
+	orphan(t, d, phaseExported, &releasedExport{
+		Dir: survivingExportDir(t), Manifest: export.Manifest{Version: export.ManifestVersion, Entries: []export.Entry{}},
+		ObservedBaseSHA: testBase.BaseSHA,
+	})
+	_ = d.Cancel(t.Context(), testInvoke)
+	if asked {
+		t.Fatal("cancel of a released export asked ward for a cancellation")
+	}
+	if result, _ := d.Collect(t.Context(), testInvoke); result.Status == exec.StatusCanceled {
+		t.Fatal("cancel replaced the released export with a canceled result")
+	}
+}
+
+func TestPreJournalCancellationLeavesAnOutracingExportItsDisposition(t *testing.T) {
+	t.Parallel()
+	exports := newStubExports()
+	d := newTestDriver(t, &stubGate{}, exports)
+	orphan(t, d, phaseExported, &releasedExport{
+		Dir: survivingExportDir(t), Manifest: export.Manifest{Version: export.ManifestVersion, Entries: []export.Entry{}},
+		ObservedBaseSHA: testBase.BaseSHA,
+	})
+	d.mu.Lock()
+	committed, err := d.commitPreJournalCancellationLocked(testInvoke, exec.StageResult{
+		InvocationID: testInvoke, Status: exec.StatusCanceled, Summary: "canceled",
+	})
+	d.mu.Unlock()
+	if err != nil || committed {
+		t.Fatalf("pre-journal cancellation = committed %t, %v; want the export left to recovery", committed, err)
+	}
+	in, err := d.loadIntent(t.Context(), testInvoke)
+	if err != nil || in.Phase != phaseExported || len(exports.outcomes) != 0 {
+		t.Fatalf("intent = %q, %v, outcomes %v; want the exported phase and no outcome", in.Phase, err, exports.outcomes)
 	}
 }
 

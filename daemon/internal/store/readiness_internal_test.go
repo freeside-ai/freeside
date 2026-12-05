@@ -191,6 +191,85 @@ func TestWaiverRevocationFailsClosedAndFloorTightensOnly(t *testing.T) {
 	}
 }
 
+func TestDegradedWaiverGateRefusesAWaiverNoLongerCurrent(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	resolution, other, _, waiver, grant := storeReadinessFixture(t)
+	st := openTemplateStoreAt(t, filepath.Join(t.TempDir(), "store.db"), readinessWaiverOptions(waiver.GrantDigest))
+	if err := st.Write(ctx, func(tx *WriteTx) error {
+		if err := tx.RecordRequirementResolution(ctx, resolution); err != nil {
+			return err
+		}
+		return tx.RecordValidatedDegradedWaiver(ctx, waiver, grant)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	altered := waiver
+	altered.Dimension = "another-dimension"
+	if err := st.Read(ctx, func(tx *ReadTx) error {
+		gate := tx.DegradedWaiverGate(ctx)
+		if err := gate(resolution, waiver); err != nil {
+			t.Fatalf("current waiver = %v, want nil", err)
+		}
+		if err := gate(resolution, altered); !errors.Is(err, domain.ErrWaiverInconsistent) {
+			t.Fatalf("altered waiver = %v, want %v", err, domain.ErrWaiverInconsistent)
+		}
+		if err := gate(other, waiver); !errors.Is(err, domain.ErrWaiverInconsistent) {
+			t.Fatalf("waiver against another resolution = %v, want %v", err, domain.ErrWaiverInconsistent)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Write(ctx, func(tx *WriteTx) error {
+		revoked, err := domain.NewWaiverLifecycleEvent(waiver.ID, 2, domain.WaiverLifecycleRevoked,
+			&grant.EventDigest, grant.RecordedAt.Add(time.Minute))
+		if err != nil {
+			return err
+		}
+		return tx.RecordWaiverLifecycleEvent(ctx, revoked)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Read(ctx, func(tx *ReadTx) error {
+		if err := tx.DegradedWaiverGate(ctx)(resolution, waiver); !errors.Is(err, domain.ErrWaiverLifecycleInactive) {
+			t.Fatalf("revoked waiver = %v, want %v", err, domain.ErrWaiverLifecycleInactive)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDegradedWaiverGateRefusesAWaiverWhoseGrantIsNoLongerApproved(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "store.db")
+	resolution, _, _, waiver, grant := storeReadinessFixture(t)
+	st := openTemplateStoreAt(t, path, readinessWaiverOptions(waiver.GrantDigest))
+	if err := st.Write(ctx, func(tx *WriteTx) error {
+		if err := tx.RecordRequirementResolution(ctx, resolution); err != nil {
+			return err
+		}
+		return tx.RecordValidatedDegradedWaiver(ctx, waiver, grant)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	withdrawn := openTemplateStoreAt(t, path, readinessWaiverOptions("sha256:another-grant"))
+	if err := withdrawn.Read(ctx, func(tx *ReadTx) error {
+		if err := tx.DegradedWaiverGate(ctx)(resolution, waiver); !errors.Is(err, domain.ErrWaiverInconsistent) {
+			t.Fatalf("waiver whose grant was withdrawn = %v, want %v", err, domain.ErrWaiverInconsistent)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestRequirementResolutionReGatesAgainstTrustedRegistry enumerates the
 // caller-forgeable resolution axes: an unregistered set, a requirement key the
 // set never defined, and applicability or requiredness the registered

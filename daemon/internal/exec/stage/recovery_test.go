@@ -1408,6 +1408,55 @@ func TestConflictingDurableExportFailsRecoveryWithoutTerminalizing(t *testing.T)
 	}
 }
 
+func TestInspectReportsARecoveryFailureOnce(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := newTestDriver(t, lostRecoveryGate("", nil), newStubExports())
+	orphan(t, d, phaseRunning, nil)
+	recoveryErr := errors.New("recovery failed")
+	d.mu.Lock()
+	d.recoveryFailures[testInvoke] = recoveryErr
+	d.mu.Unlock()
+
+	if _, err := d.Inspect(ctx, testInvoke); !errors.Is(err, recoveryErr) {
+		t.Fatalf("first Inspect = %v, want the recovery failure", err)
+	}
+	got, err := d.Inspect(ctx, testInvoke)
+	d.recoveries.Wait()
+	if err != nil || got != (exec.Inspection{Status: exec.StatusRunning}) {
+		t.Fatalf("second Inspect = %+v, %v; want running", got, err)
+	}
+}
+
+func TestExportRecoveryNoticeBoundAtTheGraceRaisesNoNotice(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := newTestDriver(t, &stubGate{}, newStubExports())
+	d.seeder = stubSeeder{err: errors.New("fetch import base: network down")}
+	now := fixedNow
+	d.now = func() time.Time { return now }
+	notices := &recoveryStallRecorder{}
+	d.recoveryStall = notices.hook
+	d.recoveryNoticeAfter = d.recoveryGrace
+	in := orphan(t, d, phaseExported, &releasedExport{
+		Dir: survivingExportDir(t), Manifest: export.Manifest{Version: export.ManifestVersion, Entries: []export.Entry{}},
+		ObservedBaseSHA: testBase.BaseSHA,
+	})
+
+	for _, at := range []time.Duration{0, d.recoveryGrace} {
+		now = fixedNow.Add(at)
+		if _, err := inspectRecovered(t, ctx, d, in.InvocationID); err != nil {
+			t.Fatalf("Inspect at %s: %v", at, err)
+		}
+	}
+	if insp, err := d.Inspect(ctx, in.InvocationID); err != nil || insp.Status != exec.StatusFailed {
+		t.Fatalf("Inspect after the grace = %+v, %v; want failed", insp, err)
+	}
+	if calls := notices.snapshot(); len(calls) != 0 {
+		t.Fatalf("notices = %+v, want none when abandonment comes first", calls)
+	}
+}
+
 // TestCommitResultPreservesTheDurableExportedIntent is the regression for a
 // successful fresh handoff whose pipeline caller still held its original
 // seeding-phase value. A terminal commit must advance the durable exported
@@ -2435,5 +2484,92 @@ func TestMissingReleasedContentClass(t *testing.T) {
 				t.Fatalf("classify(%v) = %v; retryable %v, want %v", tc.err, err, retryable, !tc.missing)
 			}
 		})
+	}
+}
+
+func TestRecoveryEndedByShutdownRecordsCanceledNotFailed(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	manifest := export.Manifest{Version: export.ManifestVersion, Entries: []export.Entry{}}
+	outDir, err := os.MkdirTemp("", "freeside-handoff-"+testRunIDFor(testInvoke)+"-out-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(outDir) })
+	gate := &stubGate{recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+		cancel()
+		return &ward.RecoveryResult{
+			Outcome: ward.RecoveryExported, ExportDir: outDir, Manifest: manifest,
+			Workspace: ward.WorkspaceObservation{ObservedBaseSHA: testBase.BaseSHA},
+		}, nil
+	}}
+	exports := newStubExports()
+	d := newTestDriver(t, gate, exports)
+	orphan(t, d, phaseRunning, nil)
+
+	if _, err := inspectChecked(t, ctx, d, testInvoke); err != nil {
+		t.Fatalf("Inspect: %v", err)
+	}
+	d.recoveries.Wait()
+	result, err := d.Collect(context.Background(), testInvoke)
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if result.Status != exec.StatusCanceled {
+		t.Fatalf("result = %#v, want canceled by the shutdown", result)
+	}
+	if outcome := exports.outcomes[testInvoke]; outcome.Status != domain.ExecutionOutcomeCanceled {
+		t.Fatalf("outcome = %#v, want canceled", outcome)
+	}
+}
+
+func TestRecoveryAuthorityConflictIsReportedByTheNextInspect(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, base := emptyBaseRepo(t)
+	released := timestampTestExport(t, base)
+	gate := &stubGate{recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+		return &ward.RecoveryResult{
+			Outcome: ward.RecoveryExported, ExportDir: released.Dir, Manifest: released.Manifest,
+			Workspace: ward.WorkspaceObservation{ObservedBaseSHA: base},
+		}, nil
+	}}
+	exports := newStubExports()
+	d := newTestDriver(t, gate, exports)
+	d.seeder = recoveryGitSeeder{repo: repo}
+	spec := testStartSpec()
+	spec.Base.BaseSHA = base
+	manifestBody, err := released.Manifest.Encode()
+	if err != nil {
+		t.Fatalf("encode manifest: %v", err)
+	}
+	conflicting, err := domain.NewExecutionExport(domain.ExecutionExportInput{
+		InvocationID: testInvoke, AdmissionID: spec.AdmissionID,
+		ObservedBaseSHA: base, HeadSHA: strings.Repeat("c", 40),
+		ManifestDigest: digestBytes(manifestBody), RecordedAt: fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("new conflicting export: %v", err)
+	}
+	if err := exports.RecordExecutionExport(ctx, conflicting, ExecutionReplay{}); err != nil {
+		t.Fatalf("record conflicting export: %v", err)
+	}
+	orphanWithSpec(t, d, phaseRunning, nil, spec)
+
+	if _, err := inspectChecked(t, ctx, d, testInvoke); err != nil {
+		t.Fatalf("Inspect that starts recovery: %v", err)
+	}
+	d.recoveries.Wait()
+	if _, err := d.Inspect(ctx, testInvoke); !errors.Is(err, errExportAuthorityConflict) {
+		t.Fatalf("Inspect after recovery = %v, want the recovery's authority conflict", err)
+	}
+	got, err := d.Inspect(ctx, testInvoke)
+	d.recoveries.Wait()
+	if err != nil || got != (exec.Inspection{Status: exec.StatusRunning}) {
+		t.Fatalf("second Inspect after recovery = %+v, %v; want running", got, err)
+	}
+	if len(exports.outcomes) != 0 {
+		t.Fatalf("authority conflict recorded outcomes %#v, want none", exports.outcomes)
 	}
 }

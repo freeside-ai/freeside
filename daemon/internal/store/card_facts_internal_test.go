@@ -1144,3 +1144,183 @@ func assertAttentionItemFactReadGate(
 		}
 	}
 }
+
+func TestPutAttentionItemRefusesASpecRevisionWhosePriorLacksExactlyOneFewerComment(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := openTemplateStoreAt(t, t.TempDir()+"/spec-revision-chain.db", Options{})
+
+	first := internalSpecStage(t, 1, nil, nil)
+	firstComment, firstCommand, firstFeedback := internalSpecComment(t, "revise-first", first, 1)
+	second := internalSpecStage(t, 2, &first, []domain.SpecRevisionComment{firstComment})
+	secondComment, secondCommand, secondFeedback := internalSpecComment(t, "revise-second", second, 2)
+	skipping := internalSpecStage(t, 3, &first, []domain.SpecRevisionComment{firstComment})
+	skippingComment, skippingCommand, skippingFeedback := internalSpecComment(t, "revise-skipping", skipping, 3)
+	forged := internalSpecStage(t, 4, &skipping, []domain.SpecRevisionComment{
+		firstComment, secondComment, skippingComment,
+	})
+
+	for iteration, stage := range []internalSpecChainStage{first, second, skipping, forged} {
+		if err := recordInternalSpecApprovalTerminal(ctx, st, stage.item, iteration+1); err != nil {
+			t.Fatalf("record iteration %d terminal: %v", iteration+1, err)
+		}
+	}
+	if err := st.Write(ctx, func(tx *WriteTx) error {
+		artifacts := []domain.Artifact{firstFeedback, secondFeedback, skippingFeedback}
+		for _, stage := range []internalSpecChainStage{first, second, skipping, forged} {
+			artifacts = append(artifacts, stage.artifacts...)
+		}
+		for _, artifact := range artifacts {
+			if err := tx.PutArtifact(ctx, artifact); err != nil {
+				return err
+			}
+		}
+		for _, step := range []struct {
+			stage   internalSpecChainStage
+			command domain.Command
+		}{
+			{first, firstCommand}, {second, secondCommand}, {skipping, skippingCommand},
+		} {
+			if err := putTestAttentionItem(ctx, tx, &step.stage.item); err != nil {
+				return err
+			}
+			if err := tx.PutCommand(ctx, step.command); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed chain: %v", err)
+	}
+
+	err := st.Write(ctx, func(tx *WriteTx) error { return putTestAttentionItem(ctx, tx, &forged.item) })
+	if !errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Fatalf("revision whose prior has two fewer comments = %v, want ErrParentKeyMismatch", err)
+	}
+}
+
+type internalSpecChainStage struct {
+	item      domain.AttentionItem
+	spec      domain.Artifact
+	body      string
+	artifacts []domain.Artifact
+}
+
+func internalSpecStage(
+	t *testing.T,
+	iteration int,
+	prior *internalSpecChainStage,
+	comments []domain.SpecRevisionComment,
+) internalSpecChainStage {
+	t.Helper()
+	provenance := domain.Provenance{
+		ProducerClass: domain.ProducerAgent, ProducerInvocationID: domain.SpecificationInvocationID("run-1", iteration),
+		HeadBinding: domain.HeadIndependent, SensitivityClass: domain.SensitivityNormal,
+	}
+	artifact := func(id domain.ArtifactID, body string) domain.Artifact {
+		t.Helper()
+		value, err := domain.NewArtifact(domain.ArtifactInput{
+			ID: id, Type: domain.ArtifactKindSpecification, Digest: domain.Digest(contentaddr.Sum([]byte(body))),
+			Provenance: provenance, Metadata: runMeta(),
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	body := fmt.Sprintf("# Specification\n\nIteration %d of the request bound.", iteration)
+	spec := artifact(domain.ArtifactID(fmt.Sprintf("spec-implementation-run-%d", iteration)), body)
+	specText := domain.ClaimText{MediaType: domain.MediaTypeTextMarkdown, Content: body}
+	stage := internalSpecChainStage{spec: spec, body: body, artifacts: []domain.Artifact{spec}}
+	runID := domain.RunID("run-1")
+	at := time.Date(2026, 8, 29, 20, iteration, 0, 0, time.UTC)
+	input := domain.AttentionItemInput{
+		ID: domain.SpecificationApprovalItemID("implementation-run", iteration), ProjectID: "proj-1",
+		Subject: domain.Subject{Type: domain.SubjectRun, ID: "run-1", RunID: &runID},
+		Type:    domain.AttentionSpecApproval, Priority: domain.PriorityNormal,
+		Reason: fmt.Sprintf("specification iteration %d is ready", iteration),
+		RequestedDecision: []domain.Action{
+			domain.ActionApprove, domain.ActionRequestChanges, domain.ActionDiscuss, domain.ActionStop,
+		},
+		AgentClaims: []domain.AgentClaim{{
+			Label: "Specification", Artifact: spec.ID, Digest: spec.Digest, Provenance: provenance,
+			Text: &specText, Metadata: claimTextMeta(specText),
+		}},
+		ItemVersion: 1, InterruptionClass: domain.InterruptionPlannedGate,
+		CreatedAt: &at, Status: domain.StatusOpen,
+	}
+	if prior != nil {
+		addressals := make([]domain.SpecAddressalClaim, 0, len(comments))
+		for _, comment := range comments {
+			addressals = append(addressals, domain.SpecAddressalClaim{CommentID: comment.CommentID, Response: "Addressed."})
+		}
+		addressalsBody, err := json.Marshal(addressals)
+		if err != nil {
+			t.Fatal(err)
+		}
+		addressalsArtifact := artifact(
+			domain.ArtifactID(fmt.Sprintf("spec-addressals-implementation-run-%d", iteration)), string(addressalsBody),
+		)
+		summary := domain.ClaimText{
+			MediaType: domain.MediaTypeTextMarkdown, Content: fmt.Sprintf("Revised for iteration %d.", iteration),
+		}
+		input.AgentClaims = append(input.AgentClaims,
+			domain.AgentClaim{
+				Label: summaryEvidenceLabel, Artifact: domain.ArtifactID(fmt.Sprintf("spec-summary-implementation-run-%d", iteration)),
+				Digest: summary.ComputeDigest(), Provenance: provenance, Text: &summary, Metadata: claimTextMeta(summary),
+			},
+			domain.AgentClaim{
+				Label: "Addressals", Artifact: addressalsArtifact.ID, Digest: addressalsArtifact.Digest,
+				Provenance: provenance, Metadata: claimMeta(domain.EvidenceMediaImagePNG),
+			},
+		)
+		input.SpecRevision = &domain.SpecRevisionFacts{
+			Iteration: iteration, PriorItemID: prior.item.ID,
+			PriorSpecArtifactID: prior.spec.ID, PriorSpecDigest: prior.spec.Digest,
+			Diff:          domain.DeriveSpecDiff(prior.body, body),
+			PriorComments: comments, ClaimedAddressals: addressals, AddressalsDigest: addressalsArtifact.Digest,
+		}
+		stage.artifacts = append(stage.artifacts, addressalsArtifact)
+	}
+	item, err := domain.NewAttentionItem(input, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage.item = item
+	return stage
+}
+
+func internalSpecComment(
+	t *testing.T,
+	commandID string,
+	on internalSpecChainStage,
+	iteration int,
+) (domain.SpecRevisionComment, domain.Command, domain.Artifact) {
+	t.Helper()
+	body := "Address " + commandID + "."
+	feedback, err := domain.NewArtifact(domain.ArtifactInput{
+		ID: domain.SpecificationFeedbackArtifactID(commandID), Type: domain.ArtifactKindResearch,
+		Digest: domain.Digest(contentaddr.Sum([]byte(body))),
+		Provenance: domain.Provenance{
+			ProducerClass: domain.ProducerDaemon, ProducerInvocationID: domain.SpecificationInvocationID("run-1", iteration),
+			HeadBinding: domain.HeadIndependent, SensitivityClass: domain.SensitivityNormal,
+		},
+		Metadata: runMeta(),
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command, err := domain.NewCommand(domain.CommandInput{
+		CommandID: commandID, DeviceID: "device-1", ItemID: on.item.ID,
+		ItemVersion: on.item.ItemVersion, ArtifactDigests: on.item.ArtifactDigests,
+		Action: domain.ActionRequestChanges, Message: body,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	comment := domain.SpecRevisionComment{
+		CommentID: commandID, ArtifactID: feedback.ID, Digest: feedback.Digest,
+		RaisedOnItemID: on.item.ID, Iteration: iteration, Body: body,
+	}
+	return comment, command, feedback
+}

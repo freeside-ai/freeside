@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -65,6 +67,31 @@ func TestScreenFailureEvidence(t *testing.T) {
 				t.Fatalf("screened evidence does not validate: %v", err)
 			}
 		})
+	}
+}
+
+func TestScreenFailureEvidenceRedactsAMatchTheCutCreates(t *testing.T) {
+	t.Parallel()
+	budget := MaxHandoffEvidenceBytes - len(evidenceElision)
+	tailBytes := budget - budget/2
+	credential := "github_pat_" + strings.Repeat("B", 30)
+	tail := credential + " " + strings.Repeat("z", tailBytes-len(credential)-1)
+	reason := "start " + strings.Repeat("x", 600) + tail
+	if matchesCredentialRule(reason) {
+		t.Fatal("the uncut reason already matches a credential rule")
+	}
+	got := ScreenFailureEvidence(reason)
+	if got == redactedEvidence || !strings.HasPrefix(got, "start ") || !strings.HasSuffix(got, redactedEvidence+tail[len(credential):]) {
+		t.Fatalf("evidence = %q, want both ends with the match the cut made redacted", got)
+	}
+}
+
+func TestRedactedNameIsAShortDigestOfTheName(t *testing.T) {
+	t.Parallel()
+	name := "notes/" + testGitHubToken + ".txt"
+	sum := sha256.Sum256([]byte(name))
+	if got, want := RedactedName(name), "path:"+hex.EncodeToString(sum[:])[:16]; got != want {
+		t.Fatalf("RedactedName = %q, want %q", got, want)
 	}
 }
 

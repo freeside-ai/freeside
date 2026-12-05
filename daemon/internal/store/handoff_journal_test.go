@@ -94,6 +94,27 @@ func TestHandoffJournalDurableLifecycle(t *testing.T) {
 	}
 }
 
+func TestHandoffJournalRunIDCannotReopenAfterClose(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openWithIdentity(t, testAuthIdentity())
+	rec := journalRecord("closed-run")
+	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		if err := tx.BeginHandoffJournal(ctx, rec); err != nil {
+			return err
+		}
+		return tx.CloseHandoffJournal(ctx, rec.RunID, store.HandoffLoss)
+	}); err != nil {
+		t.Fatalf("begin and close: %v", err)
+	}
+	err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return tx.BeginHandoffJournal(ctx, rec)
+	})
+	if !errors.Is(err, store.ErrImmutableConflict) {
+		t.Fatalf("begin after close = %v, want %v", err, store.ErrImmutableConflict)
+	}
+}
+
 func TestHandoffJournalCancellationOutranksWriterFailure(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

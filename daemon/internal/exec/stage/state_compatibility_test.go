@@ -1,10 +1,16 @@
 package stage
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/exec"
 )
 
 // intentFields returns the top-level JSON fields of in's state file, so a
@@ -83,5 +89,49 @@ func TestDecodeRefusesExportWithoutRecordedAt(t *testing.T) {
 	fields["export"] = body
 	if err := decodeFields(t, fields); err == nil || !strings.Contains(err.Error(), "recorded_at") {
 		t.Fatalf("export without recorded_at = %v, want refused for its stamp", err)
+	}
+}
+
+func TestLoadIntentRefusesAnotherInvocationsRecord(t *testing.T) {
+	t.Parallel()
+	d := newTestDriver(t, &stubGate{}, newStubExports())
+	in := testHandoffIntent(t, d)
+	in.RunID = testRunIDFor(quarantineSecond)
+	if err := d.saveIntent(in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.loadIntent(context.Background(), quarantineSecond); !errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Fatalf("loadIntent of a file naming another invocation = %v, want ErrParentKeyMismatch", err)
+	}
+}
+
+func TestInvocationPromptReadsAfterCurrentPolicyDrifts(t *testing.T) {
+	t.Parallel()
+	d := newTestDriver(t, &stubGate{}, newStubExports())
+	in := testHandoffIntent(t, d)
+	if err := d.saveIntent(in); err != nil {
+		t.Fatal(err)
+	}
+	d.authority = stubAuthority{startErr: domain.ErrTrustProfileSuperseded}
+	if prompt, found, err := d.InvocationPrompt(t.Context(), testInvoke); err != nil || !found || prompt != in.Prompt {
+		t.Fatalf("InvocationPrompt after drift = %q, %v, %v; want the recorded prompt", prompt, found, err)
+	}
+}
+
+func TestInvocationPromptOfARefusedPromptIsNotFound(t *testing.T) {
+	t.Parallel()
+	d := newTestDriver(t, &stubGate{}, newStubExports())
+	d.provider = refusingProvider{
+		testProvider: testProvider{volumes: stubVolumes{volume: testAuthVol}},
+		refusal:      fmt.Errorf("%w: rendered prompt is too large", ErrUnsupportedStart),
+	}
+	spec := testStartSpec()
+	inputs := stageInputs(t, &spec)
+	if err := d.StartWithInputs(t.Context(), testInvoke, spec,
+		func(context.Context) (exec.StageInputs, error) { return inputs, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if prompt, found, err := d.InvocationPrompt(t.Context(), testInvoke); err != nil || found || prompt != "" {
+		t.Fatalf("InvocationPrompt of a refused prompt = %q, %v, %v; want not found", prompt, found, err)
 	}
 }

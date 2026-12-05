@@ -1,8 +1,15 @@
 package export
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io/fs"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
+	"testing/fstest"
 )
 
 // TestBlobAllowedOverflow: a hostile size near MaxInt64 must not wrap the
@@ -33,5 +40,58 @@ func TestBlobAllowedOverflow(t *testing.T) {
 				t.Fatalf("blobAllowed(%d, %d, %d, %+v) = %v, want %v", tc.size, tc.written, tc.blobs, tc.opts, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestBlobWriterNeverTrustsAPreexistingDigestFile(t *testing.T) {
+	out := t.TempDir()
+	bw, err := newBlobWriter(out, "blobs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := []byte("payload")
+	sum := sha256.Sum256(content)
+	stale := filepath.Join(out, "blobs", "sha256", hex.EncodeToString(sum[:]))
+	if err := os.WriteFile(stale, []byte("not the advertised bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := bw.digestAndStore(fstest.MapFS{"a.txt": {Data: content}}, "a.txt", false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.stored {
+		t.Fatal("a digest-named file this writer did not write counted as stored")
+	}
+}
+
+type hugeSizeFS struct {
+	fstest.MapFS
+	huge string
+}
+
+func (h hugeSizeFS) Lstat(name string) (fs.FileInfo, error) {
+	info, err := h.MapFS.Lstat(name)
+	if err != nil || name != h.huge {
+		return info, err
+	}
+	return hugeInfo{info}, nil
+}
+
+type hugeInfo struct{ fs.FileInfo }
+
+func (hugeInfo) Size() int64 { return math.MaxInt64 - 2 }
+
+func TestEvidenceBudgetComparesAgainstRemainingHeadroom(t *testing.T) {
+	descriptor := `{"version":"` + EvidenceSourceVersion + `","sources":[` +
+		`{"label":"a","media_type":"image/png","path":".freeside-evidence/a.png","head_binding":"head_independent","sensitivity_class":"normal","producer_invocation_id":"r"},` +
+		`{"label":"b","media_type":"image/png","path":".freeside-evidence/b.png","head_binding":"head_independent","sensitivity_class":"normal","producer_invocation_id":"r"}]}`
+	fsys := hugeSizeFS{MapFS: fstest.MapFS{
+		EvidenceDescriptorPath:     {Data: []byte(descriptor)},
+		".freeside-evidence/a.png": {Data: []byte("aaaaa")},
+		".freeside-evidence/b.png": {Data: []byte("b")},
+	}, huge: ".freeside-evidence/b.png"}
+	_, err := resolveEvidence(fsys, Options{MaxEvidenceTotalBytes: 10})
+	if !errors.Is(err, ErrEvidenceBudgetExhausted) {
+		t.Fatalf("resolveEvidence = %v, want ErrEvidenceBudgetExhausted", err)
 	}
 }

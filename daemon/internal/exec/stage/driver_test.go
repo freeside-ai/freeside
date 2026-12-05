@@ -1260,6 +1260,69 @@ func TestNewRejectsUnapprovedCredentialMountPolicy(t *testing.T) {
 	}
 }
 
+func TestNewRefusesAnIncompleteComposition(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	runsRoot := filepath.Join(root, "runs")
+	base := func() Config {
+		return Config{
+			ErrorPrefix: "test driver", DisplayName: "Test",
+			Provider:        testProvider{volumes: stubVolumes{volume: testAuthVol}},
+			CredentialMount: testCredentialMountPolicy,
+			Lifetime:        context.Background(),
+			Dir:             filepath.Join(root, "driver"), SeedRoot: filepath.Join(root, "seeds"),
+			ExportRoot: filepath.Clean(os.TempDir()),
+			Gate:       &stubGate{}, Seeder: stubSeeder{},
+			Exports: newStubExports(), ImportStarts: newStubExports(), Outcomes: newStubExports(),
+			Authority: stubAuthority{}, Artifacts: newStubArtifacts(),
+			Now: func() time.Time { return fixedNow },
+		}
+	}
+
+	refused := []struct {
+		name   string
+		mutate func(*Config)
+	}{
+		{"nil gate", func(c *Config) { c.Gate = nil }},
+		{"nil seeder", func(c *Config) { c.Seeder = nil }},
+		{"nil export recorder", func(c *Config) { c.Exports = nil }},
+		{"nil import-start recorder", func(c *Config) { c.ImportStarts = nil }},
+		{"nil outcome recorder", func(c *Config) { c.Outcomes = nil }},
+		{"nil admission authority", func(c *Config) { c.Authority = nil }},
+		{"nil artifact store", func(c *Config) { c.Artifacts = nil }},
+		{"cordon without runs root", func(c *Config) {
+			c.Cordons = map[domain.ExecutionHostID]CordonGate{domain.DaemonHostID: &fakeCordon{}}
+		}},
+		{"cordon with no host", func(c *Config) {
+			c.Cordons = map[domain.ExecutionHostID]CordonGate{"": &fakeCordon{}}
+			c.CordonRunsRoot = runsRoot
+		}},
+		{"host with no cordon", func(c *Config) {
+			c.Cordons = map[domain.ExecutionHostID]CordonGate{domain.DaemonHostID: nil}
+			c.CordonRunsRoot = runsRoot
+		}},
+		{"relative runs root without a cordon", func(c *Config) { c.CordonRunsRoot = "runs" }},
+	}
+	for _, tt := range refused {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := base()
+			tt.mutate(&cfg)
+			if d, err := New(cfg); err == nil {
+				_ = d.Close(context.Background())
+				t.Fatal("New accepted an incomplete composition")
+			}
+		})
+	}
+
+	cfg := base()
+	cfg.CordonRunsRoot = runsRoot
+	d, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New with a runs root and no cordon: %v", err)
+	}
+	t.Cleanup(func() { _ = d.Close(context.Background()) })
+}
+
 func TestNewOrdersProviderValidationWithExistingConfigChecks(t *testing.T) {
 	t.Parallel()
 	providerErr := errors.New("nil provider credential resolver")

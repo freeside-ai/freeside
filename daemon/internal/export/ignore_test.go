@@ -40,6 +40,8 @@ func TestIgnoreHint(t *testing.T) {
 		{"bang class excludes its member", map[string]string{".gitignore": "*.[!o]\n"}, "a.o", false},
 		{"crlf line ending", map[string]string{".gitignore": "out\r\n"}, "out", true},
 		{"trailing spaces trimmed", map[string]string{".gitignore": "out  \n"}, "out", true},
+		{"escaped trailing space kept", map[string]string{".gitignore": "out\\ \n"}, "out ", true},
+		{"escaped bracket stays literal", map[string]string{".gitignore": "\\[!o]\n"}, "[!o]", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

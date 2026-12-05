@@ -1257,3 +1257,80 @@ func TestSpecificationSkipsRepositoryBlobPersistence(t *testing.T) {
 		t.Fatal("publishing profile did not persist the repo-channel blob")
 	}
 }
+
+func TestReleasedEvidenceBlobReadsRefuseBytesThatMissTheirDigest(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	body := []byte("released transcript\n")
+	digest := writeEvidenceBlob(t, dir, body)
+	limit := int64(len(body))
+	if got, err := readEvidenceBlob(dir, digest); err != nil || !bytes.Equal(got, body) {
+		t.Fatalf("readEvidenceBlob = %q, %v; want the released bytes", got, err)
+	}
+	if got, err := readBoundedEvidenceBlob(dir, digest, limit); err != nil || !bytes.Equal(got, body) {
+		t.Fatalf("readBoundedEvidenceBlob = %q, %v; want the released bytes", got, err)
+	}
+	if _, err := readBoundedEvidenceBlob(dir, digest, limit-1); err == nil {
+		t.Fatal("readBoundedEvidenceBlob accepted a blob past its limit")
+	}
+	path := filepath.Join(dir, export.EvidenceBlobsDirname, "sha256", strings.TrimPrefix(string(digest), "sha256:"))
+	if err := os.WriteFile(path, []byte("swapped transcript\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readEvidenceBlob(dir, digest); err == nil {
+		t.Fatal("readEvidenceBlob accepted bytes that miss their digest")
+	}
+	if _, err := readBoundedEvidenceBlob(dir, digest, 2*limit); err == nil {
+		t.Fatal("readBoundedEvidenceBlob accepted bytes that miss their digest")
+	}
+}
+
+func TestCanceledRejectionRecordsNoCause(t *testing.T) {
+	t.Parallel()
+	exports := newStubExports()
+	d := newTestDriver(t, &stubGate{}, exports)
+	in := orphan(t, d, phaseExported, &releasedExport{
+		Dir: filepath.Join(os.TempDir(),
+			"freeside-handoff-"+testRunIDFor(testInvoke)+"-out-gone-canceledcause"),
+		Manifest:        export.Manifest{Version: export.ManifestVersion, Entries: []export.Entry{}},
+		ObservedBaseSHA: testBase.BaseSHA,
+	})
+	rej := newDefinitiveRejection([]importer.Finding{{Kind: importer.FindingSecret, Path: "config.yaml"}}, nil)
+	if err := d.commitRejection(context.Background(), d.logger, in, exec.StatusCanceled, rej, nil, nil); err != nil {
+		t.Fatalf("commitRejection: %v", err)
+	}
+	outcome, ok := exports.outcomes[testInvoke]
+	if !ok || outcome.Status != domain.ExecutionOutcomeCanceled || outcome.Cause != "" {
+		t.Fatalf("outcome = %+v (present=%t), want canceled with no cause", outcome, ok)
+	}
+	if err := outcome.Validate(); err != nil {
+		t.Fatalf("canceled rejection outcome is invalid: %v", err)
+	}
+}
+
+type freshCheckoutSeeder struct{}
+
+func (freshCheckoutSeeder) FetchBase(_ context.Context, _, _, _, _ string) error { return nil }
+
+func (freshCheckoutSeeder) FetchBaseWorktree(_ context.Context, _, _, _, dir string) error {
+	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("checkout %s is not fresh: %w", dir, err)
+	}
+	return os.MkdirAll(dir, 0o700)
+}
+
+func TestSeedBaseClearsAPartialCheckoutBeforeFetching(t *testing.T) {
+	t.Parallel()
+	d := newTestDriver(t, &stubGate{}, newStubExports())
+	in := orphan(t, d, phaseSeeding, nil)
+	if err := os.MkdirAll(filepath.Join(in.Seed, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(in.Seed, "half-written.txt"), []byte("partial\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.seeder = freshCheckoutSeeder{}
+	if err := d.seedBase(context.Background(), in); err != nil {
+		t.Fatalf("seedBase over a partial checkout = %v, want a fresh fetch", err)
+	}
+}

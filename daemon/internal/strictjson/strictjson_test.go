@@ -214,3 +214,35 @@ func TestDecodeReaderPropagatesReadError(t *testing.T) {
 		t.Fatalf("DecodeReader() error = %v, want read failed", err)
 	}
 }
+
+type endlessReader struct {
+	delivered int64
+}
+
+func (r *endlessReader) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = ' '
+	}
+	r.delivered += int64(len(p))
+	return len(p), nil
+}
+
+func TestDecodeReaderReadsAtMostOneByteOverTheLimit(t *testing.T) {
+	const limit = 1000
+	for name, decode := range map[string]func(io.Reader, any, strictjson.UTF8Policy, strictjson.Limit) error{
+		"strict":     strictjson.DecodeReader,
+		"permissive": strictjson.DecodeReaderAllowingUnknownFields,
+	} {
+		t.Run(name, func(t *testing.T) {
+			reader := &endlessReader{}
+			var got fixture
+			err := decode(io.LimitReader(reader, 1<<20), &got, strictjson.RejectInvalidUTF8, limit)
+			if !errors.Is(err, strictjson.ErrLimitExceeded) {
+				t.Fatalf("DecodeReader() error = %v, want ErrLimitExceeded", err)
+			}
+			if reader.delivered > limit+1 {
+				t.Fatalf("DecodeReader() read %d bytes under a %d-byte limit, want at most %d", reader.delivered, limit, limit+1)
+			}
+		})
+	}
+}

@@ -605,6 +605,54 @@ func TestImagePolicyAdoptionWidensItsRepositoryEvidence(t *testing.T) {
 	}
 }
 
+func TestAdoptedRecipeDoesNotApproveAnItemWhoseProjectHasNoAuthorityRow(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fx := newAdoptionFixture(t)
+	fx.adopt(t)
+	artifact := adoptedEvidence(t)
+	if err := fx.s.Write(ctx, func(tx *WriteTx) error { return tx.PutArtifact(ctx, artifact) }); err != nil {
+		t.Fatalf("PutArtifact after adoption: %v", err)
+	}
+	unregistered := evidenceItem(t, "project-unregistered", artifact)
+	if err := fx.s.Write(ctx, func(tx *WriteTx) error {
+		return tx.PutAttentionItem(ctx, unregistered)
+	}); !errors.Is(err, domain.ErrUnapprovedRecipe) {
+		t.Fatalf("item whose project has no authority row = %v, want ErrUnapprovedRecipe", err)
+	}
+}
+
+func TestCheckProofUnderARecipeAdoptedInAnyRepositoryPersists(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fx := newAdoptionFixture(t)
+	sets, err := resolveTrustedRequirementSets(fx.s.verificationFloorRegistryGeneration, readinessFixtureSets())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.s.requirementSets = sets
+	_, resolution, _, _, _ := storeReadinessFixture(t)
+	proof, err := domain.NewCheckProof(resolution, "head", nil, adoptedRecipe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := func() error {
+		return fx.s.WriteInternal(ctx, func(tx *InternalTx) error {
+			if err := tx.RecordRequirementResolution(ctx, resolution); err != nil {
+				return err
+			}
+			return tx.RecordCheckProof(ctx, proof)
+		})
+	}
+	if err := record(); !errors.Is(err, domain.ErrUnapprovedRecipe) {
+		t.Fatalf("proof before adoption = %v, want ErrUnapprovedRecipe", err)
+	}
+	fx.adopt(t)
+	if err := record(); err != nil {
+		t.Fatalf("proof after adoption: %v", err)
+	}
+}
+
 // TestNoAdoptionLeavesRecipeSetUnchanged pins that a store with no adoption
 // gates evidence against the operator's set alone.
 func TestNoAdoptionLeavesRecipeSetUnchanged(t *testing.T) {

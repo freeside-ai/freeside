@@ -393,6 +393,49 @@ func TestNewInvocationMakesTheStartCheckBeforeItsIntent(t *testing.T) {
 	}
 }
 
+func TestStartRegatesBeforeReadingAdoptionsOrRecordingARefusal(t *testing.T) {
+	t.Parallel()
+	t.Run("prompt refusal", func(t *testing.T) {
+		t.Parallel()
+		exports := newStubExports()
+		d := newTestDriver(t, &stubGate{}, exports)
+		d.authority = &replacedBuildAuthority{stubAuthority: stubAuthority{err: domain.ErrAdmissionConfigurationMismatch}}
+		d.provider = refusingProvider{
+			testProvider: testProvider{volumes: stubVolumes{volume: testAuthVol}},
+			refusal:      fmt.Errorf("%w: prompt refused", ErrUnsupportedStart),
+		}
+		spec := testStartSpec()
+		inputs := stageInputs(t, &spec)
+		err := d.StartWithInputs(t.Context(), testInvoke, spec,
+			func(context.Context) (exec.StageInputs, error) { return inputs, nil })
+		if !errors.Is(err, domain.ErrAdmissionConfigurationMismatch) {
+			t.Fatalf("StartWithInputs = %v, want %v", err, domain.ErrAdmissionConfigurationMismatch)
+		}
+		if len(exports.outcomes) != 0 {
+			t.Fatalf("outcomes = %v, want none recorded past the refused check", exports.outcomes)
+		}
+		if _, err := d.loadIntentAdmission(t.Context(), testInvoke); !errors.Is(err, exec.ErrUnknownInvocation) {
+			t.Fatalf("intent = %v, want none saved", err)
+		}
+	})
+	t.Run("registry start", func(t *testing.T) {
+		t.Parallel()
+		d := newTestDriver(t, &stubGate{}, newStubExports())
+		d.authority = &replacedBuildAuthority{start: domain.ErrAdmissionConfigurationMismatch, passes: 1}
+		d.adoptedHosts = func(context.Context, int64) ([]string, error) {
+			t.Error("the adopted hosts were read before the repository was authenticated")
+			return nil, nil
+		}
+		spec := testStartSpec()
+		inputs := registryInputs(t, &spec)
+		err := d.StartWithInputs(t.Context(), testInvoke, spec,
+			func(context.Context) (exec.StageInputs, error) { return inputs, nil })
+		if !errors.Is(err, domain.ErrAdmissionConfigurationMismatch) {
+			t.Fatalf("StartWithInputs = %v, want %v", err, domain.ErrAdmissionConfigurationMismatch)
+		}
+	})
+}
+
 // TestOtherRunsKeepTheStartCheck: only a cordoned run the driver handed over
 // is read under the collect check. An uncordoned one reaches it too, where
 // the authority gives its class the exact check.

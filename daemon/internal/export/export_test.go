@@ -516,3 +516,109 @@ func TestDefaultOptionsKeepTheExporterImageCaps(t *testing.T) {
 		t.Fatalf("DefaultOptions() = %+v, want %+v", got, want)
 	}
 }
+
+type openCountingFS struct {
+	fstest.MapFS
+	opens map[string]int
+}
+
+func (c openCountingFS) Open(name string) (fs.File, error) {
+	c.opens[name]++
+	return c.MapFS.Open(name)
+}
+
+func TestExportOpensEachRegularFileOnce(t *testing.T) {
+	fsys := openCountingFS{MapFS: fstest.MapFS{
+		".gitignore": {Data: []byte("*.o\n")},
+		"a.o":        {Data: []byte("object")},
+		"big.bin":    {Data: []byte("0123456789")},
+		"src/x.go":   {Data: []byte("package x\n")},
+	}, opens: map[string]int{}}
+	m, err := export.Export(fsys, t.TempDir(), export.Options{MaxBlobBytes: 8})
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	if len(m.Entries) != 4 {
+		t.Fatalf("entries = %+v, want four regular files", m.Entries)
+	}
+	for _, e := range m.Entries {
+		if n := fsys.opens[e.Path]; n != 1 {
+			t.Errorf("%s opened %d times, want once", e.Path, n)
+		}
+	}
+}
+
+func TestExportEntryCapCountsDirectories(t *testing.T) {
+	fsys := fstest.MapFS{
+		"d1": {Mode: fs.ModeDir},
+		"d2": {Mode: fs.ModeDir},
+		"d3": {Mode: fs.ModeDir},
+	}
+	if _, err := export.Export(fsys, t.TempDir(), export.Options{MaxEntries: 2}); !errors.Is(err, export.ErrTooManyEntries) {
+		t.Fatalf("Export = %v, want ErrTooManyEntries", err)
+	}
+}
+
+func TestExportOversizedGitignoreKeepsItsBlobAndGivesNoHint(t *testing.T) {
+	fsys := fstest.MapFS{
+		".gitignore": {Data: []byte("a.o\n" + strings.Repeat("#\n", 64<<10))},
+		"a.o":        {Data: []byte("object")},
+		"z.txt":      {Data: []byte("text")},
+	}
+	m, err := export.Export(fsys, t.TempDir(), export.Options{MaxBlobs: 2})
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	wantOmitted := map[string]bool{".gitignore": false, "a.o": false, "z.txt": true}
+	for _, e := range m.Entries {
+		if e.BlobOmitted != wantOmitted[e.Path] {
+			t.Errorf("%s: blob_omitted = %v, want %v", e.Path, e.BlobOmitted, wantOmitted[e.Path])
+		}
+	}
+}
+
+func TestExportIgnoreHintNeverOmitsABlobOnItsOwn(t *testing.T) {
+	fsys := fstest.MapFS{
+		".gitignore":    {Data: []byte("*.o\nbuild/\n")},
+		"a.o":           {Data: []byte("object")},
+		"build/out.bin": {Data: []byte("output")},
+		"main.go":       {Data: []byte("package main\n")},
+	}
+	m, err := export.Export(fsys, t.TempDir(), export.Options{})
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	if len(m.Entries) != 4 {
+		t.Fatalf("entries = %+v, want four regular files", m.Entries)
+	}
+	for _, e := range m.Entries {
+		if e.BlobOmitted || e.Digest == nil {
+			t.Errorf("%s: blob_omitted = %v (digest %v), want a stored blob", e.Path, e.BlobOmitted, e.Digest)
+		}
+	}
+}
+
+func TestExportRefusesAFileWhoseLinksCannotBeCounted(t *testing.T) {
+	opts := export.DefaultOptions()
+	opts.RefuseLinkedFiles = true
+	if _, err := export.Export(fstest.MapFS{"a.txt": {Data: []byte("content")}}, t.TempDir(), opts); !errors.Is(err, export.ErrLinkedFile) {
+		t.Fatalf("Export = %v, want ErrLinkedFile", err)
+	}
+}
+
+func TestExportDedupHitWithinBudgetCostsNothing(t *testing.T) {
+	fsys := fstest.MapFS{
+		"a.txt": {Data: []byte("same bytes")},
+		"b.txt": {Data: []byte("same bytes")},
+		"c.txt": {Data: []byte("other byte")},
+	}
+	m, err := export.Export(fsys, t.TempDir(), export.Options{MaxTotalBlobBytes: 25})
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	for _, e := range m.Entries {
+		if e.BlobOmitted {
+			t.Errorf("%s: blob_omitted, want every blob kept because the duplicate wrote nothing", e.Path)
+		}
+	}
+}

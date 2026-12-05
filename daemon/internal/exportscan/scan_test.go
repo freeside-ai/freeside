@@ -76,6 +76,21 @@ func TestCredentialScannerIOFailureIsNotPolicyRefusal(t *testing.T) {
 	}
 }
 
+func TestCredentialScannerDoesNotFollowASymlinkOutOfTheExport(t *testing.T) {
+	t.Parallel()
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, []byte("config: sk-ant-api03-"+strings.Repeat("A", 40)), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	dir := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(dir, "link.txt")); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	if err := (exportscan.Scanner{}).Scan(context.Background(), dir); err != nil {
+		t.Fatalf("scanner read through a symlink out of the export: %v", err)
+	}
+}
+
 func TestCredentialScannerAdmitsOrdinaryOutput(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
