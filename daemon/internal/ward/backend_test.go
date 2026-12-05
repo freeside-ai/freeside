@@ -737,3 +737,39 @@ func TestBackendName(t *testing.T) {
 		t.Errorf("Name() = %q, want the spike's isolation class name", got)
 	}
 }
+
+func TestAPassBegunBeforeARetirementCannotConcludeTheImagesNextProof(t *testing.T) {
+	t.Parallel()
+	b := newTestBackend(t)
+	stale, _ := b.beginConformanceProof(testImageA, nil)
+	if err := b.RetireConformance(t.Context(), testImageA, &recordingConformance{}); err != nil {
+		t.Fatalf("RetireConformance = %v", err)
+	}
+	current, _ := b.beginConformanceProof(testImageA, nil)
+	if stale == current {
+		t.Fatalf("a retired image's next pass reused generation %d", stale)
+	}
+	if b.finishConformanceProof(testImageA, stale, true) || slices.Contains(b.ProvenImages(), testImageA) {
+		t.Fatal("a pass begun before the retirement published the image's new proof")
+	}
+}
+
+func TestConfigurationDigestIgnoresCollaboratorsAndOperationalBudgets(t *testing.T) {
+	t.Parallel()
+	base := newTestBackend(t)
+	budgets := testConfig()
+	budgets.HandoffTimeout = 7 * time.Hour
+	budgets.SeedTimeout = 3 * time.Minute
+	budgets.MaxExportBytes = 1 << 20
+	collaborators := testConfig()
+	collaborators.Now = func() time.Time { return time.Unix(1, 0).UTC() }
+	for name, cfg := range map[string]Config{"budgets": budgets, "collaborators": collaborators} {
+		changed, err := New(stubRuntime{}, cfg)
+		if err != nil {
+			t.Fatalf("New(%s): %v", name, err)
+		}
+		if changed.ConfigurationDigest() != base.ConfigurationDigest() {
+			t.Fatalf("changing the %s changed the conformance configuration digest", name)
+		}
+	}
+}
