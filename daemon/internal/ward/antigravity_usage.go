@@ -43,9 +43,6 @@ var (
 	errAntigravityUsageFailed   = errors.New("the Antigravity usage call failed")
 )
 
-var errAntigravityUsageSignedOut = fmt.Errorf(
-	"%w; sign in again with `freesided auth re-enroll`", ErrAntigravitySignedOut)
-
 var antigravityBucketIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 type antigravityUsageAnswer struct {
@@ -73,7 +70,7 @@ func judgeAntigravityUsage(
 	switch {
 	case status == 1 && (bytes.Contains(stdout, []byte(antigravitySignedOutPhrase)) ||
 		bytes.Contains(stderr, []byte(antigravitySignedOutPhrase))):
-		return UsageCollection{}, errAntigravityUsageSignedOut
+		return UsageCollection{}, errAntigravityHomeSignedOut
 	case status != 0:
 		return UsageCollection{}, fmt.Errorf("%w: the usage guest exited %d", errAntigravityUsageFailed, status)
 	}

@@ -259,14 +259,6 @@ func (l RouteModelList) Admits(model string) bool {
 // The reserved ClaudeCodeNativeDefaultRouteModelID names no catalog model:
 // it is accepted only for a claude_code enrollment, and then with an effort
 // the claude_code native table produces.
-//
-// Bridge: an enrollment with no recorded catalog (every Codex enrollment
-// until #2595 records one, and a Claude enrollment before its first
-// successful discovery) accepts the model as named and an effort the
-// client's native table produces. A selection resolved under the bridge is
-// only as checked as the tree agent it was reduced from. The bridge ends
-// when a recorded catalog becomes mandatory for admission, which is a later
-// unit's decision.
 func ResolveAgentSelection(in AgentSelectionInput) (AgentSelection, error) {
 	if err := in.Names.Validate(); err != nil {
 		return AgentSelection{}, err
@@ -327,6 +319,12 @@ func ResolveAgentSelection(in AgentSelectionInput) (AgentSelection, error) {
 			_, refusal = fail("the native-default model id is reserved for claude_code, the enrollment binds %q", client)
 		case in.Names.Model == ClaudeCodeNativeDefaultRouteModelID:
 			_, refusal = fail("the effort has no claude_code native value")
+		case errors.Is(served, errAntigravityUndiscoveredNotGoogle):
+			_, refusal = fail("enrollment %s records no catalog, and until one is recorded a %s selection names a Google model",
+				in.Enrollment.ID, client)
+		case in.Catalog == nil && client == HarnessClientAntigravityCLI:
+			_, refusal = fail("enrollment %s records no catalog, and the effort is not the one the model id carries",
+				in.Enrollment.ID)
 		case in.Catalog == nil:
 			_, refusal = fail("enrollment %s records no catalog, and the effort has no %s native value",
 				in.Enrollment.ID, client)
@@ -362,15 +360,17 @@ func (e servedRefusal) Unwrap() []error { return []error{e.refusal, e.served} }
 var errNativeDefaultReserved = fmt.Errorf("the native-default model id is reserved for claude_code: %w",
 	ErrDiscoveredModelUnserved)
 
-// SelectionServed is the served-tuple rule ResolveAgentSelection applies,
-// for a caller that has the client and catalog but no adapter: whether an
-// enrollment binding client, with catalog (nil when none is recorded), serves
-// model at effort. The reserved ClaudeCodeNativeDefaultRouteModelID is
-// served only on claude_code with a native effort; with no catalog (the
-// bridge) the model is taken as named with a native effort; otherwise the
-// catalog decides (DiscoveredModelCatalog.Serves). The error wraps
-// ErrDiscoveredModelUnserved or ErrDiscoveredEffortUnserved, so a refusal
-// can name the field, and never quotes either value.
+var errAntigravityUndiscoveredNotGoogle = fmt.Errorf(
+	"an antigravity_cli selection with no discovered catalog names only a Google model: %w", ErrDiscoveredModelUnserved)
+
+func antigravityCatalogListingOnly(model string) DiscoveredModelCatalog {
+	efforts := []string{}
+	if effort, ok := AntigravityModelEffort(model); ok {
+		efforts = []string{effort}
+	}
+	return DiscoveredModelCatalog{Models: []DiscoveredModel{{ID: model, EffortLevels: efforts}}}
+}
+
 func SelectionServed(client HarnessClientKind, catalog *DiscoveredModelCatalog, model, effort string) error {
 	switch {
 	case model == ClaudeCodeNativeDefaultRouteModelID:
@@ -380,6 +380,11 @@ func SelectionServed(client HarnessClientKind, catalog *DiscoveredModelCatalog, 
 		if !slices.Contains(nativeEfforts(client), effort) {
 			return ErrDiscoveredEffortUnserved
 		}
+	case catalog == nil && client == HarnessClientAntigravityCLI:
+		if LineageGroupOf(client, model) != LineageGroupGoogle {
+			return errAntigravityUndiscoveredNotGoogle
+		}
+		return antigravityCatalogListingOnly(model).Serves(model, effort)
 	case catalog == nil:
 		if !slices.Contains(nativeEfforts(client), effort) {
 			return ErrDiscoveredEffortUnserved

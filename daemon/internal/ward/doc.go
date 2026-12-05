@@ -321,6 +321,9 @@
 //     both harnesses share
 //   - codex_model_discovery.go the Codex model/list probe's pages, decoded
 //     into the same report
+//   - antigravity_model_discovery.go the agy models guest, run under a
+//     read hold, and its list decoded into the same report, Google's
+//     models only
 //   - auth_enrollment.go EnrollmentBootstrap, a harness client's first
 //     enrollment (§5.4)
 //   - auth_adoption.go adopting a flag-era identity's existing store as an
@@ -373,6 +376,9 @@
 //   - usage_collector.go, claude_usage_collector.go
 //     the UsageCollector port (§10) and the Claude collector that answers
 //     from writer-turn captures
+//   - antigravity_held_guest.go the read-hold sequence an Antigravity guest
+//     that answers the daemon runs under: the hold, the writable-mount
+//     refusal, the run-settings check, and the rechecks around the run
 //   - antigravity_usage.go, antigravity_usage_collector.go
 //     the Antigravity usage guest, the decode of its answer into the Gemini
 //     windows Freeside tracks, and the collector that runs it under a read

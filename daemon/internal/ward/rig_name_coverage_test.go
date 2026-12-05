@@ -56,7 +56,7 @@ func wardRigNameSources(t *testing.T) []wardRigNameSource {
 	}
 	for _, guest := range []antigravityGuest{
 		antigravitySignInGuest, antigravityTrustGuest, antigravityCheckGuest, antigravityTierGuest,
-		antigravityRunSettingsGuest, antigravityUsageGuest,
+		antigravityRunSettingsGuest, antigravityUsageGuest, antigravityModelsGuest,
 	} {
 		sources = append(sources, wardRigNameSource{
 			"antigravityGuestNames/" + guest.role, antigravityGuestNames(slice, guest),

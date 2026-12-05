@@ -525,3 +525,54 @@ func TestSelectionServed(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectionServedAdmitsAnUndiscoveredAntigravitySelectionOnlyForAGoogleIDAtItsOwnEffort(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		model, effort string
+		want          error
+	}{
+		"the id's own effort":                   {"gemini-4-neon-high", "high", nil},
+		"max sent as xhigh":                     {"gemini-4-neon-xhigh", "xhigh", nil},
+		"an id with no effort, harness default": {"gemini-pro-orchestrator", string(domain.EffortHarnessDefault), nil},
+		"another effort than the id's":          {"gemini-4-neon-high", "low", domain.ErrDiscoveredEffortUnserved},
+		"an id with no effort, at high":         {"gemini-pro-orchestrator", "high", domain.ErrDiscoveredEffortUnserved},
+		"another vendor's id":                   {"claude-opus-5-5-high", "high", domain.ErrDiscoveredModelUnserved},
+		"another vendor's id, harness default":  {"claude-opus-5-5", string(domain.EffortHarnessDefault), domain.ErrDiscoveredModelUnserved},
+	} {
+		err := domain.SelectionServed(domain.HarnessClientAntigravityCLI, nil, tc.model, tc.effort)
+		if !errors.Is(err, tc.want) || (tc.want == nil) != (err == nil) {
+			t.Errorf("%s: SelectionServed(antigravity_cli, no catalog) = %v, want %v", name, err, tc.want)
+		}
+	}
+}
+
+func TestSelectionServedHoldsAnAntigravitySelectionToTheListedIDsEffort(t *testing.T) {
+	t.Parallel()
+	catalog := &domain.DiscoveredModelCatalog{
+		EnrollmentID: "agy-a/antigravity_cli", HarnessBuild: "agy 1.0.0",
+		ObservedAt: time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC),
+		Models: []domain.DiscoveredModel{
+			{ID: "gemini-4-neon-high", DisplayName: "Gemini 4 Neon (High)", EffortLevels: []string{"high"}},
+			{ID: "gemini-4-neon-xhigh", DisplayName: "Gemini 4 Neon (XHigh)", EffortLevels: []string{"xhigh"}},
+			{ID: "gemini-pro-orchestrator", DisplayName: "Orchestrator (Carbon)", EffortLevels: []string{}},
+		},
+	}
+	for name, tc := range map[string]struct {
+		model, effort string
+		want          error
+	}{
+		"the id's own effort":           {"gemini-4-neon-high", "high", nil},
+		"max sent as xhigh":             {"gemini-4-neon-xhigh", "xhigh", nil},
+		"harness default":               {"gemini-pro-orchestrator", string(domain.EffortHarnessDefault), nil},
+		"another effort than the id's":  {"gemini-4-neon-high", "low", domain.ErrDiscoveredEffortUnserved},
+		"an id with no effort, at high": {"gemini-pro-orchestrator", "high", domain.ErrDiscoveredEffortUnserved},
+		"an unlisted id":                {"gemini-4-neon-low", "low", domain.ErrDiscoveredModelUnserved},
+		"another vendor's id":           {"claude-opus-5-5-high", "high", domain.ErrDiscoveredModelUnserved},
+	} {
+		err := domain.SelectionServed(domain.HarnessClientAntigravityCLI, catalog, tc.model, tc.effort)
+		if !errors.Is(err, tc.want) || (tc.want == nil) != (err == nil) {
+			t.Errorf("%s: SelectionServed = %v, want %v", name, err, tc.want)
+		}
+	}
+}

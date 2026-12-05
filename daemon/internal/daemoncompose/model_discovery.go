@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -43,9 +44,28 @@ func ProductionCodexModelDiscoverer(
 	}
 }
 
-// modelCatalogRefresh refreshes the discovered model catalog of every
-// enabled Claude setup-token enrollment (issue #2594) and, when the reviewer
-// is Codex, every enabled Codex CLI OAuth enrollment (issue #2595).
+type AntigravityModelDiscoverer func(
+	ctx context.Context, image string, home ward.ReviewHome, identity domain.AuthIdentityID,
+) (ward.ModelReport, error)
+
+func ProductionAntigravityModelDiscoverer(
+	st *store.Store, runtime ward.AttachedRuntime, authorize ward.RuntimeResourceAuthorizer,
+	release ward.RuntimeResourceReleaser, logger *slog.Logger,
+) AntigravityModelDiscoverer {
+	return func(
+		ctx context.Context, image string, home ward.ReviewHome, identity domain.AuthIdentityID,
+	) (ward.ModelReport, error) {
+		adapters, err := wardstore.New(st)
+		if err != nil {
+			return ward.ModelReport{}, err
+		}
+		return ward.AntigravityModelDiscovery{
+			Runtime: runtime, Image: image, Gate: adapters.Leaser, Authorize: authorize, Release: release,
+			Now: func() time.Time { return time.Now().UTC() }, Logger: logger,
+		}.Discover(ctx, home, identity)
+	}
+}
+
 type modelCatalogRefresh struct {
 	store *store.Store
 	// readToken reads an enrollment generation's setup token under the
@@ -57,11 +77,13 @@ type modelCatalogRefresh struct {
 	// Codex discovery. readCodex reads an enrollment's current probe
 	// credential under the identity's read hold:
 	// wardstore.CodexProbeCredentialReader.Read in production.
-	codexImage    string
-	readCodex     func(ctx context.Context, id domain.ClientEnrollmentID) (ward.LineupProbeCredential, error)
-	discoverCodex CodexModelDiscoverer
-	now           func() time.Time
-	logger        *slog.Logger
+	codexImage          string
+	readCodex           func(ctx context.Context, id domain.ClientEnrollmentID) (ward.LineupProbeCredential, error)
+	discoverCodex       CodexModelDiscoverer
+	antigravityImage    string
+	discoverAntigravity AntigravityModelDiscoverer
+	now                 func() time.Time
+	logger              *slog.Logger
 	// running counts each discovery container as a running probe for the
 	// restart readiness read; nil counts nothing.
 	running *engine.RunningWork
@@ -86,14 +108,6 @@ func (r modelCatalogRefresh) settle() {
 // time.
 var probeSize = ward.DefaultLaunchSize(ward.LaunchConformance)
 
-// newModelCatalogRefresh binds the refresh to the Claude driver's runtime,
-// images, and rig: tokens are read through the pinned exporter image under
-// the identity's read hold, and discovery runs in the agent image. Codex
-// credentials are read from the review input root under the same hold, and
-// Codex discovery runs in the review image, only when the review auth mode
-// is a Codex one: the driver composed, so ResolveReviewSelection admitted
-// that mode for the reviewer's harness. A nil discoverer is the production
-// probe.
 func newModelCatalogRefresh(
 	st *store.Store, cfg ClaudeDriverConfig, containerBin string,
 	discover ClaudeModelDiscoverer, discoverCodex CodexModelDiscoverer, logger *slog.Logger,
@@ -120,6 +134,11 @@ func newModelCatalogRefresh(
 		refresh.codexImage = cfg.ReviewImage
 		refresh.readCodex = wardstore.CodexProbeCredentialReader{Store: st, InputRoot: cfg.ReviewInputRoot, Now: utcNow}.Read
 	}
+	if antigravityReviewerConfigured(cfg) {
+		refresh.antigravityImage = cfg.ReviewImage
+		refresh.discoverAntigravity = ProductionAntigravityModelDiscoverer(
+			st, runtime, authorize, ProductionRigRuntimeReleaser(cfg.StateDir, cfg.RigTokenFile), logger)
+	}
 	return refresh
 }
 
@@ -136,12 +155,10 @@ type modelCatalogTarget struct {
 	harness    domain.HarnessClientKind
 	enrollment domain.ClientEnrollmentID
 	generation int
+	identity   domain.AuthIdentityID
+	volume     string
 }
 
-// run discovers each enrollment in turn, one container at a time. A failure
-// keeps the enrollment's last catalog and logs one warning: a missing
-// catalog blocks a selection, never the daemon, so run returns nothing.
-// Every return settles the dispatch hold.
 func (r modelCatalogRefresh) run(ctx context.Context) {
 	defer r.settle()
 	targets, err := r.targets(ctx)
@@ -151,6 +168,9 @@ func (r modelCatalogRefresh) run(ctx context.Context) {
 	}
 	if r.codexImage == "" {
 		r.logger.Info("Codex model discovery skipped: no Codex reviewer is configured")
+	}
+	if r.antigravityImage == "" {
+		r.logger.Info("Antigravity model discovery skipped: no Antigravity reviewer is configured")
 	}
 	for _, target := range targets {
 		end, ok := r.beginProbe(ctx, target)
@@ -164,6 +184,11 @@ func (r modelCatalogRefresh) run(ctx context.Context) {
 			return err
 		})
 		end()
+		if errors.Is(err, domain.ErrAntigravityCallNotApproved) {
+			r.logger.Info("model discovery skipped; the last catalog stands",
+				"enrollment", target.enrollment, "generation", target.generation, "reason", err)
+			continue
+		}
 		if err != nil {
 			r.logger.Warn("model discovery failed; the last catalog stands",
 				"enrollment", target.enrollment, "generation", target.generation, "error", err)
@@ -227,11 +252,8 @@ func (r modelCatalogRefresh) beginProbe(ctx context.Context, target modelCatalog
 	}
 }
 
-// targets lists every enabled identity's Claude setup-token enrollment with
-// a current generation, then, when Codex discovery runs, its Codex CLI OAuth
-// enrollments with one.
 func (r modelCatalogRefresh) targets(ctx context.Context) ([]modelCatalogTarget, error) {
-	var claude, codex []modelCatalogTarget
+	var claude, codex, antigravity []modelCatalogTarget
 	err := r.store.Read(ctx, func(tx *store.ReadTx) error {
 		identities, err := tx.ListAuthIdentities(ctx)
 		if err != nil {
@@ -250,7 +272,10 @@ func (r modelCatalogRefresh) targets(ctx context.Context) ([]modelCatalogTarget,
 					enrollment.AuthMethod == domain.AuthMethodSetupToken
 				codexTarget := r.codexImage != "" && enrollment.HarnessClient == domain.HarnessClientCodexCLI &&
 					enrollment.AuthMethod == domain.AuthMethodOAuth
-				if !claudeTarget && !codexTarget {
+				antigravityTarget := r.antigravityImage != "" &&
+					enrollment.HarnessClient == domain.HarnessClientAntigravityCLI &&
+					enrollment.AuthMethod == domain.AuthMethodCLIHeld
+				if !claudeTarget && !codexTarget && !antigravityTarget {
 					continue
 				}
 				generation, err := tx.CurrentEnrollmentGeneration(ctx, enrollment.ID)
@@ -262,20 +287,32 @@ func (r modelCatalogRefresh) targets(ctx context.Context) ([]modelCatalogTarget,
 				}
 				target := modelCatalogTarget{
 					harness: enrollment.HarnessClient, enrollment: enrollment.ID, generation: generation.Ordinal,
+					identity: identity.ID, volume: generation.AuthStoreVolume,
 				}
-				if claudeTarget {
+				switch {
+				case claudeTarget:
 					claude = append(claude, target)
-				} else {
+				case codexTarget:
 					codex = append(codex, target)
+				default:
+					antigravity = append(antigravity, target)
 				}
 			}
 		}
 		return nil
 	})
-	return append(claude, codex...), err
+	return slices.Concat(claude, codex, antigravity), err
 }
 
 func (r modelCatalogRefresh) discoverOne(ctx context.Context, target modelCatalogTarget) (domain.DiscoveredModelCatalog, error) {
+	if target.harness == domain.HarnessClientAntigravityCLI {
+		home := ward.ReviewHome{EnrollmentID: target.enrollment, Generation: target.generation, Volume: target.volume}
+		report, err := r.discoverAntigravity(ctx, r.antigravityImage, home, target.identity)
+		if err != nil {
+			return domain.DiscoveredModelCatalog{}, err
+		}
+		return RecordModelCatalog(ctx, r.store, report, target.enrollment, r.now)
+	}
 	if target.harness == domain.HarnessClientCodexCLI {
 		// The reader resolves the current generation itself, under its hold.
 		credential, err := r.readCodex(ctx, target.enrollment)
