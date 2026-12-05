@@ -154,3 +154,22 @@ func TestFollowUpFilingLabelsLeaveTheCallersTargetUnchanged(t *testing.T) {
 		t.Fatalf("labels = %v, want %v", proposal.FilingProposal.Labels, want)
 	}
 }
+
+func TestFollowUpFilingLabelBoundIsGitHubsFiftyCharacterLabelLimit(t *testing.T) {
+	project := domain.Project{ID: "project-1", Repo: closureRepo, RepositoryID: closureRepositoryID}
+	digest := domain.Digest("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	provenance := domain.KeyProvenance{Source: domain.ProvenanceOverride, Digest: digest}
+	for length, wantRefused := range map[int]bool{50: false, 51: true} {
+		policy, err := domain.NewResolvedPolicy("run-policy", []domain.PolicyKey{
+			{Key: "paths", Value: "daemon/", Provenance: provenance},
+			{Key: domain.PolicyFollowUpFilingLabels, Value: strings.Repeat("x", length), Provenance: provenance},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = domain.DeriveFollowUpFilingTarget(project, policy)
+		if refused := errors.Is(err, domain.ErrFollowUpFilingPolicyInvalid); refused != wantRefused {
+			t.Errorf("%d-byte label: error = %v, want refused %v", length, err, wantRefused)
+		}
+	}
+}
