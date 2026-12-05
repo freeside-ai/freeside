@@ -3846,3 +3846,139 @@ func TestInspectCodexReviewRefusesAnIntentNamingAContainerTheRunIDDoesNotDerive(
 		t.Fatalf("InspectCodexReview = %v, want a conformance refusal before the runtime is asked", err)
 	}
 }
+
+func TestCodexReviewSnapshotStagesFixedBasenamesWhateverTheHostFilesAreCalled(t *testing.T) {
+	t.Parallel()
+	backend, rt, cfg, launch, _ := testCodexReviewLifecycle(t)
+	hostCredential := filepath.Join(cfg.InputRoot, "host-credential.json")
+	if err := os.Rename(launch.AuthSnapshot, hostCredential); err != nil {
+		t.Fatal(err)
+	}
+	launch.AuthSnapshot = hostCredential
+	launch.InstructionFile = writeCodexReviewFile(t, cfg.InputRoot, "repo-instructions.md", launch.Instructions.Body)
+	cfg.AuthStoreLeaser = &fakeLeaser{volume: launch.AuthSnapshot}
+	var staged []string
+	rt.onCopyIntoContainer = func(id, hostDir, _ string) error {
+		if id != codexReviewSnapshotSeederName(launch.RunID) || staged != nil {
+			return nil
+		}
+		entries, err := os.ReadDir(hostDir)
+		if err != nil {
+			return err
+		}
+		staged = []string{}
+		for _, entry := range entries {
+			staged = append(staged, entry.Name())
+		}
+		return nil
+	}
+	review, err := backend.CodexReview(t.Context(), cfg, launch)
+	if err != nil {
+		t.Fatalf("CodexReview = %v", err)
+	}
+	_ = review.Close()
+	if want := []string{"AGENTS.md", "auth.json"}; !slices.Equal(staged, want) {
+		t.Fatalf("snapshot stage = %v, want %v", staged, want)
+	}
+}
+
+func TestCodexReviewRefusesARefreshThresholdNotAboveTheLifetimeFloor(t *testing.T) {
+	t.Parallel()
+	for name, threshold := range map[string]time.Duration{
+		"equal to the floor": time.Hour,
+		"below the floor":    time.Minute,
+	} {
+		cfg, req := testCodexReview(t)
+		cfg.AccessTokenRefreshThreshold = threshold
+		if _, _, err := BuildCodexReviewAgentSpec(cfg, req); !errors.Is(err, ErrInvalidCodexReviewSpec) {
+			t.Errorf("%s: BuildCodexReviewAgentSpec = %v, want ErrInvalidCodexReviewSpec", name, err)
+		}
+	}
+}
+
+func TestObserveCodexReviewWorkspaceRefusesAProofOfAnotherHead(t *testing.T) {
+	t.Parallel()
+	cfg, _ := testCodexReview(t)
+	const runID = "review-1"
+	volume := namesFor(runID).Workspace
+	workspaceOwner := testOwnershipLabel()
+	observerOwner := testOwnershipLabel()
+	spec, err := BuildCodexReviewWorkspaceObserverSpec(cfg, runID, volume, observerOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	volumeReport := VolumeSummary{
+		Name: volume, Labels: []Label{workspaceOwner}, LabelsObserved: true,
+		CreationDate: "2026-08-03T11:59:59Z",
+	}
+	observerReport := InspectReport{
+		ID: spec.Name, ImageReference: spec.Image, Command: slices.Clone(spec.Command),
+		WorkingDirectory: "/", State: StateStopped, AllowlistFieldsObserved: true,
+		Mounts: slices.Clone(spec.Mounts), Env: []string{fixedContainerPathEnv},
+		NetworksObserved: true, Labels: slices.Clone(spec.Labels), LabelsObserved: true,
+		CreationDate: "2026-08-03T12:00:03Z",
+	}
+	proof := []byte(fmt.Sprintf(
+		"nonce=%s\ngit_dir=present\nhead_detached=yes\nbase_sha=%s\nworktree=clean\n"+
+			"git_replacements=absent\nirregular=absent\ntree_sha256=%s\n"+
+			codexWorkspaceAgentsKey+"=absent\n",
+		observerOwner.Value, testCodexReviewHead, testCodexReviewTreeDigest,
+	))
+	if _, err := ObserveCodexReviewWorkspace(
+		cfg, runID, volume, testCodexReviewHead, workspaceOwner, observerOwner,
+		volumeReport, observerReport, proof,
+	); err != nil {
+		t.Fatalf("proof of the requested head refused: %v", err)
+	}
+	if _, err := ObserveCodexReviewWorkspace(
+		cfg, runID, volume, strings.Repeat("e", 40), workspaceOwner, observerOwner,
+		volumeReport, observerReport, proof,
+	); !errors.Is(err, ErrConformance) {
+		t.Fatalf("proof of another head = %v, want a conformance failure", err)
+	}
+}
+
+func TestInspectCodexHostAuthRefusesNonCodexModes(t *testing.T) {
+	t.Parallel()
+	_, req := testCodexReview(t)
+	body, err := os.ReadFile(req.AuthSnapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := inspectCodexHostAuth(req.AuthMode, body); err != nil {
+		t.Fatalf("Codex store refused under its own mode: %v", err)
+	}
+	for _, mode := range []CodexAuthMode{CodexAuthSetupToken, CodexAuthCLIHeld} {
+		if _, _, err := inspectCodexHostAuth(mode, body); err == nil {
+			t.Errorf("Codex parser accepted a store under %q", mode)
+		}
+	}
+}
+
+func TestReviewWorkspaceMayNotShadowTheClaudeHomes(t *testing.T) {
+	t.Parallel()
+	for _, target := range []string{claudeReviewHome + "/project", claudeReviewConfigTarget + "/project"} {
+		if !codexReviewWorkspaceOverlapsControlPath(claudeReviewProvider{}, target) {
+			t.Errorf("Claude workspace target %q overlaps no control path", target)
+		}
+	}
+}
+
+func TestCodexReviewSpecValidationRefusesASnapshotOfOtherBytes(t *testing.T) {
+	t.Parallel()
+	other := string(digestBody([]byte("other snapshot bytes")))
+	for name, mutate := range map[string]func(*CodexReviewSnapshotObservation){
+		"auth":         func(o *CodexReviewSnapshotObservation) { o.authDigest = other },
+		"instructions": func(o *CodexReviewSnapshotObservation) { o.instructionDigest = other },
+	} {
+		cfg, req := testCodexReview(t)
+		spec, binding, err := BuildCodexReviewAgentSpec(cfg, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mutate(&req.Snapshot)
+		if err := validateCodexReviewAgentSpec(cfg, req, spec, binding); !errors.Is(err, ErrConformance) {
+			t.Errorf("%s: snapshot of other bytes = %v, want a conformance failure", name, err)
+		}
+	}
+}
