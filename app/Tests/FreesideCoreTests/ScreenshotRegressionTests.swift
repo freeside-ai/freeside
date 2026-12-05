@@ -4282,11 +4282,24 @@
                         ("clean", RunFixtures.reviewRound(.completed, availability: .available)),
                         ("findings", RunFixtures.reviewRound(.completed, findings: true, availability: .available)),
                         ("diagnostic", RunFixtures.reviewRound(.failed, availability: .available)),
+                        (
+                            "antigravity-findings",
+                            RunFixtures.reviewRound(
+                                .completed, findings: true, availability: .available, provider: "google",
+                                modelConfiguration: "gemini-3-pro/high")
+                        ),
+                        (
+                            "antigravity-failed",
+                            RunFixtures.reviewRound(
+                                .failed, availability: .available, provider: "google",
+                                modelConfiguration: "gemini-3-pro/high")
+                        ),
                     ] {
                         let evidence = RunFixtures.reviewEvidence(runID: activeRun.run.id, round: round)
                         let presentation = ReviewEvidencePresentation(
                             events: Array(evidence.events?.data ?? []),
-                            result: evidence.result.map { Array($0.data) }, exitStatus: evidence.exit_status)
+                            result: evidence.result.map { Array($0.data) }, exitStatus: evidence.exit_status,
+                            provider: round.provider)
                         surfaces.append(
                             Surface(
                                 name:

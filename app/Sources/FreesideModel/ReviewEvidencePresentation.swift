@@ -7,6 +7,7 @@ package struct ReviewEvidencePresentation: Sendable, Equatable {
         case findings([Finding])
         case absent
         case unreadable
+        case failed(String?)
     }
 
     package struct Finding: Decodable, Sendable, Equatable {
@@ -66,7 +67,11 @@ package struct ReviewEvidencePresentation: Sendable, Equatable {
     package var commandCount: Int { entries.filter { $0.kind == .command }.count }
     package var diagnosticCount: Int { entries.filter(\.isDiagnostic).count }
 
-    package init(events: [UInt8], result: [UInt8]?, exitStatus: Int?) {
+    package init(events: [UInt8], result: [UInt8]?, exitStatus: Int?, provider: String?) {
+        if provider == "google" {
+            self = Self.antigravity(events: events, result: result, exitStatus: exitStatus)
+            return
+        }
         conclusion = Self.conclusion(from: result)
         self.exitStatus = exitStatus
         var entries: [Entry] = []
@@ -103,30 +108,11 @@ package struct ReviewEvidencePresentation: Sendable, Equatable {
                         switch item.type {
                         case "agent_message", "reasoning":
                             if let text = item.text {
-                                let structured = Self.conclusion(from: Array(text.utf8))
-                                let isResult: Bool
-                                let readableText: String
-                                switch structured {
-                                case .noFindings:
-                                    isResult = true
-                                    readableText = "The reviewer reported no findings in this message."
-                                case .findings(let findings):
-                                    isResult = true
-                                    readableText = findings.map {
-                                        "\($0.severity) · \($0.location.label)\n\($0.explanation)"
-                                    }.joined(separator: "\n\n")
-                                case .absent, .unreadable:
-                                    isResult = false
-                                    readableText = text
-                                }
+                                let reading = Self.messageReading(text)
                                 entry = Entry(
                                     id: lineNumber, kind: item.type == "agent_message" ? .message : .reasoning,
-                                    text: readableText)
-                                if item.type == "agent_message" {
-                                    explanation =
-                                        isResult || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                        ? nil : text
-                                }
+                                    text: reading.text)
+                                if item.type == "agent_message" { explanation = reading.explanation }
                             }
                         case "command_execution":
                             if let command = item.command {
@@ -187,7 +173,22 @@ package struct ReviewEvidencePresentation: Sendable, Equatable {
         }
     }
 
-    private static func conclusion(from bytes: [UInt8]?) -> Conclusion {
+    static func messageReading(_ text: String) -> (text: String, explanation: String?) {
+        switch conclusion(from: Array(text.utf8)) {
+        case .noFindings:
+            return ("The reviewer reported no findings in this message.", nil)
+        case .findings(let findings):
+            return (
+                findings.map { "\($0.severity) · \($0.location.label)\n\($0.explanation)" }
+                    .joined(separator: "\n\n"),
+                nil
+            )
+        case .absent, .unreadable, .failed:
+            return (text, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text)
+        }
+    }
+
+    static func conclusion(from bytes: [UInt8]?) -> Conclusion {
         guard let bytes, !bytes.isEmpty else { return .absent }
         let data = Data(bytes)
         // Match the findings schema, including its closed object shapes. An unfamiliar
@@ -220,7 +221,7 @@ package struct ReviewEvidencePresentation: Sendable, Equatable {
 
     /// Foundation handles the JSON grammar, but silently discards duplicate keys.
     /// Scan only object keys before interpreting claims, including escaped spellings.
-    private static func hasUniqueObjectKeys(_ bytes: [UInt8]) -> Bool {
+    static func hasUniqueObjectKeys(_ bytes: [UInt8]) -> Bool {
         var objects: [Set<String>] = []
         var index = 0
         while index < bytes.count {
