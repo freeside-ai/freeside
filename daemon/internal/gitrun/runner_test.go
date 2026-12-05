@@ -3,6 +3,7 @@ package gitrun
 import (
 	"bytes"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -114,5 +115,85 @@ func TestRunnerFailureUsesCallerClass(t *testing.T) {
 	if !errors.As(err, &gitErr) || gitErr.Stderr != "rejected\n" ||
 		!slices.Equal(gitErr.Args, []string{"rev-parse", "HEAD"}) {
 		t.Fatalf("Run error = %#v", err)
+	}
+}
+
+func TestRunnerKeepsBaseEnvironmentBesideExtras(t *testing.T) {
+	scratch := t.TempDir()
+	t.Setenv("GIT_DIR", filepath.Join(scratch, "inherited-git-dir"))
+	gitPath := filepath.Join(scratch, "env-git")
+	execfixture.Write(t, gitPath, []byte("#!/bin/sh\nenv\n"), 0o700)
+	runner, err := New(Options{GitPath: gitPath, Scratch: scratch, EnvExtra: []string{"FREESIDE_LANE_PIN=1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := runner.Run(t.Context(), nil, "version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Split(string(out), "\n")
+	for _, want := range []string{
+		"GIT_CONFIG_GLOBAL=" + os.DevNull,
+		"GIT_CONFIG_SYSTEM=" + os.DevNull,
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_NO_REPLACE_OBJECTS=1",
+		"HOME=" + filepath.Join(scratch, "home"),
+		"FREESIDE_LANE_PIN=1",
+	} {
+		if !slices.Contains(got, want) {
+			t.Fatalf("git environment lacks %q:\n%s", want, out)
+		}
+	}
+	for _, line := range got {
+		if strings.HasPrefix(line, "GIT_DIR=") {
+			t.Fatalf("git environment inherited %q:\n%s", line, out)
+		}
+	}
+}
+
+func TestRunnerReadsObjectsPastReplaceRefs(t *testing.T) {
+	repo := newObjectRepo(t)
+	substitute := fixtureGit(t, repo.dir, []byte("substituted\n"), "hash-object", "-w", "--stdin")
+	fixtureGit(t, repo.dir, nil, "replace", repo.blob, substitute)
+	if got := fixtureGit(t, repo.dir, nil, "cat-file", "-p", repo.blob); got != "substituted" {
+		t.Fatalf("fixture replace ref not in force: %q", got)
+	}
+	out, err := pinnedRunner(t, "git", repo.dir).Run(t.Context(), nil, "cat-file", "-p", repo.blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != "hello\n" {
+		t.Fatalf("cat-file %s = %q, want the unsubstituted blob", repo.blob, out)
+	}
+}
+
+func TestPinCheckoutBindsGitDirAndScratchIndex(t *testing.T) {
+	repo := newObjectRepo(t)
+	scratch := t.TempDir()
+	runner, err := New(Options{Scratch: scratch, Class: errTestClass})
+	if err != nil {
+		t.Fatal(err)
+	}
+	format, err := runner.PinCheckout(t.Context(), repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if format != "sha1" {
+		t.Fatalf("PinCheckout format = %q, want sha1", format)
+	}
+	checkoutIndex, err := os.ReadFile(filepath.Join(repo.dir, ".git", "index"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.Run(t.Context(), nil, "read-tree", "--empty"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(scratch, "index")); err != nil {
+		t.Fatalf("read-tree wrote no scratch index: %v", err)
+	}
+	after, err := os.ReadFile(filepath.Join(repo.dir, ".git", "index"))
+	if err != nil || !bytes.Equal(after, checkoutIndex) {
+		t.Fatalf("read-tree changed the checkout's index: %v", err)
 	}
 }
