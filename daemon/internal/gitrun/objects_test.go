@@ -475,3 +475,20 @@ func TestObjectReaderCancellation(t *testing.T) {
 		requireFailed(t, o, err, context.Canceled)
 	})
 }
+
+func TestAllObjectTypesAreGitsFourValidTypes(t *testing.T) {
+	want := []ObjectType{"blob", "tree", "commit", "tag"}
+	if fmt.Sprint(AllObjectTypes) != fmt.Sprint(want) {
+		t.Fatalf("AllObjectTypes = %v, want %v", AllObjectTypes, want)
+	}
+	for _, typ := range AllObjectTypes {
+		if !typ.valid() {
+			t.Errorf("registered type %q is not valid", typ)
+		}
+	}
+	for _, typ := range []ObjectType{"", "note"} {
+		if typ.valid() {
+			t.Errorf("type %q is valid", typ)
+		}
+	}
+}
