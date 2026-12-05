@@ -1022,3 +1022,79 @@ func TestExtractFileCapBoundary(t *testing.T) {
 		}
 	})
 }
+
+func TestVerifyMaterializedExportRefusesASymlinkedMemberAsContentBecauseNoMemberIsOpenedFirst(t *testing.T) {
+	t.Parallel()
+	b := newTestBackend(t)
+	dest := t.TempDir()
+	if err := b.extractHandoff(buildTar(t, fixtureArchive(t)), dest); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(dest, export.ManifestFilename)
+	if err := os.Remove(manifestPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), manifestPath); err != nil {
+		t.Fatal(err)
+	}
+	out, err := b.verifyMaterializedExport(context.Background(), dest)
+	if out != nil || !errors.Is(err, errContentEvidence) {
+		t.Fatalf("verifyMaterializedExport = (%v, %v), want a content-evidence refusal before the link is opened", out, err)
+	}
+}
+
+func TestExtractHandoffWithholdsTheEntryNameFromAHostDirectoryFailure(t *testing.T) {
+	t.Parallel()
+	const secretName = "AKIAFREESIDEFAKESECRET"
+	err := newTestBackend(t).extractHandoff(buildTar(t, []tarEntry{
+		{name: "handoff/", typeflag: tar.TypeDir},
+		{name: "handoff/" + secretName + "/", typeflag: tar.TypeDir},
+		{name: "handoff/" + secretName + "/", typeflag: tar.TypeDir},
+	}), t.TempDir())
+	if err == nil || strings.Contains(err.Error(), secretName) {
+		t.Fatalf("extractHandoff = %v, want a failure that withholds the entry name", err)
+	}
+}
+
+func TestExtractFileErrorsNameNoPathBecauseTheDestinationCarriesTheEntryName(t *testing.T) {
+	t.Parallel()
+	const secretName = "AKIAFREESIDEFAKESECRET"
+	dest := filepath.Join(t.TempDir(), "absent", secretName)
+	if _, err := extractFile(bytes.NewReader([]byte("x")), dest, 8); err == nil || strings.Contains(err.Error(), secretName) {
+		t.Fatalf("extractFile = %v, want a path-free failure", err)
+	}
+}
+
+func TestVerifyExportWithholdsWorkspaceTextFromManifestDecodeAndValidationFailures(t *testing.T) {
+	t.Parallel()
+	const secret = "AKIAFREESIDEFAKESECRET"
+	cases := []struct {
+		name   string
+		mutate func(t *testing.T) []tarEntry
+	}{
+		{"repo manifest unknown field", func(t *testing.T) []tarEntry {
+			es := fixtureArchive(t)
+			es[5].body = []byte(`{"version":"` + export.ManifestVersion + `","entries":[],"` + secret + `":0}`)
+			return es
+		}},
+		{"repo manifest failed validation", func(t *testing.T) []tarEntry {
+			es := fixtureArchive(t)
+			es[5].body = []byte(`{"version":"` + secret + `","entries":[]}`)
+			return es
+		}},
+		{"evidence manifest unknown field", func(t *testing.T) []tarEntry {
+			es := evidenceArchive(t)
+			es[len(es)-4].body = []byte(`{"version":"` + export.EvidenceManifestVersion + `","entries":[],"` + secret + `":0}`)
+			return es
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := runVerifyExport(t, newTestBackend(t), tc.mutate(t))
+			if err == nil || strings.Contains(err.Error(), secret) {
+				t.Fatalf("verifyExport = %v, want a failure that withholds the workspace text", err)
+			}
+		})
+	}
+}
