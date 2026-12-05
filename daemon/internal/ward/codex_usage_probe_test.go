@@ -672,17 +672,23 @@ func TestCodexUsageProxyUpstream(t *testing.T) {
 		{"uncategorized", 0, errors.New("synthetic-secret"), codexUsageReadRoute + " upstream_transport_failed", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			multiRecordBody := strings.Repeat("synthetic-secret", 1<<18)
 			p := newCodexUsageProxy(t, false, "127.0.0.0/8", codexAuthRoundTripFunc(func(*http.Request) (*http.Response, error) {
 				if tc.err != nil {
 					return nil, tc.err
 				}
-				return &http.Response{StatusCode: tc.status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("synthetic-secret")), ProtoMajor: 2}, nil
+				return &http.Response{StatusCode: tc.status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(multiRecordBody)), ProtoMajor: 2}, nil
 			}))
 			response, err := codexUsageProxyClient(t, p).Get("https://chatgpt.com/backend-api/wham/usage")
 			if err != nil {
 				t.Fatal("proxy request failed")
 			}
+			_, err = io.Copy(io.Discard, response.Body)
 			_ = response.Body.Close()
+			if err != nil {
+				t.Fatal("reading the relayed body failed")
+			}
+			p.wg.Wait()
 			p.mu.Lock()
 			defer p.mu.Unlock()
 			if !slices.Equal(p.requests, []string{codexUsageReadRoute, tc.want}) || p.failures != tc.failures ||
