@@ -3,6 +3,7 @@ package stage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -386,5 +387,43 @@ func TestUnreadHostLossHolds(t *testing.T) {
 	}
 	if _, _, _, calls := f.gate.snapshot(); calls != 0 || len(f.exports.outcomes) != 0 {
 		t.Errorf("calls = %d, outcomes = %v; want none", calls, f.exports.outcomes)
+	}
+}
+
+func TestLostHostNeverEndsTheDaemonsHostOrAWardedRun(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newLostHostFixture(t)
+	f.hostLost = func(context.Context, domain.ExecutionHostID) (bool, error) { return true, nil }
+	daemon := f.spec
+	daemon.ExecutionHostID = domain.DaemonHostID
+	unnamed := f.spec
+	unnamed.ExecutionHostID = ""
+	warded := testStartSpec()
+	warded.ExecutionHostID = testLostHost
+	for name, spec := range map[string]exec.StartSpec{"daemon's host": daemon, "no host": unnamed, "warded": warded} {
+		if lost, err := f.onLostHost(ctx, spec); lost || err != nil {
+			t.Errorf("onLostHost(%s) = %t, %v; want not lost", name, lost, err)
+		}
+	}
+	if lost, err := f.onLostHost(ctx, f.spec); !lost || err != nil {
+		t.Fatalf("onLostHost(lost host) = %t, %v; want lost", lost, err)
+	}
+}
+
+func TestLostHostStartKeepsAPromptRefusalsOwnSummary(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newLostHostFixture(t)
+	f.lost.Store(true)
+	f.restart(t)
+	refusal := fmt.Errorf("%w: rendered prompt is too large", ErrUnsupportedStart)
+	f.provider = refusingProvider{testProvider: f.provider.(cordonProvider).testProvider, refusal: refusal}
+	if err := startCordoned(t, f.Driver, f.spec); err != nil {
+		t.Fatalf("start on a lost host with a refused prompt = %v, want its refusal recorded", err)
+	}
+	result, err := f.Collect(ctx, testInvoke)
+	if err != nil || result.Status != exec.StatusFailed || result.Summary != truncateFailureSummary(refusal.Error()) {
+		t.Fatalf("Collect = %+v, %v; want failed with the prompt's refusal", result, err)
 	}
 }

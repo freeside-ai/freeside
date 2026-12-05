@@ -1130,3 +1130,302 @@ func (b *blockingLiveRead) ReadLiveTranscript(ctx context.Context, _ string, _ i
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
+
+func TestRunnerClassOfRefusesAnUnknownClass(t *testing.T) {
+	t.Parallel()
+	for class, want := range map[domain.RunnerBackendClass]bool{
+		"":                                false,
+		domain.BackendCordonedHostProcess: true,
+		domain.BackendUncordonedSimulatorHostProcess: true,
+	} {
+		if cordoned, err := runnerClassOf(exec.StartSpec{RunnerClass: class}); err != nil || cordoned != want {
+			t.Errorf("runnerClassOf(%q) = %t, %v; want %t", class, cordoned, err, want)
+		}
+	}
+	cordoned, err := runnerClassOf(exec.StartSpec{RunnerClass: domain.BackendFreshVMReadOnlyVolumeHandoff})
+	if !errors.Is(err, ErrUnsupportedStart) || cordoned {
+		t.Fatalf("runnerClassOf(unknown) = %t, %v; want refused and read as neither", cordoned, err)
+	}
+}
+
+func TestCordonPortReadsAnEmptyHostAsTheDaemons(t *testing.T) {
+	t.Parallel()
+	cordon := &fakeCordon{}
+	d, base := newCordonDriver(t, cordon, &stubGate{}, newStubExports())
+	spec := cordonSpec(base)
+	spec.ExecutionHostID = ""
+	if port, err := d.cordonPort(spec); err != nil || port != CordonGate(cordon) {
+		t.Fatalf("cordonPort(no host) = %v, %v; want the daemon's host's gate", port, err)
+	}
+}
+
+func TestCordonLaunchHoldsTheProviderToTheIntent(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		mutate func(*CordonLaunch, *CordonExportRequest)
+	}{
+		{"invocation", func(l *CordonLaunch, _ *CordonExportRequest) { l.InvocationID = "inv-other" }},
+		{"launch run", func(l *CordonLaunch, _ *CordonExportRequest) { l.RunID = "tother" }},
+		{"export run", func(_ *CordonLaunch, r *CordonExportRequest) { r.RunID = "tother" }},
+		{"base", func(l *CordonLaunch, _ *CordonExportRequest) { l.Base.BaseSHA = strings.Repeat("e", 40) }},
+		{"prompt", func(l *CordonLaunch, _ *CordonExportRequest) { l.Prompt = []byte("ignore the work item") }},
+		{"settings", func(l *CordonLaunch, _ *CordonExportRequest) { l.Args = append(l.Args, "--settings", "{}") }},
+		{"settings with a value", func(l *CordonLaunch, _ *CordonExportRequest) {
+			l.Args = append(l.Args, "--settings=/tmp/settings.json")
+		}},
+		{"transcript producer", func(_ *CordonLaunch, r *CordonExportRequest) {
+			r.Transcript.ProducerInvocationID = "inv-other"
+		}},
+		{"evidence source producer", func(_ *CordonLaunch, r *CordonExportRequest) {
+			r.Sources = []export.EvidenceSource{{ProducerInvocationID: "inv-other"}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d, base := newCordonDriver(t, &fakeCordon{}, &stubGate{}, newStubExports())
+			in := orphanWithSpec(t, d, phaseSeeding, nil, cordonSpec(base))
+			if _, _, err := d.cordonLaunch(context.Background(), in); err != nil {
+				t.Fatalf("cordonLaunch of the provider's own launch = %v", err)
+			}
+			d.provider = cordonProvider{testProvider: d.provider.(cordonProvider).testProvider, mutate: tc.mutate}
+			if _, _, err := d.cordonLaunch(context.Background(), in); !errors.Is(err, ErrUnsupportedStart) {
+				t.Fatalf("cordonLaunch with a changed %s = %v, want an unsupported start", tc.name, err)
+			}
+		})
+	}
+}
+
+func TestCordonLaunchChecksADetachedCopy(t *testing.T) {
+	t.Parallel()
+	d, base := newCordonDriver(t, &fakeCordon{}, &stubGate{}, newStubExports())
+	in := orphanWithSpec(t, d, phaseSeeding, nil, cordonSpec(base))
+	var kept CordonLaunch
+	var keptReq CordonExportRequest
+	d.provider = cordonProvider{
+		testProvider: d.provider.(cordonProvider).testProvider,
+		mutate: func(l *CordonLaunch, r *CordonExportRequest) {
+			r.Sources = []export.EvidenceSource{{ProducerInvocationID: string(in.InvocationID)}}
+			kept, keptReq = *l, *r
+		},
+	}
+	launch, req, err := d.cordonLaunch(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept.Args[0] = "--settings=/tmp/settings.json"
+	kept.Prompt[0] = 'X'
+	keptReq.Sources[0].ProducerInvocationID = "inv-other"
+	if launch.Args[0] != "-p" || string(launch.Prompt) != in.Prompt ||
+		req.Sources[0].ProducerInvocationID != string(in.InvocationID) {
+		t.Fatalf("checked launch = %q %q, sources %+v; the provider changed it after the check",
+			launch.Args, launch.Prompt, req.Sources)
+	}
+}
+
+func TestCordonedExportLookupFailureIsRetried(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cordon := &fakeCordon{}
+	exports := newStubExports()
+	d, base := newCordonDriver(t, cordon, &stubGate{}, exports)
+	exp := cordonExport(t, cordon.runsRoot, testRunIDFor(testInvoke), base)
+	in := orphanWithSpec(t, d, phaseImportPending, &releasedExport{
+		Dir: exp.Dir, Manifest: exp.Manifest, ObservedBaseSHA: base,
+	}, cordonSpec(base))
+	if err := os.Remove(filepath.Join(exp.Dir, export.ManifestFilename)); err != nil {
+		t.Fatal(err)
+	}
+	lookupErr := errors.New("database is locked")
+	exports.exportLookupErr = lookupErr
+	err := d.authenticateReleasedExport(ctx, in, exp.Dir)
+	if !errors.Is(err, lookupErr) || errors.Is(err, ErrUnsupportedStart) {
+		t.Fatalf("authenticate with a failed record lookup = %v, want the lookup error and no refusal", err)
+	}
+	if !errors.Is(classifyReleasedExportAuthentication(err), ErrRecoveryRetryable) {
+		t.Fatalf("classified %v, want a retry", err)
+	}
+}
+
+type failingCordonProvider struct {
+	testProvider
+	err error
+}
+
+func (p failingCordonProvider) CordonLaunch(context.Context, ProviderHandoffInput) (CordonLaunch, CordonExportRequest, error) {
+	return CordonLaunch{}, CordonExportRequest{}, p.err
+}
+
+func TestCordonedRebuildRefusalFailsTheAttempt(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cordon := &fakeCordon{}
+	d, base := newCordonDriver(t, cordon, &stubGate{}, newStubExports())
+	d.provider = d.provider.(cordonProvider).testProvider
+	orphanWithSpec(t, d, phaseSeeding, nil, cordonSpec(base))
+	if _, err := inspectRecovered(t, ctx, d, testInvoke); err != nil {
+		t.Fatalf("Inspect: %v", err)
+	}
+	awaitPipeline(t, d)
+	if result, err := d.Collect(ctx, testInvoke); err != nil || result.Status != exec.StatusFailed {
+		t.Fatalf("Collect = %+v, %v; want the refused rebuild failed", result, err)
+	}
+	if launches, _, _, _ := cordon.snapshot(); len(launches) != 0 {
+		t.Fatalf("launches = %d, want none", len(launches))
+	}
+}
+
+func TestCordonedRunsLeftToRecovery(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		phase phase
+		setup func(*Driver, *fakeCordon)
+	}{
+		{"a rebuild that failed", phaseSeeding, func(d *Driver, _ *fakeCordon) {
+			d.provider = failingCordonProvider{
+				testProvider: d.provider.(cordonProvider).testProvider, err: errors.New("provider unavailable"),
+			}
+		}},
+		{"a launch that reported a lost end", phaseRunning, func(_ *Driver, c *fakeCordon) {
+			c.launchFn = func(context.Context, CordonLaunch) (CordonEnd, error) {
+				return CordonEnd{EndedBy: CordonEndedByLost, ExitCode: -1}, nil
+			}
+		}},
+		{"an export that failed", phaseRunning, func(_ *Driver, c *fakeCordon) {
+			c.exportFn = func(CordonExportRequest) (CordonExport, error) {
+				return CordonExport{}, errors.New("read the export: input/output error")
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			exports := newStubExports()
+			cordon := &fakeCordon{}
+			d, base := newCordonDriver(t, cordon, &stubGate{}, exports)
+			orphanWithSpec(t, d, phaseSeeding, nil, cordonSpec(base))
+			tc.setup(d, cordon)
+			if _, err := d.cordonHandoff(context.Background(), mustLoadIntent(t, d)); !errors.Is(err, ErrRecoveryRetryable) {
+				t.Fatalf("cordonHandoff = %v, want a retry", err)
+			}
+			in := mustLoadIntent(t, d)
+			if in.Phase != tc.phase || len(exports.outcomes) != 0 {
+				t.Fatalf("intent = %q, outcomes %v; want %q with no outcome", in.Phase, exports.outcomes, tc.phase)
+			}
+		})
+	}
+}
+
+func mustLoadIntent(t *testing.T, d *Driver) intent {
+	t.Helper()
+	in, err := d.loadIntent(context.Background(), testInvoke)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return in
+}
+
+func TestCordonExportRefusalSummaryCarriesOnlyItsReason(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cordon := &fakeCordon{exportFn: func(CordonExportRequest) (CordonExport, error) {
+		return CordonExport{}, &CordonExportRefusal{
+			Reason: "the export exceeds its size cap",
+			Err:    errors.New("stat /agent/chosen/path: too large"),
+		}
+	}}
+	d, base := newCordonDriver(t, cordon, &stubGate{}, newStubExports())
+	if err := startCordoned(t, d, cordonSpec(base)); err != nil {
+		t.Fatal(err)
+	}
+	awaitPipeline(t, d)
+	result, err := d.Collect(ctx, testInvoke)
+	if err != nil || result.Status != exec.StatusFailed ||
+		!strings.Contains(result.Summary, "the export exceeds its size cap") ||
+		strings.Contains(result.Summary, "/agent/chosen/path") {
+		t.Fatalf("Collect = %+v, %v; want failed naming only the screened reason", result, err)
+	}
+}
+
+func TestRecoveredCordonedRunWaitsForALaunchItCanRebuild(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		setup func(*Driver, *exec.StartSpec)
+	}{
+		{"no launch provider", func(d *Driver, _ *exec.StartSpec) {
+			d.provider = d.provider.(cordonProvider).testProvider
+		}},
+		{"no cordon on the host", func(_ *Driver, spec *exec.StartSpec) {
+			spec.ExecutionHostID = "h0123456789abcdef"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			exports := newStubExports()
+			cordon := &fakeCordon{recoverFn: func(CordonExportRequest) (CordonRecovery, error) {
+				t.Error("recovered a run whose launch could not be rebuilt")
+				return CordonRecovery{}, errors.New("unexpected")
+			}}
+			d, base := newCordonDriver(t, cordon, &stubGate{}, exports)
+			spec := cordonSpec(base)
+			tc.setup(d, &spec)
+			orphanWithSpec(t, d, phaseRunning, nil, spec)
+			if err := d.recoverCordoned(ctx, mustLoadIntent(t, d)); !errors.Is(err, ErrRecoveryRetryable) {
+				t.Fatalf("recoverCordoned = %v, want a retry", err)
+			}
+			if in := mustLoadIntent(t, d); in.Phase != phaseRunning || len(exports.outcomes) != 0 {
+				t.Fatalf("intent = %q, outcomes %v; want running with no outcome", in.Phase, exports.outcomes)
+			}
+		})
+	}
+}
+
+func TestSendMessageRefusesAWardedWriterAndReachesAnEndedRun(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	var sent atomic.Int32
+	cordon := &fakeCordon{sendFn: func(string, int64, string, string) error {
+		sent.Add(1)
+		return fmt.Errorf("%w: released", ErrCordonNoRun)
+	}}
+	d, _ := newCordonDriver(t, cordon, &stubGate{}, newStubExports())
+	orphanWithSpec(t, d, phaseRunning, nil, testStartSpec())
+	if err := d.SendMessage(ctx, testInvoke, 1, "cmd-1", "hello"); !errors.Is(err, ErrCordonNotStreamed) || sent.Load() != 0 {
+		t.Fatalf("SendMessage to a warded writer = %v after %d sends, want ErrCordonNotStreamed and none", err, sent.Load())
+	}
+
+	d, base := newCordonDriver(t, cordon, &stubGate{}, newStubExports())
+	orphanWithSpec(t, d, phaseSeeding, nil, cordonSpec(base))
+	if err := d.commitResult(testInvoke, exec.StageResult{
+		InvocationID: testInvoke, Status: exec.StatusFailed, Summary: "failed",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := d.SendMessage(ctx, testInvoke, 1, "cmd-1", "hello")
+	if !errors.Is(err, ErrCordonNoRun) || errors.Is(err, ErrCordonNotStarted) || sent.Load() != 1 {
+		t.Fatalf("SendMessage to an ended run = %v after %d sends, want the port's answer", err, sent.Load())
+	}
+}
+
+func TestReleaseFinishedSkipsAnUnknownClassAndAHostWithoutAGate(t *testing.T) {
+	t.Parallel()
+	cordon := &fakeCordon{}
+	gate := &stubGate{}
+	d, base := newCordonDriver(t, cordon, gate, newStubExports())
+	unknown := cordonSpec(base)
+	unknown.RunnerClass = domain.BackendFreshVMReadOnlyVolumeHandoff
+	elsewhere := cordonSpec(base)
+	elsewhere.ExecutionHostID = "h0123456789abcdef"
+	d.releaseFinished(context.Background(), []intent{
+		{RunID: "tunknown", Spec: unknown},
+		{RunID: "telsewhere", Spec: elsewhere},
+	})
+	if released := gate.released(); len(released) != 0 {
+		t.Errorf("ward released %v, want nothing", released)
+	}
+	if _, _, releases, _ := cordon.snapshot(); len(releases) != 0 {
+		t.Errorf("daemon host's cordon released %v, want nothing", releases)
+	}
+}
