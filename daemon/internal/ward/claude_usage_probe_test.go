@@ -32,6 +32,7 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/nodetest"
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
@@ -1380,10 +1381,7 @@ func TestClaudeUsageSeedHeaders(t *testing.T) {
 // observer, so the request shape the live run sends is pinned offline.
 func TestClaudeUsageReadDriver(t *testing.T) {
 	t.Parallel()
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node is not on PATH")
-	}
+	node := nodetest.Path(t)
 	var seen *http.Request
 	p := newClaudeUsageProxy(t, "read", "127.0.0.0/8", codexAuthRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		seen = r
@@ -1433,10 +1431,7 @@ func TestClaudeUsageReadDriver(t *testing.T) {
 // host-only network gets a failed handshake, never a request.
 func TestClaudeUsageReadDriverVerifiesProxy(t *testing.T) {
 	t.Parallel()
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node is not on PATH")
-	}
+	node := nodetest.Path(t)
 	seen := false
 	p := newClaudeUsageProxy(t, "read", "127.0.0.0/8", codexAuthRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		seen = true

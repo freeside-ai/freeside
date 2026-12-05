@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/freeside-ai/freeside/daemon/internal/nodetest"
 )
 
 // fakeCLIStdout is what testdata/usage_driver_fake_cli.cjs prints over a
@@ -37,10 +39,7 @@ type usageDriverRun struct {
 // fake CLI's node startup, which a loaded runner can stretch past 300 ms.
 func runUsageDriver(t *testing.T, mode, prompt string, shorten ...string) usageDriverRun {
 	t.Helper()
-	node, err := osexec.LookPath("node")
-	if err != nil {
-		t.Skip("node is not on PATH")
-	}
+	node := nodetest.Path(t)
 	production := map[string]string{
 		"ANSWER_TIMEOUT_MS": "15000",
 		"INIT_TIMEOUT_MS":   "120000",
