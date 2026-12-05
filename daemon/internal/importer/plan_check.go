@@ -8,19 +8,13 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// PlanProblemCode is a stable machine-readable token for one reason a commit
-// plan would not be honored by Import. The zero value "" is invalid by design.
-// Message-screening failures reuse commitMessageFindingKind's exact tokens, and
-// blocking import findings reuse FindingKind's exact tokens.
 type PlanProblemCode string
 
 const (
-	// Plan lifecycle and intake refusal codes.
 	PlanProblemPlanMissing    PlanProblemCode = "plan_missing"
 	PlanProblemNoChanges      PlanProblemCode = "no_changes"
 	PlanProblemHandoffRefused PlanProblemCode = "handoff_refused"
 
-	// Commit-plan structural codes.
 	PlanProblemInvalidUTF8               PlanProblemCode = "plan_invalid_utf8"
 	PlanProblemInvalidJSON               PlanProblemCode = "plan_invalid_json"
 	PlanProblemTrailingData              PlanProblemCode = "plan_trailing_data"
@@ -44,7 +38,6 @@ const (
 	PlanProblemIntermediateTreeCollision PlanProblemCode = "plan_intermediate_tree_collision"
 	PlanProblemIntermediateTreeFileDir   PlanProblemCode = "plan_intermediate_tree_file_directory"
 
-	// Message-screening codes (same tokens as commitMessageFindingKind).
 	PlanProblemMessageOverCap        PlanProblemCode = PlanProblemCode(messageFindingOverCap)
 	PlanProblemMessageEmpty          PlanProblemCode = PlanProblemCode(messageFindingEmpty)
 	PlanProblemMessageControl        PlanProblemCode = PlanProblemCode(messageFindingControl)
@@ -52,7 +45,6 @@ const (
 	PlanProblemMessageSkipDirective  PlanProblemCode = PlanProblemCode(messageFindingSkipDirective)
 	PlanProblemMessageSpoofedTrailer PlanProblemCode = PlanProblemCode(messageFindingSpoofedTrailer)
 
-	// Blocking import finding codes (same tokens as FindingKind).
 	PlanProblemNonRegularChange        PlanProblemCode = PlanProblemCode(FindingNonRegularChange)
 	PlanProblemInvalidPathEntry        PlanProblemCode = PlanProblemCode(FindingInvalidPathEntry)
 	PlanProblemBlobOmitted             PlanProblemCode = PlanProblemCode(FindingBlobOmitted)
@@ -71,8 +63,6 @@ const (
 	PlanProblemCommitPlanSecret        PlanProblemCode = PlanProblemCode(FindingCommitPlanSecret)
 )
 
-// AllPlanProblemCodes lists every valid PlanProblemCode; it is the single
-// registration point.
 var AllPlanProblemCodes = []PlanProblemCode{
 	PlanProblemPlanMissing,
 	PlanProblemNoChanges,
@@ -123,7 +113,6 @@ var AllPlanProblemCodes = []PlanProblemCode{
 	PlanProblemCommitPlanSecret,
 }
 
-// valid is the validity predicate; as a predicate it uses default.
 func (c PlanProblemCode) valid() bool {
 	switch c {
 	case PlanProblemPlanMissing,
@@ -179,9 +168,6 @@ func (c PlanProblemCode) valid() bool {
 	}
 }
 
-// description returns the fixed, content-free message for each PlanProblemCode.
-// The switch omits default so the exhaustive linter forces every new code to
-// provide one; the trailing return covers the invalid zero value.
 func (c PlanProblemCode) description() string {
 	switch c {
 	case PlanProblemPlanMissing:
@@ -282,9 +268,6 @@ func (c PlanProblemCode) description() string {
 	return ""
 }
 
-// planProblemCodeForMessage maps a message-screening finding kind to its
-// PlanProblemCode. The switch omits default so exhaustive forces every new
-// kind to be mapped.
 func planProblemCodeForMessage(k commitMessageFindingKind) PlanProblemCode {
 	switch k {
 	case messageFindingOverCap:
@@ -303,8 +286,6 @@ func planProblemCodeForMessage(k commitMessageFindingKind) PlanProblemCode {
 	return ""
 }
 
-// planProblemCodeForFinding maps an import FindingKind to its PlanProblemCode.
-// The switch omits default so exhaustive forces every new kind to be mapped.
 func planProblemCodeForFinding(k FindingKind) PlanProblemCode {
 	switch k {
 	case FindingNonRegularChange:
@@ -343,11 +324,6 @@ func planProblemCodeForFinding(k FindingKind) PlanProblemCode {
 	return ""
 }
 
-// PlanProblem is one machine-readable reason a commit plan would not be
-// honored by Import. It carries only a stable code, an optional 1-based group
-// number and path, and a fixed description (or, for PlanProblemHandoffRefused,
-// the importer's intake error message). It never repeats file bytes or matched
-// secret text.
 type PlanProblem struct {
 	Code    PlanProblemCode `json:"code"`
 	Group   int             `json:"group,omitempty"`
@@ -355,24 +331,11 @@ type PlanProblem struct {
 	Message string          `json:"message"`
 }
 
-// PlanCheckResult is the outcome of CheckCommitPlan: whether Import under
-// plan_preferred would honor the handoff's commit plan cleanly, and the
-// problems that would prevent it when Honored is false.
 type PlanCheckResult struct {
 	Honored  bool          `json:"honored"`
 	Problems []PlanProblem `json:"problems"`
 }
 
-// CheckCommitPlan runs the importer's intake and commit-plan checks on
-// handoffDir against opts.BaseSHA in repoDir without writing to repoDir or
-// constructing any git object or commit. It is a convenience only: it decides
-// nothing for Import, and Import remains the authority at handoff.
-//
-// When opts.Policy.CommitPlan is empty, CheckCommitPlan evaluates under
-// domain.CommitPlanPlanPreferred. Caller and environment failures (invalid
-// options, missing base commit, unsupported repository, or git plumbing errors)
-// return a non-nil error. Every handoff and plan outcome returns a nil error
-// and a PlanCheckResult with Honored set accordingly.
 func CheckCommitPlan(ctx context.Context, handoffDir, repoDir string, opts Options) (PlanCheckResult, error) {
 	if opts.Policy.CommitPlan == "" {
 		opts.Policy.CommitPlan = domain.CommitPlanPlanPreferred
@@ -465,10 +428,6 @@ func CheckCommitPlan(ctx context.Context, handoffDir, repoDir string, opts Optio
 	return PlanCheckResult{Honored: true, Problems: []PlanProblem{}}, nil
 }
 
-// isOperationalCheckError separates errors that prevented the check from
-// running (caller options, repository/base access, git plumbing, context
-// cancellation) from handoff intake refusals, which become
-// PlanProblemHandoffRefused.
 func isOperationalCheckError(ctx context.Context, err error) bool {
 	if ctx.Err() != nil {
 		return true

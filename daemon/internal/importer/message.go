@@ -31,7 +31,6 @@ var allCommitMessageFindingKinds = []commitMessageFindingKind{
 	messageFindingSpoofedTrailer,
 }
 
-// valid is the validity predicate; as a predicate it uses default.
 func (k commitMessageFindingKind) valid() bool {
 	switch k {
 	case messageFindingOverCap,
@@ -97,10 +96,6 @@ func screenCommitMessage(message string, pol Policy) (commitMessageFindingKind, 
 	return "", nil
 }
 
-// ScreenMessage applies the same defaults and publishing-message checks used
-// for non-empty commit-plan groups. Daemon-authored fallback messages cross
-// the same GitHub automation surface, even though they do not originate in
-// the agent workspace.
 func ScreenMessage(message string, pol Policy) error {
 	_, err := screenCommitMessage(message, pol.withDefaults())
 	return err

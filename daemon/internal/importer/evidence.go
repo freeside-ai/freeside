@@ -17,26 +17,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-// loadEvidenceManifest reads and re-validates the evidence channel's manifest
-// (the second §5.6 workspace-exit channel), the peer of loadManifest for the
-// repo-change channel. Evidence is optional: an honest workspace may emit none,
-// so an absent evidence.json returns (_, false, nil) rather than an error. A
-// present file is untrusted like every handoff byte: the open is hardened
-// (loadManifest's openRegular: no symlink or FIFO follow, regular-file only, so
-// a planted inode is a hard error, not "absent"), the read is capped before any
-// byte is parsed, and DecodeEvidenceManifest is the canonical-or-reject boundary
-// that already strict-decodes (an injected trust field like publish_eligible is
-// an unknown field, not an ignored extra), rejects non-canonical bytes, and
-// re-runs the producer's full Validate (which pins producer_class == agent).
-// Nothing downstream ever sees evidence the producer's rules would reject.
 func loadEvidenceManifest(handoffDir string, pol Policy) (export.EvidenceManifest, bool, error) {
 	name := filepath.Join(handoffDir, export.EvidenceFilename)
 	f, err := openRegular(name, ErrEvidenceUnreadable)
 	if err != nil {
-		// Only a truly absent file means "no evidence channel". A symlink
-		// (O_NOFOLLOW → ELOOP) or FIFO/device (rejected as non-regular) planted
-		// at evidence.json is hostile, so it fails closed rather than being read
-		// as absence.
 		if errors.Is(err, os.ErrNotExist) {
 			return export.EvidenceManifest{}, false, nil
 		}
@@ -50,16 +34,6 @@ func loadEvidenceManifest(handoffDir string, pol Policy) (export.EvidenceManifes
 	if int64(len(data)) > pol.MaxManifestBytes {
 		return export.EvidenceManifest{}, false, fmt.Errorf("evidence manifest exceeds %d bytes: %w", pol.MaxManifestBytes, ErrManifestTooLarge)
 	}
-	// Enforce the entry-count cap BEFORE the full canonical decode, so an over-cap
-	// manifest that is still under the byte cap never pays for the per-entry typed
-	// decode, the per-entry validation, and the canonical re-encode that
-	// DecodeEvidenceManifest runs. The count is a streaming token pass
-	// (manifestEntryCountExceeds) that reads only the first JSON value and counts
-	// every "entries" array's elements with an early exit at the cap: it does not
-	// trust json.Unmarshal's last-wins on a duplicate key or its whole-input
-	// requirement, both of which a hostile manifest can use to hide a large array
-	// behind a trailing value or a second "entries" key. loadManifest applies the
-	// same helper before its strict decode for the repo channel.
 	if manifestEntryCountExceeds(data, pol.MaxEntries) {
 		return export.EvidenceManifest{}, false, fmt.Errorf("evidence entries exceed the cap of %d: %w", pol.MaxEntries, ErrManifestTooLarge)
 	}
@@ -70,18 +44,6 @@ func loadEvidenceManifest(handoffDir string, pol Policy) (export.EvidenceManifes
 	return em, true, nil
 }
 
-// manifestEntryCountExceeds reports whether the manifest structurally declares
-// more than max entries, counted by a streaming token pass that early-exits at
-// the cap so a hostile manifest cannot force a byte-cap-sized typed decode before
-// the cap rejects it. It reads only the first JSON value (trailing content cannot
-// smuggle a second) and counts the elements of every top-level "entries" array,
-// duplicate keys included, since the typed decoder would build each in turn. Any
-// shape it cannot count structurally (a non-object root, a malformed stream)
-// yields false: the channel's typed decoder (DecodeEvidenceManifest for the
-// evidence channel, loadManifest's strict decode for the repo channel) is the
-// authoritative rejection, and those shapes cannot force a large typed decode (a
-// non-object root fails the struct decode immediately, and total work stays
-// bounded by the byte cap). Shared by both channels' manifest intake.
 func manifestEntryCountExceeds(data []byte, max int) bool {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	tok, err := dec.Token()
@@ -101,12 +63,6 @@ func manifestEntryCountExceeds(data []byte, max int) bool {
 		if !ok {
 			return false
 		}
-		// Match the key the way encoding/json matches the struct field:
-		// case-insensitively (EqualFold, which covers every fold Go's field
-		// matcher does for an ASCII name, verified in TestManifestEntryCount
-		// CaseInsensitive). Counting only the exact lowercase "entries" would
-		// let a hostile "Entries"/"ENTRIES" array route into the typed decode
-		// uncounted, defeating the cap.
 		if !strings.EqualFold(key, "entries") {
 			if err := skipJSONValue(dec); err != nil {
 				return false
@@ -119,8 +75,6 @@ func manifestEntryCountExceeds(data []byte, max int) bool {
 		}
 		d, ok := open.(json.Delim)
 		if !ok || d != '[' {
-			// "entries" is not an array; DecodeEvidenceManifest will reject it.
-			// Consume the value so the key/value walk stays aligned.
 			if ok {
 				if err := skipUntilJSONClose(dec); err != nil {
 					return false
@@ -137,15 +91,13 @@ func manifestEntryCountExceeds(data []byte, max int) bool {
 				return true
 			}
 		}
-		if _, err := dec.Token(); err != nil { // consume the closing ']'
+		if _, err := dec.Token(); err != nil {
 			return false
 		}
 	}
 	return total > max
 }
 
-// skipJSONValue reads and discards exactly one complete JSON value (scalar,
-// object, or array) from dec.
 func skipJSONValue(dec *json.Decoder) error {
 	tok, err := dec.Token()
 	if err != nil {
@@ -157,8 +109,6 @@ func skipJSONValue(dec *json.Decoder) error {
 	return nil
 }
 
-// skipUntilJSONClose consumes tokens until the container whose opening delim was
-// just read is closed, tracking nesting so inner containers do not end it early.
 func skipUntilJSONClose(dec *json.Decoder) error {
 	depth := 1
 	for depth > 0 {
@@ -178,17 +128,6 @@ func skipUntilJSONClose(dec *json.Decoder) error {
 	return nil
 }
 
-// buildClaims routes each verified evidence entry into a labeled domain
-// AgentClaim (plan §5.15 rule 2): agent-produced artifacts appear only as
-// claims, never in an item's evidence snapshot and never auto-uploaded. It runs
-// after verifyBlobs has bytes-verified every entry's blob, so it validates the
-// declared media type against the blob's magic bytes (§5.15 rule 3: the daemon
-// validates magic/type/size and treats images as opaque), maps the typed
-// provenance into the domain shape, and derives an invocation-scoped artifact
-// id while retaining the content address in the claim's digest. Credential
-// matches return metadata-only findings and omit inline text; any integrity
-// failure returns a typed error and no claims. Bad evidence fails the whole
-// import closed, exactly as the repo channel's integrity violations do.
 func buildClaims(
 	em export.EvidenceManifest, blobs map[export.Digest]blobInfo, opts Options,
 ) ([]domain.AgentClaim, []Finding, *domain.ReviewGuideNotice, error) {
@@ -200,8 +139,6 @@ func buildClaims(
 	for _, e := range em.Entries {
 		info, ok := blobs[e.Digest]
 		if !ok {
-			// verifyBlobs built the verified set from these same entries, so a
-			// miss is an internal invariant break, not hostile input.
 			return nil, nil, nil, fmt.Errorf("evidence entry %q digest %s has no verified blob: %w", e.Label, e.Digest, ErrMissingBlob)
 		}
 		if err := validateEvidenceType(e, info.verifiedPath); err != nil {
@@ -211,11 +148,6 @@ func buildClaims(
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		// Carry the daemon-validated media type and size the importer already
-		// checked (§5.15 rule 3) instead of dropping them: an unrecognized
-		// media type fails the import closed, exactly like a magic-byte
-		// mismatch. Availability is a placeholder here (the sync projection
-		// recomputes it from the blob store per synced item).
 		mediaType, err := mapEvidenceMediaType(e.MediaType)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("evidence entry %q: %w", e.Label, err)
@@ -230,8 +162,6 @@ func buildClaims(
 				Source: domain.EvidenceSourceClaim, Availability: domain.EvidenceAvailable,
 			},
 		}
-		// The manifest's labels are unique, so an import carries at most one
-		// guide entry.
 		if e.Label == export.ReviewGuideEvidenceLabel {
 			guide, err := reviewGuideClaim(e, info, pol.SecretMaxScanBytes)
 			if err != nil {
@@ -240,10 +170,6 @@ func buildClaims(
 			findings = append(findings, guide.findings...)
 			guideNotice = guide.notice
 			if guide.omitted {
-				// The blob is still persisted with the export, which a replay
-				// re-imports, but no claim names it, and the stage pipeline
-				// returns no artifact for an unclaimed guide, so no item,
-				// reply, or client names it.
 				continue
 			}
 		}
@@ -254,10 +180,6 @@ func buildClaims(
 			}
 			matches := scanText(e.Label, body)
 			findings = append(findings, matches...)
-			// Secret-bearing evidence stays out of both inline attention state
-			// and durable artifact storage: the finding makes the production
-			// profile reject the import before persistEvidence runs. The
-			// scanner reports only rule and line metadata, never matched bytes.
 			if len(matches) == 0 && e.Size <= domain.MaxClaimTextBytes &&
 				prov.SensitivityClass != domain.SensitivityHigh {
 				claim.Text = &domain.ClaimText{
@@ -266,8 +188,6 @@ func buildClaims(
 				}
 			}
 		}
-		// Defense in depth: decode already guarantees agent provenance, but
-		// re-pinning it here fails a mapping bug closed rather than open.
 		if err := claim.Validate(); err != nil {
 			return nil, nil, nil, fmt.Errorf("evidence entry %q: %w", e.Label, err)
 		}
@@ -279,9 +199,6 @@ func buildClaims(
 	return claims, findings, guideNotice, nil
 }
 
-// agentArtifactID is stable for one complete immutable artifact row. Labels
-// may share an artifact, but any provenance field that changes the row gets a
-// distinct identity even when the producer and content bytes are identical.
 func agentArtifactID(prov domain.Provenance, digest export.Digest) domain.ArtifactID {
 	recipe := ""
 	if prov.VerificationRecipeDigest != nil {
@@ -303,12 +220,6 @@ func agentArtifactID(prov domain.Provenance, digest export.Digest) domain.Artifa
 	return domain.ArtifactID(fmt.Sprintf("agent:%x", h.Sum(nil)))
 }
 
-// mapEvidenceProvenance converts the export channel's typed provenance into the
-// domain shape. The producer, head-binding, and sensitivity tokens map through
-// explicit default-less switches (helpers below), never a blind string() cast,
-// so an unmapped token fails loud; the recipe digest is always nil, because
-// agent output is never produced under a verification recipe (domain
-// Provenance.Validate enforces this).
 func mapEvidenceProvenance(p export.EvidenceProvenance) (domain.Provenance, error) {
 	producer, err := mapProducerClass(p.ProducerClass)
 	if err != nil {
@@ -332,11 +243,6 @@ func mapEvidenceProvenance(p export.EvidenceProvenance) (domain.Provenance, erro
 	}, nil
 }
 
-// The three mappers omit default so a new export enum member forces a mapping
-// decision (the exhaustive linter), with a trailing typed error for the invalid
-// zero value. DecodeEvidenceManifest has already validated these tokens, so the
-// trailing returns are defensive; the export "agent" channel carries only the
-// agent producer class by contract.
 func mapProducerClass(c export.EvidenceProducerClass) (domain.ProducerClass, error) {
 	switch c {
 	case export.EvidenceProducerAgent:
@@ -355,13 +261,6 @@ func mapHeadBinding(b export.EvidenceHeadBinding) (domain.HeadBinding, error) {
 	return "", fmt.Errorf("evidence head_binding %q: %w", b, ErrEvidenceInvalid)
 }
 
-// mapEvidenceMediaType converts a validated evidence entry's declared media
-// type into the domain enum. The cases are exactly the importer allow-set (the
-// opaque image set plus application/jsonl, application/json, and
-// text/markdown) that
-// validateEvidenceType enforces; any other string fails closed with an
-// ErrEvidenceMediaMismatch, so a mapping gap can never silently admit a claim
-// with an unmapped type.
 func mapEvidenceMediaType(mediaType string) (domain.EvidenceMediaType, error) {
 	switch mediaType {
 	case "image/png":
@@ -394,16 +293,8 @@ func mapSensitivityClass(c export.EvidenceSensitivityClass) (domain.SensitivityC
 	return "", fmt.Errorf("evidence sensitivity_class %q: %w", c, ErrEvidenceInvalid)
 }
 
-// evidenceMagicPeek is the header length read for magic validation: 12 bytes,
-// the longest signature checked (WEBP needs RIFF at 0 and WEBP at 8).
 const evidenceMagicPeek = 12
 
-// evidenceMediaMagic is the allow-set of opaque image media types and each
-// type's magic-byte matcher. Plan §5.15 rule 3 has the daemon validate
-// magic/type/size and treat agent images as opaque blobs. SVG (scriptable XML,
-// an exfiltration/stored-script vector when a claim is rendered) and text/plain
-// (no reliable magic, so any bytes would "match") are excluded by design.
-// text/markdown is handled separately as bounded, non-empty UTF-8 prose.
 var evidenceMediaMagic = map[string]func([]byte) bool{
 	"image/png":  hasPrefix([]byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}),
 	"image/jpeg": hasPrefix([]byte{0xFF, 0xD8, 0xFF}),
@@ -419,13 +310,6 @@ func hasPrefix(prefix []byte) func([]byte) bool {
 	return func(b []byte) bool { return bytes.HasPrefix(b, prefix) }
 }
 
-// validateEvidenceType enforces the evidence media allow-set. Images use their
-// magic signatures under §5.15 rule 3; a JSON Lines transcript must consist
-// entirely of non-empty, individually valid JSON records. media_type is
-// agent-declared and untrusted, so an unlisted type or content that does not
-// match its declared type fails the import closed (ErrEvidenceMediaMismatch).
-// Validation reads the daemon-private verified snapshot, never the handoff
-// path, so no handoff inode is re-resolved after the blob audit.
 func validateEvidenceType(entry export.EvidenceEntry, verifiedPath string) error {
 	if entry.MediaType == "application/jsonl" {
 		if err := validateJSONLines(verifiedPath, entry.Size); err != nil {
@@ -474,8 +358,6 @@ func validateEvidenceType(entry export.EvidenceEntry, verifiedPath string) error
 	return nil
 }
 
-// validateJSONDocument checks exactly one valid UTF-8 JSON value. The blob
-// has already passed the evidence per-blob cap, which bounds the read.
 func validateJSONDocument(verifiedPath string, size int64) error {
 	if size <= 0 {
 		return ErrEvidenceMediaMismatch
@@ -490,9 +372,6 @@ func validateJSONDocument(verifiedPath string, size int64) error {
 	return nil
 }
 
-// validateJSONLines checks one complete record per line. Scanner memory is
-// bounded by the already-verified manifest size for this blob; that size has
-// already passed the evidence per-blob cap before this function runs.
 func validateJSONLines(verifiedPath string, size int64) error {
 	f, err := os.Open(verifiedPath) //nolint:gosec // G304: daemon-private verified-snapshot path
 	if err != nil {
@@ -524,10 +403,6 @@ func validateJSONLines(verifiedPath string, size int64) error {
 	return nil
 }
 
-// validateUTF8Markdown checks the complete verified blob without allocating a
-// second buffer proportional to its size. Oversized summaries deliberately
-// stay artifact-only, so validating one must not first read the whole evidence
-// cap into memory merely to decide that its bytes are well-formed.
 func validateUTF8Markdown(verifiedPath string, size int64) error {
 	if size <= 0 {
 		return ErrEvidenceMediaMismatch
@@ -552,10 +427,6 @@ func validateUTF8Markdown(verifiedPath string, size int64) error {
 	}
 }
 
-// readEvidenceHeader returns up to evidenceMagicPeek leading bytes of the
-// verified snapshot. A file shorter than a type's signature returns a short
-// header, which no matcher accepts, so an undersized blob fails type validation
-// rather than passing on absent bytes.
 func readEvidenceHeader(verifiedPath string) ([]byte, error) {
 	f, err := os.Open(verifiedPath) //nolint:gosec // G304: daemon-private verified-snapshot path, written by this import from a validated digest
 	if err != nil {

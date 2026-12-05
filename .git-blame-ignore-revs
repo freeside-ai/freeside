@@ -115,3 +115,6 @@ f511bd6d3b0baa53d107517ee005dce0c730c23b
 
 # Strip comments from the scheduler and exec/fake (#4027)
 c1a0373dfd04ef4be42203b6cc0f463256e8ea9d
+
+# Strip comments from the importer (#4029)
+212999af66c2b0d3f550d4567045e77a06abca73
