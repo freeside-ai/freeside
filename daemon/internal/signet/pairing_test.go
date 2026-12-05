@@ -2,6 +2,8 @@ package signet_test
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -9,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -494,5 +497,96 @@ func TestPairRejectsEmptyDisplayNameBeforeConsuming(t *testing.T) {
 	}
 	if _, err := f.service.Pair(ctx, plaintext, "Recovered"); err != nil {
 		t.Fatalf("Pair after rejected label: %v", err)
+	}
+}
+
+func TestPairingWithoutAKeyRejectsAsAnUnknownCode(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	const plaintext = "ABCDEFGH"
+	unkeyedHash := hmac.New(sha256.New, nil)
+	unkeyedHash.Write([]byte(plaintext))
+	if err := f.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return tx.MintPairingCode(ctx, domain.PairingCode{
+			CodeHash:  domain.Digest(contentaddr.Format(unkeyedHash.Sum(nil))),
+			CreatedAt: *f.now, ExpiresAt: f.now.Add(10 * time.Minute),
+		})
+	}); err != nil {
+		t.Fatalf("seed a code under the empty key: %v", err)
+	}
+	keyless := signet.NewService(f.store,
+		signet.WithHostFacts(testHostFacts),
+		signet.WithClock(func() time.Time { return *f.now }),
+		signet.WithNtfy(signet.NtfyConfig{BaseURL: "https://ntfy.example", TopicKey: testTopicKey}),
+	)
+	if _, _, err := keyless.MintPairingCode(ctx); err == nil {
+		t.Error("MintPairingCode without a key succeeded")
+	}
+	if _, err := keyless.PreviewPairing(ctx, plaintext); !errors.Is(err, signet.ErrPairingRejected) {
+		t.Errorf("PreviewPairing without a key = %v, want ErrPairingRejected", err)
+	}
+	if _, err := keyless.Pair(ctx, plaintext, "Keyless"); !errors.Is(err, signet.ErrPairingRejected) {
+		t.Errorf("Pair without a key = %v, want ErrPairingRejected", err)
+	}
+}
+
+func TestPairingCodeHashIsKeyedByThePairingKey(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	plaintext, code, err := f.service.MintPairingCode(ctx)
+	if err != nil {
+		t.Fatalf("MintPairingCode: %v", err)
+	}
+	plain := sha256.Sum256([]byte(plaintext))
+	if code.CodeHash == domain.Digest(contentaddr.Format(plain[:])) {
+		t.Errorf("code hash %q is the unkeyed sha256 of the code", code.CodeHash)
+	}
+	otherKey := signet.NewService(f.store,
+		signet.WithPairingKey([]byte("a-different-pairing-key")),
+		signet.WithHostFacts(testHostFacts),
+		signet.WithClock(func() time.Time { return *f.now }),
+		signet.WithNtfy(signet.NtfyConfig{BaseURL: "https://ntfy.example", TopicKey: testTopicKey}),
+	)
+	if _, err := otherKey.Pair(ctx, plaintext, "Other key"); !errors.Is(err, signet.ErrPairingRejected) {
+		t.Fatalf("Pair under another key = %v, want ErrPairingRejected", err)
+	}
+	if _, err := f.service.Pair(ctx, plaintext, "Minting key"); err != nil {
+		t.Fatalf("Pair under the minting key: %v", err)
+	}
+}
+
+func TestPairIssuesA256BitSecretAndStoresTheWholeTokenDigest(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	plaintext, _, err := f.service.MintPairingCode(ctx)
+	if err != nil {
+		t.Fatalf("MintPairingCode: %v", err)
+	}
+	grant, err := f.service.Pair(ctx, plaintext, "Digest check")
+	if err != nil {
+		t.Fatalf("Pair: %v", err)
+	}
+	parts := strings.Split(grant.DeviceToken, ".")
+	if len(parts) != 3 {
+		t.Fatalf("token %q has %d segments, want 3", grant.DeviceToken, len(parts))
+	}
+	secret, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil || len(secret) != 32 {
+		t.Errorf("token secret decodes to %d bytes (err %v), want 32 unpadded base64url bytes", len(secret), err)
+	}
+	var credential domain.DeviceCredential
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		credential, err = tx.GetDeviceCredential(ctx, grant.Device.Device.ID)
+		return err
+	}); err != nil {
+		t.Fatalf("GetDeviceCredential: %v", err)
+	}
+	whole := sha256.Sum256([]byte(grant.DeviceToken))
+	if want := contentaddr.Format(whole[:]); credential.Credential != want {
+		t.Errorf("stored credential = %q, want the sha256 of the whole token %q", credential.Credential, want)
 	}
 }

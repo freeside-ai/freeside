@@ -469,3 +469,96 @@ func TestListingReadsExcludeUnreconstructableCompletion(t *testing.T) {
 		t.Fatalf("logs = %q, want a warn naming excluded run %q", out, damaged)
 	}
 }
+
+func TestRunCompletionOverARerunBlockNeedsTheRerunsCompletion(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for name, finished := range map[string]bool{"finished rerun": true, "live rerun": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newCorpusFixture(t)
+			f.seedPublicationReevaluationAuthority(t)
+			f.seedAuthIdentity(t)
+			runID := domain.RunID("run-completed-after-rerun")
+			policy := f.seedPublishedRun(t, runID, "inv-completed-after-rerun")
+			blocked, err := blockedItem(runID, domain.PublicationBlockTrust, []domain.Action{
+				domain.ActionRerunTrustEvaluation, domain.ActionInspectTrustFailure, domain.ActionStop,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			blocked.PRHeadSHA = "cafebabe"
+			commandID := "cmd-completed-after-rerun"
+			f.resolvePublicationBlockByRerun(t, blocked, commandID)
+			if finished {
+				f.mustWrite(t, func(tx *store.WriteTx) error {
+					return tx.MarkOutboxDispatched(ctx, signet.PublicationReevaluationKey(runID, commandID))
+				})
+				f.seedPublicationReevaluationCompletion(t, runID, commandID,
+					signet.PublicationReevaluationPublished, blocked.ID)
+			}
+			completion := f.seedCompletionRecords(t, runID, policy)
+			f.appendMilestone(t, domain.RunMilestone{
+				RunID: runID, Kind: domain.MilestonePublicationBlocked,
+				InvocationID: ptr(publicationInvocation(runID)), Reason: ptr(domain.HoldTrustBlocked),
+				RecordedAt: f.at.Add(2 * time.Hour),
+			})
+			f.appendPublicationReady(t, runID)
+			f.appendWorkUnitCompleted(t, runID, completion.RecordedAt)
+			snapshot, err := f.service.GetRun(ctx, runID)
+			if !finished {
+				if !errors.Is(err, signet.ErrRunObservationIntegrity) {
+					t.Fatalf("completion over a live rerun = %+v, %v; want ErrRunObservationIntegrity", snapshot.Run, err)
+				}
+				return
+			}
+			if err != nil || snapshot.Run.Outcome != domain.RunOutcomeCompleted {
+				t.Fatalf("completion over a finished rerun = %+v, %v; want completed", snapshot.Run, err)
+			}
+		})
+	}
+}
+
+func TestRunReadyAfterAReenteredRerunLeavesTheChainToTheNextCycle(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newCorpusFixture(t)
+	f.seedPublicationReevaluationAuthority(t)
+	f.seedAuthIdentity(t)
+	runID := domain.RunID("run-ready-after-reentered-rerun")
+	attempt := domain.InvocationID("inv-ready-after-reentered-rerun")
+	f.mustWrite(t, func(tx *store.WriteTx) error {
+		return tx.PutRun(ctx, corpusRun(runID, corpusAttempt(runID, attempt)))
+	})
+	producing := f.seedAdmission(t, runID, corpusStageID(runID), corpusAttempt(runID, attempt).ID, attempt)
+	f.seedExport(t, producing)
+	blocked, err := blockedItem(runID, domain.PublicationBlockTrust, []domain.Action{
+		domain.ActionRerunTrustEvaluation, domain.ActionInspectTrustFailure, domain.ActionStop,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked.PRHeadSHA = "cafebabe"
+	commandID := "cmd-ready-after-reentered-rerun"
+	f.resolvePublicationBlockByRerun(t, blocked, commandID)
+	ready, err := f.readyItem(runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.seedItem(t, ready)
+	f.seedPublicationReevaluationCompletion(t, runID, commandID,
+		signet.PublicationReevaluationReentered, blocked.ID)
+	f.seedReadyBinding(t, runID, attempt, publicationInvocation(runID))
+	f.appendMilestone(t, domain.RunMilestone{
+		RunID: runID, Kind: domain.MilestonePublicationBlocked,
+		InvocationID: ptr(publicationInvocation(runID)), Reason: ptr(domain.HoldTrustBlocked),
+		RecordedAt: f.at.Add(3 * time.Hour),
+	})
+	f.appendMilestone(t, domain.RunMilestone{
+		RunID: runID, Kind: domain.MilestonePublicationReady,
+		InvocationID: ptr(publicationInvocation(runID)), RecordedAt: f.at.Add(4 * time.Hour),
+	})
+	if snapshot, err := f.service.GetRun(ctx, runID); !errors.Is(err, signet.ErrRunObservationIntegrity) {
+		t.Fatalf("ready over a re-entered rerun's chain = %+v, %v; want ErrRunObservationIntegrity", snapshot.Run, err)
+	}
+}

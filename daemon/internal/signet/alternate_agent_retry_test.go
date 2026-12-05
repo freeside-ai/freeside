@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/domain/domaintest"
 )
 
 // alternateAgentItem is an implementation quota failure offering offers.
@@ -180,5 +181,35 @@ func TestAlternateAgentOffersRenderAsEnrollments(t *testing.T) {
 	if hold := renderHold(&domain.RunHoldObservation{QuotaWindow: &window}); hold.QuotaWindow.AlternateAgents != nil ||
 		window.AlternateAgents == nil {
 		t.Fatalf("rendered v1 hold = %+v, want no offers and the stored hold unchanged", hold.QuotaWindow)
+	}
+}
+
+func TestAlternateAgentRetryRefusesAConcludedOrSpecificationStageCard(t *testing.T) {
+	t.Parallel()
+	open := alternateAgentItem(t, enrollmentOffer("anthropic-a/claude_code"))
+	concluded := open
+	concluded.Status = domain.StatusResolved
+	concluded.ItemVersion++
+	concluded = domaintest.MustConclude(concluded)
+	specification := open
+	failure := *open.ExecutionFailure
+	failure.Stage = domain.StageNameSpecification
+	specification.ExecutionFailure = &failure
+	for name, item := range map[string]domain.AttentionItem{
+		"concluded":           concluded,
+		"specification stage": specification,
+	} {
+		command, err := domain.NewCommand(domain.CommandInput{
+			CommandID: "command-alternate-agent", DeviceID: "device-1",
+			ItemID: item.ID, ItemVersion: item.ItemVersion,
+			Action:  domain.ActionRetryWithAlternateAgent,
+			Message: domain.AlternateAgentChoice{EnrollmentID: "anthropic-a/claude_code"}.Message(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := validateAlternateAgentRetryDecision(command, item); !errors.Is(err, ErrInvalidAlternateAgentDecisionPayload) {
+			t.Errorf("%s: error = %v, want %v", name, err, ErrInvalidAlternateAgentDecisionPayload)
+		}
 	}
 }

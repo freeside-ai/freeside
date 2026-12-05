@@ -340,3 +340,140 @@ func TestApprovingAStaleAdoptionCardRecordsNothing(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenImagePolicyAdoptionItemReturnsTheDecidedItem(t *testing.T) {
+	t.Parallel()
+	f := newAdoptionFixture(t)
+	if err := f.submit(domain.ActionDecline); err != nil {
+		t.Fatalf("decline: %v", err)
+	}
+	ctx := context.Background()
+	var again domain.AttentionItem
+	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+		var err error
+		again, err = signet.OpenImagePolicyAdoptionItem(ctx, tx, f.blobs, f.instance.ID, *f.now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if again.ID != f.item.ID || again.Status != domain.StatusDismissed {
+		t.Fatalf("reopened decided item = %s %s, want %s dismissed", again.ID, again.Status, f.item.ID)
+	}
+}
+
+func TestApprovingAnAdoptionCardChecksTheTipOnlyWhenOneIsObserved(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		admitted bool
+		want     error
+	}{
+		"no tip observed":   {admitted: true},
+		"no image admitted": {admitted: false, want: signet.ErrImagePolicyAdoptionStale},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newAdoptionFixture(t)
+			ctx := context.Background()
+			const repositoryID int64 = 43
+			project, err := domain.NewProject("proj-unobserved", "owner/unobserved", repositoryID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			image, err := domain.NewProjectImage(domain.ProjectImageInput{
+				Repository: "owner/unobserved", RepositoryID: repositoryID, CommitSHA: strings.Repeat("a", 40),
+				RecipeDigest:       domain.Digest("sha256:" + strings.Repeat("c", 64)),
+				PreparationCommand: []string{"/prepare"},
+				BaseImageRef:       domain.ImageRef("ghcr.io/owner/base@sha256:" + strings.Repeat("1", 64)),
+				ImageRef:           domain.ImageRef("ghcr.io/owner/unobserved@sha256:" + strings.Repeat("4", 64)),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			refusal, err := domain.NewImageUpkeepRefusal(domain.ImageUpkeepRefusalInput{
+				RepositoryID: repositoryID, Repository: "owner/unobserved",
+				Harness: domain.HarnessClientClaudeCode, TipSHA: adoptionTip, MeasuredFromImageID: image.ID,
+				Class: domain.ImageUpkeepRefusalPolicy,
+				Findings: []domain.ImageUpkeepClauseFinding{
+					{Clause: domain.RebuildRefusalRecipeChanged, Detail: "the recipe changed"},
+				},
+				RecordedAt: f.now.Add(-time.Hour),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+				if err := tx.RegisterProject(ctx, project); err != nil {
+					return err
+				}
+				if err := tx.RecordProjectImage(ctx, image); err != nil {
+					return err
+				}
+				if test.admitted {
+					if err := tx.AdvanceAdmittedImagePointer(ctx, domain.AdmittedImagePointer{
+						RepositoryID: repositoryID, Repository: "owner/unobserved", Harness: domain.HarnessClientClaudeCode,
+						ImageID: image.ID, ImageRef: image.ImageRef, AdvancedAt: f.now.Add(-2 * time.Hour),
+					}); err != nil {
+						return err
+					}
+				}
+				_, err := tx.RecordImageUpkeepRefusal(ctx, refusal)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			proposal, err := domain.NewImagePolicyAdoptionProposal(domain.ImagePolicyAdoptionParameters{
+				ProjectID: project.ID, RefusalRecordID: refusal.ID,
+				RecipeDigest: new(adoptionRecipe), RegistryAuthorities: []string{},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var (
+				instance domain.ProposalInstance
+				item     domain.AttentionItem
+			)
+			if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+				var err error
+				instance, _, err = tx.AllocateProposalInstance(ctx,
+					domain.ProposalAdmissionKey{Source: domain.ProposalSourceUpkeepRefusal, RefusalRecordID: refusal.ID},
+					"batch-unobserved", proposal, *f.now)
+				if err != nil {
+					return err
+				}
+				item, err = signet.OpenImagePolicyAdoptionItem(ctx, tx, f.blobs, instance.ID, *f.now)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			_, err = f.service.Submit(ctx, signet.ClientCommand{
+				CommandID: "unobserved-approve", DeviceID: f.device.ID, ExpectedEntityVersion: 1,
+				Payload: signet.DecisionPayload{
+					ItemID: item.ID, Action: domain.ActionApprove, ItemVersion: item.ItemVersion,
+					ArtifactDigests: item.ArtifactDigests,
+				},
+			})
+			if !errors.Is(err, test.want) {
+				t.Fatalf("approve = %v, want %v", err, test.want)
+			}
+			var found bool
+			if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+				_, found, err = tx.ImagePolicyAdoptionForInstance(ctx, instance.ID)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if found != (test.want == nil) {
+				t.Fatalf("adoption recorded = %t, want %t", found, test.want == nil)
+			}
+		})
+	}
+}
+
+func TestImagePolicyAdoptionItemReasonIsFixedDaemonText(t *testing.T) {
+	t.Parallel()
+	f := newAdoptionFixture(t)
+	const want = "Decide whether to adopt the image policy this repository's tip needs"
+	if f.item.Reason != want {
+		t.Fatalf("adoption item reason = %q, want the fixed %q", f.item.Reason, want)
+	}
+}

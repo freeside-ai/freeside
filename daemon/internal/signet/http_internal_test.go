@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
@@ -207,5 +208,40 @@ func TestWriteCommandErrorClassifiesQuestionAnswerRefusals(t *testing.T) {
 		if recorder.Code != http.StatusBadRequest {
 			t.Fatalf("%v -> %d, want %d", refusal, recorder.Code, http.StatusBadRequest)
 		}
+	}
+}
+
+func TestWriteCommandErrorAnswersEachDefiniteRefusalWith400(t *testing.T) {
+	t.Parallel()
+	for _, sentinel := range []error{
+		ErrActionSurfaceMismatch,
+		ErrInvalidDigest,
+		store.ErrEnrollmentNotOnPool,
+		domain.ErrRoutingPolicyAgentUnknown,
+		ErrTaskLineSelectionUnserved,
+		domain.ErrRoutingPolicyDrainFirstUnknown,
+		domain.ErrRoutingPolicyEnrollmentUnknown,
+		domain.ErrRoutingPolicyEnrollmentDisabled,
+		domain.ErrRoutingPolicyEnrollmentUnserved,
+		domain.ErrRoutingPolicyRoleUnbound,
+		domain.ErrWorkflowPolicyProjectUnserved,
+		domain.ErrInvalidOperatorMessageText,
+		domain.ErrInvalidOperatorMessageCommandID,
+		ErrWriterMessageUnavailable,
+		ErrNotACordonedWriter,
+		ErrAlternateAgentNotQualified,
+		ErrTaskNotParked,
+		ErrTaskStopped,
+		ErrHostLossStale,
+		domain.ErrProjectNotReady,
+	} {
+		t.Run(sentinel.Error(), func(t *testing.T) {
+			t.Parallel()
+			recorder := httptest.NewRecorder()
+			writeCommandError(recorder, nil, fmt.Errorf("submit command %q: %w", "command-1", sentinel))
+			if recorder.Code != http.StatusBadRequest {
+				t.Fatalf("%v -> %d, want %d", sentinel, recorder.Code, http.StatusBadRequest)
+			}
+		})
 	}
 }

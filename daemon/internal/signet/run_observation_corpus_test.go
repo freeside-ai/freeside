@@ -1,6 +1,7 @@
 package signet_test
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -474,6 +475,15 @@ func (f corpusFixture) seedPublicationReevaluationCompletion(
 	outcome signet.PublicationReevaluationOutcome, evidenceItemID domain.ItemID,
 ) {
 	t.Helper()
+	f.seedPublicationReevaluationCompletionWithTerminal(t, runID, commandID, outcome, evidenceItemID, "completed", "")
+}
+
+func (f corpusFixture) seedPublicationReevaluationCompletionWithTerminal(
+	t *testing.T, runID domain.RunID, commandID string,
+	outcome signet.PublicationReevaluationOutcome, evidenceItemID domain.ItemID,
+	terminalStatus, terminalHeadSHA string,
+) {
+	t.Helper()
 	ctx := context.Background()
 	var item domain.AttentionItem
 	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -502,7 +512,7 @@ func (f corpusFixture) seedPublicationReevaluationCompletion(
 		HeadSHA      string              `json:"head_sha,omitempty"`
 		Artifacts    []domain.Digest     `json:"artifacts,omitempty"`
 		Summary      string              `json:"summary,omitempty"`
-	}{terminalID, runID, corpusStageID(runID), "completed", item.PRHeadSHA, nil, ""})
+	}{terminalID, runID, corpusStageID(runID), terminalStatus, cmp.Or(terminalHeadSHA, item.PRHeadSHA), nil, ""})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1878,5 +1888,106 @@ func TestRunObservationCorpusIgnoresUnrelatedItems(t *testing.T) {
 	f.seedItem(t, item)
 	if err := f.read(ctx, runID); err != nil {
 		t.Fatalf("unrelated item changed the projection: %v", err)
+	}
+}
+
+func TestRunCompletionOverAnAcceptedRerunSurvivesItsRecipeRevocation(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	recipe := domain.Digest("sha256:recipe-revoked-later")
+	approved := map[domain.Digest]bool{recipe: true}
+	path := t.TempDir() + "/corpus.db"
+	open := func(recipes map[domain.Digest]bool) corpusFixture {
+		s := storetest.Open(t, path, store.Options{
+			AdmissionFloors: map[domain.OperatingMode]domain.CapabilitySnapshot{
+				domain.ModeAttendedDev: domain.NewCapabilitySnapshot(domain.CapPostExitExport),
+			},
+			ApprovedCredentialModes: []domain.CredentialMode{domain.CredentialSubscriptionContained},
+			ApprovedRecipes:         recipes,
+		})
+		at := time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC)
+		readAt := at.Add(time.Hour)
+		return corpusFixture{
+			store: s, at: at, path: path,
+			service: signet.NewService(s, signet.WithClock(func() time.Time { return readAt })),
+		}
+	}
+	f := open(approved)
+	f.seedPublicationReevaluationAuthority(t)
+	f.seedAuthIdentity(t)
+	runID := domain.RunID("run-rerun-recipe-revoked")
+	policy := f.seedPublishedRun(t, runID, "inv-rerun-recipe-revoked")
+	evidence, err := domain.NewArtifact(domain.ArtifactInput{
+		ID: "art-revoked-later", Type: domain.ArtifactKindVerifyLog, Digest: "sha256:log",
+		Provenance: domain.Provenance{
+			ProducerClass: domain.ProducerVerifier, ProducerInvocationID: "inv-verify",
+			HeadBinding: domain.HeadBound, SourceHeadSHA: "cafebabe",
+			VerificationRecipeDigest: &recipe, SensitivityClass: domain.SensitivityNormal,
+		},
+		Metadata: domain.EvidenceMetadata{
+			MediaType: domain.EvidenceMediaApplicationJSON, SizeBytes: 1, CreatedAt: f.at,
+			Source: domain.EvidenceSourceRun, Availability: domain.EvidenceAvailable,
+		},
+	}, approved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked, err := domain.NewAttentionItem(domain.AttentionItemInput{
+		ID: domain.ProductionBlockedItemID(runID), ProjectID: "proj-1",
+		Subject: domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(runID), RunID: &runID},
+		Type:    domain.AttentionPublishBlocked, Priority: domain.PriorityHigh,
+		Reason: domain.PublicationBlockTrust,
+		RequestedDecision: []domain.Action{
+			domain.ActionRerunTrustEvaluation, domain.ActionInspectTrustFailure, domain.ActionStop,
+		},
+		EvidenceSnapshot: []domain.Artifact{evidence}, PRHeadSHA: "cafebabe",
+		ItemVersion: 1, InterruptionClass: domain.InterruptionExceptional, Status: domain.StatusOpen,
+	}, approved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commandID := "cmd-rerun-recipe-revoked"
+	f.resolvePublicationBlockByRerun(t, blocked, commandID)
+	f.mustWrite(t, func(tx *store.WriteTx) error {
+		return tx.MarkOutboxDispatched(ctx, signet.PublicationReevaluationKey(runID, commandID))
+	})
+	f.seedPublicationReevaluationCompletion(t, runID, commandID,
+		signet.PublicationReevaluationPublished, blocked.ID)
+	completion := f.seedCompletionRecords(t, runID, policy)
+	f.appendMilestone(t, domain.RunMilestone{
+		RunID: runID, Kind: domain.MilestonePublicationBlocked,
+		InvocationID: ptr(publicationInvocation(runID)), Reason: ptr(domain.HoldTrustBlocked),
+		RecordedAt: f.at.Add(2 * time.Hour),
+	})
+	f.appendPublicationReady(t, runID)
+	f.appendWorkUnitCompleted(t, runID, completion.RecordedAt)
+	if snapshot, err := f.service.GetRun(ctx, runID); err != nil || snapshot.Run.Outcome != domain.RunOutcomeCompleted {
+		t.Fatalf("completion under the approved recipe = %+v, %v; want completed", snapshot.Run, err)
+	}
+	if err := f.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	revoked := open(nil)
+	if err := revoked.store.Read(ctx, func(tx *store.ReadTx) error {
+		_, err := tx.GetAttentionItem(ctx, blocked.ID)
+		return err
+	}); !errors.Is(err, domain.ErrUnapprovedRecipe) {
+		t.Fatalf("current-tier read after revocation = %v, want ErrUnapprovedRecipe", err)
+	}
+	var conclusion domain.RunConclusion
+	err = revoked.store.Read(ctx, func(tx *store.ReadTx) error {
+		run, err := tx.GetRun(ctx, runID)
+		if err != nil {
+			return err
+		}
+		observation, err := tx.ObserveRun(ctx, runID)
+		if err != nil {
+			return err
+		}
+		conclusion, err = signet.AuthenticatedRunConclusion(ctx, tx, run, observation, true)
+		return err
+	})
+	if err != nil || conclusion.Outcome != domain.RunOutcomeCompleted {
+		t.Fatalf("conclusion after the recipe is revoked = %+v, %v; want completed", conclusion, err)
 	}
 }

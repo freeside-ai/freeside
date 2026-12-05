@@ -502,3 +502,28 @@ func TestSubmitTaskCommandHTTPReportsProjectNotReady(t *testing.T) {
 		t.Fatalf("status = %d body=%s, want 400 naming trust_profile", got.Code, got.Body.String())
 	}
 }
+
+func TestSubmitTaskCommandHTTPRejectsInvalidUTF8ProjectAndSource(t *testing.T) {
+	t.Parallel()
+	handler := newRealSubmitTaskHandler(t)
+	for field, payload := range map[string]string{
+		"project_id": `"project_id":"project-` + "\xff" + `","source":"Body."`,
+		"source":     `"project_id":"project-1","source":"Body` + "\xff" + `."`,
+	} {
+		body := `{"command_id":"cmd-utf8-` + field + `","device_id":"device-1","payload":{"kind":"submit_task",` + payload + `}}`
+		resp := authenticatedRequest(t, handler, http.MethodPost, "/commands", bytes.NewReader([]byte(body)))
+		if resp.Code != http.StatusBadRequest {
+			t.Errorf("invalid-UTF-8 %s status = %d body=%s, want 400", field, resp.Code, resp.Body.String())
+		}
+	}
+}
+
+func TestSubmitTaskCommandHTTPRefusesExpectedBindingsAlone(t *testing.T) {
+	t.Parallel()
+	handler := newRealSubmitTaskHandler(t)
+	body := `{"command_id":"cmd-bindings","device_id":"device-1","expected_bindings":{},"payload":{"kind":"submit_task","project_id":"project-1","source":"work"}}`
+	resp := authenticatedRequest(t, handler, http.MethodPost, "/commands", bytes.NewReader([]byte(body)))
+	if resp.Code != http.StatusBadRequest || !strings.Contains(resp.Body.String(), "must not carry") {
+		t.Fatalf("submit_task with expected_bindings = %d %s, want the envelope 400", resp.Code, resp.Body.String())
+	}
+}

@@ -1070,3 +1070,134 @@ func mustJSON(value any) []byte {
 	}
 	return encoded
 }
+
+func TestHTTPComprehensionRoutesBindTheBearerDevice(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	handler := signet.NewHTTPHandler(f.service, testAuthorizer)
+	contract := mustJSON(map[string]any{"actions": []domain.Action{domain.ActionOpenPR, domain.ActionStop, domain.ActionDismiss}})
+
+	if got := authenticatedRequest(t, handler, http.MethodPut, "/devices/device-other/capability-contract", bytes.NewReader(contract)); got.Code != http.StatusNotFound {
+		t.Errorf("register another device's contract = %d, want 404", got.Code)
+	}
+	if got := authenticatedRequest(t, handler, http.MethodGet, "/attention/items/item-1/action-surface", nil); got.Code != http.StatusConflict {
+		t.Errorf("action surface before registering = %d, want 409", got.Code)
+	}
+	if got := authenticatedRequest(t, handler, http.MethodPut, "/devices/device-1/capability-contract", bytes.NewReader(contract)); got.Code != http.StatusOK {
+		t.Fatalf("register own contract = %d %s, want 200", got.Code, got.Body)
+	}
+	if got := authenticatedRequest(t, handler, http.MethodGet, "/attention/items/item-missing/action-surface", nil); got.Code != http.StatusNotFound {
+		t.Errorf("action surface of a missing item = %d, want 404", got.Code)
+	}
+	surfaceResponse := authenticatedRequest(t, handler, http.MethodGet, "/attention/items/item-1/action-surface", nil)
+	if surfaceResponse.Code != http.StatusOK {
+		t.Fatalf("action surface = %d %s, want 200", surfaceResponse.Code, surfaceResponse.Body)
+	}
+	var surface struct {
+		ItemDecisionSurfaceDigest string `json:"item_decision_surface_digest"`
+		Digest                    string `json:"digest"`
+	}
+	if err := json.Unmarshal(surfaceResponse.Body.Bytes(), &surface); err != nil || surface.ItemDecisionSurfaceDigest == "" || surface.Digest == "" {
+		t.Fatalf("action surface body %s: %v", surfaceResponse.Body, err)
+	}
+	event := func(fields map[string]any) *bytes.Reader {
+		body := map[string]any{
+			"item_id": "item-1", "kind": "card_opened",
+			"item_decision_surface_digest": surface.ItemDecisionSurfaceDigest,
+			"occurred_at":                  f.now.Format(time.RFC3339Nano), "sequence": 1,
+		}
+		for key, value := range fields {
+			body[key] = value
+		}
+		return bytes.NewReader(mustJSON(body))
+	}
+	for name, body := range map[string]*bytes.Reader{
+		"device_id in the body": event(map[string]any{"device_id": "device-1"}),
+		"event_id in the body":  event(map[string]any{"event_id": "event-1"}),
+		"unknown kind":          event(map[string]any{"kind": "card_licked"}),
+		"unbacked action reference": event(map[string]any{
+			"kind": "action_taken", "command_id": "cmd-missing", "decision_action_surface_digest": surface.Digest,
+		}),
+	} {
+		if got := authenticatedRequest(t, handler, http.MethodPut, "/telemetry/comprehension/event-1", body); got.Code != http.StatusBadRequest {
+			t.Errorf("%s = %d, want 400", name, got.Code)
+		}
+	}
+	if got := authenticatedRequest(t, handler, http.MethodPut, "/telemetry/comprehension/event-2", event(map[string]any{"item_id": "item-missing"})); got.Code != http.StatusNotFound {
+		t.Errorf("event for a missing item = %d %s, want 404", got.Code, got.Body)
+	}
+	if got := authenticatedRequest(t, handler, http.MethodPut, "/telemetry/comprehension/event-3", event(nil)); got.Code != http.StatusOK {
+		t.Fatalf("event = %d %s, want 200", got.Code, got.Body)
+	}
+	if _, err := f.service.Revoke(ctx, f.device.ID, f.device.ID); err != nil {
+		t.Fatalf("Revoke: %v", err)
+	}
+	if got := authenticatedRequest(t, handler, http.MethodPut, "/telemetry/comprehension/event-4", event(nil)); got.Code != http.StatusForbidden {
+		t.Errorf("event from a revoked device = %d, want 403", got.Code)
+	}
+}
+
+func TestHTTPDecisionCommandRequiresAnExpectedEntityVersion(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	handler := signet.NewHTTPHandler(f.service, testAuthorizer)
+	before := f.revision(t)
+	body := mustJSON(map[string]any{
+		"command_id": "cmd-no-version", "device_id": "device-1", "expected_bindings": map[string]string{},
+		"payload": map[string]any{
+			"item_id": "item-1", "action": "stop", "item_version": 1,
+			"pr_head_sha": "cafebabe", "artifact_digests": []string{},
+		},
+	})
+	response := authenticatedRequest(t, handler, http.MethodPost, "/commands", bytes.NewReader(body))
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "expected_entity_version") {
+		t.Fatalf("decision without expected_entity_version = %d %s, want a 400 naming it", response.Code, response.Body.String())
+	}
+	if after := f.revision(t); after != before {
+		t.Errorf("refused decision moved revision %d -> %d", before, after)
+	}
+}
+
+func TestHTTPEffectProposalRevisionRefusesAnUnknownArmMember(t *testing.T) {
+	t.Parallel()
+	f := newClosureFixture(t, false, domain.ClosureFlagOriginProposeSite)
+	handler := signet.NewHTTPHandler(f.service, testAuthorizer)
+	item := f.open(t, f.merge)
+	body := closureCommandBody("cmd-awc-extra", item, domain.ActionApproveWithChanges,
+		map[string]any{"source_issue_closure": map[string]any{"resolves": true, "close_keyword": "Fixes"}})
+	response := authenticatedRequest(t, handler, http.MethodPost, "/commands", bytes.NewReader(body))
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("closure arm with an unknown member = %d %s, want 400", response.Code, response.Body.String())
+	}
+	if approval := f.approval(t); approval != nil {
+		t.Fatalf("refused revision recorded approval %+v", approval)
+	}
+}
+
+func TestHTTPRevokeByARevokedCallerIsForbidden(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	handler := signet.NewHTTPHandler(f.service, testAuthorizer)
+	_, target := pairedDevice(t, f, "Remaining device")
+	if _, err := f.service.Revoke(ctx, f.device.ID, f.device.ID); err != nil {
+		t.Fatalf("self-revoke: %v", err)
+	}
+	response := authenticatedRequest(t, handler, http.MethodPost, "/devices/"+string(target)+"/revoke", nil)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("revoke by a revoked caller = %d %s, want 403", response.Code, response.Body.String())
+	}
+}
+
+func TestHTTPReportDeliveryOpenedIgnoresARequestBody(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	seedSubmittedDelivery(t, f, f.device.ID, 1, *f.now)
+	handler := signet.NewHTTPHandler(f.service, testAuthorizer)
+	target := "/attention/items/" + string(f.item.ID) + "/deliveries/ntfy/1/opened"
+	response := authenticatedRequest(t, handler, http.MethodPut, target, bytes.NewReader([]byte(`{"device_id":"device-2","not":"json`)))
+	if response.Code != http.StatusOK {
+		t.Fatalf("report opened with a body = %d %s, want 200", response.Code, response.Body.String())
+	}
+}
