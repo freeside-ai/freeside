@@ -257,3 +257,112 @@ func TestInstallationResolverRejectsAmbiguousRegistrations(t *testing.T) {
 		t.Fatalf("err = %v, want ErrAmbiguousInstallation", err)
 	}
 }
+
+func TestInstallationResolverReadsGitHubOnEveryResolve(t *testing.T) {
+	t.Parallel()
+	ks := newTestKeystore(t)
+	saveResolverApp(t, ks, "operator", 101, 501, publish.AppVisibilityPublic)
+	requests := make(chan struct{}, 4)
+	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests <- struct{}{}
+		_, _ = io.WriteString(w, `[{"id":701,"app_id":501,"target_id":101,"repository_selection":"selected","account":{"login":"operator","id":101}}]`)
+	})))
+	defer srv.Close()
+
+	resolver := newActiveResolver(ks, srv.Client(), srv.URL)
+	for range 2 {
+		if _, err := resolver.Resolve(context.Background(), "operator"); err != nil {
+			t.Fatalf("Resolve: %v", err)
+		}
+	}
+	if got := len(requests); got != 2 {
+		t.Fatalf("installation listings = %d, want one per Resolve", got)
+	}
+}
+
+func TestInstallationResolverTrimsATrailingSlashFromTheBaseURL(t *testing.T) {
+	t.Parallel()
+	ks := newTestKeystore(t)
+	saveResolverApp(t, ks, "operator", 101, 501, publish.AppVisibilityPublic)
+	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/app/installations" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `[{"id":701,"app_id":501,"target_id":101,"repository_selection":"selected","account":{"login":"operator","id":101}}]`)
+	})))
+	defer srv.Close()
+
+	resolver := newActiveResolver(ks, srv.Client(), srv.URL+"/")
+	if _, err := resolver.Resolve(context.Background(), "operator"); err != nil {
+		t.Fatalf("Resolve against a trailing-slash base URL: %v", err)
+	}
+}
+
+func TestInstallationResolverRefusesAPrivateRegistrationWithSeveralInstallations(t *testing.T) {
+	t.Parallel()
+	ks := newTestKeystore(t)
+	saveResolverApp(t, ks, "operator", 101, 501, publish.AppVisibilityPrivate)
+	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `[
+			{"id":701,"app_id":501,"target_id":101,"repository_selection":"selected","account":{"login":"operator","id":101}},
+			{"id":702,"app_id":501,"target_id":101,"repository_selection":"selected","account":{"login":"operator","id":101}}
+		]`)
+	})))
+	defer srv.Close()
+
+	resolver := newActiveResolver(ks, srv.Client(), srv.URL)
+	_, err := resolver.Resolve(context.Background(), "operator")
+	var failure *publish.ResolutionFailure
+	if !errors.As(err, &failure) || failure.Reason != publish.ResolutionPrivateMultipleInstallations ||
+		failure.RegistrationID != 501 || !errors.Is(err, publish.ErrInstallationResolution) {
+		t.Fatalf("err = %v, want a private-multiple-installations resolution failure", err)
+	}
+}
+
+func TestInstallationResolverScopesResolutionToTheSelectedRegistration(t *testing.T) {
+	t.Parallel()
+	ks := twoRegistrationKeystore(t)
+	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w,
+			`[{"id":%d,"app_id":%d,"target_id":303,"repository_selection":"selected","account":{"login":"shared-org","id":303}}]`,
+			requestingRegistration(t, r)+200, requestingRegistration(t, r))
+	})))
+	defer srv.Close()
+
+	resolver := newActiveResolver(ks, srv.Client(), srv.URL)
+	if _, err := resolver.Resolve(context.Background(), "shared-org"); !errors.Is(err, publish.ErrAmbiguousInstallation) {
+		t.Fatalf("unscoped err = %v, want ErrAmbiguousInstallation", err)
+	}
+	got, err := resolver.ResolveRegistration(context.Background(), "shared-org", 601)
+	if err != nil {
+		t.Fatalf("ResolveRegistration: %v", err)
+	}
+	if got.RegistrationID != 601 || got.InstallationID != 801 {
+		t.Fatalf("binding = %+v, want registration 601's installation 801", got)
+	}
+	if _, err := resolver.ResolveRegistration(context.Background(), "shared-org", 999); !errors.Is(err, publish.ErrNoAppRegistration) {
+		t.Fatalf("unknown registration err = %v, want ErrNoAppRegistration", err)
+	}
+	if _, err := resolver.ResolveRegistration(context.Background(), "shared-org", 0); err == nil {
+		t.Fatal("ResolveRegistration accepted registration id 0")
+	}
+}
+
+func TestInstallationResolverDeniesEveryOwnerWhenARegistrationCannotBeListed(t *testing.T) {
+	t.Parallel()
+	ks := twoRegistrationKeystore(t)
+	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requestingRegistration(t, r) == 601 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, _ = io.WriteString(w, operatorInstallations)
+	})))
+	defer srv.Close()
+
+	resolver := newActiveResolver(ks, srv.Client(), srv.URL)
+	if binding, err := resolver.Resolve(context.Background(), "operator"); err == nil {
+		t.Fatalf("Resolve = %+v, want a denial while registration 601 cannot be listed", binding)
+	}
+}

@@ -23,13 +23,18 @@ const issueWorkflowPath = ".github/workflows/label.yml"
 // points the harness auditor at a default branch running that exact workflow.
 func (h *filingHarness) trustIssues() {
 	h.t.Helper()
+	h.trustIssuesFor(testRepoID)
+}
+
+func (h *filingHarness) trustIssuesFor(repositoryID int64) {
+	h.t.Helper()
 	accepted := []domain.IssueCommentWorkflow{{Path: issueWorkflowPath, Digest: filingDigest("i")}}
 	h.audit = workflowAuditForRepo(h.t, filingRepo)
 	h.audit.IssueWorkflows = accepted
 	evidence := workflowAuditEvidenceForRepo(h.t, filingRepo)
 	profile, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
 		Repo:                       filingRepo,
-		RepositoryID:               testRepoID,
+		RepositoryID:               repositoryID,
 		PRExecution:                domain.PRExecutionAuditedSameRepo,
 		CandidateAutomationChanges: domain.AutomationChangesBlocked,
 		PRGitHubTokenPermissions:   domain.TokenPermissionsReadOnly,
@@ -901,4 +906,54 @@ func TestFollowUpFilerStalePendingCountsTowardRateCap(t *testing.T) {
 		t.Fatalf("capped card intent = %+v, want nil", intent)
 	}
 	h.assertNotice(cardInstance.ID, "follow_up_filing_waiting", domain.StatusOpen)
+}
+
+func TestFollowUpFilerAutonomousRefusesAProfileForAnotherRepository(t *testing.T) {
+	t.Parallel()
+	h := newFilingHarness(t)
+	h.trustIssuesFor(testRepoID + 1)
+	run := h.seedRun("run-rebound", map[string]string{string(domain.WorkflowGateFollowUpFiling): "false"}, nil)
+	instance := h.proposePending(run, 0)
+
+	h.mustPass()
+
+	if len(h.forgeIssues()) != 0 {
+		t.Fatalf("created %d issues, want 0", len(h.forgeIssues()))
+	}
+	if err := h.store.Read(context.Background(), func(tx *store.ReadTx) error {
+		if _, _, open, err := tx.OpenEffectItemForInstance(context.Background(), instance.ID); err != nil || !open {
+			t.Fatalf("card open=%t err=%v, want true", open, err)
+		}
+		if _, err := tx.GetAttentionItem(context.Background(), publish.FollowUpFilingAutonomyRefusedItemID(run.id)); err != nil {
+			t.Fatalf("autonomy refused notice: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFollowUpFilerAutonomousGoneRepositoryAfterApprovalEndsRefused(t *testing.T) {
+	t.Parallel()
+	h := newFilingHarness(t)
+	h.trustIssues()
+	h.auditFn = func(_, baseRef string) (domain.WorkflowAudit, error) {
+		h.gh.filing.repoStatus = http.StatusNotFound
+		a := h.audit
+		a.AuditedRef = baseRef
+		return a, nil
+	}
+	run := h.seedRun("run-gone", map[string]string{string(domain.WorkflowGateFollowUpFiling): "false"}, nil)
+	instance := h.proposePending(run, 0)
+
+	h.mustPass()
+
+	if h.audits != 1 {
+		t.Fatalf("audits = %d, want only the first recheck's", h.audits)
+	}
+	if len(h.forgeIssues()) != 0 {
+		t.Fatalf("issues = %+v, want none in a gone repository", h.forgeIssues())
+	}
+	h.assertTerminal(instance.ID, domain.FollowUpFilingRefused,
+		domain.FollowUpFilingRefusalPreconditionFailed, "follow_up_filing_refused")
 }

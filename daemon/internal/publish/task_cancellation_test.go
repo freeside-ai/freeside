@@ -346,3 +346,36 @@ func testTaskFenceObservesUnrecordedPublishedPR(t *testing.T, workflowClosure bo
 		EvidenceEligible: true,
 	})
 }
+
+func TestTaskWorkflowClosureReportsAFailedListingAsRetryableNotUnsettled(t *testing.T) {
+	t.Parallel()
+	head := testHeadSHA
+	st := newExecutionBoundStore(t, executionChainOptions{})
+	seedDecisionRecords(t, st)
+	reservation := seedExecutionPublicationChain(t, st, executionChainOptions{exportHead: &head})
+	gh := newFakeGitHub(t)
+	p := storeBackedPublisher(t, st, gh, fixedWorkflowAuditor{audit: executionWorkflowAudit(t)})
+	candidate := testCandidate(t)
+	candidate.RunID = reservation.RunID
+	withTestHandoff(t, st, &candidate)
+	if _, err := p.PublishExecutionAfterGateAndFinalize(t.Context(), publish.ExecutionCandidate{Candidate: candidate, ProducingInvocationID: testProducingInvocationID}, testApprovedRecipes(), func(context.Context, publish.GatedHead) error {
+		closePublicationWorkflow(t, st, candidate.RunID)
+		return nil
+	}); !errors.Is(err, store.ErrTaskWorkflowClosed) {
+		t.Fatalf("publication crossed the closure fence: %v", err)
+	}
+	gh.mu.Lock()
+	gh.onRequest = func(method, path string) {
+		if method == http.MethodGet && path == testRepoPath+"/pulls" {
+			panic(http.ErrAbortHandler)
+		}
+	}
+	gh.mu.Unlock()
+	err := p.ReconcileClosedWorkflowRun(t.Context(), candidate.RunID)
+	if err == nil || errors.Is(err, publish.ErrPublicationUnsettled) {
+		t.Fatalf("failed listing = %v, want a retryable error that is not ErrPublicationUnsettled", err)
+	}
+	if len(pendingPublications(t, st)) != 1 {
+		t.Fatal("a failed listing retired the publication intent")
+	}
+}

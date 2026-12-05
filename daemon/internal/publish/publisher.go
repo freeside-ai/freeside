@@ -48,10 +48,7 @@ type Candidate struct {
 	// attended and legacy publications.
 	HandoffCheck *domain.HandoffCheck
 	// Branch is the operator-declared head branch; empty selects the identity default.
-	Branch string
-	// HeadSHA is the candidate commit; it must already exist in the
-	// repository (the publisher creates refs, it does not upload
-	// objects).
+	Branch  string
 	HeadSHA string
 	// Title and Body are the PR's human-facing content. Publisher-owned
 	// sections and the identity marker are appended to Body deterministically;

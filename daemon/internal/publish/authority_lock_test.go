@@ -249,3 +249,38 @@ func TestAuthorityWriterLockDropsWhileTheHoldersChildRuns(t *testing.T) {
 	}
 	_ = lock.Close()
 }
+
+func TestAuthorityWriterLockConstructorsRefuseANilOrReleasedLock(t *testing.T) {
+	t.Parallel()
+	var nilLock *AuthorityWriterLock
+	if err := nilLock.Close(); err != nil {
+		t.Fatalf("nil lock Close = %v, want a no-op", err)
+	}
+	root := t.TempDir()
+	stateDir := filepath.Join(root, "state")
+	if err := os.Mkdir(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := AcquireAuthorityWriterLock(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewInstallationAuthorityStore(lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InitializeDocument(t.Context()); err != nil {
+		t.Fatalf("a store opened under the lock stopped working after Close: %v", err)
+	}
+	for name, candidate := range map[string]*AuthorityWriterLock{"nil": nil, "released": lock} {
+		if _, err := NewKeystore(candidate, filepath.Join(root, "credentials")); !errors.Is(err, errAuthorityWriterLockUnusable) {
+			t.Errorf("NewKeystore(%s lock) = %v, want errAuthorityWriterLockUnusable", name, err)
+		}
+		if _, err := NewInstallationAuthorityStore(candidate); !errors.Is(err, errAuthorityWriterLockUnusable) {
+			t.Errorf("NewInstallationAuthorityStore(%s lock) = %v, want errAuthorityWriterLockUnusable", name, err)
+		}
+	}
+}

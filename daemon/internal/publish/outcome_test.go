@@ -253,3 +253,50 @@ func TestLoadOutcomeRejectsForeignCoordinates(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadOutcomeMissesAnAbsentRowAndRefusesAForeignOrMalformedOne(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	candidate := testCandidate(t)
+	recipe := testRecipe
+	id, err := publish.DeriveIdentity(publish.IdentityInput{
+		Repo: candidate.Repo, BaseRef: candidate.BaseRef,
+		SourceHeadSHA:   candidate.HeadSHA,
+		ArtifactDigests: []domain.Digest{testArtifactD},
+		RecipeDigest:    &recipe,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	accept := func(context.Context, publish.Candidate, publish.Identity, publish.Outcome) error { return nil }
+	empty := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	if _, found, err := publish.LoadOutcome(ctx, empty, candidate, testApprovedRecipes(), accept); err != nil || found {
+		t.Fatalf("absent outcome: found=%t err=%v, want a miss", found, err)
+	}
+	valid, err := publish.Outcome{
+		Identity: id.Digest(), Repo: candidate.Repo, BaseRef: candidate.BaseRef,
+		HeadSHA: candidate.HeadSHA, Branch: id.BranchName(), PRNumber: 101,
+		EvidenceEligible: true,
+	}.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, row := range map[string]struct {
+		kind    string
+		payload []byte
+	}{
+		"foreign kind":      {publish.IntentKindPublication, valid},
+		"malformed payload": {publish.IntentKindOutcome, []byte(`{"identity":`)},
+	} {
+		st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+		if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+			_, _, err := tx.RecordInbox(ctx, publish.OutcomeKey(id), row.kind, row.payload)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, found, err := publish.LoadOutcome(ctx, st, candidate, testApprovedRecipes(), accept); err == nil || found {
+			t.Errorf("%s: found=%t err=%v, want a refusal", name, found, err)
+		}
+	}
+}

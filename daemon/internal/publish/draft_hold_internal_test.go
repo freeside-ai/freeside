@@ -67,7 +67,8 @@ type draftFakeGitHub struct {
 	// omitDraftField drops the REST "draft" field from every PR response, so
 	// the pointer-fail-closed guard at each decode site is exercised: an absent
 	// bit must never read as "not a draft" and report a hold released.
-	omitDraftField bool
+	omitDraftField     bool
+	patchReleasesDraft bool
 }
 
 func newDraftFake(t *testing.T) (*forge, *draftFakeGitHub, repoRef) {
@@ -177,6 +178,9 @@ func (g *draftFakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		pr.title, pr.body = body.Title, body.Body
+		if g.patchReleasesDraft {
+			pr.draft = false
+		}
 		_ = json.NewEncoder(w).Encode(g.prJSON(pr))
 
 	default:
@@ -619,4 +623,35 @@ func TestConvergePRDraftHold(t *testing.T) {
 			t.Error("unmanaged convergePR issued a draft mutation")
 		}
 	})
+}
+
+func TestConvergePRReadsTheDraftBitFromThePatchResponse(t *testing.T) {
+	t.Parallel()
+	id, err := DeriveIdentity(IdentityInput{
+		Repo:            "owner/name",
+		BaseRef:         "main",
+		SourceHeadSHA:   draftTestHeadSHA,
+		ArtifactDigests: []domain.Digest{domain.Digest("sha256:" + strings.Repeat("a", 64))},
+	})
+	if err != nil {
+		t.Fatalf("DeriveIdentity: %v", err)
+	}
+	c := Candidate{Repo: "owner/name", BaseRef: "main", HeadSHA: draftTestHeadSHA}
+	title := "Publication title"
+	body := "Prose paragraph.\n\n" + id.Marker()
+	f, g, repo := newDraftFake(t)
+	g.patchReleasesDraft = true
+	g.prs[205] = &draftFakePR{
+		number: 205, state: "open", title: "Stale title",
+		body:    "Stale prose.\n\n" + id.Marker(),
+		headRef: id.BranchName(), headSHA: draftTestHeadSHA, baseRef: "main",
+		draft: true, nodeID: "PR_node_205",
+	}
+	p := &Publisher{forge: f}
+	if _, _, err := p.convergePR(t.Context(), repo, id, c, title, body, managedDraft(false), false, 0, nil); err != nil {
+		t.Fatalf("convergePR: %v", err)
+	}
+	if g.sentGraphQL() {
+		t.Error("convergePR toggled draft from the stale listing although the patch response already reported it ready")
+	}
 }

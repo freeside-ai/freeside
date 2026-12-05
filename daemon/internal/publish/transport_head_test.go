@@ -2,6 +2,7 @@ package publish
 
 import (
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -557,5 +558,16 @@ func TestTruncatingBufferKeepsAPrefixWithoutFailing(t *testing.T) {
 	}
 	if got := b.buffer.String(); got != "abcde" || !b.truncated {
 		t.Errorf("buffer = %q, truncated = %v", got, b.truncated)
+	}
+}
+
+func TestTruncatingBufferBoundsIOCopy(t *testing.T) {
+	t.Parallel()
+	b := &truncatingBuffer{remaining: 5}
+	if _, err := io.Copy(b, struct{ io.Reader }{strings.NewReader("abcdefgh")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.buffer.String(); got != "abcde" || !b.truncated {
+		t.Errorf("buffer = %q, truncated = %v; io.Copy bypassed the bound", got, b.truncated)
 	}
 }

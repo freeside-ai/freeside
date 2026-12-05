@@ -68,10 +68,6 @@ type IssueCommentDispatcher struct {
 	notices  *proposalNotices
 }
 
-// NewIssueCommentDispatcher wires a dispatcher. tokens must mint the filing
-// permission set (issues: write, metadata: read), which covers issue
-// comments; auditor reads workflow files for the recheck. The dispatcher
-// holds no other credential.
 func NewIssueCommentDispatcher(
 	s *store.Store, tokens TokenSource, client *http.Client, baseURL string,
 	identity FollowUpFilingIdentitySource, auditor WorkflowAuditor, now func() time.Time,

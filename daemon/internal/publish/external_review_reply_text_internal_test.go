@@ -102,3 +102,17 @@ func TestIsExternalReviewConversationThread(t *testing.T) {
 		}
 	}
 }
+
+func TestExternalReviewReplyTextScreensAFixedOutcomesUnprintedReason(t *testing.T) {
+	t.Parallel()
+	binding := domain.ReadyItemPRBinding{Repo: "owner/repo", PRNumber: 7, HeadSHA: strings.Repeat("a", 40)}
+	d := domain.ExternalFindingDisposition{FindingID: "finding-1", Disposition: domain.ReviewDispositionFixed, Reason: "@codex review"}
+	if _, err := externalReviewReplyText(d, nil, externalReplyThread{root: 42}, binding, domain.IssueTextRulesetGitHubIssue1); err == nil {
+		t.Fatal("a fixed outcome replied over an unsafe recorded reason")
+	}
+	d.Reason = "Fixed at an earlier head."
+	body, err := externalReviewReplyText(d, nil, externalReplyThread{root: 42}, binding, domain.IssueTextRulesetGitHubIssue1)
+	if err != nil || strings.Contains(body, d.Reason) {
+		t.Fatalf("fixed reply = %q, %v, want a reply that omits the recorded reason", body, err)
+	}
+}

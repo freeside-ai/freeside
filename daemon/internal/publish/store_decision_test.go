@@ -12,6 +12,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
+	"github.com/freeside-ai/freeside/daemon/internal/publicationrecord"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
@@ -120,6 +121,7 @@ type executionChainOptions struct {
 	exportHead       *string
 	omitReservation  bool
 	attended         bool
+	productionID     bool
 }
 
 const testBackendConfigurationDigest = domain.Digest(
@@ -261,7 +263,11 @@ func seedExecutionPublicationChain(
 	if opts.reservationRunID == "" {
 		opts.reservationRunID = run.ID
 	}
-	reservation, err := publish.NewReservation("inv-0001", opts.reservationRunID)
+	reservationID := domain.InvocationID("inv-0001")
+	if opts.productionID {
+		reservationID = domain.ProductionPublicationInvocationID(opts.reservationRunID)
+	}
+	reservation, err := publish.NewReservation(reservationID, opts.reservationRunID)
 	if err != nil {
 		t.Fatalf("NewReservation: %v", err)
 	}
@@ -1397,4 +1403,316 @@ func TestPublishExecutionAuthenticatesFrozenAdmissionAndExport(t *testing.T) {
 		t.Fatalf("PublishExecution under raised current floor: %v", err)
 	}
 	assertDecisionRows(t, current, 1, 1)
+}
+
+func TestStorePublicationDecisionCommitsAuditWhenTheInvocationIsReserved(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	seedDecisionRecords(t, s)
+	candidate := testCandidate(t)
+	other, err := publish.NewReservation(candidate.InvocationID, "run-other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+		return publish.ClaimInvocation(t.Context(), tx, other)
+	}); err != nil {
+		t.Fatalf("ClaimInvocation: %v", err)
+	}
+	gh := newFakeGitHub(t)
+	p := storeBackedPublisher(t, s, gh, fixedWorkflowAuditor{audit: testWorkflowAudit(t)})
+
+	if _, err := p.Publish(t.Context(), candidate, testApprovedRecipes()); !errors.Is(err, publish.ErrInvocationReserved) {
+		t.Fatalf("Publish error = %v, want ErrInvocationReserved", err)
+	}
+	assertDecisionRows(t, s, 1, 0)
+	if writes := gh.writeRequests(); len(writes) != 0 {
+		t.Fatalf("reserved invocation reached forge writes: %v", writes)
+	}
+}
+
+func TestStorePublicationDecisionRecordsNothingWhenTheFreshAuditFails(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	seedDecisionRecords(t, s)
+	auditErr := errors.New("github audit unavailable")
+	gh := newFakeGitHub(t)
+	p := storeBackedPublisher(t, s, gh, fixedWorkflowAuditor{err: auditErr})
+
+	if _, err := p.Publish(t.Context(), testCandidate(t), testApprovedRecipes()); !errors.Is(err, auditErr) {
+		t.Fatalf("Publish error = %v, want %v", err, auditErr)
+	}
+	assertDecisionRows(t, s, 0, 0)
+	if writes := gh.writeRequests(); len(writes) != 0 {
+		t.Fatalf("failed audit reached forge writes: %v", writes)
+	}
+}
+
+func TestPublishExecutionRefusesAScopeDecisionTheStoreDidNotRecord(t *testing.T) {
+	t.Parallel()
+	head := testHeadSHA
+	s := newExecutionBoundStore(t, executionChainOptions{exportHead: &head})
+	seedDecisionRecords(t, s)
+	reservation := seedExecutionPublicationChain(
+		t, s, executionChainOptions{exportHead: &head},
+	)
+	gh := newFakeGitHub(t)
+	p := storeBackedPublisher(
+		t, s, gh, fixedWorkflowAuditor{audit: executionWorkflowAudit(t)},
+	)
+	candidate := testCandidate(t)
+	candidate.RunID = reservation.RunID
+	candidate.ScopeDecision = &domain.ScopeDecisionFacts{
+		Paths:         []string{"outside/file.go"},
+		DeclaredPaths: []string{"inside/"},
+		HeadSHA:       candidate.HeadSHA,
+		CommandID:     "command-forged",
+		Answer:        "proceed",
+		DecidedAt:     time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+	}
+	candidate.DispositionHistory = testDispositionHistory(t, s, candidate)
+
+	_, err := p.PublishExecution(t.Context(), publish.ExecutionCandidate{
+		Candidate: candidate, ProducingInvocationID: testProducingInvocationID,
+	}, testApprovedRecipes())
+	if !errors.Is(err, publish.ErrUnauthorizedPublication) || !strings.Contains(err.Error(), "scope decision differs from durable command") {
+		t.Fatalf("PublishExecution with an unrecorded scope decision = %v", err)
+	}
+	assertDecisionRows(t, s, 0, 0)
+	if requests := gh.requestLog(); len(requests) != 0 {
+		t.Fatalf("unrecorded scope decision reached forge: %v", requests)
+	}
+}
+
+func TestPublishSuccessorRefusesASuccessorTheStoreDidNotRecord(t *testing.T) {
+	t.Parallel()
+	head := testHeadSHA
+	s := newExecutionBoundStore(t, executionChainOptions{exportHead: &head})
+	seedDecisionRecords(t, s)
+	reservation := seedExecutionPublicationChain(
+		t, s, executionChainOptions{exportHead: &head},
+	)
+	gh := newFakeGitHub(t)
+	p := storeBackedPublisher(
+		t, s, gh, fixedWorkflowAuditor{audit: executionWorkflowAudit(t)},
+	)
+	candidate := testCandidate(t)
+	candidate.RunID = reservation.RunID
+	candidate.Branch = "freeside/forged-successor"
+	candidate.DispositionHistory = testDispositionHistory(t, s, candidate)
+	candidate.Successor = &publicationrecord.SuccessorTarget{
+		ItemID:   "item-forged",
+		Identity: domain.Digest("sha256:" + strings.Repeat("d", 64)),
+		HeadSHA:  testOtherSHA,
+		PRNumber: 7,
+		Branch:   candidate.Branch,
+	}
+
+	updated := false
+	_, err := p.PublishSuccessorAfterGateAndFinalize(t.Context(), publish.ExecutionCandidate{
+		Candidate: candidate, ProducingInvocationID: testProducingInvocationID,
+	}, testApprovedRecipes(), func(context.Context, publish.GatedUpdate) error {
+		updated = true
+		return nil
+	})
+	if !errors.Is(err, publish.ErrUnauthorizedPublication) || updated {
+		t.Fatalf("PublishSuccessorAfterGateAndFinalize with an unrecorded successor = %v", err)
+	}
+	assertDecisionRows(t, s, 0, 0)
+	if requests := gh.requestLog(); len(requests) != 0 {
+		t.Fatalf("unrecorded successor reached forge: %v", requests)
+	}
+}
+
+func TestPublishExecutionRefusesAFirstPublicationAHandoffConflictReplaced(t *testing.T) {
+	t.Parallel()
+	head := testHeadSHA
+	s := newExecutionBoundStoreAt(t, filepath.Join(t.TempDir(), "store.db"), executionChainOptions{exportHead: &head})
+	seedDecisionRecords(t, s)
+	reservation := seedExecutionPublicationChain(t, s, executionChainOptions{exportHead: &head, productionID: true})
+	gh := newFakeGitHub(t)
+	p := storeBackedPublisher(t, s, gh, fixedWorkflowAuditor{audit: executionWorkflowAudit(t)})
+	candidate := testCandidate(t)
+	candidate.RunID = reservation.RunID
+	candidate.InvocationID = domain.ProductionPublicationInvocationID(candidate.RunID)
+	sealMovedHandoff(t, s, &candidate, nil)
+	check := candidate.HandoffCheck
+	successor := domain.PublicationSuccessor{
+		Version: domain.PublicationHandoffConflictVersion, Origin: domain.PublicationSuccessorHandoffConflict,
+		RunID: candidate.RunID, PredecessorItemID: domain.ProductionReadyItemID(candidate.RunID),
+		PriorReviewInvocationID: "review-" + domain.InvocationID(candidate.RunID), ReviewRound: 2,
+		Reentry:              &domain.PublicationSuccessorReentry{BaseSHA: check.TipSHA, HeadSHA: check.HeadSHA},
+		HandoffConflictCause: domain.HandoffConflictTextual, FirstPublication: true,
+	}
+	if err := s.Write(t.Context(), func(tx *store.WriteTx) error {
+		return tx.RecordPublicationSuccessor(t.Context(), successor)
+	}); err != nil {
+		t.Fatalf("record handoff conflict successor: %v", err)
+	}
+	_, err := p.PublishExecution(t.Context(), publish.ExecutionCandidate{
+		Candidate: candidate, ProducingInvocationID: testProducingInvocationID,
+	}, testApprovedRecipes())
+	if !errors.Is(err, publish.ErrUnauthorizedPublication) || !strings.Contains(err.Error(), "was replaced by") {
+		t.Fatalf("PublishExecution error = %v, want the replaced first publication refused", err)
+	}
+	if requests := gh.requestLog(); len(requests) != 0 {
+		t.Fatalf("replaced publication reached forge: %v", requests)
+	}
+	key, err := reservation.Key()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Read(t.Context(), func(tx *store.ReadTx) error {
+		entry, err := tx.GetOutbox(t.Context(), key)
+		if err != nil {
+			return err
+		}
+		if entry.Kind != publish.IntentKindReservation {
+			t.Errorf("replaced publication committed a %q intent", entry.Kind)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPublishExecutionHandoffGateRefusesAMergeProofOfAnotherVerification(t *testing.T) {
+	t.Parallel()
+	otherRecipe := domain.Digest("sha256:" + strings.Repeat("9", 64))
+	for name, alter := range map[string]func(resolution *domain.RequirementResolution, recipe *domain.Digest, others []domain.RequirementResolution){
+		"another recipe": func(_ *domain.RequirementResolution, recipe *domain.Digest, _ []domain.RequirementResolution) {
+			*recipe = otherRecipe
+		},
+		"another resolution": func(resolution *domain.RequirementResolution, _ *domain.Digest, _ []domain.RequirementResolution) {
+			other, err := domain.NewRequirementResolution(domain.RequirementResolutionInput{
+				RequirementKey: resolution.RequirementKey, CheckClass: resolution.CheckClass,
+				Kind: resolution.Kind, Applicable: resolution.Applicable,
+				BaseDependent: resolution.BaseDependent, RequirementSetDigest: resolution.RequirementSetDigest,
+				FloorRegistryGeneration: resolution.FloorRegistryGeneration, ResolvedPolicyDigest: otherRecipe,
+			})
+			if err != nil {
+				panic(err)
+			}
+			*resolution = other
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			head := testHeadSHA
+			options := executionStoreOptions()
+			options.ApprovedRecipes[otherRecipe] = true
+			s := storetest.Open(t, filepath.Join(t.TempDir(), "store.db"), options)
+			seedDecisionRecords(t, s)
+			reservation := seedExecutionPublicationChain(t, s, executionChainOptions{exportHead: &head})
+			audit := executionWorkflowAudit(t)
+			gh := newFakeGitHub(t)
+			p := storeBackedPublisher(t, s, gh, fixedWorkflowAuditor{audit: audit})
+			candidate := testCandidate(t)
+			candidate.RunID = reservation.RunID
+			candidate.DispositionHistory = testDispositionHistory(t, s, candidate)
+			resolutions := testProductionResolutions(t, s, candidate.RunID)
+			var resolution domain.RequirementResolution
+			for _, r := range resolutions {
+				if r.CheckClass == domain.CheckClassCleanVerification {
+					resolution = r
+				}
+			}
+			recipe := *candidate.RecipeDigest
+			alter(&resolution, &recipe, resolutions)
+			check := domain.HandoffCheck{
+				RunID: candidate.RunID, PublicationID: candidate.InvocationID,
+				HeadSHA: candidate.HeadSHA, TipSHA: testOtherSHA,
+			}
+			if err := s.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+				auth, err := tx.GetCandidateAuthorization(t.Context(), *candidate.AuthorizationID)
+				if err != nil {
+					return err
+				}
+				check.EvidenceBaseSHA = auth.BaseSHA
+				if check.WorkflowAuditID, err = recordRunHandoffAudit(t, tx, candidate.RunID, check.TipSHA); err != nil {
+					return err
+				}
+				if err := tx.SealHandoffTip(t.Context(), check, fixtureTime); err != nil {
+					return err
+				}
+				profile, err := tx.LatestTrustProfile(t.Context(), candidate.Repo)
+				if err != nil {
+					return err
+				}
+				if err := tx.RecordRequirementResolution(t.Context(), resolution); err != nil {
+					return err
+				}
+				proof, err := domain.NewProspectiveMergeCheckProof(resolution, domain.ProspectiveMergeIdentity{
+					BaseSHA: check.TipSHA, HeadSHA: check.HeadSHA, MergeSHA: testMergeSHA,
+				}, domain.BaseRevision{
+					Repo: candidate.Repo, RepositoryID: profile.RepositoryID,
+					BaseRef: candidate.BaseRef, BaseSHA: check.TipSHA,
+				}, recipe)
+				if err != nil {
+					return err
+				}
+				if err := tx.RecordCheckProof(t.Context(), proof); err != nil {
+					return err
+				}
+				check.Merge = &domain.HandoffMerge{MergeSHA: testMergeSHA, VerificationProofDigest: proof.Digest}
+				return tx.ProveHandoffMerge(t.Context(), check.RunID, check.PublicationID, *check.Merge, fixtureTime)
+			}); err != nil {
+				t.Fatalf("seal moved handoff: %v", err)
+			}
+			candidate.BaseSHA = check.TipSHA
+			candidate.HandoffCheck = &check
+			_, err := p.PublishExecution(t.Context(), publish.ExecutionCandidate{
+				Candidate: candidate, ProducingInvocationID: testProducingInvocationID,
+			}, testApprovedRecipes())
+			if !errors.Is(err, publish.ErrHandoffCheckUnsatisfied) {
+				t.Fatalf("PublishExecution error = %v, want ErrHandoffCheckUnsatisfied", err)
+			}
+			if requests := gh.requestLog(); len(requests) != 0 {
+				t.Fatalf("refused handoff reached forge: %v", requests)
+			}
+		})
+	}
+}
+
+func TestConvergeOutcomeRefusesAnExecutionRepairFromAnotherRun(t *testing.T) {
+	t.Parallel()
+	matchingHead := testHeadSHA
+	source := executionChainOptions{exportHead: &matchingHead}
+	s := newExecutionBoundStore(t, source)
+	seedDecisionRecords(t, s)
+	reservation := seedExecutionPublicationChain(t, s, source)
+	gh := newFakeGitHub(t)
+	p := storeBackedPublisher(t, s, gh, fixedWorkflowAuditor{audit: executionWorkflowAudit(t)})
+	candidate := testCandidate(t)
+	candidate.RunID = reservation.RunID
+	withTestHandoff(t, s, &candidate)
+	result, err := p.PublishExecution(t.Context(), publish.ExecutionCandidate{
+		Candidate: candidate, ProducingInvocationID: testProducingInvocationID,
+	}, testApprovedRecipes())
+	if err != nil {
+		t.Fatalf("PublishExecution: %v", err)
+	}
+	outcome := fixtureOutcome()
+	outcome.Branch, outcome.PRNumber = result.Branch, result.PRNumber
+	if err := p.ConvergeOutcome(t.Context(), candidate, testApprovedRecipes(), result.Identity, outcome); err != nil {
+		t.Fatalf("ConvergeOutcome of the publishing run: %v", err)
+	}
+	moved := testCandidate(t)
+	moved.RunID = "run-other"
+	withTestHandoff(t, s, &moved)
+	gh.prs[0].Body = result.Identity.Marker()
+	writes := len(gh.writeRequests())
+	err = p.ConvergeOutcome(t.Context(), moved, testApprovedRecipes(), result.Identity, outcome)
+	if !errors.Is(err, publish.ErrPublicationConflict) {
+		t.Fatalf("repair from another run error = %v, want publication conflict", err)
+	}
+	if after := gh.writeRequests(); len(after) != writes {
+		t.Fatalf("repair from another run wrote to the forge: %v", after[writes:])
+	}
+	if err := p.ConvergeOutcome(t.Context(), candidate, testApprovedRecipes(), result.Identity, outcome); err != nil {
+		t.Fatalf("repair by the publishing run: %v", err)
+	}
+	if after := gh.writeRequests(); len(after) != writes+1 {
+		t.Fatalf("repair by the publishing run writes = %v, want one", after[writes:])
+	}
 }

@@ -2,10 +2,14 @@ package publish
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
@@ -458,5 +462,53 @@ func TestCurrentDispositionLineageExcludesSupersededAuthorityOnly(t *testing.T) 
 		readiness:    domain.ReadinessVerdict{Class: domain.ReadinessReadyClean, EvaluationSetDigest: dispositionDigestC},
 	}, nil); err == nil {
 		t.Fatal("current-authority finding without a disposition was silently filtered")
+	}
+}
+
+func TestCurrentDispositionLineageKeepsRemediationRoundsUnderTheLatestAuthority(t *testing.T) {
+	t.Parallel()
+	review := func(round int, base string, configuration, instruction domain.Digest, head string) domain.ReviewRecord {
+		return domain.ReviewRecord{
+			InvocationID: domain.InvocationID(fmt.Sprintf("review-%d", round)), Round: round,
+			BaseSHA: base, ConfigurationDigest: configuration, InstructionDigest: instruction, HeadSHA: head,
+		}
+	}
+	reviews := []domain.ReviewRecord{
+		review(1, "old-base", dispositionDigestA, dispositionDigestB, "head-1"),
+		review(2, "base", dispositionDigestC, dispositionDigestB, "head-1"),
+		review(3, "base", dispositionDigestA, dispositionDigestB, "head-1"),
+		review(4, "base", dispositionDigestA, dispositionDigestB, "head-2"),
+	}
+	var dispositions []domain.ReviewDispositionRecord
+	for round := 1; round <= 4; round++ {
+		dispositions = append(dispositions, domain.ReviewDispositionRecord{Round: round})
+	}
+	gotReviews, gotDispositions := currentDispositionLineage(reviews, dispositions)
+	var rounds []int
+	for _, review := range gotReviews {
+		rounds = append(rounds, review.Round)
+	}
+	for _, disposition := range gotDispositions {
+		rounds = append(rounds, disposition.Round)
+	}
+	if !slices.Equal(rounds, []int{3, 4, 3, 4}) {
+		t.Fatalf("current lineage rounds (reviews then dispositions) = %v, want [3 4 3 4]", rounds)
+	}
+}
+
+func TestBoundedClaimCutsAtARuneAndNamesTheWholeValuesDigest(t *testing.T) {
+	t.Parallel()
+	for _, value := range []string{strings.Repeat("é", 500), "a" + strings.Repeat("é", 500)} {
+		got := boundedClaim(value, 200)
+		suffix := "</code> (truncated; content digest <code>" + string(contentaddr.Sum([]byte(value))) + "</code>)"
+		if len(got) > 200 || !utf8.ValidString(got) || !strings.HasPrefix(got, "<code>") || !strings.HasSuffix(got, suffix) {
+			t.Fatalf("boundedClaim = %q (%d bytes), want a valid prefix of at most 200 bytes ending %q", got, len(got), suffix)
+		}
+	}
+	if got := boundedDispositionClaim(strings.Repeat("x", 2*maxRenderedDispositionClaimBytes)); len(got) > maxRenderedDispositionClaimBytes {
+		t.Fatalf("bounded disposition claim is %d bytes, over %d", len(got), maxRenderedDispositionClaimBytes)
+	}
+	if got := boundedClaim("short", 200); got != "<code>short</code>" {
+		t.Fatalf("boundedClaim of a short value = %q, want it whole", got)
 	}
 }

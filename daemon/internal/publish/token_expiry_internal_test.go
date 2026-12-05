@@ -74,3 +74,15 @@ func TestCheckInstallationTokenExpiry(t *testing.T) {
 		})
 	}
 }
+
+func TestInstallationTokenBoundIsOneHourPlusTheJWTLifetime(t *testing.T) {
+	t.Parallel()
+	bound := expiryNow.Add(time.Hour + jwtLifetime)
+	if _, err := checkInstallationTokenExpiry(Secret(bound.Format(time.RFC3339Nano)), expiryNow); err != nil {
+		t.Errorf("expiry one hour plus the JWT lifetime away refused: %v", err)
+	}
+	past := bound.Add(time.Nanosecond).Format(time.RFC3339Nano)
+	if _, err := checkInstallationTokenExpiry(Secret(past), expiryNow); !errors.Is(err, ErrTokenExpiry) {
+		t.Errorf("expiry past one hour plus the JWT lifetime = %v, want ErrTokenExpiry", err)
+	}
+}

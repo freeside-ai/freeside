@@ -912,3 +912,129 @@ func TestInstallationJanitorPublishesListingAsDiagnosticOnly(t *testing.T) {
 		t.Fatalf("listing for an unknown registration = %+v", got)
 	}
 }
+
+func TestObservedInstallationsReadEmptyGrantsAsAnEmptyList(t *testing.T) {
+	t.Parallel()
+	ks := publicJanitorKeystore(t)
+	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if handleExactGrant(w, r) {
+			return
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/app/installations":
+			_, _ = io.WriteString(w, `[{"id":701,"app_id":501,"target_id":101,"repository_selection":"selected","account":{"login":"operator","id":101}}]`)
+		case r.Method == http.MethodPut && r.URL.Path == "/app/installations/701/suspended",
+			r.Method == http.MethodDelete && r.URL.Path == "/app/installations/701":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	})))
+	defer srv.Close()
+
+	janitor := newJanitor(t, ks, srv, publicAuthority(publish.TrustedInstallation{
+		RegistrationID: 501,
+		InstallationID: 701,
+		Account:        "operator",
+		AccountID:      101,
+		RepositoryIDs:  []int64{fixtureRepositoryID},
+	}), &removalRecorder{}, 10)
+	if err := janitor.RunScheduledPass(context.Background()); err != nil {
+		t.Fatalf("RunScheduledPass: %v", err)
+	}
+	got := janitor.ObservedInstallations(501)
+	if len(got) != 1 || got[0].RepositoryIDs == nil || len(got[0].RepositoryIDs) != 0 {
+		t.Fatalf("listing = %+v, want installation 701 with an empty, non-nil grant set", got)
+	}
+}
+
+func TestRunScheduledPassAndRunCycleRefuseWhileRunIsActive(t *testing.T) {
+	t.Parallel()
+	ks := publicJanitorKeystore(t)
+	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if handleExactGrant(w, r, fixtureRepositoryID) {
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/app/installations" {
+			_, _ = io.WriteString(w, `[{"id":701,"app_id":501,"target_id":101,"repository_selection":"selected","account":{"login":"operator","id":101}}]`)
+			return
+		}
+		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+	})))
+	defer srv.Close()
+
+	janitor := newJanitor(t, ks, srv, publicAuthority(publish.TrustedInstallation{
+		RegistrationID: 501,
+		InstallationID: 701,
+		Account:        "operator",
+		AccountID:      101,
+		RepositoryIDs:  []int64{fixtureRepositoryID},
+	}), &removalRecorder{}, 10)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- janitor.Run(ctx, time.Hour) }()
+	awaitActive(t, janitor, 501)
+
+	if err := janitor.RunScheduledPass(context.Background()); err == nil {
+		t.Error("RunScheduledPass ran while the always-on loop was active")
+	}
+	if _, err := janitor.RunCycle(context.Background()); err == nil {
+		t.Error("RunCycle ran while the always-on loop was active")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run shutdown: %v", err)
+	}
+}
+
+func TestRunCycleActivatesNoGateAndPublishesNoDiagnostics(t *testing.T) {
+	t.Parallel()
+	ks := publicJanitorKeystore(t)
+	var mu sync.Mutex
+	failListing := false
+	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if handleExactGrant(w, r, fixtureRepositoryID) {
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/app/installations" {
+			mu.Lock()
+			fail := failListing
+			mu.Unlock()
+			if fail {
+				http.Error(w, "server error", http.StatusInternalServerError)
+				return
+			}
+			_, _ = io.WriteString(w, `[{"id":701,"app_id":501,"target_id":101,"repository_selection":"selected","account":{"login":"operator","id":101}}]`)
+			return
+		}
+		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+	})))
+	defer srv.Close()
+
+	janitor := newJanitor(t, ks, srv, publicAuthority(publish.TrustedInstallation{
+		RegistrationID: 501,
+		InstallationID: 701,
+		Account:        "operator",
+		AccountID:      101,
+		RepositoryIDs:  []int64{fixtureRepositoryID},
+	}), &removalRecorder{}, 10)
+	if _, err := janitor.RunCycle(context.Background()); err != nil {
+		t.Fatalf("clean RunCycle: %v", err)
+	}
+	if janitor.ActiveFor(501) || janitor.AllowsRepository(501, 701, fixtureRepositoryID) {
+		t.Fatal("a one-off RunCycle activated the runtime gate")
+	}
+	if got := janitor.ObservedInstallations(501); len(got) != 0 {
+		t.Fatalf("a one-off RunCycle published its listing: %+v", got)
+	}
+
+	mu.Lock()
+	failListing = true
+	mu.Unlock()
+	if _, err := janitor.RunCycle(context.Background()); err == nil {
+		t.Fatal("RunCycle hid a registration failure")
+	}
+	if got := janitor.RegistrationFaults(); len(got) != 0 {
+		t.Fatalf("a one-off RunCycle published faults: %+v", got)
+	}
+}

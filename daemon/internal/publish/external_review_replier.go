@@ -215,7 +215,6 @@ type ExternalReviewReplier struct {
 	retryAfter  map[string]time.Time
 }
 
-// NewExternalReviewReplier uses the publish token's pull_requests permission.
 func NewExternalReviewReplier(s *store.Store, tokens TokenSource, client *http.Client, baseURL string, identity FollowUpFilingIdentitySource, now func() time.Time) (*ExternalReviewReplier, error) {
 	if s == nil || tokens == nil || client == nil || strings.TrimSpace(baseURL) == "" || identity == nil || now == nil {
 		return nil, errors.New("review replier: nil or empty dependency")

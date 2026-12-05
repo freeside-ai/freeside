@@ -304,3 +304,117 @@ func TestClaimInvocationRefusesAnotherOwner(t *testing.T) {
 		t.Fatalf("reservation = %+v, want the first claimant %+v", held, first)
 	}
 }
+
+func TestReservationEncodeRefusesAnIncompleteClaim(t *testing.T) {
+	t.Parallel()
+	valid := fixtureReservation(t)
+	cases := map[string]publish.Reservation{
+		"empty run id":        {Version: valid.Version, InvocationID: valid.InvocationID},
+		"empty invocation id": {Version: valid.Version, RunID: valid.RunID},
+		"unknown version":     {Version: "freeside-publication-reservation/v2", InvocationID: valid.InvocationID, RunID: valid.RunID},
+	}
+	for name, r := range cases {
+		if _, err := r.Encode(); err == nil {
+			t.Errorf("%s: Encode accepted an incomplete reservation, want error", name)
+		}
+	}
+}
+
+func TestBackupPayloadDigestsBindTheRowToItsKey(t *testing.T) {
+	t.Parallel()
+	claim := fixtureReservation(t)
+	key := reservationKey(t, claim)
+	reservationPayload, err := claim.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	intentPayload, err := fixtureIntent().Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reservation := store.QueueEntry{IdempotencyKey: key, Kind: publish.IntentKindReservation, Payload: reservationPayload}
+	intent := store.QueueEntry{IdempotencyKey: key, Kind: publish.IntentKindPublication, Payload: intentPayload, PayloadVersion: publish.IntentFormatCurrent}
+
+	if digests, err := publish.ReservationBackupPayloadDigests(reservation); err != nil || digests != nil {
+		t.Fatalf("reservation row = %v, %v; want no digests and no error", digests, err)
+	}
+	if digests, err := publish.PublicationBackupPayloadDigests(intent); err != nil || digests != nil {
+		t.Fatalf("publication row = %v, %v; want no digests and no error", digests, err)
+	}
+
+	cases := map[string]struct {
+		check func(store.QueueEntry) ([]domain.Digest, error)
+		entry store.QueueEntry
+	}{
+		"reservation under another kind": {publish.ReservationBackupPayloadDigests, func() store.QueueEntry { e := reservation; e.Kind = publish.IntentKindPublication; return e }()},
+		"reservation under another key":  {publish.ReservationBackupPayloadDigests, func() store.QueueEntry { e := reservation; e.IdempotencyKey = "other-key"; return e }()},
+		"publication under another kind": {publish.PublicationBackupPayloadDigests, func() store.QueueEntry { e := intent; e.Kind = publish.IntentKindReservation; return e }()},
+		"publication under another key":  {publish.PublicationBackupPayloadDigests, func() store.QueueEntry { e := intent; e.IdempotencyKey = "other-key"; return e }()},
+	}
+	for name, tc := range cases {
+		if _, err := tc.check(tc.entry); !errors.Is(err, domain.ErrParentKeyMismatch) {
+			t.Errorf("%s: error = %v, want ErrParentKeyMismatch", name, err)
+		}
+	}
+}
+
+type fixedOutboxRow struct {
+	entry    store.QueueEntry
+	getErr   error
+	inserted store.QueueEntry
+}
+
+func (f fixedOutboxRow) GetOutbox(context.Context, string) (store.QueueEntry, error) {
+	return f.entry, f.getErr
+}
+
+func (f fixedOutboxRow) EnqueueOutbox(context.Context, string, string, []byte) (store.QueueEntry, bool, error) {
+	return f.inserted, true, nil
+}
+
+func TestClassifyInvocationRefusesARowReadBackUnderAnotherKey(t *testing.T) {
+	t.Parallel()
+	claim := fixtureReservation(t)
+	payload, err := claim.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := fixedOutboxRow{entry: store.QueueEntry{IdempotencyKey: "other-key", Kind: publish.IntentKindReservation, Payload: payload}}
+	if err := publish.CheckInvocationAvailable(context.Background(), reader, claim); !errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Fatalf("error = %v, want ErrParentKeyMismatch", err)
+	}
+}
+
+func TestCheckInvocationAvailableRefusesAQuarantinedRow(t *testing.T) {
+	t.Parallel()
+	claim := fixtureReservation(t)
+	payload, err := claim.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := fixedOutboxRow{entry: store.QueueEntry{IdempotencyKey: reservationKey(t, claim), Kind: publish.IntentKindReservation, Payload: payload, Status: "quarantined"}}
+	if err := publish.CheckInvocationAvailable(context.Background(), reader, claim); !errors.Is(err, publish.ErrUnauthorizedPublication) {
+		t.Fatalf("error = %v, want ErrUnauthorizedPublication", err)
+	}
+}
+
+func TestClaimInvocationRefusesAnInsertThatReturnedAnotherRow(t *testing.T) {
+	t.Parallel()
+	claim := fixtureReservation(t)
+	payload, err := claim.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := reservationKey(t, claim)
+	cases := map[string]store.QueueEntry{
+		"another kind":    {IdempotencyKey: key, Kind: "engine.something_else", Payload: payload},
+		"another key":     {IdempotencyKey: "other-key", Kind: publish.IntentKindReservation, Payload: payload},
+		"another payload": {IdempotencyKey: key, Kind: publish.IntentKindReservation, Payload: []byte(`{}`)},
+	}
+	for name, inserted := range cases {
+		tx := fixedOutboxRow{getErr: store.ErrNotFound, inserted: inserted}
+		if err := publish.ClaimInvocation(context.Background(), tx, claim); !errors.Is(err, publish.ErrInvocationReserved) {
+			t.Errorf("%s: error = %v, want ErrInvocationReserved", name, err)
+		}
+	}
+}

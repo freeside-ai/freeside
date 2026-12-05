@@ -2949,3 +2949,40 @@ func seedRepairIntent(t *testing.T, st *store.Store, candidate publish.Candidate
 		t.Fatal(err)
 	}
 }
+
+func TestPublishRefusesAuthorizationForAnotherRepository(t *testing.T) {
+	t.Parallel()
+	gh := newFakeGitHub(t)
+	ledger := newMemoryLedger()
+	in := authorizingInput(t)
+	in.Repo = "freeside-ai/other-repo"
+	auth := newAuthorization(t, in)
+	c := testCandidate(t)
+	id := auth.ID
+	c.AuthorizationID = &id
+	p := newTestPublisherFull(t, gh, ledger, conformantTrust(t), memoryAuthorizationSource{
+		auths: map[domain.Digest]domain.CandidateAuthorization{id: auth},
+	})
+	if _, err := p.Publish(context.Background(), c, testApprovedRecipes()); !errors.Is(err, publish.ErrUnauthorizedPublication) {
+		t.Fatalf("err = %v, want ErrUnauthorizedPublication", err)
+	}
+	if len(ledger.keys) != 0 || len(gh.requestLog()) != 0 {
+		t.Error("authorization for another repository left an effect")
+	}
+}
+
+func TestPublishRefusesAnInvalidCurrentTrustProfile(t *testing.T) {
+	t.Parallel()
+	gh := newFakeGitHub(t)
+	ledger := newMemoryLedger()
+	profile := testTrustProfile(t)
+	profile.CommitPlan = "bogus"
+	audit := testWorkflowAudit(t)
+	p := newTestPublisherWithTrust(t, gh, ledger, memoryTrustSource{profile: &profile, audit: &audit})
+	if _, err := p.Publish(context.Background(), testCandidate(t), testApprovedRecipes()); !errors.Is(err, domain.ErrInvalidCommitPlanMode) {
+		t.Fatalf("err = %v, want ErrInvalidCommitPlanMode", err)
+	}
+	if len(ledger.keys) != 0 || len(gh.requestLog()) != 0 {
+		t.Error("invalid current trust profile left an effect")
+	}
+}

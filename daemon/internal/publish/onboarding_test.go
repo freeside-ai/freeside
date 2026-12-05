@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
@@ -1004,4 +1005,170 @@ func assertFinding(t *testing.T, findings []publish.CredentialFinding, want publ
 		}
 	}
 	t.Fatalf("findings = %+v, want code %q", findings, want)
+}
+
+func TestCredentialOnboardingStepsCarryOnlyTheirOwnFields(t *testing.T) {
+	t.Parallel()
+	ks := newTestKeystore(t)
+	onboarder, forge, _ := newTestOnboarder(t, ks, activeJanitorStatus{})
+	request := publish.CredentialRequest{
+		Operator: "freeside-ai", OperatorID: testOwnerID,
+		RepositoryOwner: "repo-org",
+		Manifest:        publish.Manifest{URL: "https://freeside.example"},
+	}
+	steps := map[publish.CredentialStepKind]publish.CredentialStep{}
+	next := func() {
+		t.Helper()
+		step, err := onboarder.Next(context.Background(), request)
+		if err != nil {
+			t.Fatalf("Next: %v", err)
+		}
+		steps[step.Kind] = step
+	}
+	next()
+	registration := publicFixtureRegistration()
+	request.Registration = &registration
+	next()
+	if _, err := onboarder.ImportKey(context.Background(), registration, bytes.NewReader(fixtureKeyPEM(t))); err != nil {
+		t.Fatalf("ImportKey: %v", err)
+	}
+	next()
+	forge.setInstalled(true)
+	next()
+	for _, kind := range []publish.CredentialStepKind{
+		publish.CredentialStepRegister, publish.CredentialStepKey,
+		publish.CredentialStepInstall, publish.CredentialStepReady,
+	} {
+		step, ok := steps[kind]
+		if !ok {
+			t.Errorf("flow never reached %q", kind)
+			continue
+		}
+		if (step.ManifestFields != nil) != (kind == publish.CredentialStepRegister) {
+			t.Errorf("%q manifest fields = %v", kind, step.ManifestFields)
+		}
+		if (step.URL != "") != (kind == publish.CredentialStepKey || kind == publish.CredentialStepInstall) {
+			t.Errorf("%q URL = %q", kind, step.URL)
+		}
+		if (step.Binding != nil) != (kind == publish.CredentialStepReady) {
+			t.Errorf("%q binding = %+v", kind, step.Binding)
+		}
+	}
+}
+
+func TestCredentialOnboardingKeySettingsURLRefusesAPrivateRegistration(t *testing.T) {
+	t.Parallel()
+	onboarder, _, _ := newTestOnboarder(t, newTestKeystore(t), activeJanitorStatus{})
+	registration := publicFixtureRegistration()
+	registration.Visibility = publish.AppVisibilityPrivate
+	if url, err := onboarder.KeySettingsURL(registration); err == nil {
+		t.Fatalf("KeySettingsURL for a private registration = %q, want refusal", url)
+	}
+}
+
+func TestCredentialOnboardingWaitForInstallationObservesOnlyTransientAbsence(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ks := newTestKeystore(t)
+		if err := ks.SaveApp(publicFixtureCredentials(t)); err != nil {
+			t.Fatal(err)
+		}
+		onboarder := publish.NewCredentialOnboarder(
+			ks, http.DefaultClient, "https://api.github.example", "https://github.example",
+			fixedNow, inactiveJanitorStatus{},
+		)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		start := time.Now()
+		if _, err := onboarder.WaitForInstallation(ctx, fixtureAppID, "repo-org", time.Second); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("wait through inactive coverage = %v, want the context deadline", err)
+		}
+		if waited := time.Since(start); waited != time.Minute {
+			t.Errorf("waited %v, want the whole context lifetime", waited)
+		}
+		ctx, cancel = context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		start = time.Now()
+		if _, err := onboarder.WaitForInstallation(ctx, fixtureAppID+1, "repo-org", time.Second); !errors.Is(err, publish.ErrNoAppRegistration) {
+			t.Fatalf("wait for an unknown registration = %v, want ErrNoAppRegistration", err)
+		}
+		if waited := time.Since(start); waited != 0 {
+			t.Errorf("unknown registration waited %v, want an immediate refusal", waited)
+		}
+	})
+}
+
+func TestCredentialDoctorNamesAKeyOnlyForKeyReuse(t *testing.T) {
+	t.Parallel()
+	ks := newTestKeystore(t)
+	if err := ks.SaveApp(publicFixtureCredentials(t)); err != nil {
+		t.Fatal(err)
+	}
+	second := publish.AppCredentials{
+		Owner: "second-owner", OwnerID: testOwnerID + 1,
+		Visibility: publish.AppVisibilityPublic,
+		AppID:      fixtureAppID + 1, Name: "second-app", Slug: "second-app",
+		ClientID: "Iv1.second", Key: fixtureKey(t),
+	}
+	if err := ks.SaveApp(second); err != nil {
+		t.Fatal(err)
+	}
+	apps, err := ks.ListApps()
+	if err != nil || len(apps) != 2 || apps[0].KeyID == "" {
+		t.Fatalf("ListApps = %d apps, %v", len(apps), err)
+	}
+	onboarder, forge, _ := newTestOnboarder(t, ks, activeJanitorStatus{})
+	forge.setAuthenticate(true)
+	findings, err := publish.NewCredentialDoctor(onboarder, nil).Check(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertFinding(t, findings, publish.CredentialFindingReusedMachineKey)
+	for _, finding := range findings {
+		if finding.Code == publish.CredentialFindingReusedMachineKey && finding.KeyID != apps[0].KeyID {
+			t.Errorf("reuse finding KeyID = %q, want the shared fingerprint %q", finding.KeyID, apps[0].KeyID)
+		}
+	}
+	single := newTestKeystore(t)
+	if err := single.SaveApp(publicFixtureCredentials(t)); err != nil {
+		t.Fatal(err)
+	}
+	onboarder, forge, _ = newTestOnboarder(t, single, activeJanitorStatus{})
+	forge.setAuthenticate(true)
+	findings, err = publish.NewCredentialDoctor(onboarder, nil).Check(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertFinding(t, findings, publish.CredentialFindingJanitorInactive)
+	for _, finding := range findings {
+		if finding.KeyID != "" {
+			t.Errorf("%s finding carries KeyID %q", finding.Code, finding.KeyID)
+		}
+	}
+}
+
+func TestCredentialDoctorReportsAnUnreachableForgeAsAnError(t *testing.T) {
+	t.Parallel()
+	ks := newTestKeystore(t)
+	if err := ks.SaveApp(publicFixtureCredentials(t)); err != nil {
+		t.Fatal(err)
+	}
+	onboarder, _, srv := newTestOnboarder(t, ks, activeJanitorStatus{})
+	srv.Close()
+	findings, err := publish.NewCredentialDoctor(onboarder, activeJanitorStatus{}).Check(context.Background(), nil)
+	if err == nil {
+		t.Fatalf("unreachable forge = findings %+v and no error", findings)
+	}
+}
+
+func TestCredentialOnboardingRefusesToInferAmongSeveralRegistrations(t *testing.T) {
+	t.Parallel()
+	ks := twoRegistrationKeystore(t)
+	onboarder, _, _ := newTestOnboarder(t, ks, activeJanitorStatus{})
+	_, err := onboarder.Next(context.Background(), publish.CredentialRequest{
+		Operator: "operator", OperatorID: 101, RepositoryOwner: "repo-org",
+	})
+	if !errors.Is(err, publish.ErrAmbiguousAppRegistration) {
+		t.Fatalf("Next = %v, want ErrAmbiguousAppRegistration", err)
+	}
 }

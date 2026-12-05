@@ -3,12 +3,16 @@ package publish
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
@@ -322,5 +326,91 @@ func TestValidateCommitSHA(t *testing.T) {
 		if err := ValidateCommitSHA(sha); err == nil {
 			t.Errorf("ValidateCommitSHA(%q) accepted", sha)
 		}
+	}
+}
+
+func TestAuthorizePublisherBindsOnePublisherToOneTransport(t *testing.T) {
+	t.Parallel()
+	first, second := &Transport{}, &Transport{}
+	if err := first.AuthorizePublisher(nil); err == nil {
+		t.Error("AuthorizePublisher(nil) claimed the authority")
+	}
+	p := &Publisher{}
+	if err := first.AuthorizePublisher(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.AuthorizePublisher(p); !errors.Is(err, ErrTransportAuthorityClaimed) {
+		t.Errorf("a second transport claimed a bound publisher: %v", err)
+	}
+	if second.publisher != nil || p.transport != first {
+		t.Error("the refused claim rebound the publisher")
+	}
+}
+
+func TestWithoutGitIndexFileDropsEveryIndexEntry(t *testing.T) {
+	t.Parallel()
+	env := []string{"PATH=/bin", "GIT_INDEX_FILE=/scratch/index", "GIT_DIR=/repo/.git", "GIT_INDEX_FILE=/other/index"}
+	want := []string{"PATH=/bin", "GIT_DIR=/repo/.git"}
+	if got := withoutGitIndexFile(env); !slices.Equal(got, want) {
+		t.Errorf("withoutGitIndexFile = %q, want %q", got, want)
+	}
+}
+
+func TestPushHeadReobservesOnceAfterALostLease(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		reobserveFails bool
+		conflict       bool
+	}{
+		"foreign state conflicts":             {conflict: true},
+		"failed re-observation is no verdict": {reobserveFails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			remote := newLocalRemote(t)
+			co, err := remote.transport.FetchBase(t.Context(), remote.repo, "main", remote.baseSHA, checkoutDir(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			head := candidateHead(t, co)
+			gated := testGatedHead(t, remote.transport, testIdentityInput(remote.repo, head))
+			racer := remote.baseSHA
+			reobserve := ":"
+			if tc.reobserveFails {
+				reobserve = "exit 128"
+			}
+			real, err := exec.LookPath("git")
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := filepath.Join(t.TempDir(), "calls")
+			script := "#!/bin/sh\nlog='" + calls + "'\nfor a in \"$@\"; do case \"$a\" in\n" +
+				"push) echo push >> \"$log\"; if [ ! -e \"$log.raced\" ]; then : > \"$log.raced\"; '" + real +
+				"' --git-dir='" + remote.bare + "' update-ref 'refs/heads/" + gated.Branch() + "' " + racer + " || exit 99; fi; break;;\n" +
+				"ls-remote) echo ls-remote >> \"$log\"; if [ -e \"$log.raced\" ]; then " + reobserve + "; fi; break;;\n" +
+				"esac; done\nexec '" + real + "' \"$@\"\n"
+			wrapper := filepath.Join(t.TempDir(), "git")
+			execfixture.Write(t, wrapper, []byte(script), 0o700)
+			remote.transport.gitPath = wrapper
+
+			res, err := remote.transport.PushHead(t.Context(), co, gated)
+			if tc.conflict {
+				if !errors.Is(err, ErrPublicationConflict) {
+					t.Errorf("PushHead = %+v, %v; want %v", res, err, ErrPublicationConflict)
+				}
+			} else if err == nil || errors.Is(err, ErrPublicationConflict) {
+				t.Errorf("PushHead = %+v, %v; want a transport failure, not a conflict", res, err)
+			}
+			if got := gitOut(t, remote.bare, "rev-parse", "refs/heads/"+gated.Branch()); got != racer {
+				t.Errorf("branch = %s, want the racer's %s", got, racer)
+			}
+			log, err := os.ReadFile(calls) //nolint:gosec // test-owned call log
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := "ls-remote\npush\nls-remote\n"; string(log) != want {
+				t.Errorf("git calls = %q, want one push and one re-observation %q", log, want)
+			}
+		})
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -519,5 +520,94 @@ func TestStoreRecorderFailsClosed(t *testing.T) {
 	m := newCoveredMinter(ks, srv.Client(), srv.URL, rec, conformantTrust(t), fixedNow)
 	if _, err := m.MintInstallationToken(context.Background(), testTrustRepo); err == nil {
 		t.Error("mint succeeded with an unwritable audit store, want error")
+	}
+}
+
+func TestNewMinterRefusesPublicationMintWithoutAJanitor(t *testing.T) {
+	t.Parallel()
+	requests := 0
+	client := &http.Client{Transport: cleanupTransportFunc(func(*http.Request) (*http.Response, error) {
+		requests++
+		return nil, errors.New("request should not be sent")
+	})}
+	rec := &captureRecorder{}
+	m := publish.NewMinter(newRegisteredKeystore(t), client, "https://api.github.test", rec, conformantTrust(t), fixedNow)
+	if _, err := m.MintInstallationToken(context.Background(), testTrustRepo); !errors.Is(err, publish.ErrJanitorInactive) {
+		t.Fatalf("err = %v, want ErrJanitorInactive", err)
+	}
+	if requests != 0 || len(rec.records) != 0 {
+		t.Errorf("janitor-less mint sent %d requests and recorded %d audits, want none", requests, len(rec.records))
+	}
+}
+
+func TestMinterNeverFollowsARedirect(t *testing.T) {
+	t.Parallel()
+	followed := 0
+	srv := newMintServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/elsewhere" {
+			followed++
+			return
+		}
+		http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
+	})
+	defer srv.Close()
+	rec := &captureRecorder{}
+	m := newCoveredMinter(newRegisteredKeystore(t), srv.Client(), srv.URL, rec, conformantTrust(t), fixedNow)
+	tok, err := m.MintInstallationToken(context.Background(), testTrustRepo)
+	var apiErr *publish.APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusTemporaryRedirect || tok.Token.Reveal() != "" {
+		t.Fatalf("redirected mint = %v, want the 307 as an APIError", err)
+	}
+	if followed != 0 || len(rec.records) != 0 {
+		t.Errorf("redirect followed %d times with %d audits, want none", followed, len(rec.records))
+	}
+}
+
+func TestNewMinterTrimsATrailingSlashFromItsBaseURL(t *testing.T) {
+	t.Parallel()
+	srv := newMintServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/app/installations/777/access_tokens" {
+			t.Errorf("mint path = %q, want no doubled separator", r.URL.Path)
+		}
+		writeFilingTokenResponse(t, w, map[string]string{"issues": "read", "metadata": "read"})
+	})
+	defer srv.Close()
+	minter := publish.NewMinter(newRegisteredKeystore(t), srv.Client(), srv.URL+"/", &captureRecorder{}, nil, fixedNow)
+	source := publish.NewIssueInspectionTokenSource(
+		minter, &onboardingAuthoritySource{authority: trustedIssueInspectionAuthority()},
+		fixtureAppID, fixtureRepositoryID,
+	)
+	if _, err := source.Token(context.Background(), testTrustRepo); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMintStampsTheAuditAtTheInstantItJudgedTheExpiry(t *testing.T) {
+	t.Parallel()
+	var responded atomic.Bool
+	var readsAfterResponse atomic.Int64
+	now := func() time.Time {
+		if !responded.Load() {
+			return fixtureTime
+		}
+		return fixtureTime.Add(time.Duration(readsAfterResponse.Add(1)) * time.Second)
+	}
+	srv := newMintServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		fixture, err := os.ReadFile(filepath.Join("testdata", "token-response.json"))
+		if err != nil {
+			t.Errorf("read fixture: %v", err)
+		}
+		responded.Store(true)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write(fixture)
+	})
+	defer srv.Close()
+	rec := &captureRecorder{}
+	m := newCoveredMinter(newRegisteredKeystore(t), srv.Client(), srv.URL, rec, conformantTrust(t), now)
+	if _, err := m.MintInstallationToken(context.Background(), testTrustRepo); err != nil {
+		t.Fatal(err)
+	}
+	if want := fixtureTime.Add(time.Second); len(rec.records) != 1 || !rec.records[0].MintedAt.Equal(want) {
+		t.Fatalf("audit = %+v, want one stamped at the first read after the response, %v", rec.records, want)
 	}
 }

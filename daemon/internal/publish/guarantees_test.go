@@ -6,11 +6,13 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/freeside-ai/freeside/daemon/internal/credentialpattern"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
@@ -206,5 +208,84 @@ func TestFinalizeRejectsSubstitutedIntentCoordinates(t *testing.T) {
 	}
 	if len(pending) != 1 {
 		t.Fatalf("pending intents after rejected finalization = %d, want 1", len(pending))
+	}
+}
+
+func TestPublishSourceHoldsNoCredentialShapedText(t *testing.T) {
+	t.Parallel()
+	sources, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range sources {
+		if strings.HasSuffix(source, "_test.go") {
+			continue
+		}
+		content, err := os.ReadFile(source) //nolint:gosec // G304: source comes from filepath.Glob over this package directory
+		if err != nil {
+			t.Fatal(err)
+		}
+		if credentialpattern.Match(content) {
+			t.Errorf("%s holds text the credential rules match", source)
+		}
+	}
+}
+
+func TestAllCredentialStepKindsAreExactlyTheValidKinds(t *testing.T) {
+	t.Parallel()
+	for _, kind := range AllCredentialStepKinds {
+		if !kind.valid() {
+			t.Errorf("registered kind %q is not valid", kind)
+		}
+	}
+	if CredentialStepKind("").valid() {
+		t.Error("the zero kind is valid")
+	}
+	if len(AllCredentialStepKinds) != 4 {
+		t.Errorf("registered kinds = %v, want the four onboarding steps", AllCredentialStepKinds)
+	}
+}
+
+func TestAllAppVisibilitiesAreExactlyTheValidVisibilities(t *testing.T) {
+	t.Parallel()
+	for _, visibility := range AllAppVisibilities {
+		if !visibility.valid() {
+			t.Errorf("registered visibility %q is not valid", visibility)
+		}
+	}
+	if AppVisibility("").valid() {
+		t.Error("the zero visibility is valid")
+	}
+	if len(AllAppVisibilities) != 2 {
+		t.Errorf("registered visibilities = %v, want private and public", AllAppVisibilities)
+	}
+}
+
+func TestJanitorFilesReachNoDecisionSurface(t *testing.T) {
+	t.Parallel()
+	sources, err := filepath.Glob("janitor*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	for _, name := range sources {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range file.Imports {
+			if strings.HasSuffix(imp.Path.Value, `/internal/signet"`) {
+				t.Errorf("%s imports signet; the janitor may not open a decision path", name)
+			}
+		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			if ident, ok := node.(*ast.Ident); ok && strings.Contains(ident.Name, "Attention") {
+				t.Errorf("%s names %s; the janitor may not create attention", name, ident.Name)
+			}
+			return true
+		})
 	}
 }

@@ -2,11 +2,15 @@ package publish
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -106,4 +110,72 @@ func TestHandBackLabelPassSkipsRootReadyItem(t *testing.T) {
 	if len(b.requests) != 0 {
 		t.Fatalf("requests = %q", b.requests)
 	}
+}
+
+func TestHandBackLabelBackupRefusesAnotherKindKeyOrRepositoryAndCarriesNoDigests(t *testing.T) {
+	t.Parallel()
+	record := func(kind, key, repo string) store.QueueEntry {
+		payload, err := json.Marshal(handBackLabelRemoval{ItemID: "item-1", RunID: "run-1", Repo: repo, PRNumber: 7})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store.QueueEntry{Kind: kind, IdempotencyKey: key, Payload: payload}
+	}
+	digests, err := HandBackLabelBackupPayloadDigests(record(HandBackLabelRemovalKind, HandBackLabelRemovalKey("item-1"), "owner/repo"))
+	if err != nil || len(digests) != 0 {
+		t.Fatalf("valid removal record: digests %v, %v, want none", digests, err)
+	}
+	for name, entry := range map[string]store.QueueEntry{
+		"another kind":       record(ExternalReplyIntentKind, HandBackLabelRemovalKey("item-1"), "owner/repo"),
+		"another item's key": record(HandBackLabelRemovalKind, HandBackLabelRemovalKey("item-2"), "owner/repo"),
+		"invalid repository": record(HandBackLabelRemovalKind, HandBackLabelRemovalKey("item-1"), "owner"),
+	} {
+		if _, err := HandBackLabelBackupPayloadDigests(entry); err == nil {
+			t.Errorf("%s: backup accepted the removal record", name)
+		}
+	}
+}
+
+func TestHandBackLabelPassReportsOnlyFixedText(t *testing.T) {
+	t.Parallel()
+	f, _, r := newLabelHarness(t, http.StatusOK)
+	if err := f.st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Pass(context.Background()); err == nil || err.Error() != "hand-back label: pass failed; retry on next sweep" {
+		t.Fatalf("Pass error = %v, want the fixed pass-failure text", err)
+	}
+}
+
+func TestHandBackLabelRunKeepsTickingPastAPassStuckInItsReport(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f, _, r := newLabelHarness(t, http.StatusOK)
+		if err := f.st.Close(); err != nil {
+			t.Fatal(err)
+		}
+		var reports atomic.Int32
+		release := make(chan struct{})
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- r.Run(ctx, time.Minute, func(error) {
+				reports.Add(1)
+				<-release
+			})
+		}()
+		synctest.Wait()
+		synctest.Sleep(3 * time.Minute)
+		synctest.Wait()
+		got := reports.Load()
+		cancel()
+		close(release)
+		synctest.Wait()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if got < 3 {
+			t.Fatalf("failed passes reported over three intervals with the first stuck = %d, want each tick's pass to run and report", got)
+		}
+	})
 }

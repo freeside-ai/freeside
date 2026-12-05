@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -571,5 +572,34 @@ func TestHandBackLabelTokenSourceMintsOnlyLabelRemoval(t *testing.T) {
 				t.Fatal("a different grant returned a token, lacked ErrGrantMismatch, or reached the audit")
 			}
 		})
+	}
+}
+
+func TestHandBackLabelTokenSourceRevalidatesInstallationBeforeCacheHit(t *testing.T) {
+	t.Parallel()
+	var discoveries, mints atomic.Int32
+	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/app/installations" {
+			if discoveries.Add(1) == 1 {
+				_, _ = fmt.Fprintf(w, `[{"id":777,"app_id":%d,"target_id":%d,"repository_selection":"selected","account":{"login":"freeside-ai","id":%d}}]`, fixtureAppID, testOwnerID, testOwnerID)
+			} else {
+				_, _ = fmt.Fprint(w, `[]`)
+			}
+			return
+		}
+		mints.Add(1)
+		writeFilingTokenResponse(t, w, map[string]string{"pull_requests": "write", "metadata": "read"})
+	})))
+	defer srv.Close()
+	m := newCoveredMinter(newRegisteredKeystore(t), srv.Client(), srv.URL, &captureRecorder{}, conformantTrust(t), fixedNow)
+	source := publish.NewHandBackLabelTokenSource(m, fixedNow)
+	if _, err := source.Token(context.Background(), testTrustRepo); err != nil {
+		t.Fatal(err)
+	}
+	if token, err := source.Token(context.Background(), testTrustRepo); !errors.Is(err, publish.ErrNoInstallation) || token.Token.Reveal() != "" {
+		t.Fatal("cached label-removal token survived installation removal")
+	}
+	if got := mints.Load(); got != 1 {
+		t.Errorf("mints = %d, want 1", got)
 	}
 }

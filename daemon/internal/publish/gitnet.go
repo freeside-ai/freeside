@@ -276,8 +276,7 @@ var pristineConfigKeys = map[string]bool{
 // assertPristineConfig fails closed unless the pinned repository's
 // configuration holds only daemon-authored keys, so no authenticated
 // invocation ever runs against a checkout whose config could redirect
-// it. Keys are compared lowercased, the form git reports and matches
-// them in.
+// it.
 func (r *netRunner) assertPristineConfig(ctx context.Context) error {
 	out, _, err := r.run(ctx, nil, "config", "--local", "--list", "--name-only", "-z")
 	if err != nil {
@@ -486,10 +485,7 @@ func (r *netRunner) runAuthed(ctx context.Context, tok InstallationToken, args .
 // writeCredentialConfig writes the installation token as an
 // http.extraHeader line to a new config file in dir, mode 0600, and
 // returns its path; the caller removes it once the invocation returns.
-// GitHub's documented git-over-HTTPS form for installation tokens is
-// basic auth with the x-access-token user; Reveal sits here so the
-// crossing is visible at exactly one site. The base64 alphabet needs no
-// quoting in a config value.
+// Reveal sits here so the crossing is visible at exactly one site.
 func writeCredentialConfig(dir string, tok InstallationToken) (string, error) {
 	if dir == "" {
 		return "", errors.New("transport has no credential directory")

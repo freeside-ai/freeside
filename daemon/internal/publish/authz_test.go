@@ -2,6 +2,7 @@ package publish_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -149,5 +150,22 @@ func TestStoreAuthorizationSourceResolves(t *testing.T) {
 	}
 	if !found || got.ID != auth.ID {
 		t.Fatalf("resolved found=%v id=%s, want true %s", found, got.ID, auth.ID)
+	}
+}
+
+func TestStoreAuthorizationSourceFailsClosedOnANilStoreOrAFailedRead(t *testing.T) {
+	t.Parallel()
+	if _, err := publish.NewStoreAuthorizationSource(nil); err == nil {
+		t.Fatal("a nil store built an authorization source")
+	}
+	src, err := publish.NewStoreAuthorizationSource(newTestStore(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, found, err := src.Authorization(ctx, testCandidateAuthorization(t).ID)
+	if !errors.Is(err, context.Canceled) || found {
+		t.Fatalf("failed read: found=%v err=%v, want found=false and the store failure", found, err)
 	}
 }

@@ -339,3 +339,38 @@ func TestForgeGetMilestoneNumber(t *testing.T) {
 		})
 	}
 }
+
+func TestForgeListIssuesCreatedByReadsTheRepositoryByNumericID(t *testing.T) {
+	t.Parallel()
+	var paths []string
+	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		_, _ = io.WriteString(w, `[]`)
+	})))
+	t.Cleanup(srv.Close)
+	f := newForge(draftTestTokenSource{}, srv.Client(), srv.URL+"/api/v3")
+	if _, err := f.listIssuesCreatedBy(context.Background(), repoRef{owner: "owner", name: "name"}, 42, "app[bot]",
+		time.Date(2026, 9, 2, 12, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatalf("listIssuesCreatedBy: %v", err)
+	}
+	if !slices.Equal(paths, []string{"/api/v3/repositories/42/issues"}) {
+		t.Fatalf("listing paths = %q, want the numeric repository collection", paths)
+	}
+}
+
+func TestForgeGetMilestoneNumberReadsClosedMilestones(t *testing.T) {
+	t.Parallel()
+	var state string
+	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		state = r.URL.Query().Get("state")
+		_, _ = io.WriteString(w, `[{"number":7,"title":"1B"}]`)
+	})))
+	t.Cleanup(srv.Close)
+	f := newForge(draftTestTokenSource{}, srv.Client(), srv.URL+"/api/v3")
+	if _, err := f.getMilestoneNumber(context.Background(), repoRef{owner: "owner", name: "name"}, "1B"); err != nil {
+		t.Fatalf("getMilestoneNumber: %v", err)
+	}
+	if state != "all" {
+		t.Fatalf("milestone listing state = %q, want all", state)
+	}
+}

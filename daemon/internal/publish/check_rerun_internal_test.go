@@ -9,7 +9,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/domain/domaintest"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -199,4 +203,117 @@ func TestCheckRerunRefusesForeignRun(t *testing.T) {
 	if len(b.requests) != 1 || rerunDispatched(t, f, key) {
 		t.Fatalf("requests %q; foreign run sent or completed the intent", b.requests)
 	}
+}
+
+func TestCheckRerunBackupRejectsAnIntentWhoseKindOrKeyDisagrees(t *testing.T) {
+	t.Parallel()
+	key, payload, err := CheckRerunIntent("item-1", "owner/repo", 3, strings.Repeat("a", 40), CheckRun{ID: 7, Attempt: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := store.QueueEntry{IdempotencyKey: key, Kind: CheckRerunKind, Payload: payload}
+	if digests, err := CheckRerunBackupPayloadDigests(valid); err != nil || digests != nil {
+		t.Fatalf("valid intent: digests %v, err %v; want none and nil", digests, err)
+	}
+	otherKind, otherKey := valid, valid
+	otherKind.Kind = "other_kind"
+	otherKey.IdempotencyKey = CheckRerunKey("item-1", 7, 2)
+	for name, entry := range map[string]store.QueueEntry{"another kind": otherKind, "another key": otherKey} {
+		if _, err := CheckRerunBackupPayloadDigests(entry); err == nil {
+			t.Errorf("%s: backup accepted the intent", name)
+		}
+	}
+}
+
+func TestCheckRerunCompletesWithoutSendingForAnIntentOffItsItem(t *testing.T) {
+	t.Parallel()
+	head := strings.Repeat("a", 40)
+	for _, tc := range []struct {
+		name      string
+		item      func(f replyBindingFixture) domain.ItemID
+		repo      func(f replyBindingFixture) string
+		pr        func(f replyBindingFixture) int
+		supersede bool
+	}{
+		{name: "an unknown item", item: func(replyBindingFixture) domain.ItemID { return "no-such-item" }},
+		{name: "another repository", repo: func(replyBindingFixture) string { return "owner/other" }},
+		{name: "another pull request", pr: func(f replyBindingFixture) int { return f.binding.PRNumber + 1 }},
+		{name: "a superseded item", supersede: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := seedReplyBinding(t, "feat/test-reruns", strings.Repeat("1", 40), head)
+			itemID, repo, pr := f.item.ID, f.binding.Repo, f.binding.PRNumber
+			if tc.item != nil {
+				itemID = tc.item(f)
+			}
+			if tc.repo != nil {
+				repo = tc.repo(f)
+			}
+			if tc.pr != nil {
+				pr = tc.pr(f)
+			}
+			ctx := context.Background()
+			if tc.supersede {
+				if err := f.st.Write(ctx, func(tx *store.WriteTx) error {
+					item := f.item
+					item.Status = domain.StatusSuperseded
+					item.ItemVersion++
+					return tx.PutAttentionItem(ctx, domaintest.MustConclude(item))
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			key, payload, err := CheckRerunIntent(itemID, repo, pr, head, CheckRun{ID: 7, Attempt: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+				_, _, err := tx.EnqueueOutbox(ctx, key, CheckRerunKind, payload)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			b := &rerunBoundary{run: runJSON(head, 1, "completed"), postStatus: http.StatusCreated}
+			r, err := NewCheckRerunner(f.st, b, &http.Client{Transport: b}, "https://api.example.test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.Pass(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if len(b.requests) != 0 || !rerunDispatched(t, f, key) {
+				t.Fatalf("requests = %q, dispatched = %t; want none sent and the intent complete", b.requests, rerunDispatched(t, f, key))
+			}
+		})
+	}
+}
+
+func TestCheckRerunRunReportsEveryFailedPassAndKeepsSending(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := &rerunBoundary{tokenErr: errors.New("token service down")}
+		f, r, key := newRerunHarness(t, b, strings.Repeat("a", 40))
+		b.run = runJSON(f.item.PRHeadSHA, 1, "completed")
+		ctx, cancel := context.WithCancel(context.Background())
+		reports := make(chan error, 10)
+		done := make(chan error, 1)
+		go func() { done <- r.Run(ctx, 30*time.Second, func(err error) { reports <- err }) }()
+		synctest.Wait()
+		if got := len(reports); got != 1 {
+			t.Fatalf("reports after the first pass = %d, want 1", got)
+		}
+		time.Sleep(31 * time.Second)
+		synctest.Wait()
+		if got := len(reports); got != 2 {
+			t.Fatalf("reports after the first tick = %d, want 2", got)
+		}
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("Run after cancel = %v, want nil", err)
+		}
+		if rerunDispatched(t, f, key) {
+			t.Fatal("a failed pass completed the intent")
+		}
+	})
 }

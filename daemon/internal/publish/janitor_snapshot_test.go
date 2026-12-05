@@ -1,6 +1,7 @@
 package publish_test
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -421,5 +422,44 @@ func TestDecodeInstallationAuthorityDocumentRequiresExplicitAbsence(t *testing.T
       ]`, `"trusted_installations": []`, 1)
 	if _, err := publish.DecodeInstallationAuthorityDocument([]byte(explicit)); err != nil {
 		t.Fatalf("an explicitly empty binding set was rejected: %v", err)
+	}
+}
+
+func TestDecodeInstallationAuthorityDocumentNamesEveryOmittedKey(t *testing.T) {
+	t.Parallel()
+	for _, path := range [][]any{
+		{"version"},
+		{"registrations"},
+		{"registrations", 0, "trusted_owners"},
+		{"registrations", 0, "trusted_owners", 0, "login"},
+		{"registrations", 0, "trusted_owners", 0, "id"},
+		{"registrations", 0, "trusted_installations", 0, "installation_id"},
+		{"registrations", 0, "trusted_installations", 0, "account"},
+		{"registrations", 0, "trusted_installations", 0, "account_id"},
+		{"registrations", 0, "trusted_installations", 0, "repository_ids"},
+	} {
+		var document map[string]any
+		if err := json.Unmarshal([]byte(validAuthorityJSON), &document); err != nil {
+			t.Fatal(err)
+		}
+		var parent any = document
+		for _, step := range path[:len(path)-1] {
+			switch step := step.(type) {
+			case string:
+				parent = parent.(map[string]any)[step]
+			case int:
+				parent = parent.([]any)[step]
+			}
+		}
+		key := path[len(path)-1].(string)
+		delete(parent.(map[string]any), key)
+		payload, err := json.Marshal(document)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = publish.DecodeInstallationAuthorityDocument(payload)
+		if err == nil || !strings.Contains(err.Error(), `omits "`+key+`"`) {
+			t.Errorf("omitting %v: error = %v, want it to name the omitted key", path, err)
+		}
 	}
 }

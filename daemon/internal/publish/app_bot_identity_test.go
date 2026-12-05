@@ -3,12 +3,15 @@ package publish_test
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
@@ -283,5 +286,102 @@ func TestGitHubAppBotIdentityResolverRejectsTokenForUnknownRegistration(t *testi
 	}
 	if requests != 0 {
 		t.Fatalf("unknown registration reached GitHub %d time(s)", requests)
+	}
+}
+
+type perRepoAppBotIdentityTokens struct{}
+
+func (perRepoAppBotIdentityTokens) Token(_ context.Context, repo string) (publish.InstallationToken, error) {
+	token := appBotIdentityToken()
+	token.Repo = repo
+	token.Token = publish.Secret("github_pat_app_identity_" + strings.ReplaceAll(repo, "/", "_"))
+	return token, nil
+}
+
+type appBotIdentityRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f appBotIdentityRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestGitHubAppBotIdentityResolverDoesNotDelayAnotherRepository(t *testing.T) {
+	t.Parallel()
+	keystore := appBotIdentityKeystore(t)
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		client := &http.Client{Transport: appBotIdentityRoundTripper(func(r *http.Request) (*http.Response, error) {
+			if r.Header.Get("Authorization") == "Bearer github_pat_"+"app_identity_slow_repo" {
+				<-release
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK, Request: r,
+				Header: http.Header{"Content-Type": []string{"application/json"}},
+				Body:   io.NopCloser(strings.NewReader(`{"login":"freeside-publish[bot]","id":308829240,"type":"Bot"}`)),
+			}, nil
+		})}
+		resolver, err := publish.NewGitHubAppBotIdentityResolver(
+			perRepoAppBotIdentityTokens{}, keystore, client, "https://api.github.invalid",
+			func() time.Time { return appBotIdentityNow },
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slow := make(chan error, 1)
+		go func() {
+			_, err := resolver.Resolve(context.Background(), "slow/repo")
+			slow <- err
+		}()
+		synctest.Wait()
+		fast := make(chan error, 1)
+		go func() {
+			_, err := resolver.Resolve(context.Background(), "fast/repo")
+			fast <- err
+		}()
+		synctest.Wait()
+		delayed := false
+		select {
+		case err := <-fast:
+			if err != nil {
+				t.Errorf("fast repository: %v", err)
+			}
+		default:
+			delayed = true
+			t.Error("a slow lookup for one repository delayed another repository's identity")
+		}
+		close(release)
+		if err := <-slow; err != nil {
+			t.Errorf("slow repository: %v", err)
+		}
+		if delayed {
+			if err := <-fast; err != nil {
+				t.Errorf("fast repository: %v", err)
+			}
+		}
+	})
+}
+
+func TestGitHubAppBotIdentityResolverDoesNotFollowRedirects(t *testing.T) {
+	t.Parallel()
+	var followed atomic.Bool
+	server := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/elsewhere" {
+			followed.Store(true)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"login":"freeside-publish[bot]","id":308829240,"type":"Bot"}`))
+			return
+		}
+		http.Redirect(w, r, "/elsewhere", http.StatusFound)
+	})))
+	t.Cleanup(server.Close)
+	resolver, err := publish.NewGitHubAppBotIdentityResolver(
+		fixedTokenSource{token: appBotIdentityToken()},
+		appBotIdentityKeystore(t), server.Client(), server.URL, func() time.Time { return appBotIdentityNow },
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolver.Resolve(t.Context(), testTrustRepo); err == nil {
+		t.Fatal("a redirected identity lookup resolved")
+	}
+	if followed.Load() {
+		t.Fatal("the resolver followed a redirect with its installation token")
 	}
 }

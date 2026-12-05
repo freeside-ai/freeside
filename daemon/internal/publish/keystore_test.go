@@ -2347,3 +2347,47 @@ func TestExistingWithdrawalIsNotAttributed(t *testing.T) {
 		t.Fatal("QuarantineApp onto an occupied destination = nil, want refusal")
 	}
 }
+
+func TestUnreadableRegistrationKeepsItsCauseMatchable(t *testing.T) {
+	t.Parallel()
+	ks := newTestKeystore(t)
+	personal, org := twoRegistrations()
+	saveAll(t, ks, personal, org)
+	if err := os.Chmod(filepath.Join(testAppDir(ks, org.OwnerID), keyFileNameForTest), 0o644); err != nil { //nolint:gosec // deliberately widened key under test
+		t.Fatal(err)
+	}
+	_, err := ks.ListApps()
+	if !errors.Is(err, publish.ErrUnreadableRegistration) || !errors.Is(err, publish.ErrCredentialPermissions) {
+		t.Fatalf("ListApps over a widened key = %v, want both ErrUnreadableRegistration and ErrCredentialPermissions", err)
+	}
+}
+
+func TestSaveAppClearsASymlinkedLeftoverWithoutTouchingItsTarget(t *testing.T) {
+	t.Parallel()
+	ks := newTestKeystore(t)
+	if err := ks.SaveApp(testCredentials()); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	if err := os.Chmod(target, 0o500); err != nil { //nolint:gosec // a restricted directory outside the keystore under test
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(target, 0o700) }) //nolint:gosec // restore so t.TempDir cleanup can remove it
+	leftover := testAppDir(ks, testCredentials().OwnerID) + ".staging"
+	if err := os.Symlink(target, leftover); err != nil {
+		t.Fatal(err)
+	}
+	if err := ks.SaveApp(testCredentials()); err != nil {
+		t.Fatalf("SaveApp over a symlinked leftover: %v", err)
+	}
+	if _, err := os.Lstat(leftover); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("symlinked leftover survived SaveApp: %v", err)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatalf("leftover's target: %v", err)
+	}
+	if info.Mode().Perm() != 0o500 {
+		t.Errorf("leftover's target mode = %04o, want 0500 untouched", info.Mode().Perm())
+	}
+}

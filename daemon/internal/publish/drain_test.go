@@ -769,3 +769,71 @@ func TestPublishIdentityMatchesDerivation(t *testing.T) {
 		t.Errorf("Result.Identity = %s, want the derived identity %s", res.Identity.Digest(), testCandidateIdentity(t).Digest())
 	}
 }
+
+func TestDrainRefusesAnExecutionIntentWithoutHeadTransport(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := storetest.Open(t, filepath.Join(t.TempDir(), "store.db"), executionStoreOptions())
+	seedDecisionRecords(t, s)
+	head := testHeadSHA
+	reservation := seedExecutionPublicationChain(
+		t, s, executionChainOptions{exportHead: &head},
+	)
+	gh := newFakeGitHub(t)
+	pub := storeBackedPublisher(
+		t, s, gh, fixedWorkflowAuditor{audit: executionWorkflowAudit(t)},
+	)
+	candidate := testCandidate(t)
+	candidate.RunID = reservation.RunID
+	withTestHandoff(t, s, &candidate)
+	errAfterIntent := errors.New("stop after execution intent")
+	if _, err := pub.PublishExecutionAfterGateAndFinalize(
+		ctx, publish.ExecutionCandidate{
+			Candidate:             candidate,
+			ProducingInvocationID: testProducingInvocationID,
+		}, testApprovedRecipes(),
+		func(context.Context, publish.GatedHead) error {
+			return errAfterIntent
+		},
+	); !errors.Is(err, errAfterIntent) {
+		t.Fatalf("seed pending execution intent = %v, want callback failure", err)
+	}
+
+	resolver := resolverFor(t, candidate)
+	resolver.producing = testProducingInvocationID
+	resolver.publishHead = nil
+	if _, err := publish.DrainPendingPublications(ctx, s, pub, resolver); err == nil {
+		t.Fatal("drain recovered an execution intent with no head transport")
+	}
+	if requests := gh.requestLog(); len(requests) != 0 {
+		t.Fatalf("recovery without a head transport reached the forge: %v", requests)
+	}
+	if got := len(pendingPublications(t, s)); got != 1 {
+		t.Fatalf("pending after refused recovery = %d, want 1", got)
+	}
+}
+
+func TestDrainTwoInvocationsOfOneContentConvergeOnOneOutcome(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	h := newDrainHarness(t)
+	first := testCandidate(t)
+	second := first
+	second.InvocationID = "inv-0002"
+	for _, c := range []publish.Candidate{first, second} {
+		if _, err := h.pub.Publish(ctx, c, testApprovedRecipes()); err != nil {
+			t.Fatalf("publish %s: %v", c.InvocationID, err)
+		}
+	}
+	for _, c := range []publish.Candidate{first, second} {
+		n, err := publish.DrainPublicationIntent(ctx, h.store, h.pub, resolverFor(t, c), c.InvocationID)
+		if err != nil || n != 1 {
+			t.Fatalf("drain %s: finalized %d, %v; want 1 and no conflict", c.InvocationID, n, err)
+		}
+	}
+	id := testCandidateIdentity(t)
+	assertOutcomeRecorded(t, h.store, publish.OutcomeKey(id), publish.Outcome{
+		Identity: id.Digest(), Repo: "freeside-ai/evidence-repo", BaseRef: "main",
+		HeadSHA: testHeadSHA, Branch: id.BranchName(), PRNumber: 101, EvidenceEligible: true,
+	})
+}

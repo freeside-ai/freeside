@@ -185,3 +185,24 @@ func TestEvictLabelIssuesForcesUnconditionalRefetch(t *testing.T) {
 		t.Errorf("refetched labeled set = %+v", third.Issues)
 	}
 }
+
+func TestReconcileLabelIssuesObservesRepositoryIDOnA304Pass(t *testing.T) {
+	t.Parallel()
+	gh := newFakeGitHub(t)
+	gh.issues[7] = fakeIssue{State: "open", Labels: []string{"freeside"}}
+	r := newTestReconciler(t, gh)
+
+	if _, err := r.ReconcileLabelIssues(context.Background(), testRepo, "freeside"); err != nil {
+		t.Fatalf("first ReconcileLabelIssues: %v", err)
+	}
+	second, err := r.ReconcileLabelIssues(context.Background(), testRepo, "freeside")
+	if err != nil {
+		t.Fatalf("second ReconcileLabelIssues: %v", err)
+	}
+	if !second.NotModified {
+		t.Fatal("unchanged labeled set did not report NotModified")
+	}
+	if second.RepositoryID != testRepoID {
+		t.Fatalf("304 pass repository id = %d, want %d", second.RepositoryID, testRepoID)
+	}
+}

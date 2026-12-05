@@ -166,3 +166,70 @@ func TestNewStoreLedgerNilStore(t *testing.T) {
 		t.Error("NewStoreLedger(nil) accepted, want error")
 	}
 }
+
+func quarantineOutboxRow(t *testing.T, path, key string) {
+	t.Helper()
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, execErr := raw.ExecContext(context.Background(), "UPDATE outbox SET status = 'quarantined' WHERE idempotency_key = ?", key)
+	if err := errors.Join(execErr, raw.Close()); err != nil {
+		t.Fatalf("quarantine %s: %v", key, err)
+	}
+}
+
+func TestStoreLedgerRefusesAQuarantinedIntentAtItsKey(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "store.db")
+	s := storetest.Open(t, path, store.Options{})
+	ledger, err := publish.NewStoreLedger(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := publish.IntentKey("inv-0001", publish.IntentKindPublication)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := fixtureIntent().Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ledger.Record(ctx, key, publish.IntentKindPublication, payload, nil); err != nil {
+		t.Fatal(err)
+	}
+	quarantineOutboxRow(t, path, key)
+	if _, _, err := ledger.Record(ctx, key, publish.IntentKindPublication, payload, nil); !errors.Is(err, publish.ErrUnauthorizedPublication) {
+		t.Fatalf("Record over a quarantined intent = %v, want ErrUnauthorizedPublication", err)
+	}
+}
+
+func TestStoreLedgerBindsABranchPastAnUndecodableQuarantinedIntent(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "store.db")
+	s := storetest.Open(t, path, store.Options{})
+	ledger, err := publish.NewStoreLedger(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherKey, err := publish.IntentKey("inv-other", publish.IntentKindPublication)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedOutbox(t, s, otherKey, publish.IntentKindPublication, []byte(`{"foreign":true}`))
+	quarantineOutboxRow(t, path, otherKey)
+
+	key, err := publish.IntentKey("inv-0001", publish.IntentKindPublication)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := fixtureIntent().Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, inserted, err := ledger.Record(ctx, key, publish.IntentKindPublication, payload, nil); err != nil || !inserted {
+		t.Fatalf("Record beside an undecodable quarantined intent = inserted %v, %v; want a fresh insert", inserted, err)
+	}
+}

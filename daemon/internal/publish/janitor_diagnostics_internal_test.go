@@ -3,6 +3,7 @@ package publish
 import (
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestPublishPassAttributesEveryCoverageWithdrawal(t *testing.T) {
@@ -114,5 +115,64 @@ func TestWithdrawUnreconciledUsesUnionOfAllCauses(t *testing.T) {
 	)
 	if len(got) != 1 || got[0].registrationID != 501 {
 		t.Fatalf("sibling causes withdrew registration 501: %+v", got)
+	}
+}
+
+func TestRemovalRetryDelayDoublesUpToTheCap(t *testing.T) {
+	t.Parallel()
+	for failures, want := range map[int]time.Duration{
+		1:   time.Minute,
+		2:   2 * time.Minute,
+		6:   32 * time.Minute,
+		7:   time.Hour,
+		8:   time.Hour,
+		100: time.Hour,
+	} {
+		if got := removalRetryDelay(failures); got != want {
+			t.Errorf("removalRetryDelay(%d) = %s, want %s", failures, got, want)
+		}
+	}
+}
+
+func TestJanitorCredentialErrorUnwrapsOnlyToItsCause(t *testing.T) {
+	t.Parallel()
+	cause := errors.New("revoke failed")
+	err := error(&janitorCredentialError{cause: cause})
+	if !errors.Is(err, errJanitorUnsafe) || !errors.Is(err, cause) {
+		t.Fatalf("credential error %v lost its stop marker or its cause", err)
+	}
+	if got := errors.Unwrap(err); !errors.Is(got, cause) || errors.Is(got, errJanitorUnsafe) {
+		t.Fatalf("credential error unwraps to %v, want only its cause", got)
+	}
+}
+
+func TestClassifyGrantReadMintKeepsTheGrantMismatchAheadOfTheExpiry(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 7, 16, 12, 0, 0, 0, time.UTC)
+	outcome, granted, expiresAt, err := classifyGrantReadMint(&grantReadMintResponse{
+		Permissions:         map[string]string{"metadata": "read", "contents": "read"},
+		RepositorySelection: "selected",
+	}, nil, now)
+	if outcome != InstallationMintGrantRejected || granted != (Permissions{}) || expiresAt != nil ||
+		!errors.Is(err, ErrGrantMismatch) {
+		t.Fatalf("over-broad grant without expiry = %q, %+v, %v, %v, want a grant mismatch", outcome, granted, expiresAt, err)
+	}
+	outcome, granted, expiresAt, err = classifyGrantReadMint(&grantReadMintResponse{
+		Permissions:         map[string]string{"metadata": "read"},
+		RepositorySelection: "selected",
+	}, nil, now)
+	if outcome != InstallationMintExpiryRejected || granted != grantReadPermissions || expiresAt != nil || err == nil {
+		t.Fatalf("exact grant without expiry = %q, %+v, %v, %v, want an expiry rejection", outcome, granted, expiresAt, err)
+	}
+}
+
+func TestClassifyGrantReadMintTrustsNothingFromAnUndecodableBody(t *testing.T) {
+	t.Parallel()
+	outcome, granted, expiresAt, err := classifyGrantReadMint(&grantReadMintResponse{
+		Permissions:         map[string]string{"metadata": "read"},
+		RepositorySelection: "selected",
+	}, errors.New("unexpected end of JSON input"), time.Date(2026, 7, 16, 12, 0, 0, 0, time.UTC))
+	if outcome != InstallationMintUndecodable || granted != (Permissions{}) || expiresAt != nil || err == nil {
+		t.Fatalf("undecodable body = %q, %+v, %v, %v, want an undecodable outcome with no grant", outcome, granted, expiresAt, err)
 	}
 }
