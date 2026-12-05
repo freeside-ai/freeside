@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
+	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -2054,6 +2055,97 @@ func TestProductionPreflightRefusesAMarkedSecondWriter(t *testing.T) {
 		}
 		if volume, err := resolvePreflightSecondWriter(ctx, st, "claude-second"); err == nil {
 			t.Fatalf("a marked second writer resolves to %q, want a refusal", volume)
+		}
+	})
+}
+
+func TestPreflightRefusesWriterRolesOnTwoCredentialVolumes(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newAuthAdoptFixture(t)
+	f.recordSecondWriter(t, adoptSecondVolume)
+	_, patch, err := f.run(t, f.secondWriterArgs())
+	if err != nil {
+		t.Fatalf("auth adopt: %v", err)
+	}
+	tree := loadAdoptedPatch(t, patch)
+	moved := false
+	for i, line := range tree.Lineup {
+		if line.Key == string(domain.RoleRemediator) {
+			tree.Lineup[i].Selection.Names.Enrollment = "claude-second/claude_code"
+			moved = true
+		}
+	}
+	if !moved {
+		t.Fatalf("lineup has no remediator line: %+v", tree.Lineup)
+	}
+	revision, err := treeRevision(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.withStore(t, func(st *store.Store) {
+		_, err := resolvePreflightAgents(ctx, st, tree, revision, ward.CodexAuthSubscription, false, time.Now().UTC())
+		var admission *daemoncompose.RoleAdmissionError
+		if !errors.As(err, &admission) || admission.Role != domain.RoleRemediator ||
+			!strings.Contains(err.Error(), "another credential volume") {
+			t.Fatalf("writer roles on two volumes = %v, want the remediator refused", err)
+		}
+	})
+}
+
+func TestPreflightResolvesEachWriterThroughItsLaunchAdapter(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newAuthAdoptFixture(t)
+	_, patch, err := f.run(t, f.args())
+	if err != nil {
+		t.Fatalf("auth adopt: %v", err)
+	}
+	tree := loadAdoptedPatch(t, patch)
+	for i, line := range tree.Lineup {
+		if line.Key == string(domain.RoleRemediator) {
+			tree.Lineup[i].Selection.Names.Effort = "unsent"
+		}
+	}
+	revision, err := treeRevision(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.withStore(t, func(st *store.Store) {
+		_, err := resolvePreflightAgents(ctx, st, tree, revision, ward.CodexAuthSubscription, false, time.Now().UTC())
+		var admission *daemoncompose.RoleAdmissionError
+		if !errors.As(err, &admission) || admission.Role != domain.RoleRemediator ||
+			!strings.Contains(err.Error(), "covers the stage launch") {
+			t.Fatalf("a remediator effort no launch adapter sends = %v, want the remediator refused", err)
+		}
+	})
+}
+
+func TestPreflightResolvesTheShadowReviewerOnlyWhileItsArmIsOn(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newAuthAdoptFixture(t)
+	_, patch, err := f.run(t, f.args())
+	if err != nil {
+		t.Fatalf("auth adopt: %v", err)
+	}
+	tree := loadAdoptedPatch(t, patch)
+	if slices.ContainsFunc(tree.Lineup, func(line agenttree.LineupLine) bool {
+		return line.Key == string(domain.RoleShadowReviewer)
+	}) {
+		t.Fatalf("the adopted lineup carries a shadow reviewer line: %+v", tree.Lineup)
+	}
+	revision, err := treeRevision(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.withStore(t, func(st *store.Store) {
+		now := time.Now().UTC()
+		if _, err := resolvePreflightAgents(ctx, st, tree, revision, ward.CodexAuthSubscription, false, now); err != nil {
+			t.Fatalf("no shadow arm, no shadow line = %v, want resolved", err)
+		}
+		if _, err := resolvePreflightAgents(ctx, st, tree, revision, ward.CodexAuthSubscription, true, now); err == nil {
+			t.Fatal("a shadow arm with no shadow line resolved, want a refusal")
 		}
 	})
 }
