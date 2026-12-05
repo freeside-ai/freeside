@@ -2,6 +2,7 @@ package publish
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -81,5 +82,31 @@ func TestEveryRegisteredRemovalReasonIsValid(t *testing.T) {
 	}
 	if InstallationRemovalReason("").valid() {
 		t.Error("zero removal reason reports valid")
+	}
+}
+
+func TestJanitorJournalRefusesAQuarantineRecordCarryingALogin(t *testing.T) {
+	t.Parallel()
+	journal := janitorJournal{
+		Version: installationJanitorJournalVersion,
+		Quarantined: []quarantinedInstallation{{
+			RegistrationID: 501, InstallationID: 701,
+			RecordedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+		}},
+		Entries: []janitorAuditEntry{},
+	}
+	payload, err := journal.encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeJanitorJournal(payload); err != nil {
+		t.Fatalf("login-free journal refused: %v", err)
+	}
+	withLogin := strings.Replace(string(payload), `"installation_id": 701,`, `"installation_id": 701, "login": "operator",`, 1)
+	if withLogin == string(payload) {
+		t.Fatal("fixture did not add a login")
+	}
+	if _, err := decodeJanitorJournal([]byte(withLogin)); err == nil {
+		t.Fatal("journal quarantine record carrying a login decoded")
 	}
 }
