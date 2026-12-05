@@ -1313,3 +1313,41 @@ func assertCallOrder(t *testing.T, calls []string, ordered ...string) {
 		t.Fatalf("calls = %v, want ordered subsequence %v", calls, ordered)
 	}
 }
+
+func TestPrepareCodexReviewAuthErrorCarriesNoReturnedToken(t *testing.T) {
+	t.Parallel()
+	const access, refresh = "returned-access-not-a-jwt-0123456789", "returned-refresh-0123456789"
+	lifecycle, _, cfg, launch, _ := testCodexReviewLifecycle(t)
+	setCodexHostAuth(t, cfg, launch, "old-refresh", codexReviewEpoch.Add(30*time.Minute), codexReviewEpoch)
+	cfg.AuthStoreLeaser = &fakeLeaser{volume: launch.AuthSnapshot}
+	cfg.AuthRefresher = &fakeCodexAuthRefresher{tokens: CodexAuthRefreshTokens{AccessToken: access, RefreshToken: refresh}}
+	cfg.AuthState = &fakeCodexAuthState{}
+	err := lifecycle.prepareCodexReviewAuth(context.Background(), cfg, launch)
+	if err == nil {
+		t.Fatal("prepare accepted a malformed returned access token")
+	}
+	for _, token := range []string{access, refresh} {
+		if strings.Contains(err.Error(), token) {
+			t.Fatalf("prepare error %q carries a returned token", err)
+		}
+	}
+}
+
+func TestCodexAuthHTTPRefresherDropsAnUnknownVendorCode(t *testing.T) {
+	t.Parallel()
+	const vendorText = "attacker-chosen-code"
+	client := &http.Client{Transport: codexAuthRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusBadRequest,
+			Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"` + vendorText + `"}}`)),
+			Header:     make(http.Header),
+		}, nil
+	})}
+	refresher := &codexAuthHTTPRefresher{client: client, endpoint: codexAuthRefreshEndpoint}
+	_, err := refresher.RefreshCodexAuth(context.Background(), "refresh")
+	var refreshErr *CodexAuthRefreshError
+	if !errors.As(err, &refreshErr) || refreshErr.Revoked || refreshErr.Code != "" ||
+		refreshErr.StatusCode != http.StatusBadRequest {
+		t.Fatalf("refresh error = %+v, want status only, no code, not revoked", refreshErr)
+	}
+}
