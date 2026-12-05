@@ -10,4 +10,9 @@
 // delivery pipeline with its ntfy channel (delivery.go, ntfy.go), and the
 // HTTP synchronization surface: canonical bootstrap, partial resource
 // snapshots, revision heartbeat, and command projection.
+//
+// Once a handler has written its status, net/http can't replace it: an error
+// while copying the body (as GET /attachments/{digest} streams a blob) can't
+// be reported over the same response. The attachment handler sets no
+// Content-Length, so a client can't count on detecting the short body.
 package signet
