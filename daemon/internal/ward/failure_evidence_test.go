@@ -282,3 +282,93 @@ func TestFailureEvidenceTypedScanRefusalKeepsFailedOutcome(t *testing.T) {
 		t.Fatalf("record: %+v", rec)
 	}
 }
+
+func TestFailureObserverRefusesALinkedEvidenceDirectoryAndCapsEachCopy(t *testing.T) {
+	t.Parallel()
+	for _, linkedRoot := range []bool{true, false} {
+		t.Run("linked-root-"+strconv.FormatBool(linkedRoot), func(t *testing.T) {
+			root := t.TempDir()
+			workspace := filepath.Join(root, "workspace")
+			evidence := filepath.Join(workspace, export.EvidenceWorkspaceDir)
+			target := evidence
+			if linkedRoot {
+				target = filepath.Join(root, "elsewhere")
+			}
+			if err := os.MkdirAll(target, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if linkedRoot {
+				if err := os.MkdirAll(workspace, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, evidence); err != nil {
+					t.Fatal(err)
+				}
+			}
+			marker := filepath.Join(root, "marker")
+			if err := os.WriteFile(marker, []byte("nonce 1\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, _, hs := failedTranscriptFixture(t)
+			hs.Agent.OutcomeMarkerPath = marker
+			oversized := bytes.Repeat([]byte("x"), MaxFailureTranscriptBytes+10)
+			if err := os.WriteFile(filepath.Join(target, filepath.Base(hs.Agent.FailureTranscript.Path)), oversized, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			transcript := filepath.Join(root, "captured")
+			script := strings.NewReplacer(writerOutcomeProofPath, filepath.Join(root, "outcome"), failureDescriptorProof, filepath.Join(root, "descriptor"), failureTranscriptProof, transcript).Replace(writerOutcomeObserverCommand(workspace, hs))
+			cmd := exec.CommandContext(t.Context(), "sh")
+			cmd.Stdin = strings.NewReader(script)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("observer: %s, %v", out, err)
+			}
+			info, err := os.Stat(transcript)
+			if linkedRoot {
+				if !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("observer copied through a linked evidence directory: %v", err)
+				}
+				return
+			}
+			if err != nil || info.Size() != MaxFailureTranscriptBytes+1 {
+				t.Fatalf("captured copy = %v, %v; want exactly %d bytes", info, err, MaxFailureTranscriptBytes+1)
+			}
+		})
+	}
+}
+
+func TestFailureEvidenceReplayRescansOnlyItsOwnTranscript(t *testing.T) {
+	t.Parallel()
+	fx, j, hs := failedTranscriptFixture(t)
+	b := fx.backend(t)
+	if _, err := b.Handoff(context.Background(), hs); !errors.Is(err, ErrWriterFailed) {
+		t.Fatal(err)
+	}
+	rec := j.snapshot(hs.RunID)
+	file, err := b.failureEvidencePath(rec.RunID, rec.OwnershipToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(file), "other-run-nonce.txt"), []byte("another run's diagnostic"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var scanned [][]string
+	b.cfg.Scanner = scannerFunc(func(_ context.Context, dir string) error {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return err
+		}
+		var names []string
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		scanned = append(scanned, names)
+		return nil
+	})
+	out, err := b.Recover(context.Background(), hs.RunID, hs)
+	if err != nil || out.FailureEvidence == nil || !bytes.Equal(out.FailureEvidence.Body, fx.rt.failureTranscript) {
+		t.Fatalf("recovery: %+v, %v", out, err)
+	}
+	if len(scanned) != 1 || len(scanned[0]) != 1 || scanned[0][0] != "transcript.txt" {
+		t.Fatalf("recovery scanned %v, want one directory holding only this run's transcript", scanned)
+	}
+}
