@@ -1269,3 +1269,42 @@ func TestRebuildGateAdmitsAnAdoptedHost(t *testing.T) {
 		})
 	}
 }
+
+func TestAdoptedRecipeRequestBuildsOnlyTheTipsAdoptedRecipe(t *testing.T) {
+	t.Parallel()
+	repo, _, image := newGateRepo(t)
+	adoptedRecipe := testRecipe + "\n"
+	adopted := verify.RecipeDigest([]byte(adoptedRecipe))
+	tip := repo.commit(map[string]string{verify.DefaultRecipePath: adoptedRecipe})
+	inputs := BuildInputs{BaseBuildRef: "freeside-agent-claude:local"}
+	request, err := AdoptedRecipeRequest(t.Context(), "git", image, tip, repo.dir, adopted, inputs)
+	if err != nil {
+		t.Fatalf("AdoptedRecipeRequest: %v", err)
+	}
+	if string(request.Recipe) != adoptedRecipe || request.CommitSHA != tip || request.RefTag != "adopt-"+tip[:12] {
+		t.Fatalf("request = %+v", request)
+	}
+	if _, err := AdoptedRecipeRequest(
+		t.Context(), "git", image, tip, repo.dir, image.RecipeDigest, inputs,
+	); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("recipe other than the adopted one: err = %v, want ErrInvalidRequest", err)
+	}
+	repo.git("rm", "-q", verify.DefaultRecipePath)
+	repo.git("commit", "-q", "-m", "drop recipe")
+	bare := repo.git("rev-parse", "HEAD")
+	if _, err := AdoptedRecipeRequest(
+		t.Context(), "git", image, bare, repo.dir, adopted, inputs,
+	); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("tip with no recipe: err = %v, want ErrInvalidRequest", err)
+	}
+}
+
+func TestRebuildRequestRefusesADestinationItsParseCannotReproduce(t *testing.T) {
+	t.Parallel()
+	image := rebuildTestImage(t, "127.0.0.1:5100/team/freeside-project-x@"+testImageDigest)
+	_, err := RebuildRequest(image, "1111111111111111111111111111111111111111", "/checkout", []byte(testRecipe),
+		BuildInputs{BaseBuildRef: "freeside-agent-claude:local"})
+	if !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("RebuildRequest = %v, want ErrInvalidRequest", err)
+	}
+}

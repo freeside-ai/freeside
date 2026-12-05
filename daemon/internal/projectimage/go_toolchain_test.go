@@ -890,3 +890,29 @@ func TestRebuildRequestKeepsTheDeclaredGoModule(t *testing.T) {
 		t.Fatalf("RebuildRequest = %+v, %v; want the image's module directory", request, err)
 	}
 }
+
+func TestEvaluateRebuildReadsAGoModuleAbsentAtTheBaseAsNoRequirements(t *testing.T) {
+	t.Parallel()
+	repo := newBaseInputsRepo(t)
+	base := repo.commit(map[string]string{
+		"daemon/main.go": "package main\n", verify.DefaultRecipePath: testRecipe,
+	})
+	image := domain.ProjectImage{
+		CommitSHA: base, RecipeDigest: verify.RecipeDigest([]byte(testRecipe)),
+		Environment: &domain.ProjectImageEnvironment{
+			Toolchain: domain.ProjectToolchainGo, GoModuleDir: "daemon",
+			GoModSHA256:       manifestSHA256(nil),
+			GoSumSHA256:       manifestSHA256(nil),
+			PreparationDigest: PreparationDigest(),
+		},
+	}
+	head := repo.commit(map[string]string{"daemon/go.mod": testGoMod, "daemon/go.sum": testGoSum})
+	decision, err := EvaluateRebuild(
+		t.Context(), "git", repo.dir, image, base, head, gatePolicy(t, `["proxy.golang.org"]`), nil)
+	if err != nil {
+		t.Fatalf("EvaluateRebuild: %v", err)
+	}
+	if !decision.Needed || decision.Refusal != "" || decision.Delta.Changed != 1 || decision.Delta.Removed != 0 {
+		t.Fatalf("decision = %+v; want the head's one requirement as added over an empty base", decision)
+	}
+}
