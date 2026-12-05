@@ -12,6 +12,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
+	"github.com/freeside-ai/freeside/daemon/internal/publicationrecord"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
@@ -1439,5 +1440,81 @@ func TestStorePublicationDecisionRecordsNothingWhenTheFreshAuditFails(t *testing
 	assertDecisionRows(t, s, 0, 0)
 	if writes := gh.writeRequests(); len(writes) != 0 {
 		t.Fatalf("failed audit reached forge writes: %v", writes)
+	}
+}
+
+func TestPublishExecutionRefusesAScopeDecisionTheStoreDidNotRecord(t *testing.T) {
+	t.Parallel()
+	head := testHeadSHA
+	s := newExecutionBoundStore(t, executionChainOptions{exportHead: &head})
+	seedDecisionRecords(t, s)
+	reservation := seedExecutionPublicationChain(
+		t, s, executionChainOptions{exportHead: &head},
+	)
+	gh := newFakeGitHub(t)
+	p := storeBackedPublisher(
+		t, s, gh, fixedWorkflowAuditor{audit: executionWorkflowAudit(t)},
+	)
+	candidate := testCandidate(t)
+	candidate.RunID = reservation.RunID
+	candidate.ScopeDecision = &domain.ScopeDecisionFacts{
+		Paths:         []string{"outside/file.go"},
+		DeclaredPaths: []string{"inside/"},
+		HeadSHA:       candidate.HeadSHA,
+		CommandID:     "command-forged",
+		Answer:        "proceed",
+		DecidedAt:     time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+	}
+	candidate.DispositionHistory = testDispositionHistory(t, s, candidate)
+
+	_, err := p.PublishExecution(t.Context(), publish.ExecutionCandidate{
+		Candidate: candidate, ProducingInvocationID: testProducingInvocationID,
+	}, testApprovedRecipes())
+	if !errors.Is(err, publish.ErrUnauthorizedPublication) || !strings.Contains(err.Error(), "scope decision differs from durable command") {
+		t.Fatalf("PublishExecution with an unrecorded scope decision = %v", err)
+	}
+	assertDecisionRows(t, s, 0, 0)
+	if requests := gh.requestLog(); len(requests) != 0 {
+		t.Fatalf("unrecorded scope decision reached forge: %v", requests)
+	}
+}
+
+func TestPublishSuccessorRefusesASuccessorTheStoreDidNotRecord(t *testing.T) {
+	t.Parallel()
+	head := testHeadSHA
+	s := newExecutionBoundStore(t, executionChainOptions{exportHead: &head})
+	seedDecisionRecords(t, s)
+	reservation := seedExecutionPublicationChain(
+		t, s, executionChainOptions{exportHead: &head},
+	)
+	gh := newFakeGitHub(t)
+	p := storeBackedPublisher(
+		t, s, gh, fixedWorkflowAuditor{audit: executionWorkflowAudit(t)},
+	)
+	candidate := testCandidate(t)
+	candidate.RunID = reservation.RunID
+	candidate.Branch = "freeside/forged-successor"
+	candidate.DispositionHistory = testDispositionHistory(t, s, candidate)
+	candidate.Successor = &publicationrecord.SuccessorTarget{
+		ItemID:   "item-forged",
+		Identity: domain.Digest("sha256:" + strings.Repeat("d", 64)),
+		HeadSHA:  testOtherSHA,
+		PRNumber: 7,
+		Branch:   candidate.Branch,
+	}
+
+	updated := false
+	_, err := p.PublishSuccessorAfterGateAndFinalize(t.Context(), publish.ExecutionCandidate{
+		Candidate: candidate, ProducingInvocationID: testProducingInvocationID,
+	}, testApprovedRecipes(), func(context.Context, publish.GatedUpdate) error {
+		updated = true
+		return nil
+	})
+	if !errors.Is(err, publish.ErrUnauthorizedPublication) || updated {
+		t.Fatalf("PublishSuccessorAfterGateAndFinalize with an unrecorded successor = %v", err)
+	}
+	assertDecisionRows(t, s, 0, 0)
+	if requests := gh.requestLog(); len(requests) != 0 {
+		t.Fatalf("unrecorded successor reached forge: %v", requests)
 	}
 }
