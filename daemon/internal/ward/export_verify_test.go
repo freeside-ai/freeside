@@ -1098,3 +1098,24 @@ func TestVerifyExportWithholdsWorkspaceTextFromManifestDecodeAndValidationFailur
 		})
 	}
 }
+
+func TestVerifyNoStraysWithholdsTheWalkedPathFromAWalkFailure(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("running as root: chmod 0 does not block reading a directory")
+	}
+	const secretName = "AKIAFREESIDEFAKESECRET"
+	destDir := filepath.Join(t.TempDir(), secretName)
+	blobs := filepath.Join(destDir, "blobs")
+	if err := os.MkdirAll(blobs, 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.Chmod(blobs, 0); err != nil {
+		t.Fatalf("chmod 0: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(blobs, 0o700) }) //nolint:gosec // G302: restore owner-only perms for temp-dir cleanup
+	err := verifyNoStrays(destDir, nil, nil, false, false)
+	if err == nil || strings.Contains(err.Error(), secretName) {
+		t.Fatalf("verifyNoStrays = %v, want a walk failure that withholds the walked path", err)
+	}
+}
