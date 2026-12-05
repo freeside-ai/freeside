@@ -159,6 +159,28 @@ func TestVerifyFailedCommandFailsFast(t *testing.T) {
 	}
 }
 
+func TestVerifyRecordsAStepsTruncatedOutput(t *testing.T) {
+	t.Parallel()
+	checkout, opts, room := verifyFixture(t, map[string]string{"main.go": "package main\n"}, nil)
+	room.results = map[string]StepResult{
+		"go test ./...": {Output: []byte("tail\n"), Truncated: true},
+	}
+	res, err := Verify(context.Background(), checkout, opts)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	rep, err := ParseReport(res.Evidence[0].Content)
+	if err != nil {
+		t.Fatalf("ParseReport: %v", err)
+	}
+	if len(rep.Steps) != 2 || !rep.Steps[0].OutputTruncated || rep.Steps[1].OutputTruncated {
+		t.Fatalf("report steps = %+v, want only the first marked truncated", rep.Steps)
+	}
+	if !bytes.Contains(res.Evidence[1].Content, []byte("tail\nexit 0 (output truncated)\n")) {
+		t.Fatalf("transcript does not mark the cut output:\n%s", res.Evidence[1].Content)
+	}
+}
+
 // TestVerifyRoomFailureFailsClosed: a room that cannot execute at all
 // is an infrastructure failure, not a verification outcome.
 func TestVerifyRoomFailureFailsClosed(t *testing.T) {

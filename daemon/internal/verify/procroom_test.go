@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -217,5 +218,62 @@ func TestProcRoomCancelReportsAVanishedGroupAsDone(t *testing.T) {
 	}
 	if err != nil && !errors.Is(err, os.ErrProcessDone) {
 		t.Fatalf("Cancel err = %v, want nil or os.ErrProcessDone", err)
+	}
+}
+
+func TestProcRoomRunEnvRefusesUnsafeEntries(t *testing.T) {
+	t.Parallel()
+	cases := map[string][]string{
+		"no equals sign":      {"NOEQUALS"},
+		"lowercase key":       {"lower=x"},
+		"value with NUL":      {"KEY=a\x00b"},
+		"value with CR":       {"KEY=a\rb"},
+		"value with LF":       {"KEY=a\nb"},
+		"key given twice":     {"KEY=a", "KEY=b"},
+		"replaces the PATH":   {"PATH=/tmp"},
+		"replaces the HOME":   {"HOME=/tmp"},
+		"replaces the LC_ALL": {"LC_ALL=en_US.UTF-8"},
+	}
+	for name, extra := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newProcRoom(t)
+			_, err := r.RunEnv(context.Background(), t.TempDir(), []string{"true"}, extra)
+			if !errors.Is(err, ErrInvalidOptions) {
+				t.Fatalf("RunEnv(%q) err = %v, want ErrInvalidOptions", extra, err)
+			}
+			if len(r.Invocations) != 0 {
+				t.Fatalf("RunEnv(%q) ran %+v, want nothing run", extra, r.Invocations)
+			}
+		})
+	}
+}
+
+func TestProcRoomRunEnvAppendsAfterTheFixedEnvironment(t *testing.T) {
+	t.Parallel()
+	r := newProcRoom(t)
+	argv := []string{"sh", "-c", `printf %s "$LC_ALL:$FREESIDE_VERIFY_BASE_SHA"`}
+	res, err := r.RunEnv(context.Background(), t.TempDir(), argv, []string{"FREESIDE_VERIFY_BASE_SHA=abc"})
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("RunEnv: result %+v, err %v", res, err)
+	}
+	if string(res.Output) != "C:abc" {
+		t.Fatalf("child saw %q, want %q", res.Output, "C:abc")
+	}
+	want := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + r.Home, "LC_ALL=C", "FREESIDE_VERIFY_BASE_SHA=abc"}
+	if got := r.Invocations[0].Env; !slices.Equal(got, want) {
+		t.Fatalf("environment = %q, want %q", got, want)
+	}
+}
+
+func TestProcRoomOutputCombinesStdoutAndStderr(t *testing.T) {
+	t.Parallel()
+	r := newProcRoom(t)
+	res, err := r.Run(context.Background(), t.TempDir(), []string{"sh", "-c", "echo out; echo err >&2"})
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("Run: result %+v, err %v", res, err)
+	}
+	if string(res.Output) != "out\nerr\n" {
+		t.Fatalf("output = %q, want stdout then stderr", res.Output)
 	}
 }

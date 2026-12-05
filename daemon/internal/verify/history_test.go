@@ -190,6 +190,27 @@ func TestVerifyHistoryGivesExactlyTheCandidateRange(t *testing.T) {
 	}
 }
 
+func TestVerifyHistoryGivesAnEmptyRangeWhenTheHeadIsTheBase(t *testing.T) {
+	t.Parallel()
+	checkout, base := historyBase(t, nil)
+	res, err := Verify(context.Background(), checkout,
+		historyOptions(t, base, base, historyProbeRecipe, &ProcRoom{Home: t.TempDir()}))
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if res.Outcome != OutcomePassed {
+		t.Fatalf("outcome = %s, transcript:\n%s", res.Outcome, res.Evidence[1].Content)
+	}
+	for key, want := range map[string][]string{
+		"base": {base}, "head": {base}, "HEAD": {base}, "merge-base": {base},
+		"log": nil, "diff": nil, "show": {"restored.txt:new"},
+	} {
+		if got := probeOutput(res, key); !slices.Equal(got, want) {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+}
+
 // envRoom is a scripted EnvRoom that records, per call, whether it came
 // through RunEnv, the extra environment, and the workspace's .git file
 // set while the workspace still exists.

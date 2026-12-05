@@ -242,3 +242,21 @@ func TestEvidenceIDsDistinctAcrossInvocations(t *testing.T) {
 		t.Fatalf("store refused evidence from distinct invocations: %v", err)
 	}
 }
+
+func TestVerifyEvidenceMetadataNamesTheContent(t *testing.T) {
+	t.Parallel()
+	res := runVerifyFixture(t, nil)
+	if len(res.Evidence) != 2 {
+		t.Fatalf("evidence = %d items, want report and transcript", len(res.Evidence))
+	}
+	for i, want := range []domain.EvidenceMediaType{domain.EvidenceMediaApplicationJSON, domain.EvidenceMediaTextPlain} {
+		e := res.Evidence[i]
+		got := e.Artifact.Metadata
+		if got.MediaType != want || got.SizeBytes != int64(len(e.Content)) {
+			t.Errorf("%s metadata = %s, %d bytes; want %s, %d bytes", e.Artifact.Type, got.MediaType, got.SizeBytes, want, len(e.Content))
+		}
+		if got.Source != domain.EvidenceSourceRun || got.Availability != domain.EvidenceAvailable {
+			t.Errorf("%s metadata source %s, availability %s; want run, available", e.Artifact.Type, got.Source, got.Availability)
+		}
+	}
+}

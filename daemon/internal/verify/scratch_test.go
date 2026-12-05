@@ -196,3 +196,35 @@ func TestPrepareScratchParentRefusals(t *testing.T) {
 		t.Errorf("a refused sweep through the symlink removed %q: %v", stale, err)
 	}
 }
+
+func TestRemoveScratchLeavesASymlinkTargetsModeAlone(t *testing.T) {
+	t.Parallel()
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.Mkdir(outside, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	scratch := filepath.Join(t.TempDir(), ScratchPrefix+"x")
+	sealed := filepath.Join(scratch, "sealed")
+	if err := os.MkdirAll(sealed, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(sealed, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sealed, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveScratch(scratch); err != nil {
+		t.Fatalf("RemoveScratch: %v", err)
+	}
+	if _, err := os.Lstat(scratch); !os.IsNotExist(err) {
+		t.Fatalf("scratch still present: %v", err)
+	}
+	info, err := os.Stat(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o500 {
+		t.Fatalf("symlink target mode = %o, want 0500 untouched", got)
+	}
+}
