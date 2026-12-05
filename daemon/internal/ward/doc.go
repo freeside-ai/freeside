@@ -373,6 +373,9 @@
 //   - usage_collector.go, claude_usage_collector.go
 //     the UsageCollector port (§10) and the Claude collector that answers
 //     from writer-turn captures
+//   - antigravity_held_guest.go the read-hold sequence an Antigravity guest
+//     that answers the daemon runs under: the hold, the writable-mount
+//     refusal, the run-settings check, and the rechecks around the run
 //   - antigravity_usage.go, antigravity_usage_collector.go
 //     the Antigravity usage guest, the decode of its answer into the Gemini
 //     windows Freeside tracks, and the collector that runs it under a read
