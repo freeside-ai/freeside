@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
@@ -207,5 +208,13 @@ func TestListOpenIssuesRefusesBadArguments(t *testing.T) {
 		if call() == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+func TestOpenIssueTitleBoundMatchesTheDuplicateSearchRecord(t *testing.T) {
+	t.Parallel()
+	if publish.MaxOpenIssueTitleBytes != domain.MaxDuplicateSearchTitleBytes {
+		t.Fatalf("open issue title bound = %d, duplicate search title bound = %d",
+			publish.MaxOpenIssueTitleBytes, domain.MaxDuplicateSearchTitleBytes)
 	}
 }

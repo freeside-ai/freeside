@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -809,4 +810,317 @@ func TestIssueCommentDispatcherPostsPastAnUnreadablePolicyApproval(t *testing.T)
 			h.issueComments.posts, h.issueCommentsOn(41))
 	}
 	h.assertPosted(approved.ID, 42, h.issueCommentsOn(42)[0].ID)
+}
+
+func TestIssueCommentDispatcherWakeNeverBlocksOnAPendingWake(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newFilingHarness(t)
+		h.comments.Wake()
+		h.comments.Wake()
+	})
+}
+
+func TestIssueCommentDispatcherRunReportsEveryFailedPassAndKeepsSweeping(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newFilingHarness(t)
+		h.trustComments()
+		h.proposeComment(h.seedRun("run-a", nil, nil), 0, 41, domain.ActionApprove)
+		h.tokens = errTokenSource{errors.New("token service down")}
+		ctx, cancel := context.WithCancel(context.Background())
+		reports := make(chan error, 10)
+		done := make(chan error, 1)
+		go func() { done <- h.comments.Run(ctx, 30*time.Second, func(err error) { reports <- err }) }()
+		synctest.Wait()
+		if got := len(reports); got != 1 {
+			t.Fatalf("reports after the start sweep = %d, want 1", got)
+		}
+		synctest.Sleep(31 * time.Second)
+		if got := len(reports); got != 2 {
+			t.Fatalf("reports after the first tick = %d, want 2", got)
+		}
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("Run after cancel = %v, want nil", err)
+		}
+	})
+}
+
+func TestIssueCommentDispatcherRunServesAWakeWhileAnEarlierPassStalls(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newFilingHarness(t)
+		h.trustComments()
+		stalledRun, stall := h.stallOtherRepository()
+		h.proposeComment(stalledRun, 0, 41, domain.ActionApprove)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- h.comments.Run(ctx, time.Hour, nil) }()
+		<-stall.reached
+		approved := h.proposeComment(h.seedRun("run-served", nil, nil), 1, 41, domain.ActionApprove)
+		h.comments.Wake()
+		synctest.Wait()
+		posted := h.posted(approved.ID)
+		close(stall.release)
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("Run after cancel = %v, want nil", err)
+		}
+		if posted == nil {
+			t.Fatal("the wake's pass waited behind the stalled pass")
+		}
+	})
+}
+
+func TestIssueCommentDispatcherPassSkipsAProjectAnEarlierPassHolds(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newFilingHarness(t)
+		h.trustComments()
+		stalledRun, stall := h.stallOtherRepository()
+		h.proposeComment(stalledRun, 0, 41, domain.ActionApprove)
+		first := make(chan error, 1)
+		go func() { first <- h.comments.Pass(context.Background()) }()
+		<-stall.reached
+		if err := h.comments.Pass(context.Background()); err != nil {
+			t.Fatalf("second Pass: %v", err)
+		}
+		close(stall.release)
+		if err := <-first; err == nil || !strings.Contains(err.Error(), "stalled token request released") {
+			t.Fatalf("first Pass: %v, want the released stall's error", err)
+		}
+	})
+}
+
+func (h *filingHarness) startCommentAttempt(id domain.ProposalInstanceID, response domain.FollowUpFilingResponseClass) {
+	h.t.Helper()
+	ctx := context.Background()
+	if err := h.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		if _, err := tx.OpenIssueCommentIntent(ctx, id, h.now); err != nil {
+			return err
+		}
+		if _, err := tx.RecordIssueCommentPreDispatch(ctx, id, nil, filingBotID, h.now); err != nil {
+			return err
+		}
+		if _, err := tx.StartIssueCommentAttempt(ctx, id, h.now); err != nil || response == "" {
+			return err
+		}
+		_, err := tx.RecordIssueCommentResponse(ctx, id, response, h.now)
+		return err
+	}); err != nil {
+		h.t.Fatalf("start comment attempt: %v", err)
+	}
+	h.restart()
+}
+
+func TestIssueCommentDispatcherSettlesAnAttemptWhoseResponseWasNeverRecorded(t *testing.T) {
+	t.Parallel()
+	h := newFilingHarness(t)
+	h.trustComments()
+	comment := h.proposeComment(h.seedRun("run-a", nil, nil), 0, 41, domain.ActionApprove)
+	h.startCommentAttempt(comment.ID, "")
+	h.mustCommentPass()
+	h.advance(pastSettle)
+	h.mustCommentPass()
+	item := h.assertCommentTerminal(comment.ID, domain.FollowUpFilingAmbiguous, "", "issue_comment_ambiguous")
+	if !strings.Contains(item.Reason, "0 comments could be") || h.issueComments.posts != 0 {
+		t.Fatalf("notice = %q, posts = %d, want a settled ambiguity and no post", item.Reason, h.issueComments.posts)
+	}
+}
+
+func TestIssueCommentDispatcherRefusesARecordedDefiniteRejectionAfterACrash(t *testing.T) {
+	t.Parallel()
+	h := newFilingHarness(t)
+	h.trustComments()
+	comment := h.proposeComment(h.seedRun("run-a", nil, nil), 0, 41, domain.ActionApprove)
+	h.startCommentAttempt(comment.ID, domain.FollowUpFilingResponseDefiniteRejection)
+	h.mustCommentPass()
+	h.assertCommentTerminal(comment.ID, domain.FollowUpFilingRefused, domain.FollowUpFilingRefusalDefiniteRejection,
+		"issue_comment_refused")
+	if h.issueComments.posts != 0 {
+		t.Fatalf("comment posts = %d, want 0", h.issueComments.posts)
+	}
+}
+
+func TestIssueCommentDispatcherRetiresAnUnsentReservationOfAClosedWorkflow(t *testing.T) {
+	t.Parallel()
+	h := newFilingHarness(t)
+	h.trustComments()
+	run := h.seedRun("run-a", nil, nil)
+	comment := h.proposeComment(run, 0, 41, domain.ActionApprove)
+	ctx := context.Background()
+	if err := h.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		_, err := tx.OpenIssueCommentIntent(ctx, comment.ID, h.now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	publish.CloseWorkflowForTest(t, h.store, run.id, h.now)
+	h.mustCommentPass()
+	intent := h.commentIntent(comment.ID)
+	if intent == nil || intent.Terminal == nil || intent.Terminal.Outcome != domain.FollowUpFilingRefused ||
+		intent.Terminal.Reason == nil || *intent.Terminal.Reason != domain.FollowUpFilingRefusalPreconditionFailed {
+		t.Fatalf("intent = %+v, want a refused reservation", intent)
+	}
+	if h.issueComments.posts != 0 {
+		t.Fatalf("comment posts = %d, want 0", h.issueComments.posts)
+	}
+}
+
+func TestIssueCommentDispatcherRefusesAnUnresolvableTarget(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		setup func(h *filingHarness)
+		want  string
+	}{
+		"name bound to another repository": {
+			setup: func(h *filingHarness) { h.gh.repositoryID = testRepoID + 7 },
+			want:  "resolves to a different repository",
+		},
+		"repository gone": {
+			setup: func(h *filingHarness) { h.gh.filing.repoStatus = http.StatusNotFound },
+			want:  "gone or no longer visible",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newFilingHarness(t)
+			h.trustComments()
+			comment := h.proposeComment(h.seedRun("run-a", nil, nil), 0, 41, domain.ActionApprove)
+			tc.setup(h)
+			h.mustCommentPass()
+			item := h.assertCommentTerminal(comment.ID, domain.FollowUpFilingRefused,
+				domain.FollowUpFilingRefusalPreconditionFailed, "issue_comment_refused")
+			if !strings.Contains(item.Reason, tc.want) || h.issueComments.posts != 0 {
+				t.Fatalf("refusal = %q, posts = %d, want %q and no post", item.Reason, h.issueComments.posts, tc.want)
+			}
+		})
+	}
+}
+
+func TestIssueCommentDispatcherRefusesAPostWhenTheAppChangesAfterTheListing(t *testing.T) {
+	t.Parallel()
+	h := newFilingHarness(t)
+	h.trustComments()
+	comment := h.proposeComment(h.seedRun("run-a", nil, nil), 0, 41, domain.ActionApprove)
+	previous := ""
+	h.step = func(name string) {
+		if name == "token" && previous == "receive GET "+testRepoPath+"/issues/41/comments" {
+			h.reregister()
+		}
+		previous = name
+	}
+	h.mustCommentPass()
+	h.step = nil
+	item := h.assertCommentTerminal(comment.ID, domain.FollowUpFilingRefused,
+		domain.FollowUpFilingRefusalPreconditionFailed, "issue_comment_refused")
+	if !strings.Contains(item.Reason, "registered for it now") || h.issueComments.posts != 0 {
+		t.Fatalf("refusal = %q, posts = %d, want an identity refusal and no post", item.Reason, h.issueComments.posts)
+	}
+}
+
+func TestIssueCommentDispatcherEndsAmbiguousWhenTheAppChangedBeforeSettling(t *testing.T) {
+	t.Parallel()
+	h := newFilingHarness(t)
+	h.trustComments()
+	comment := h.proposeComment(h.seedRun("run-a", nil, nil), 0, 41, domain.ActionApprove)
+	h.issueComments.responses = []fakeCreateResponse{unprovenCommitted}
+	_ = h.commentPass()
+	h.reregister()
+	h.advance(pastSettle)
+	_ = h.commentPass()
+	item := h.assertCommentTerminal(comment.ID, domain.FollowUpFilingAmbiguous, "", "issue_comment_ambiguous")
+	if !strings.Contains(item.Reason, "registered for it now") {
+		t.Fatalf("ambiguity notice = %q, want the identity change", item.Reason)
+	}
+}
+
+func TestIssueCommentDispatcherTreatsAForeign201AsUnproven(t *testing.T) {
+	t.Parallel()
+	h := newFilingHarness(t)
+	h.trustComments()
+	comment := h.proposeComment(h.seedRun("run-a", nil, nil), 0, 41, domain.ActionApprove)
+	foreign, err := json.Marshal(issueCommentJSON(fakeIssueComment{
+		ID: 777, Issue: 41, UserID: otherFilingBotID, CreatedAt: h.now.UTC().Truncate(time.Second),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.issueComments.responses = []fakeCreateResponse{{Status: http.StatusCreated, Body: string(foreign)}}
+	_ = h.commentPass()
+	intent := h.commentIntent(comment.ID)
+	if h.posted(comment.ID) != nil || intent == nil || len(intent.Attempts) != 1 ||
+		intent.Attempts[0].Response == nil || intent.Attempts[0].Response.Class != domain.FollowUpFilingResponseUnproven {
+		t.Fatalf("after a 201 for another account: posted = %+v, intent = %+v, want an unproven attempt",
+			h.posted(comment.ID), intent)
+	}
+	h.advance(pastSettle)
+	h.mustCommentPass()
+	h.assertPosted(comment.ID, 41, h.issueCommentsOn(41)[0].ID)
+}
+
+func TestIssueCommentDispatcherCountsARepeatedListingRowOnce(t *testing.T) {
+	t.Parallel()
+	h := newFilingHarness(t)
+	h.trustComments()
+	comment := h.proposeComment(h.seedRun("run-a", nil, nil), 0, 41, domain.ActionApprove)
+	h.issueComments.responses = []fakeCreateResponse{unprovenCommitted}
+	_ = h.commentPass()
+	h.issueComments.comments = append(h.issueComments.comments, h.issueComments.comments[0])
+	h.advance(pastSettle)
+	h.mustCommentPass()
+	h.assertPosted(comment.ID, 41, h.issueComments.comments[0].ID)
+}
+
+func TestIssueCommentDispatcherNoticesAStallAndForgetsItOnRestart(t *testing.T) {
+	t.Parallel()
+	h := newFilingHarness(t)
+	h.trustComments()
+	comment := h.proposeComment(h.seedRun("run-a", nil, nil), 0, 41, domain.ActionApprove)
+	h.issueComments.listFailures = 100
+	_ = h.commentPass()
+	h.advance(16 * time.Minute)
+	h.restart()
+	_ = h.commentPass()
+	if item := h.commentNotice(comment.ID, "issue_comment_stalled"); item != nil {
+		t.Fatalf("stall notice on the first failure after a restart: %+v", item)
+	}
+	h.advance(16 * time.Minute)
+	_ = h.commentPass()
+	item := h.commentNotice(comment.ID, "issue_comment_stalled")
+	if item == nil || item.Status != domain.StatusOpen || !strings.Contains(item.Reason, string(comment.ID)) {
+		t.Fatalf("stall notice = %+v", item)
+	}
+}
+
+func TestIssueCommentDispatcherAmbiguityBlocksAdoptionOnItsIssueOnly(t *testing.T) {
+	t.Parallel()
+	h := newFilingHarness(t)
+	h.trustComments()
+	run := h.seedRun("run-a", nil, nil)
+	first := h.proposeComment(run, 0, 41, domain.ActionApprove)
+	h.issueComments.responses = []fakeCreateResponse{unprovenCommitted}
+	_ = h.commentPass()
+	h.plantComment(41, filingBotID)
+	h.advance(pastSettle)
+	_ = h.commentPass()
+	h.assertCommentTerminal(first.ID, domain.FollowUpFilingAmbiguous, "", "issue_comment_ambiguous")
+
+	sameIssue := h.proposeComment(run, 1, 41, domain.ActionApprove)
+	otherIssue := h.proposeComment(run, 2, 42, domain.ActionApprove)
+	h.issueComments.responses = []fakeCreateResponse{unprovenCommitted, unprovenCommitted}
+	for range 2 {
+		_ = h.commentPass()
+	}
+	h.advance(pastSettle)
+	for range 2 {
+		_ = h.commentPass()
+	}
+	item := h.assertCommentTerminal(sameIssue.ID, domain.FollowUpFilingAmbiguous, "", "issue_comment_ambiguous")
+	if !strings.Contains(item.Reason, "earlier comment on the issue is ambiguous") {
+		t.Fatalf("ambiguity notice = %q, want the issue's earlier ambiguity", item.Reason)
+	}
+	h.assertPosted(otherIssue.ID, 42, h.issueCommentsOn(42)[0].ID)
 }
