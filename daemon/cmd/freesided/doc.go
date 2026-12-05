@@ -13,4 +13,11 @@
 // so a dial to the daemon's own Tailscale listen address times out whether
 // or not anything listens. Binding sends no packets, so the rig's occupancy
 // probe falls back to binding the exact address, which a live daemon holds.
+//
+// macOS gives a Unix socket address a 104-byte sun_path buffer, and Go keeps
+// one of those bytes for the terminating NUL, so the longest path
+// net.ListenUnix accepts there is 103 bytes. A state root or even
+// os.TempDir() can exceed that, so the pairing control socket lives in a
+// short, private runtime directory under cordon.ControlSocketParent rather
+// than under the state root.
 package main
