@@ -165,3 +165,14 @@ func TestClassifyGrantReadMintKeepsTheGrantMismatchAheadOfTheExpiry(t *testing.T
 		t.Fatalf("exact grant without expiry = %q, %+v, %v, %v, want an expiry rejection", outcome, granted, expiresAt, err)
 	}
 }
+
+func TestClassifyGrantReadMintTrustsNothingFromAnUndecodableBody(t *testing.T) {
+	t.Parallel()
+	outcome, granted, expiresAt, err := classifyGrantReadMint(&grantReadMintResponse{
+		Permissions:         map[string]string{"metadata": "read"},
+		RepositorySelection: "selected",
+	}, errors.New("unexpected end of JSON input"), time.Date(2026, 7, 16, 12, 0, 0, 0, time.UTC))
+	if outcome != InstallationMintUndecodable || granted != (Permissions{}) || expiresAt != nil || err == nil {
+		t.Fatalf("undecodable body = %q, %+v, %v, %v, want an undecodable outcome with no grant", outcome, granted, expiresAt, err)
+	}
+}

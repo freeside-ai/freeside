@@ -3,6 +3,7 @@ package publish_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -429,5 +430,49 @@ func TestReconcileRequiredCheckRefusesUnsolicited304(t *testing.T) {
 	r := publish.NewReconciler(testTokenSource(), srv.Client(), srv.URL)
 	if _, err := r.ReconcileRequiredCheck(context.Background(), testRepo, checkBase, checkHead); err == nil {
 		t.Error("unsolicited 304 accepted, want error")
+	}
+}
+
+func TestClassifyRequiredCheckReadsOnlyTheRunsThatHoldAFailedRequiredCheck(t *testing.T) {
+	t.Parallel()
+	lint := checkJob(12, 7, "lint", "failure", 5, "success", "failure")
+	lint.RunAttempt = 2
+	jobs := []publish.CheckJob{
+		checkJob(11, 7, "required", "failure", 4, "success", "failure"),
+		lint,
+		checkJob(21, 8, "deploy preview", "failure", 6, "success", "failure"),
+	}
+	got := publish.ClassifyRequiredCheck([]string{"required"}, jobs)
+	wantJobs := []publish.FailedCheckJob{{ID: 12, RunID: 7, RunAttempt: 2, Name: "lint"}}
+	wantRuns := []publish.CheckRun{{ID: 7, Attempt: 2}}
+	if !reflect.DeepEqual(got.FailedJobs, wantJobs) || !reflect.DeepEqual(got.FailedRuns, wantRuns) {
+		t.Fatalf("failed jobs = %+v, runs = %+v; want %+v, %+v", got.FailedJobs, got.FailedRuns, wantJobs, wantRuns)
+	}
+}
+
+func TestReconcileRequiredCheckRequiresTheUnionOfProtectionAndRulesets(t *testing.T) {
+	t.Parallel()
+	f, r := newCheckForge(t)
+	f.set(protectionURI, checkResponse{status: http.StatusOK, body: `{"contexts":["required"],"checks":[{"context":"required"}]}`})
+	f.set(rulesURI, checkResponse{status: http.StatusOK, body: `[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"ruleset check"}]}}]`})
+	f.set(jobsURI(7, 1), checkResponse{status: http.StatusOK, body: jobsBody(t, checkHead, 1,
+		checkJob(13, 7, "required", "success", 6, "success"))})
+	got, err := r.ReconcileRequiredCheck(context.Background(), testRepo, checkBase, checkHead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.None || got.State != domain.RequiredCheckPending {
+		t.Fatalf("observation = %+v, want pending on the ruleset's check", got)
+	}
+}
+
+func TestReconcileRequiredCheckReportsAnUnexpectedStatusAsAGitHubAPIError(t *testing.T) {
+	t.Parallel()
+	f, r := newCheckForge(t)
+	f.set(protectionURI, checkResponse{status: http.StatusInternalServerError, body: `{}`})
+	_, err := r.ReconcileRequiredCheck(context.Background(), testRepo, checkBase, checkHead)
+	var apiErr *publish.APIError
+	if !errors.Is(err, publish.ErrGitHubAPI) || !errors.As(err, &apiErr) || apiErr.Status != http.StatusInternalServerError {
+		t.Fatalf("err = %v, want a 500 APIError", err)
 	}
 }

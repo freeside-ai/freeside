@@ -1160,3 +1160,15 @@ func TestCredentialDoctorReportsAnUnreachableForgeAsAnError(t *testing.T) {
 		t.Fatalf("unreachable forge = findings %+v and no error", findings)
 	}
 }
+
+func TestCredentialOnboardingRefusesToInferAmongSeveralRegistrations(t *testing.T) {
+	t.Parallel()
+	ks := twoRegistrationKeystore(t)
+	onboarder, _, _ := newTestOnboarder(t, ks, activeJanitorStatus{})
+	_, err := onboarder.Next(context.Background(), publish.CredentialRequest{
+		Operator: "operator", OperatorID: 101, RepositoryOwner: "repo-org",
+	})
+	if !errors.Is(err, publish.ErrAmbiguousAppRegistration) {
+		t.Fatalf("Next = %v, want ErrAmbiguousAppRegistration", err)
+	}
+}
