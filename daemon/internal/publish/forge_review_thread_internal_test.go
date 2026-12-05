@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
@@ -568,4 +569,60 @@ func TestResolveReviewThreadPreSendErrorsRedactSecrets(t *testing.T) {
 			t.Fatalf("got=(%q, %v), want error", got, err)
 		}
 	})
+}
+
+func TestResolveReviewThreadRefusesAPageMissingItsPaginationNodesOrSingleFirstComment(t *testing.T) {
+	t.Parallel()
+	threads := func(nodes any) map[string]any {
+		return map[string]any{"data": map[string]any{"repository": map[string]any{
+			"nameWithOwner": "owner/repo",
+			"pullRequest": map[string]any{"number": 7, "reviewThreads": map[string]any{
+				"pageInfo": map[string]any{"hasNextPage": true, "endCursor": "cursor-1"},
+				"nodes":    nodes,
+			}},
+		}}}
+	}
+	missingHasNext := reviewThreadsPageResponse("owner/repo", 7, false, "", []map[string]any{reviewThreadNode("PRRT_1", false, "43")})
+	delete(missingHasNext["data"].(map[string]any)["repository"].(map[string]any)["pullRequest"].(map[string]any)["reviewThreads"].(map[string]any)["pageInfo"].(map[string]any), "hasNextPage")
+	tests := map[string]map[string]any{
+		"missing hasNextPage": missingHasNext,
+		"null nodes":          threads(nil),
+		"two first comments": threads([]map[string]any{{
+			"id": "PRRT_1", "isResolved": false,
+			"comments": map[string]any{"nodes": []map[string]any{{"fullDatabaseId": "43"}, {"fullDatabaseId": "44"}}},
+		}}),
+		"null comment nodes": threads([]map[string]any{{
+			"id": "PRRT_1", "isResolved": false,
+			"comments": map[string]any{"nodes": nil},
+		}}),
+	}
+	for name, page := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var queries, mutations atomic.Int32
+			server := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req graphQLRequestWire
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Errorf("decode: %v", err)
+					return
+				}
+				if strings.Contains(req.Query, "resolveReviewThread") {
+					mutations.Add(1)
+					_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
+						"resolveReviewThread": map[string]any{"thread": map[string]any{"id": "PRRT_1", "isResolved": true}},
+					}})
+					return
+				}
+				queries.Add(1)
+				_ = json.NewEncoder(w).Encode(page)
+			})))
+			defer server.Close()
+
+			f := newForge(draftTestTokenSource{}, server.Client(), server.URL)
+			got, err := f.resolveReviewThread(context.Background(), repoRef{"owner", "repo"}, 7, 43)
+			if err != nil || got != reviewThreadFailed || queries.Load() != 1 || mutations.Load() != 0 {
+				t.Fatalf("got=(%q, %v), queries=%d, mutations=%d, want (%q, nil) after one query and no mutation", got, err, queries.Load(), mutations.Load(), reviewThreadFailed)
+			}
+		})
+	}
 }

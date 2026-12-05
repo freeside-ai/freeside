@@ -1648,3 +1648,68 @@ func TestExternalReviewReplierThreadResolutionRespectsSiblingFindings(t *testing
 		}
 	})
 }
+
+func TestExternalReviewReplierRunTicksPastAStalledPass(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		served := seedReplyBinding(t, "feat/test-replies", strings.Repeat("1", 40), strings.Repeat("a", 40))
+		stalledFixture := seedReplyBindingIn(t, served.st, replyBindingSeed{"run-a-stalled", "example/stalled", 515151, 451},
+			"feat/stalled-replies", strings.Repeat("1", 40), strings.Repeat("a", 40))
+		stalledFixture.path = served.path
+		newReplyHarnessForBinding(t, stalledFixture, "review/45", "review_comment/46", domain.ReviewDispositionDeclined, "Checked.")
+		h := newReplyHarnessForBinding(t, served, "review/42", "review_comment/44", domain.ReviewDispositionDeclined, "Already checked.")
+		release := make(chan struct{})
+		h.tokenFor = func(repo string) {
+			if repo == "example/stalled" {
+				<-release
+			}
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- h.r.Run(ctx, time.Minute, func(err error) { t.Error(err) }) }()
+		synctest.Wait()
+		synctest.Sleep(3 * time.Minute)
+		synctest.Wait()
+		creates := h.creates
+		cancel()
+		close(release)
+		synctest.Wait()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if creates != 1 {
+			t.Fatalf("creates while one pass stalled = %d, want the served repository's reply from a later tick", creates)
+		}
+	})
+}
+
+func TestExternalReviewReplierSettlesARestartedUnknownSendAFullIntervalAfterItsFirstObservation(t *testing.T) {
+	t.Parallel()
+	h := newReplyHarness(t, "review_comment/43", domain.ReviewDispositionDeclined, "Already checked.")
+	h.status = http.StatusInternalServerError
+	h.pass()
+	h.pass()
+	settled := func() bool {
+		var found bool
+		h.read(func(tx *store.ReadTx) error {
+			_, err := tx.GetOutbox(context.Background(), externalReplyKey(h.d.FindingID, h.d.Round)+"/outcome")
+			if errors.Is(err, store.ErrNotFound) {
+				return nil
+			}
+			found = err == nil
+			return err
+		})
+		return found
+	}
+	h.now = h.now.Add(time.Hour)
+	h.restart()
+	h.pass()
+	if settled() {
+		t.Fatal("an unknown send settled on the first pass after a restart, before a full interval from its first observation")
+	}
+	h.now = h.now.Add(11 * time.Minute)
+	h.pass()
+	if !settled() || h.creates != 1 {
+		t.Fatalf("settled = %v, creates = %d, want one settled send after a full interval", settled(), h.creates)
+	}
+}

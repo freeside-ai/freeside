@@ -124,3 +124,10 @@ func TestVerificationRendersFindingMarkdownInert(t *testing.T) {
 		t.Fatalf("finding message is not inert:\n%s", section)
 	}
 }
+
+func TestInertClaimEncodesOnlyTheDotAfterWWW(t *testing.T) {
+	t.Parallel()
+	if got, want := inertClaim("see docs/a.go. Then www.example", 1<<20), "<code>see docs/a.go. Then www&#46;example</code>"; got != want {
+		t.Fatalf("inertClaim = %q, want %q", got, want)
+	}
+}

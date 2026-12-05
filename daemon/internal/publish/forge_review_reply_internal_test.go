@@ -3,9 +3,11 @@ package publish
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -144,5 +146,19 @@ func TestSharedCreateClassifierPreservesFilingDecisions(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestSendReviewReplyKeepsTheTransportErrorTextOut(t *testing.T) {
+	t.Parallel()
+	client := &http.Client{Transport: failingRoundTripper{err: errors.New("dial failed: reply-transport-token")}}
+	f := newForge(draftTestTokenSource{}, client, "https://api.example.test")
+	req, err := f.newReviewReplyRequest(context.Background(), repoRef{"owner", "repo"}, 7, 42, "reply")
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	_, err = f.sendReviewReply(req, repoRef{"owner", "repo"}, 7, 42)
+	if err == nil || strings.Contains(err.Error(), "reply-transport-token") {
+		t.Fatalf("send error = %v, want a transport failure without the transport's text", err)
 	}
 }
