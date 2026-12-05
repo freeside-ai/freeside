@@ -5035,3 +5035,78 @@ func TestRuntimeCodexReviewVolumeLeaseHoldsItsLockAcrossStart(t *testing.T) {
 		t.Fatal("the volume leaser's lock was free while the review container started")
 	}
 }
+
+func TestCodexReviewSourceRejectedRequestReapsAStartedReviewWhoseStoredAbortBitWasCleared(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fx := newHandoffFixture(t)
+	seedSpec := fx.seed(t)
+	backend := fx.codexReviewLifecycle(t)
+	cfg, requestSpec := testCodexReview(t)
+	journal := &fakeCodexReviewJournal{}
+	source, err := NewCodexReviewSource(codexReviewSourceConfigForTest(t, backend, cfg, requestSpec, journal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := domain.InvocationID("review-run-cleared-1")
+	request := exec.ReviewRequest{
+		Admission: testReviewAdmission("run-cleared"),
+		RunID:     "run-cleared", Round: 1, Repo: seedSpec.Seed.Base.Repo,
+		RepositoryID: seedSpec.Seed.Base.RepositoryID, BaseRef: seedSpec.Seed.Base.BaseRef,
+		BaseSHA: strings.Repeat("a", 40), HeadSHA: seedSpec.Seed.Base.BaseSHA,
+		Workspace: seedSpec.Seed.SourceDir, Verification: testReviewVerificationEvidence(), Instructions: testReviewInstructionBinding(),
+		RequestedAt: codexReviewEpoch.Add(-time.Minute),
+	}
+	if err := source.RequestReview(ctx, id, request); err != nil {
+		t.Fatal(err)
+	}
+	authority, err := request.AuthorityDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := source.VerifyRequestAuthority(ctx, id, authority); err != nil {
+		t.Fatalf("authentic request authority = %v", err)
+	}
+	rewritten := request
+	rewritten.HeadSHA = strings.Repeat("b", 40)
+	if err := journal.PutCodexReviewRequest(ctx, string(id), rewritten); err != nil {
+		t.Fatal(err)
+	}
+	intent, err := journal.GetCodexReviewIntent(ctx, string(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	failedCleanup := false
+	fx.rt.onDeleteContainer = func(container string) (bool, error) {
+		if container == intent.ReviewContainer && !failedCleanup {
+			failedCleanup = true
+			return true, errors.New("runtime cleanup temporarily unavailable")
+		}
+		return false, nil
+	}
+	var failure *exec.ReviewSourceFailure
+	if err := source.VerifyRequestAuthority(ctx, id, authority); !errors.As(err, &failure) ||
+		failure.Class != domain.ReviewFailureTransient {
+		t.Fatalf("rejection with failing teardown = %v", err)
+	}
+	outcome, _, err := journal.GetCodexReviewOutcome(ctx, string(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcome.AbortRequired = false
+	if err := journal.PutCodexReviewOutcome(ctx, string(id), outcome); err != nil {
+		t.Fatal(err)
+	}
+	fx.rt.onDeleteContainer = nil
+	if err := source.VerifyRequestAuthority(ctx, id, authority); !errors.As(err, &failure) ||
+		failure.Class != domain.ReviewFailureContradiction {
+		t.Fatalf("rejection after the abort bit was cleared = %v", err)
+	}
+	containers, _ := fx.rt.ListContainers(ctx)
+	volumes, _ := fx.rt.ListVolumes(ctx)
+	networks, _ := fx.rt.ListNetworks(ctx)
+	if len(containers) != 0 || len(volumes) != 0 || len(networks) != 0 {
+		t.Fatalf("topology survived a cleared abort bit: containers=%v volumes=%v networks=%v",
+			containers, volumes, networks)
+	}
+}
