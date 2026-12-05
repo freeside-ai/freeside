@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -128,5 +129,27 @@ func TestAuthWithdrawApprovalRefusesBeforeOpeningTheStore(t *testing.T) {
 				t.Fatalf("refused flags still opened the store: %v", statErr)
 			}
 		})
+	}
+}
+
+func TestAuthWithdrawApprovalRefusesADatabaseADaemonHolds(t *testing.T) {
+	t.Parallel()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	seedTemplateStore(t, dbPath)
+	id := enrollApprovedAntigravity(t, dbPath)
+	lock, err := daemonlock.Acquire(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = runAuthWithdrawApprovalCommand(context.Background(),
+		[]string{"-db", dbPath, "-client", "antigravity_cli", "-auth-identity", "google-main"}, io.Discard, io.Discard)
+	if closeErr := lock.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if err == nil || !strings.Contains(err.Error(), "stop the daemon first") {
+		t.Fatalf("held database: %v, want the stop-the-daemon refusal", err)
+	}
+	if err := antigravityReviewApproval(t, dbPath, id); err != nil {
+		t.Fatalf("a refused withdrawal ended the approval: %v", err)
 	}
 }

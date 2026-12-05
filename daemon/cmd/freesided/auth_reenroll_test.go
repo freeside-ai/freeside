@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -102,5 +103,75 @@ func TestAuthCommandDispatchesReEnroll(t *testing.T) {
 		io.Discard, io.Discard)
 	if err == nil || strings.Contains(err.Error(), "unknown auth command") {
 		t.Fatalf("re-enroll dispatch = %v", err)
+	}
+}
+
+type missingVolumeAttachedRuntime struct{ unavailableAttachedRuntime }
+
+func (missingVolumeAttachedRuntime) InspectVolume(context.Context, string) (ward.VolumeSummary, error) {
+	return ward.VolumeSummary{}, errors.New("volume not found")
+}
+
+func missingVolumeReEnrollDeps() authReEnrollDeps {
+	return authReEnrollDeps{
+		attachedRuntime: func(string) ward.AttachedRuntime { return missingVolumeAttachedRuntime{} },
+		terminal:        (&fakeTerminal{}).claim,
+	}
+}
+
+func antigravityReviewApproval(t *testing.T, dbPath string, id domain.ClientEnrollmentID) error {
+	t.Helper()
+	st, _, err := openStoreWithTopicKey(t.Context(), dbPath, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	return st.Read(t.Context(), func(tx *store.ReadTx) error {
+		_, err := tx.AntigravityCallApproved(t.Context(), id, domain.AntigravityCallReview)
+		return err
+	})
+}
+
+func TestAuthReEnrollEndsTheApprovalAuthAddRecordedEvenWhenTheSignInFails(t *testing.T) {
+	t.Parallel()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	seedTemplateStore(t, dbPath)
+	id := enrollApprovedAntigravity(t, dbPath)
+	if err := antigravityReviewApproval(t, dbPath, id); err != nil {
+		t.Fatalf("gate before re-enroll = %v, want approved", err)
+	}
+	err := runAuthReEnrollCommand(context.Background(), authReEnrollArgs(dbPath), strings.NewReader(""),
+		io.Discard, io.Discard, missingVolumeReEnrollDeps())
+	if err == nil || errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("auth re-enroll = %v, want the sign-in failure on auth add's enrollment", err)
+	}
+	if err := antigravityReviewApproval(t, dbPath, id); !errors.Is(err, domain.ErrAntigravityCallNotApproved) {
+		t.Fatalf("gate after a failed re-enroll = %v, want ErrAntigravityCallNotApproved", err)
+	}
+}
+
+func TestAuthReEnrollRefusesADatabaseADaemonHolds(t *testing.T) {
+	t.Parallel()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	seedTemplateStore(t, dbPath)
+	id := enrollApprovedAntigravity(t, dbPath)
+	lock, err := daemonlock.Acquire(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = runAuthReEnrollCommand(context.Background(), authReEnrollArgs(dbPath), strings.NewReader(""),
+		io.Discard, io.Discard, missingVolumeReEnrollDeps())
+	if closeErr := lock.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if err == nil || !strings.Contains(err.Error(), "stop the daemon first") {
+		t.Fatalf("held database: %v, want the stop-the-daemon refusal", err)
+	}
+	if err := antigravityReviewApproval(t, dbPath, id); err != nil {
+		t.Fatalf("a refused re-enroll ended the approval: %v", err)
 	}
 }
