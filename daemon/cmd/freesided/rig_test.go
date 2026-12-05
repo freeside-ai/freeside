@@ -1165,3 +1165,48 @@ func TestProbeDaemonStillFailsClosedWhenItCannotAnswer(t *testing.T) {
 		})
 	}
 }
+
+//nolint:paralleltest // Serial: rigCommandRoots sets HOME with t.Setenv.
+func TestRigResourceAnswersFromTheLiveManifestNotTheTokenFile(t *testing.T) {
+	stateRoot, lease, _, _ := acquireBoundRig(t)
+	defer func() { _ = lease.Close() }()
+	live := lease.Manifest()
+	forged := lease.Manifest()
+	forged.Resources.DatabasePath = filepath.Join(stateRoot, "other.db")
+	forged.Resources.ListenAddress = "127.0.0.1:9999"
+	forged.Resources.SeedRoot = filepath.Join(t.TempDir(), "other-seed")
+	body, err := json.Marshal(daemoncompose.RigHoldOutput{Token: lease.Token(), Manifest: forged})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenFile := filepath.Join(t.TempDir(), "rig.json")
+	if err := os.WriteFile(tokenFile, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"state-root":     live.Resources.StateRoot,
+		"database-path":  live.Resources.DatabasePath,
+		"listen-address": live.Resources.ListenAddress,
+		"seed-root":      live.Resources.SeedRoot,
+	} {
+		var stdout bytes.Buffer
+		if err := runRigResource([]string{"-token-file", tokenFile, "-name", name}, &stdout, io.Discard); err != nil {
+			t.Fatalf("rig resource %s: %v", name, err)
+		}
+		if got := strings.TrimSpace(stdout.String()); got != want {
+			t.Errorf("rig resource %s = %q, want the live manifest's %q", name, got, want)
+		}
+	}
+}
+
+func TestRigRecoverAdviceSpellsEachRuntimeDelete(t *testing.T) {
+	t.Parallel()
+	advice := clearByHand("ctr")(rigResidue{
+		containers: []string{"c-1"}, volumes: []string{"v-1"}, networks: []string{"n-1"},
+	})
+	for _, want := range []string{"`ctr delete c-1`", "`ctr volume delete v-1`", "`ctr network delete n-1`"} {
+		if !strings.Contains(advice, want) {
+			t.Errorf("advice %q does not name %s", advice, want)
+		}
+	}
+}
