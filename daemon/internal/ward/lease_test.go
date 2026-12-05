@@ -848,3 +848,63 @@ func TestHandoffLeasedTargetCoveringProofPathRefused(t *testing.T) {
 		})
 	}
 }
+
+func TestHandoffRefusedBeforeAnyObjectStillReleasesAHeldWindow(t *testing.T) {
+	t.Parallel()
+	fx := newHandoffFixture(t)
+	hs, l := fx.leased(t)
+	names := namesFor(hs.RunID)
+	l.onAcquire = func(id domain.AuthIdentityID, holder domain.InvocationID, now, _ time.Time) (domain.AuthStoreMutationLease, error) {
+		l.lease = domain.AuthStoreMutationLease{
+			AuthIdentityID: id, Holder: holder, Fence: 1,
+			AcquiredAt: now, ExpiresAt: now.Add(time.Second),
+		}
+		return l.lease, nil
+	}
+	releases := 0
+	l.onRelease = func(domain.AuthIdentityID, domain.InvocationID, int64, time.Time) error {
+		releases++
+		if releases == 1 {
+			return errors.New("fixture: first release refused")
+		}
+		l.released = true
+		return nil
+	}
+
+	_, err := fx.runSpec(t, hs)
+	wantCheckFailure(t, err, CheckAuthStoreMutationLease)
+	if fx.rt.callIndex("create-volume "+names.Workspace) != -1 {
+		t.Fatal("workspace volume was created despite the short lease window")
+	}
+	if releases != 2 || !l.released {
+		t.Fatalf("release attempts = %d, released = %v; want teardown to retry the held window", releases, l.released)
+	}
+}
+
+func TestHandoffFailedLeasedRunFreesItsIdentityForTheNextRun(t *testing.T) {
+	t.Parallel()
+	fx := newHandoffFixture(t)
+	hs, l := fx.leased(t)
+	b := fx.backend(t)
+	l.onAcquire = func(id domain.AuthIdentityID, holder domain.InvocationID, now, _ time.Time) (domain.AuthStoreMutationLease, error) {
+		l.lease = domain.AuthStoreMutationLease{
+			AuthIdentityID: id, Holder: holder, Fence: 1,
+			AcquiredAt: now, ExpiresAt: now.Add(time.Second),
+		}
+		return l.lease, nil
+	}
+
+	_, err := b.Handoff(context.Background(), hs)
+	wantCheckFailure(t, err, CheckAuthStoreMutationLease)
+
+	l.onAcquire = nil
+	l.released = false
+	res, err := b.Handoff(context.Background(), hs)
+	if res != nil {
+		t.Cleanup(func() { _ = os.RemoveAll(res.ExportDir) })
+	}
+	if err != nil {
+		t.Fatalf("second Handoff on the same identity = %v, want success once the failed run freed its slot", err)
+	}
+	fx.assertReaped(t)
+}

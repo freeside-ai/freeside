@@ -5,6 +5,9 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
 func TestHandoffJournalsCancellationBeforeStoppingWriter(t *testing.T) {
@@ -484,4 +487,28 @@ func TestHandoffJournallessUnchanged(t *testing.T) {
 		}
 	}
 	fx.assertReaped(t)
+}
+
+func TestHandoffJournalledShortWindowReleasedClosesLossNotRecoverOnly(t *testing.T) {
+	t.Parallel()
+	fx := newHandoffFixture(t)
+	j := fx.journalled()
+	hs, l := fx.leased(t)
+	l.onAcquire = func(id domain.AuthIdentityID, holder domain.InvocationID, now, _ time.Time) (domain.AuthStoreMutationLease, error) {
+		l.lease = domain.AuthStoreMutationLease{
+			AuthIdentityID: id, Holder: holder, Fence: 1,
+			AcquiredAt: now, ExpiresAt: now.Add(time.Second),
+		}
+		return l.lease, nil
+	}
+
+	_, err := fx.runSpec(t, hs)
+	wantCheckFailure(t, err, CheckAuthStoreMutationLease)
+	if !l.released {
+		t.Fatal("the refused short window was never released")
+	}
+	rec := j.snapshot(hs.RunID)
+	if rec == nil || rec.Outcome == nil || *rec.Outcome != HandoffLoss {
+		t.Fatalf("record = %+v, want closed as loss once the short window was released", rec)
+	}
 }
