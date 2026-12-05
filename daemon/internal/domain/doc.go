@@ -227,6 +227,12 @@
 //   - A validity switch uses default; a switch that dispatches behaviour on an
 //     enum omits default so the exhaustive linter forces new members to be
 //     handled (see artifact.go).
+//   - Changing what the decision surface derives from an item (a new Subject
+//     field, PresentedArtifactDigests, or a surface field canonicalized in
+//     CanonicalizeStoredRow) makes every stored surface whose derived value
+//     changes disagree with its item, and the store then refuses that item on
+//     read and write. Such a change ships with a data migration in the same
+//     release that re-derives attention_decision_surfaces.
 //
 // # Forge Facts
 //
