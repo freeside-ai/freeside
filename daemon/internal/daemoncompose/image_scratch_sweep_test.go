@@ -1,6 +1,7 @@
 package daemoncompose
 
 import (
+	"bytes"
 	"errors"
 	"log/slog"
 	"os"
@@ -283,5 +284,38 @@ func TestSweepImageScratchCleansGitSeedCheckout(t *testing.T) {
 	}
 	if err := ward.CheckCanonicalSeedWorkspaceClean(t.Context(), seedRoot, maxSeedEntries); err != nil {
 		t.Fatalf("CheckCanonicalSeedWorkspaceClean refused seed checkout after sweep: %v", err)
+	}
+}
+
+func TestSweepImageScratchLogsRemovalsAtInfoAndKeptNonDirectoriesAtWarn(t *testing.T) {
+	t.Parallel()
+	seedRoot := filepath.Join(t.TempDir(), "seed")
+	writeSweepFixtureFile(t, filepath.Join(seedRoot, projectImageRebuildScratchDir))
+	upkeepRoot := filepath.Join(seedRoot, imageUpkeepScratchDir)
+	writeSweepFixtureFile(t, filepath.Join(upkeepRoot, engine.ImageUpkeepScratchPrefix+"gone", "file.txt"))
+	writeSweepFixtureFile(t, filepath.Join(upkeepRoot, engine.ImageUpkeepScratchPrefix+"file"))
+	var logs bytes.Buffer
+	if err := SweepImageScratch(seedRoot, slog.New(slog.NewTextHandler(&logs, nil))); err != nil {
+		t.Fatalf("SweepImageScratch: %v", err)
+	}
+	levels := map[string]string{}
+	for line := range strings.Lines(logs.String()) {
+		for _, msg := range []string{
+			"removed leftover image scratch", "kept non-directory image scratch root", "kept non-directory image scratch entry",
+		} {
+			if strings.Contains(line, `msg="`+msg+`"`) {
+				level, _, _ := strings.Cut(strings.SplitN(line, "level=", 2)[1], " ")
+				levels[msg] = level
+			}
+		}
+	}
+	for msg, want := range map[string]string{
+		"removed leftover image scratch":         "INFO",
+		"kept non-directory image scratch root":  "WARN",
+		"kept non-directory image scratch entry": "WARN",
+	} {
+		if levels[msg] != want {
+			t.Errorf("%q logged at %q, want %s\n%s", msg, levels[msg], want, logs.String())
+		}
 	}
 }
