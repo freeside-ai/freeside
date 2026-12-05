@@ -3,6 +3,7 @@ package ward
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,5 +121,88 @@ func TestSleepContextCancel(t *testing.T) {
 	}
 	if err := sleepContext(context.Background(), time.Nanosecond); err != nil {
 		t.Errorf("sleepContext(1ns) = %v, want nil", err)
+	}
+}
+
+func TestConfigDefaultsAreTheDocumentedValues(t *testing.T) {
+	t.Parallel()
+	cfg := Config{}.withDefaults()
+	durations := []struct {
+		name      string
+		got, want time.Duration
+	}{
+		{"EgressProxyTimeout", cfg.EgressProxyTimeout, 15 * time.Second},
+		{"SeedTimeout", cfg.SeedTimeout, 5 * time.Minute},
+		{"WriterStopTimeout", cfg.WriterStopTimeout, 10 * time.Minute},
+		{"DefaultWriterStopTimeout", DefaultWriterStopTimeout, 10 * time.Minute},
+		{"StallInterval", cfg.StallInterval, 5 * time.Minute},
+		{"DefaultStallInterval", DefaultStallInterval, 5 * time.Minute},
+		{"ExporterTimeout", cfg.ExporterTimeout, 5 * time.Minute},
+		{"TeardownTimeout", cfg.TeardownTimeout, 2 * time.Minute},
+		{"HandoffTimeout", cfg.HandoffTimeout, 10*time.Minute + 5*time.Minute + 6*5*time.Minute + 15*time.Minute},
+		{"PollInterval", cfg.PollInterval, 500 * time.Millisecond},
+	}
+	for _, d := range durations {
+		if d.got != d.want {
+			t.Errorf("%s = %v, want %v", d.name, d.got, d.want)
+		}
+	}
+	paths := map[string][2]string{
+		"SeedStageDir":  {cfg.SeedStageDir, "/seed"},
+		"SeedReadyDir":  {cfg.SeedReadyDir, "/seed-ready"},
+		"BaseProofPath": {cfg.BaseProofPath, "/handoff-base.txt"},
+		"CredProofPath": {cfg.CredProofPath, "/handoff-cred.txt"},
+	}
+	for name, p := range paths {
+		if p[0] != p[1] {
+			t.Errorf("%s = %q, want %q", name, p[0], p[1])
+		}
+	}
+	limits := []struct {
+		name      string
+		got, want int64
+	}{
+		{"MaxSeedBytes", cfg.MaxSeedBytes, 512 << 20},
+		{"MaxSeedEntries", int64(cfg.MaxSeedEntries), 100_000},
+		{"MaxExportBytes", cfg.MaxExportBytes, 2 << 30},
+		{"MaxArchiveBytes", cfg.MaxArchiveBytes, 4 << 30},
+		{"MaxExportEntries", int64(cfg.MaxExportEntries), 10_000},
+		{"MaxManifestBytes", cfg.MaxManifestBytes, 64 << 20},
+	}
+	for _, l := range limits {
+		if l.got != l.want {
+			t.Errorf("%s = %d, want %d", l.name, l.got, l.want)
+		}
+	}
+}
+
+func TestConfigRefusesAgentImageThatIsSetButNotDigestPinned(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig()
+	cfg.AgentImage = "example.test/agent:latest"
+	if err := cfg.validate(); !errors.Is(err, ErrInvalidConfig) {
+		t.Errorf("tag-only AgentImage: validate() = %v, want ErrInvalidConfig", err)
+	}
+	cfg.AgentImage = "example.test/agent@sha256:" + strings.Repeat("1", 64)
+	if err := cfg.validate(); err != nil {
+		t.Errorf("pinned AgentImage: validate() = %v, want nil", err)
+	}
+}
+
+func TestConfigRefusesSeedStagingInsideTheWorkspaceMount(t *testing.T) {
+	t.Parallel()
+	for name, mutate := range map[string]func(*Config){
+		"stage dir":  func(c *Config) { c.SeedStageDir = c.WorkspaceTarget + "/seed" },
+		"ready dir":  func(c *Config) { c.SeedReadyDir = c.WorkspaceTarget + "/seed-ready" },
+		"base proof": func(c *Config) { c.BaseProofPath = c.WorkspaceTarget + "/base.txt" },
+		"cred proof": func(c *Config) { c.CredProofPath = c.WorkspaceTarget + "/cred.txt" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := testConfig()
+			mutate(&cfg)
+			if err := cfg.validate(); !errors.Is(err, ErrInvalidConfig) {
+				t.Errorf("validate() = %v, want ErrInvalidConfig", err)
+			}
+		})
 	}
 }
