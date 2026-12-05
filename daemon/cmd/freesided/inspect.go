@@ -51,7 +51,7 @@ type inspectTask struct {
 // read is registered here, or the index does not know it exists.
 func inspectReads() []inspectRead {
 	index, record, health, proposals := inspectIndexVersion, taskRecordVersion, systemHealthVersion, proposalCardsVersion
-	conversations, item := taskConversationsVersion, attentionItemReadVersion
+	conversations, item, images := taskConversationsVersion, attentionItemReadVersion, projectImagesVersion
 	return []inspectRead{
 		{Name: "inspect", Command: "freesided inspect -db PATH", IDs: []string{}, Version: &index},
 		{
@@ -68,6 +68,7 @@ func inspectReads() []inspectRead {
 		},
 		{Name: "inspect health", Command: "freesided inspect health -db PATH", IDs: []string{}, Version: &health},
 		{Name: "inspect proposals", Command: "freesided inspect proposals -db PATH", IDs: []string{}, Version: &proposals},
+		{Name: "inspect images", Command: "freesided inspect images -db PATH", IDs: []string{}, Version: &images},
 		{
 			Name: "follow -snapshot", Command: "freesided follow -db PATH -run RUN_ID -snapshot",
 			IDs: []string{"run_id"},
@@ -94,12 +95,6 @@ func runInspectMain(args []string) {
 	os.Exit(1)
 }
 
-// runInspectCommand prints the index, with the `task` verb one task's
-// record, with the `conversations` verb its items' conversations, with the
-// `item` verb one attention item and its agent question, with the `health`
-// verb the root's open system-health items, or with the `proposals` verb its
-// open proposal cards, as one JSON line. All are reads: they write nothing
-// and open an unheld database without migrating it.
 func runInspectCommand(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	verb := "freesided inspect"
 	wantTask := len(args) > 0 && args[0] == "task"
@@ -107,6 +102,7 @@ func runInspectCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 	wantItem := len(args) > 0 && args[0] == "item"
 	wantHealth := len(args) > 0 && args[0] == "health"
 	wantProposals := len(args) > 0 && args[0] == "proposals"
+	wantImages := len(args) > 0 && args[0] == "images"
 	switch {
 	case wantTask:
 		verb, args = "freesided inspect task", args[1:]
@@ -118,6 +114,8 @@ func runInspectCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 		verb, args = "freesided inspect health", args[1:]
 	case wantProposals:
 		verb, args = "freesided inspect proposals", args[1:]
+	case wantImages:
+		verb, args = "freesided inspect images", args[1:]
 	}
 	flags := flag.NewFlagSet(verb, flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -172,6 +170,11 @@ func runInspectCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 	if wantProposals {
 		route, read = "/proposal-cards", func(ctx context.Context, st *store.Store) (any, error) {
 			return readProposalCardsFrom(ctx, st)
+		}
+	}
+	if wantImages {
+		route, read = "/project-images", func(ctx context.Context, st *store.Store) (any, error) {
+			return readProjectImagesFrom(ctx, st)
 		}
 	}
 	// storeExisting: a read never migrates a database.

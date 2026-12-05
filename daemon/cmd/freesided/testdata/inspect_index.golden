@@ -45,6 +45,12 @@
       "version": "freeside-proposal-cards-v1"
     },
     {
+      "name": "inspect images",
+      "command": "freesided inspect images -db PATH",
+      "ids": [],
+      "version": "freeside-project-images-v1"
+    },
+    {
       "name": "follow -snapshot",
       "command": "freesided follow -db PATH -run RUN_ID -snapshot",
       "ids": [
