@@ -812,3 +812,28 @@ func TestDrainRefusesAnExecutionIntentWithoutHeadTransport(t *testing.T) {
 		t.Fatalf("pending after refused recovery = %d, want 1", got)
 	}
 }
+
+func TestDrainTwoInvocationsOfOneContentConvergeOnOneOutcome(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	h := newDrainHarness(t)
+	first := testCandidate(t)
+	second := first
+	second.InvocationID = "inv-0002"
+	for _, c := range []publish.Candidate{first, second} {
+		if _, err := h.pub.Publish(ctx, c, testApprovedRecipes()); err != nil {
+			t.Fatalf("publish %s: %v", c.InvocationID, err)
+		}
+	}
+	for _, c := range []publish.Candidate{first, second} {
+		n, err := publish.DrainPublicationIntent(ctx, h.store, h.pub, resolverFor(t, c), c.InvocationID)
+		if err != nil || n != 1 {
+			t.Fatalf("drain %s: finalized %d, %v; want 1 and no conflict", c.InvocationID, n, err)
+		}
+	}
+	id := testCandidateIdentity(t)
+	assertOutcomeRecorded(t, h.store, publish.OutcomeKey(id), publish.Outcome{
+		Identity: id.Digest(), Repo: "freeside-ai/evidence-repo", BaseRef: "main",
+		HeadSHA: testHeadSHA, Branch: id.BranchName(), PRNumber: 101, EvidenceEligible: true,
+	})
+}

@@ -1097,3 +1097,66 @@ func TestCredentialOnboardingWaitForInstallationObservesOnlyTransientAbsence(t *
 		}
 	})
 }
+
+func TestCredentialDoctorNamesAKeyOnlyForKeyReuse(t *testing.T) {
+	t.Parallel()
+	ks := newTestKeystore(t)
+	if err := ks.SaveApp(publicFixtureCredentials(t)); err != nil {
+		t.Fatal(err)
+	}
+	second := publish.AppCredentials{
+		Owner: "second-owner", OwnerID: testOwnerID + 1,
+		Visibility: publish.AppVisibilityPublic,
+		AppID:      fixtureAppID + 1, Name: "second-app", Slug: "second-app",
+		ClientID: "Iv1.second", Key: fixtureKey(t),
+	}
+	if err := ks.SaveApp(second); err != nil {
+		t.Fatal(err)
+	}
+	apps, err := ks.ListApps()
+	if err != nil || len(apps) != 2 || apps[0].KeyID == "" {
+		t.Fatalf("ListApps = %d apps, %v", len(apps), err)
+	}
+	onboarder, forge, _ := newTestOnboarder(t, ks, activeJanitorStatus{})
+	forge.setAuthenticate(true)
+	findings, err := publish.NewCredentialDoctor(onboarder, nil).Check(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertFinding(t, findings, publish.CredentialFindingReusedMachineKey)
+	for _, finding := range findings {
+		if finding.Code == publish.CredentialFindingReusedMachineKey && finding.KeyID != apps[0].KeyID {
+			t.Errorf("reuse finding KeyID = %q, want the shared fingerprint %q", finding.KeyID, apps[0].KeyID)
+		}
+	}
+	single := newTestKeystore(t)
+	if err := single.SaveApp(publicFixtureCredentials(t)); err != nil {
+		t.Fatal(err)
+	}
+	onboarder, forge, _ = newTestOnboarder(t, single, activeJanitorStatus{})
+	forge.setAuthenticate(true)
+	findings, err = publish.NewCredentialDoctor(onboarder, nil).Check(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertFinding(t, findings, publish.CredentialFindingJanitorInactive)
+	for _, finding := range findings {
+		if finding.KeyID != "" {
+			t.Errorf("%s finding carries KeyID %q", finding.Code, finding.KeyID)
+		}
+	}
+}
+
+func TestCredentialDoctorReportsAnUnreachableForgeAsAnError(t *testing.T) {
+	t.Parallel()
+	ks := newTestKeystore(t)
+	if err := ks.SaveApp(publicFixtureCredentials(t)); err != nil {
+		t.Fatal(err)
+	}
+	onboarder, _, srv := newTestOnboarder(t, ks, activeJanitorStatus{})
+	srv.Close()
+	findings, err := publish.NewCredentialDoctor(onboarder, activeJanitorStatus{}).Check(context.Background(), nil)
+	if err == nil {
+		t.Fatalf("unreachable forge = findings %+v and no error", findings)
+	}
+}

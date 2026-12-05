@@ -1575,3 +1575,144 @@ func TestPublishExecutionRefusesAFirstPublicationAHandoffConflictReplaced(t *tes
 		t.Fatal(err)
 	}
 }
+
+func TestPublishExecutionHandoffGateRefusesAMergeProofOfAnotherVerification(t *testing.T) {
+	t.Parallel()
+	otherRecipe := domain.Digest("sha256:" + strings.Repeat("9", 64))
+	for name, alter := range map[string]func(resolution *domain.RequirementResolution, recipe *domain.Digest, others []domain.RequirementResolution){
+		"another recipe": func(_ *domain.RequirementResolution, recipe *domain.Digest, _ []domain.RequirementResolution) {
+			*recipe = otherRecipe
+		},
+		"another resolution": func(resolution *domain.RequirementResolution, _ *domain.Digest, _ []domain.RequirementResolution) {
+			other, err := domain.NewRequirementResolution(domain.RequirementResolutionInput{
+				RequirementKey: resolution.RequirementKey, CheckClass: resolution.CheckClass,
+				Kind: resolution.Kind, Applicable: resolution.Applicable,
+				BaseDependent: resolution.BaseDependent, RequirementSetDigest: resolution.RequirementSetDigest,
+				FloorRegistryGeneration: resolution.FloorRegistryGeneration, ResolvedPolicyDigest: otherRecipe,
+			})
+			if err != nil {
+				panic(err)
+			}
+			*resolution = other
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			head := testHeadSHA
+			options := executionStoreOptions()
+			options.ApprovedRecipes[otherRecipe] = true
+			s := storetest.Open(t, filepath.Join(t.TempDir(), "store.db"), options)
+			seedDecisionRecords(t, s)
+			reservation := seedExecutionPublicationChain(t, s, executionChainOptions{exportHead: &head})
+			audit := executionWorkflowAudit(t)
+			gh := newFakeGitHub(t)
+			p := storeBackedPublisher(t, s, gh, fixedWorkflowAuditor{audit: audit})
+			candidate := testCandidate(t)
+			candidate.RunID = reservation.RunID
+			candidate.DispositionHistory = testDispositionHistory(t, s, candidate)
+			resolutions := testProductionResolutions(t, s, candidate.RunID)
+			var resolution domain.RequirementResolution
+			for _, r := range resolutions {
+				if r.CheckClass == domain.CheckClassCleanVerification {
+					resolution = r
+				}
+			}
+			recipe := *candidate.RecipeDigest
+			alter(&resolution, &recipe, resolutions)
+			check := domain.HandoffCheck{
+				RunID: candidate.RunID, PublicationID: candidate.InvocationID,
+				HeadSHA: candidate.HeadSHA, TipSHA: testOtherSHA,
+			}
+			if err := s.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+				auth, err := tx.GetCandidateAuthorization(t.Context(), *candidate.AuthorizationID)
+				if err != nil {
+					return err
+				}
+				check.EvidenceBaseSHA = auth.BaseSHA
+				if check.WorkflowAuditID, err = recordRunHandoffAudit(t, tx, candidate.RunID, check.TipSHA); err != nil {
+					return err
+				}
+				if err := tx.SealHandoffTip(t.Context(), check, fixtureTime); err != nil {
+					return err
+				}
+				profile, err := tx.LatestTrustProfile(t.Context(), candidate.Repo)
+				if err != nil {
+					return err
+				}
+				if err := tx.RecordRequirementResolution(t.Context(), resolution); err != nil {
+					return err
+				}
+				proof, err := domain.NewProspectiveMergeCheckProof(resolution, domain.ProspectiveMergeIdentity{
+					BaseSHA: check.TipSHA, HeadSHA: check.HeadSHA, MergeSHA: testMergeSHA,
+				}, domain.BaseRevision{
+					Repo: candidate.Repo, RepositoryID: profile.RepositoryID,
+					BaseRef: candidate.BaseRef, BaseSHA: check.TipSHA,
+				}, recipe)
+				if err != nil {
+					return err
+				}
+				if err := tx.RecordCheckProof(t.Context(), proof); err != nil {
+					return err
+				}
+				check.Merge = &domain.HandoffMerge{MergeSHA: testMergeSHA, VerificationProofDigest: proof.Digest}
+				return tx.ProveHandoffMerge(t.Context(), check.RunID, check.PublicationID, *check.Merge, fixtureTime)
+			}); err != nil {
+				t.Fatalf("seal moved handoff: %v", err)
+			}
+			candidate.BaseSHA = check.TipSHA
+			candidate.HandoffCheck = &check
+			_, err := p.PublishExecution(t.Context(), publish.ExecutionCandidate{
+				Candidate: candidate, ProducingInvocationID: testProducingInvocationID,
+			}, testApprovedRecipes())
+			if !errors.Is(err, publish.ErrHandoffCheckUnsatisfied) {
+				t.Fatalf("PublishExecution error = %v, want ErrHandoffCheckUnsatisfied", err)
+			}
+			if requests := gh.requestLog(); len(requests) != 0 {
+				t.Fatalf("refused handoff reached forge: %v", requests)
+			}
+		})
+	}
+}
+
+func TestConvergeOutcomeRefusesAnExecutionRepairFromAnotherRun(t *testing.T) {
+	t.Parallel()
+	matchingHead := testHeadSHA
+	source := executionChainOptions{exportHead: &matchingHead}
+	s := newExecutionBoundStore(t, source)
+	seedDecisionRecords(t, s)
+	reservation := seedExecutionPublicationChain(t, s, source)
+	gh := newFakeGitHub(t)
+	p := storeBackedPublisher(t, s, gh, fixedWorkflowAuditor{audit: executionWorkflowAudit(t)})
+	candidate := testCandidate(t)
+	candidate.RunID = reservation.RunID
+	withTestHandoff(t, s, &candidate)
+	result, err := p.PublishExecution(t.Context(), publish.ExecutionCandidate{
+		Candidate: candidate, ProducingInvocationID: testProducingInvocationID,
+	}, testApprovedRecipes())
+	if err != nil {
+		t.Fatalf("PublishExecution: %v", err)
+	}
+	outcome := fixtureOutcome()
+	outcome.Branch, outcome.PRNumber = result.Branch, result.PRNumber
+	if err := p.ConvergeOutcome(t.Context(), candidate, testApprovedRecipes(), result.Identity, outcome); err != nil {
+		t.Fatalf("ConvergeOutcome of the publishing run: %v", err)
+	}
+	moved := testCandidate(t)
+	moved.RunID = "run-other"
+	withTestHandoff(t, s, &moved)
+	gh.prs[0].Body = result.Identity.Marker()
+	writes := len(gh.writeRequests())
+	err = p.ConvergeOutcome(t.Context(), moved, testApprovedRecipes(), result.Identity, outcome)
+	if !errors.Is(err, publish.ErrPublicationConflict) {
+		t.Fatalf("repair from another run error = %v, want publication conflict", err)
+	}
+	if after := gh.writeRequests(); len(after) != writes {
+		t.Fatalf("repair from another run wrote to the forge: %v", after[writes:])
+	}
+	if err := p.ConvergeOutcome(t.Context(), candidate, testApprovedRecipes(), result.Identity, outcome); err != nil {
+		t.Fatalf("repair by the publishing run: %v", err)
+	}
+	if after := gh.writeRequests(); len(after) != writes+1 {
+		t.Fatalf("repair by the publishing run writes = %v, want one", after[writes:])
+	}
+}

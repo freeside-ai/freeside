@@ -349,3 +349,21 @@ func TestAnalyzeWorkflowsFailsClosed(t *testing.T) {
 		})
 	}
 }
+
+func TestAnalyzeWorkflowsTreatsARunnerGroupAsSelfHosted(t *testing.T) {
+	t.Parallel()
+	workflow := []workflowSource{{Path: ".github/workflows/ci.yml", Active: true, Content: []byte(`on: pull_request
+jobs:
+  check:
+    runs-on: {group: ci-runners}
+    steps:
+      - run: true
+`)}}
+	facts, err := analyzeWorkflows(workflow, nil, domain.TokenPermissionsReadOnly, nil, nil)
+	if err != nil {
+		t.Fatalf("analyzeWorkflows: %v", err)
+	}
+	if !facts.SelfHostedRunners {
+		t.Fatal("a runner group the repository inventory cannot see was treated as GitHub hosted")
+	}
+}

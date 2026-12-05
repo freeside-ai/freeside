@@ -300,3 +300,226 @@ func TestTrustCandidateAdoptionClaimNeedsTransition(t *testing.T) {
 		})
 	}
 }
+
+func TestNewStoreTrustSourceRefusesANilStore(t *testing.T) {
+	t.Parallel()
+	if src, err := publish.NewStoreTrustSource(nil); err == nil || src != nil {
+		t.Fatalf("NewStoreTrustSource(nil) = %v, %v; want a construction error", src, err)
+	}
+}
+
+func TestStoreTrustSourceReturnsTheLaterOfTwoRecordedRevisions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := newTestStore(t)
+	src, err := publish.NewStoreTrustSource(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedTrust(t, s, testTrustRepo)
+	later := trustProfileWithStance(t, testTrustRepo, fixtureRepositoryID, domain.AutomationChangesAdvisory)
+	laterAudit := workflowAuditForRepo(t, testTrustRepo)
+	laterAudit.AuditedCommitSHA = testOtherSHA
+	laterAudit.AuditedAt = laterAudit.AuditedAt.Add(time.Hour)
+	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		if err := tx.RecordTrustProfile(ctx, later, laterAudit.AuditedAt); err != nil {
+			return err
+		}
+		_, err := tx.RecordWorkflowAudit(ctx, laterAudit)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ct, err := src.CurrentTrust(ctx, testTrustRepo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ct.Profile == nil || ct.Profile.ProfileDigest != later.ProfileDigest {
+		t.Fatalf("current profile = %v, want the later revision %s", ct.Profile, later.ProfileDigest)
+	}
+	if ct.Audit == nil || ct.Audit.AuditedCommitSHA != testOtherSHA {
+		t.Fatalf("current audit = %v, want the later audit", ct.Audit)
+	}
+}
+
+func TestStoreTrustProfileReportsAnAbsentOrForeignRevisionAsNotFound(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := newTestStore(t)
+	src, err := publish.NewStoreTrustSource(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := seedTrust(t, s, testTrustRepo)
+	foreign := seedTrust(t, s, "freeside-ai/other-repo")
+	for name, tc := range map[string]struct {
+		digest domain.Digest
+		found  bool
+	}{
+		"recorded": {own, true},
+		"absent":   {domain.Digest("sha256:" + strings.Repeat("e", 64)), false},
+		"foreign":  {foreign, false},
+	} {
+		profile, found, err := src.TrustProfile(ctx, testTrustRepo, tc.digest)
+		if err != nil || found != tc.found {
+			t.Fatalf("%s: TrustProfile = found %t, %v; want found %t, nil", name, found, err, tc.found)
+		}
+		if found && profile.ProfileDigest != own {
+			t.Fatalf("%s: TrustProfile returned %s, want %s", name, profile.ProfileDigest, own)
+		}
+	}
+}
+
+func TestTrustCandidateAdoptionNeedsTheSupersededProfile(t *testing.T) {
+	t.Parallel()
+	authorized := testTrustProfile(t)
+	adopted := reviewOnlySupersession(t, authorized, "1")
+	adoption := func(domain.RunID) (domain.ReviewConfigurationRecoveryTransition, bool, error) {
+		return domain.ReviewConfigurationRecoveryTransition{
+			RunID: "run-adopted", Repo: testTrustRepo,
+			SupersededProfileDigest:  authorized.ProfileDigest,
+			SupersedingProfileDigest: adopted.ProfileDigest,
+		}, true, nil
+	}
+	candidate := publish.Candidate{
+		Repo: testTrustRepo, RunID: "run-adopted",
+		TrustProfileDigest:        &authorized.ProfileDigest,
+		AdoptedTrustProfileDigest: &adopted.ProfileDigest,
+	}
+	notRecorded := func(domain.Digest) (domain.AutomationTrustProfile, bool, error) {
+		return domain.AutomationTrustProfile{}, false, nil
+	}
+	for name, lookup := range map[string]func(domain.Digest) (domain.AutomationTrustProfile, bool, error){
+		"no profile capability":     nil,
+		"superseded profile absent": notRecorded,
+	} {
+		err := publish.ValidateTrustCandidateForTest(candidate, adopted, testWorkflowAudit(t), lookup, adoption)
+		if !errors.Is(err, publish.ErrTrustProfileDrift) {
+			t.Fatalf("%s: adoption = %v, want trust profile drift", name, err)
+		}
+	}
+}
+
+func TestStoreTrustSourceReportsAnIneffectiveAdoptionAsAbsent(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := newTestStore(t)
+	src, err := publish.NewStoreTrustSource(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 8, 8, 1, 2, 3, 0, time.UTC)
+	superseded := testTrustProfile(t)
+	superseding := reviewOnlySupersession(t, superseded, "1")
+	run := domain.Run{ID: "run-adopted", ProjectID: "project-1", SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy"}
+	failure := domain.ReviewFailure{
+		RunID: run.ID, InvocationID: "review-config-recovery", Round: 1,
+		BaseSHA: "base", HeadSHA: "head", Class: domain.ReviewFailureConfiguration,
+		Reason: "trust profile no longer approves the reviewer configuration", ObservedAt: at,
+	}
+	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return tx.RecordTrustProfile(ctx, superseded, at)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.PutRun(ctx, run); err != nil {
+			return err
+		}
+		return tx.PutReviewFailure(ctx, failure)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var failureDigest domain.Digest
+	if err := s.Read(ctx, func(tx *store.ReadTx) error {
+		failureDigest, err = tx.ReviewFailureBodyDigest(ctx, failure.InvocationID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	binding := domain.ReviewConfigurationRecoveryBinding{
+		RunID: run.ID, InvocationID: failure.InvocationID, Round: failure.Round,
+		BaseSHA: failure.BaseSHA, HeadSHA: failure.HeadSHA, FailureDigest: failureDigest,
+		Repo: superseded.Repo, RepositoryID: superseded.RepositoryID,
+		SupersededProfileDigest: superseded.ProfileDigest,
+	}
+	item, err := domain.NewAttentionItem(domain.AttentionItemInput{
+		ID: "review-config-recovery-item", ProjectID: run.ProjectID,
+		Subject: domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(run.ID), RunID: &run.ID},
+		Type:    domain.AttentionReviewConfiguration, Priority: domain.PriorityHigh,
+		Reason:            "review parked on an unapproved configuration",
+		RequestedDecision: []domain.Action{domain.ActionAdoptReviewConfiguration},
+		PRHeadSHA:         failure.HeadSHA, ReviewConfigurationRecovery: &binding,
+		ItemVersion: 1, InterruptionClass: domain.InterruptionPlannedGate, Status: domain.StatusOpen,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commandID := "command-adopt-review-configuration"
+	command, err := domain.NewCommand(domain.CommandInput{
+		CommandID: commandID, DeviceID: "device-1", ItemID: item.ID,
+		ItemVersion: item.ItemVersion, PRHeadSHA: item.PRHeadSHA,
+		ArtifactDigests: item.ArtifactDigests, Action: domain.ActionAdoptReviewConfiguration,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.PutAttentionItem(ctx, item); err != nil {
+			return err
+		}
+		return tx.PutCommand(ctx, command)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	transition := domain.ReviewConfigurationRecoveryTransition{
+		RunID: run.ID, InvocationID: binding.InvocationID, Round: binding.Round,
+		BaseSHA: binding.BaseSHA, HeadSHA: binding.HeadSHA, FailureDigest: binding.FailureDigest,
+		Repo: binding.Repo, RepositoryID: binding.RepositoryID,
+		SupersededProfileDigest: superseded.ProfileDigest, SupersedingProfileDigest: superseding.ProfileDigest,
+		CommandID: &commandID, Reason: "operator adopted the superseding review configuration",
+		OccurredAt: at.Add(time.Hour),
+	}
+	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		if err := tx.RecordTrustProfile(ctx, superseding, at.Add(time.Minute)); err != nil {
+			return err
+		}
+		return tx.RecordReviewConfigurationRecoveryTransition(ctx, transition)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := src.ReviewConfigurationAdoption(ctx, run.ID); err != nil || !found {
+		t.Fatalf("accepted adoption = found %t, %v; want found", found, err)
+	}
+	newer := reviewOnlySupersession(t, superseded, "2")
+	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return tx.RecordTrustProfile(ctx, newer, at.Add(2*time.Hour))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := src.ReviewConfigurationAdoption(ctx, run.ID); err != nil || found {
+		t.Fatalf("adoption after the profile moved on = found %t, %v; want absent without error", found, err)
+	}
+}
+
+func reviewOnlySupersession(t *testing.T, base domain.AutomationTrustProfile, configDigit string) domain.AutomationTrustProfile {
+	t.Helper()
+	p, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
+		Repo:                       base.Repo,
+		RepositoryID:               base.RepositoryID,
+		PRExecution:                base.PRExecution,
+		CandidateAutomationChanges: base.CandidateAutomationChanges,
+		PRGitHubTokenPermissions:   base.PRGitHubTokenPermissions,
+		CommitPlan:                 base.CommitPlan,
+		MessageRuleset:             base.MessageRuleset,
+		WorkflowAuditDigest:        base.WorkflowAuditDigest,
+		Review: domain.ReviewSettings{
+			Mode:         domain.ReviewFreesideInvoked,
+			ConfigDigest: domain.Digest("sha256:" + strings.Repeat(configDigit, 64)),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
