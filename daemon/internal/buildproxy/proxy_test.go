@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
@@ -277,6 +278,58 @@ func TestCloseSeversOpenTunnels(t *testing.T) {
 	}
 	if n, err := conn.Read(make([]byte, 1)); err == nil {
 		t.Fatalf("tunnel survived Close: read %d bytes", n)
+	}
+}
+
+func TestTransportNeverChainsToAnEnvironmentProxy(t *testing.T) {
+	t.Parallel()
+	if proxy := startLoopback(t, nil); proxy.transport.Proxy != nil {
+		t.Fatal("the forwarding transport consults a proxy; want it to dial the target itself")
+	}
+}
+
+func TestConnectForwardsBytesSentWithTheRequest(t *testing.T) {
+	t.Parallel()
+	listener, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // test listener
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	received := make(chan string, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			received <- ""
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+		got := make([]byte, len("early bytes"))
+		n, _ := io.ReadFull(conn, got)
+		received <- string(got[:n])
+	}()
+
+	proxyURL, _ := url.Parse(startLoopback(t, nil).URL())
+	conn, err := net.Dial("tcp", proxyURL.Host) //nolint:noctx // test dial to a local listener
+	if err != nil {
+		t.Fatalf("dial proxy: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	authority := listener.Addr().String()
+	if _, err := fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\nearly bytes", authority, authority); err != nil {
+		t.Fatalf("write CONNECT: %v", err)
+	}
+	if got := <-received; got != "early bytes" {
+		t.Fatalf("upstream received %q, want the bytes sent with the CONNECT", got)
+	}
+}
+
+func TestForwardableLeavesOtherReservedRangesToTheRoutingTable(t *testing.T) {
+	t.Parallel()
+	for _, address := range []string{"198.18.0.1", "198.19.255.254", "192.0.2.1"} {
+		if !forwardable(netip.MustParseAddr(address)) {
+			t.Errorf("forwardable(%s) = false, want true", address)
+		}
 	}
 }
 
