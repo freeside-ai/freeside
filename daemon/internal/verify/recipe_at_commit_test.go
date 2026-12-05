@@ -99,3 +99,42 @@ func TestReadRecipeAtCommitRefusesAnAbsentRecipe(t *testing.T) {
 		t.Fatalf("absent recipe error = %v, want ErrRecipeUnreadable", err)
 	}
 }
+
+func TestReadRecipeAtCommitRefusesARecipeItCannotReadAsABlob(t *testing.T) {
+	t.Parallel()
+	dir, base := initRepo(t, map[string]string{"target.json": trustedRecipeBytes})
+	if err := os.MkdirAll(filepath.Join(dir, ".freeside"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../target.json", filepath.Join(dir, filepath.FromSlash(DefaultRecipePath))); err != nil {
+		t.Fatal(err)
+	}
+	symlinked := commitCandidate(t, dir, base, nil)
+	directory := commitCandidate(t, dir, base, map[string]string{DefaultRecipePath + "/nested": "x"})
+	for name, commit := range map[string]string{"symlink": symlinked, "directory": directory} {
+		content, err := ReadRecipeAtCommit(t.Context(), "git", dir, commit)
+		if !errors.Is(err, ErrRecipeUnreadable) || content != nil {
+			t.Fatalf("%s recipe = %q, %v; want ErrRecipeUnreadable", name, content, err)
+		}
+	}
+}
+
+func TestTreeAtSeparatesAbsentFromANonTree(t *testing.T) {
+	t.Parallel()
+	dir, base := initRepo(t, map[string]string{"source/Containerfile": "FROM x\n", "file": "x\n"})
+	reader, err := OpenCommitReader(t.Context(), "git", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	want := runGit(t, dir, "rev-parse", base+":source")
+	if oid, present, err := reader.TreeAt(t.Context(), base, "source"); err != nil || !present || oid != want {
+		t.Fatalf("tree = %q, %t, %v; want %q present", oid, present, err, want)
+	}
+	if oid, present, err := reader.TreeAt(t.Context(), base, "absent"); err != nil || present || oid != "" {
+		t.Fatalf("absent = %q, %t, %v; want absent", oid, present, err)
+	}
+	if oid, present, err := reader.TreeAt(t.Context(), base, "file"); !errors.Is(err, ErrCommitFileUnreadable) || present || oid != "" {
+		t.Fatalf("blob = %q, %t, %v; want ErrCommitFileUnreadable", oid, present, err)
+	}
+}

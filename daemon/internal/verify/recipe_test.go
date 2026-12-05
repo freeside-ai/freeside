@@ -317,6 +317,13 @@ func TestParseRecipeRejectsShellCommandString(t *testing.T) {
 		{"bash", "-xc", "./scripts/verify.sh --fast"},
 		{"dash", "-c", "./scripts/verify.sh --fast"},
 		{"zsh", "-c", "./scripts/verify.sh --fast"},
+		{"ash", "-c", "./scripts/verify.sh --fast"},
+		{"csh", "-c", "./scripts/verify.sh --fast"},
+		{"ksh", "-c", "./scripts/verify.sh --fast"},
+		{"mksh", "-c", "./scripts/verify.sh --fast"},
+		{"rbash", "-c", "./scripts/verify.sh --fast"},
+		{"tcsh", "-c", "./scripts/verify.sh --fast"},
+		{"yash", "-c", "./scripts/verify.sh --fast"},
 		{"fish", "-c", "./scripts/verify.fish --fast"},
 		{"fish", "-C", "./scripts/verify.fish --fast"},
 		{"fish", "--command=./scripts/verify.fish --fast"},
@@ -513,5 +520,17 @@ func TestRecipeCommandPaths(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestParseRecipeRejectsEveryFishCommandOptionSpelling(t *testing.T) {
+	t.Parallel()
+	for _, argv := range [][]string{
+		{"fish", "--command", "./scripts/verify.fish"},
+		{"fish", "--init-command=./scripts/verify.fish"},
+	} {
+		if _, err := ParseRecipe(marshalRecipe(t, [][]string{argv})); !errors.Is(err, ErrRecipeInvalid) {
+			t.Errorf("ParseRecipe(%q) = %v, want ErrRecipeInvalid", argv, err)
+		}
 	}
 }
