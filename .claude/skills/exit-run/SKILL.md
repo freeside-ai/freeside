@@ -106,8 +106,10 @@ Before that message, fetch
 `origin/main` and run `python3 -I scripts/read-prod.py`, the read-only
 report on the installed `prod` (Hand Over From `prod`), and put its
 findings in the message: how far the installed build is behind `main`
-and how old it is, whether `prod` serves and executes, and which
-identities and enrollments its store records. A stale build or an empty
+and how old it is, whether `prod` serves and executes, which
+identities and enrollments its store records, and, for a proof on the
+installed `prod`, the ready record's verdict that `prod`'s image serves
+the run's tip (Prepare Without The Owner, step 5). A stale build or an empty
 store shapes the plan here, not at the keyboard. Ask in the same message
 whether the owner delegates `prod`'s lifecycle and run-setup commands for
 this run (Lifecycle Delegation). Then wait for the user's go-ahead, which
@@ -560,7 +562,8 @@ attempt every defect an agent could have found alone cost them a turn.
 
 **The gate.** Send the owner nothing about a proof (no go-ahead message, no
 checkpoint list, no blocked notice) until a ready record exists that is
-current for the build the run will use (When it lapses, below). Check it
+current for the build the run will use (When it lapses, below) and lists
+no blocker. Check it
 before the go-ahead message, before the Hand Over From `prod` list, and
 before anything else goes out whenever the run's build SHA, template,
 machine file, or lineup has changed since the last check. The last check is
@@ -570,8 +573,9 @@ stake, so a later change stops nothing. An in-run fix is exempt, its build
 and the image pins it changes in the machine file, as it is from a new
 fixture pass (Run the Deputy). Until the gate opens, ask the owner only for a
 missing tracker or target (Inputs) and what this section names: a missing
-budget, a host the unit can run on, the start of a unit, and the one ask a stop
-ends with. When a lapse is found after the hand-over and before the submit, the
+budget, a host the unit can run on, the start of a unit, the one ask a stop
+ends with, and the owner action a ready record's listed blocker names. That
+action is the session's one ask, and no go-ahead message goes out with it. When a lapse is found after the hand-over and before the submit, the
 run stops: the Hand Back To `prod` list and its notice still go out (Close
 Out), and nothing else does.
 
@@ -691,12 +695,30 @@ docs/production-walkthrough.md's default (Choose The Real Run's Writers).
      (`macos_verification`), also run the read-only `freesided macverify
      check` from the pinned build, with the flags the install was made
      with. A nonzero exit is a finding.
+5. **`prod`'s image,** only for a proof on the installed `prod`: a live
+   clause whose `Host:` line names an executing `prod`. The rehearsal's
+   fresh root approves the tip's recipe at its own onboarding, so it can't
+   show that `prod` serves the tip; on #3475's run `prod`'s approved recipe
+   predated a recipe change on `main`, and every writer held after the
+   go-ahead (#4064). Run, with the project tip and the recipe step 4 read:
+
+   ```sh
+   python3 -I scripts/read-prod.py |
+     python3 -I scripts/prod-serves-tip.py --repository <owner/repo> \
+       --tip <project tip> --recipe <root>/rehearsal/verify.json
+   ```
+
+   It prints a verdict, `serves` or `blocked`, with one reason and the
+   owner action that clears it (its header lists the reasons). Keep the
+   output for the record. It reads `prod` only through `read-prod.py`,
+   spends no attempt, and can run again alone.
 
 **What it never touches.** Preparation takes no App lock and writes
 nothing to `prod`. It reads `prod` once per report: `read-host.py`
 includes the `scripts/read-prod.py` report, which reads the installed
-bundle's `Info.plist`, `/health`, and the control socket, and never opens
-the database.
+bundle's `Info.plist`, `/health`, and the control socket's execution
+report, `auth list`, and `GET /project-images`, and never opens the
+database. Step 5 reads that same report.
 
 **The ready record.** When every step has passed, post the Ready For Owner
 Record (`references/tracker-comment.md`) as a comment on the proof issue,
@@ -704,7 +726,11 @@ or on the tracker when there is no proof issue. "Passed" allows what the
 record lists as not covered, and a finding that failed no step, which is
 filed and named in the record. A `not read:` section other than `memory`
 fails no step; the record says which the proof needs and whether the host
-has it.
+has it. A `blocked` verdict from step 5 fails no step either: the record
+lists it under **Blockers** with the owner action that clears it, and the
+gate stays closed. When the owner reports that action done, run step 5
+again alone and post a new ready record that carries the other surfaces
+forward, as a lapse does (When it lapses).
 
 **When it lapses.** A ready record is current for a run only while every
 one of its surfaces is. Each surface lapses on its own, by the rules
@@ -743,6 +769,16 @@ never from the newest record's build:
 - **`freesided macverify check`** runs again from the run's build whenever
   the build SHA differs from the one it ran on. It is read-only and takes
   seconds.
+- **`prod`'s image** lapses when `runtime-diff.sh --surfaces` from the build
+  its row names prints `image: changed`, when the run tip's recipe digest
+  differs from the row's, or when `read-prod.py`'s installed build commit
+  differs from the row's. Step 5 runs again alone; it spends no attempt.
+  The Environment Checkpoint's install changes that commit after the
+  hand-over, so it is exempt from the stop rule above, as an in-run fix
+  is: run step 5 again right after the install, before the submit. A
+  `serves` verdict there updates the row's build commit and the run goes
+  on; a `blocked` one stops the run as a lapse does, and its owner action
+  goes in the Hand Back To `prod` notice.
 
 A base ref that moved in the managed project doesn't lapse the image, its
 recipe proof, or the probe: the record names the tip it built, and
@@ -807,8 +843,8 @@ Close Out. The read-only report the go-ahead message cites (Inputs), which
 preparation's `read-host.py` also prints, is the one `prod` read you run,
 and it isn't such a command: it reads the bundle's `Info.plist`, `/health`,
 and, while `prod` advertises a control socket, that socket's execution
-report and `auth list`, and never opens the database, takes its lock, or
-runs `freesided`. Under a delegation, run the list's rows 1 to 3
+report, `auth list`, and `GET /project-images`, and never opens the
+database, takes its lock, or runs `freesided`. Under a delegation, run the list's rows 1 to 3
 yourself, taking the backup before row 2 when row 2 is needed, and send
 the operator only its last row, the screenshot of anything that looks
 wrong, with no blocked notice, since nothing waits on them.
@@ -964,7 +1000,9 @@ fix:
   again. The install changes `prod`, so take the backup first if the
   run has none yet. Report both in the list's opening line; if the install
   fails, keep row 2 in the list for the operator. The install restarts
-  `prod`, and a pause in force survives the restart.
+  `prod`, and a pause in force survives the restart. For a proof on the
+  installed `prod`, whoever ran the install, run preparation's step 5
+  again once it reports (Prepare Without The Owner, When it lapses).
 - **An iPhone that can't reach the daemon,** when the contract names it, loses
   every phone proof in the run, so fix it before launch or record each iPhone
   row of the gate table as not measurable.
@@ -1765,6 +1803,8 @@ win when this skill or its references disagree with them:
   `scripts/check-checkpoint.py`'s header.
 - What the read-only `prod` report reads, and the daemon surfaces it
   relies on: `scripts/read-prod.py`'s header.
+- When `prod`'s image serves a tip, and each blocked reason:
+  `scripts/prod-serves-tip.py`'s header.
 
 `references/checkpoints.md` restates this skill's operator steps as lists;
 change both in the same edit.

@@ -277,6 +277,7 @@ its row names, and by the digests and lineup below.
 | Lineup probe | build `<sha>` | <this record's root, or a link to the record that carried it> |
 | `<each macos_host argv>` | project tip `<sha>` | <this record, or a link to the record that ran it>; <none in the recipe> |
 | `freesided macverify check` | build `<sha>` | <this record, or a link>; <or the settings name no executor> |
+| `prod`'s image serves the tip | build `<sha>` | project tip `<sha>`; tip recipe digest `<digest>`; `prod` build commit `<sha>`; verdict `<serves or blocked: reason>`; <or not a proof on the installed `prod`> |
 
 ### What Passed
 
@@ -285,6 +286,11 @@ its row names, and by the digests and lineup below.
 - Rehearsal: image `<image ref>`; recipe commands run in the image: <n>; lineup probe: <result per role>.
 - `macos_host` commands, each run outside the executor slot from a `git archive` of the project tip: <each argv: exit code; both results when it ran twice>, or none in the recipe.
 - `freesided macverify check`: <exit code>, or the settings name no executor.
+- `prod`'s image: <`serves`, with the admitted image's ref and recipe digest; or `blocked`, with its reason>, or not a proof on the installed `prod`.
+
+### Blockers
+
+- <Each blocker: what blocks the run, and the owner action that clears it, from `prod-serves-tip.py`'s `owner_action`.> <Or: None.>
 
 ### Not Covered
 
@@ -305,6 +311,10 @@ its row names, and by the digests and lineup below.
 | --- | --- | --- | --- | --- |
 | 1 | <action> | <Mac, iPhone, GitHub, chat> | <n> | <an earlier run's record, linked, or "agent's estimate, not timed"> |
 ```
+
+A record that lists a blocker keeps the gate closed (SKILL.md, Prepare
+Without The Owner): the session's one ask is its owner action, and the
+Owner Actions table below is for the run after it clears.
 
 The owner actions are the contract's and the checkpoint lists'
 (`checkpoints.md`) this proof will use, in the order the run reaches them,
