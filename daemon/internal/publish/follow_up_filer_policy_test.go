@@ -932,3 +932,28 @@ func TestFollowUpFilerAutonomousRefusesAProfileForAnotherRepository(t *testing.T
 		t.Fatal(err)
 	}
 }
+
+func TestFollowUpFilerAutonomousGoneRepositoryAfterApprovalEndsRefused(t *testing.T) {
+	t.Parallel()
+	h := newFilingHarness(t)
+	h.trustIssues()
+	h.auditFn = func(_, baseRef string) (domain.WorkflowAudit, error) {
+		h.gh.filing.repoStatus = http.StatusNotFound
+		a := h.audit
+		a.AuditedRef = baseRef
+		return a, nil
+	}
+	run := h.seedRun("run-gone", map[string]string{string(domain.WorkflowGateFollowUpFiling): "false"}, nil)
+	instance := h.proposePending(run, 0)
+
+	h.mustPass()
+
+	if h.audits != 1 {
+		t.Fatalf("audits = %d, want only the first recheck's", h.audits)
+	}
+	if len(h.forgeIssues()) != 0 {
+		t.Fatalf("issues = %+v, want none in a gone repository", h.forgeIssues())
+	}
+	h.assertTerminal(instance.ID, domain.FollowUpFilingRefused,
+		domain.FollowUpFilingRefusalPreconditionFailed, "follow_up_filing_refused")
+}

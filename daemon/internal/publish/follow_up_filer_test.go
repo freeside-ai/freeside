@@ -1881,3 +1881,76 @@ func TestFollowUpFilerRestartStartsTheStallClockAgain(t *testing.T) {
 		t.Fatal("no stall notice after failing for the interval since the restart")
 	}
 }
+
+func TestFollowUpFilerStallNoticeSaysLaterFilingsWaitBehindAnOpenIntent(t *testing.T) {
+	t.Parallel()
+	h := newFilingHarness(t)
+	stalled := h.approve(h.seedRun("run-a", nil, nil), 0)
+	h.tokens = errTokenSource{&publish.APIError{
+		Status: http.StatusForbidden, RequestPath: "/app/installations/1/access_tokens",
+	}}
+	for range 5 {
+		if err := h.pass(); err == nil {
+			t.Fatal("pass with a failing token mint reported no error")
+		}
+		h.advance(4 * time.Minute)
+	}
+	if intent := h.intent(stalled.ID); intent == nil || intent.Terminal != nil {
+		t.Fatalf("stalled intent = %+v, want open", intent)
+	}
+	item := h.healthItem(stalled.ID, "follow_up_filing_stalled")
+	if item == nil || !strings.Contains(item.Reason, "later filings in the same repository wait behind it") {
+		t.Fatalf("stall notice for a filing holding its intent = %+v", item)
+	}
+}
+
+func TestFollowUpFilerFilesBesideAnotherRepositorysUnreadableIntent(t *testing.T) {
+	t.Parallel()
+	h := newFilingHarness(t)
+	if err := h.store.Write(t.Context(), func(tx *store.WriteTx) error {
+		return tx.RegisterProject(t.Context(), stalledProject)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	other := h.approve(seedFilingRun(t, h.store, stalledProject, "run-other", map[string]string{
+		domain.PolicyFollowUpFilingLabels:    "lane:spine,deferral",
+		domain.PolicyFollowUpFilingMilestone: "1B",
+	}, nil), 0)
+	if err := h.store.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+		_, err := tx.OpenFollowUpFilingIntent(t.Context(), other.ID, h.now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.tamper(`UPDATE follow_up_filing_intents SET pre_dispatch_issue_numbers = 'not json',
+		pre_dispatch_recorded_at = ? WHERE instance_id = ?`, h.now.UTC().Format(time.RFC3339Nano), string(other.ID))
+	h.open()
+	filing := h.approve(h.seedRun("run-a", nil, nil), 1)
+
+	if err := h.pass(); err == nil || !strings.Contains(err.Error(), string(other.ID)) {
+		t.Fatalf("pass error = %v, want one naming %q", err, other.ID)
+	}
+	issues := h.forgeIssues()
+	if len(issues) != 1 {
+		t.Fatalf("issues = %+v, want the one filing in the readable repository", issues)
+	}
+	h.assertLedgered(filing.ID, issues[0].Number)
+}
+
+func TestFollowUpFilerRecountsTheRunCapInItsAttemptWrite(t *testing.T) {
+	t.Parallel()
+	h := newFilingHarness(t)
+	h.trustComments()
+	run := h.seedRun("run-a", map[string]string{"follow_up_filing.max_per_run": "1"}, nil)
+	filing := h.approve(run, 0)
+	comment := h.proposeComment(run, 1, 41, domain.ActionApprove)
+	h.atCreateToken(h.mustCommentPass)
+	h.mustPass()
+	h.step = nil
+	h.assertPosted(comment.ID, 41, h.issueCommentsOn(41)[0].ID)
+	if got := h.creates(); got != 0 {
+		t.Fatalf("create requests = %d, want none past the cap", got)
+	}
+	h.assertTerminal(filing.ID, domain.FollowUpFilingRefused,
+		domain.FollowUpFilingRefusalPreconditionFailed, "follow_up_filing_capped")
+}

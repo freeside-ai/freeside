@@ -2,13 +2,16 @@ package publish
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/domain/domaintest"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
@@ -20,6 +23,7 @@ import (
 // publisher will observe. gateValue selects the closure human-gate policy switch.
 type closureFixture struct {
 	store      *store.Store
+	path       string
 	publisher  *Publisher
 	instanceID domain.ProposalInstanceID
 	issue      int
@@ -32,7 +36,8 @@ type closureFixture struct {
 func seedClosureFixture(t *testing.T, runID domain.RunID, gateValue string) closureFixture {
 	t.Helper()
 	ctx := context.Background()
-	s := storetest.Open(t, filepath.Join(t.TempDir(), "store.db"), store.Options{})
+	path := filepath.Join(t.TempDir(), "store.db")
+	s := storetest.Open(t, path, store.Options{})
 
 	const (
 		repo    = "owner/repo"
@@ -133,7 +138,7 @@ func seedClosureFixture(t *testing.T, runID domain.RunID, gateValue string) clos
 		RecipeDigest: &recipe, ClosureInstanceID: instanceID,
 	}
 	return closureFixture{
-		store: s, publisher: &Publisher{storeDecision: &storePublicationDecision{store: s}},
+		store: s, path: path, publisher: &Publisher{storeDecision: &storePublicationDecision{store: s}},
 		instanceID: instanceID, issue: issue, identity: identity, merge: merge, candidate: candidate, at: at,
 	}
 }
@@ -311,5 +316,102 @@ func TestResolveClosureHumanGateHoldsDraftUntilDecided(t *testing.T) {
 	}
 	if got := desiredDraftState(res); got == nil || !*got {
 		t.Errorf("desiredDraftState = %v, want *true (held draft)", got)
+	}
+}
+
+func approvedClosureCardWithRefusingGate(t *testing.T, runID domain.RunID) *store.Store {
+	t.Helper()
+	ctx := context.Background()
+	f := seedClosureFixture(t, runID, "true")
+	blobs, err := signet.NewBlobStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := signet.NewService(f.store, signet.WithBlobStore(blobs)).OpenEffectProposalItem(ctx, f.instanceID, f.merge)
+	if err != nil {
+		t.Fatalf("open closure card: %v", err)
+	}
+	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+		instance, err := tx.GetProposalInstance(ctx, f.instanceID)
+		if err != nil {
+			return err
+		}
+		item, err := tx.GetAttentionItem(ctx, opened.ID)
+		if err != nil {
+			return err
+		}
+		command, err := domain.NewCommand(domain.CommandInput{
+			CommandID: "command-closure", DeviceID: "device-1", ItemID: item.ID,
+			ItemVersion: item.ItemVersion, PRHeadSHA: item.PRHeadSHA, ArtifactDigests: item.ArtifactDigests,
+			Action: domain.ActionApprove,
+		})
+		if err != nil {
+			return err
+		}
+		if err := tx.PutCommand(ctx, command); err != nil {
+			return err
+		}
+		decidedAt := f.at.Add(time.Hour)
+		if err := tx.RecordProposalDecision(ctx, f.instanceID, command.CommandID, domain.ActionApprove,
+			&instance.Proposal.Digest, decidedAt); err != nil {
+			return err
+		}
+		item.ItemVersion++
+		item.Status = domain.StatusResolved
+		item, err = item.WithDecidedAt(decidedAt)
+		if err != nil {
+			return err
+		}
+		return tx.PutAttentionItem(ctx, domaintest.MustConclude(item))
+	}); err != nil {
+		t.Fatalf("approve closure card: %v", err)
+	}
+	if err := f.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("sqlite", f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx,
+		`UPDATE resolved_policies SET body = 'not json' WHERE run_id = ?`, string(runID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return storetest.Open(t, f.path, store.Options{})
+}
+
+func TestFollowUpFilerPassSkipsAnApprovedClosureCardWhoseGateRefuses(t *testing.T) {
+	t.Parallel()
+	st := approvedClosureCardWithRefusingGate(t, "run-closure-filer")
+	boundary := replyTestBoundary{&replyHarness{tokenErr: errors.New("no token in this test")}}
+	filer, err := NewFollowUpFiler(st, boundary, &http.Client{Transport: boundary}, "http://github.test",
+		boundary, sourceIssueCommentAuditor{err: errors.New("no audit in this test")},
+		func(context.Context, *store.WriteTx, domain.ProposalInstanceID, time.Time) error {
+			return errors.New("no card in this test")
+		},
+		func() time.Time { return time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := filer.Pass(t.Context()); err != nil {
+		t.Fatalf("pass over an approved closure card = %v, want nil", err)
+	}
+}
+
+func TestIssueCommentDispatcherPassSkipsAnApprovedClosureCardWhoseGateRefuses(t *testing.T) {
+	t.Parallel()
+	st := approvedClosureCardWithRefusingGate(t, "run-closure-comment")
+	boundary := replyTestBoundary{&replyHarness{tokenErr: errors.New("no token in this test")}}
+	dispatcher, err := NewIssueCommentDispatcher(st, boundary, &http.Client{Transport: boundary},
+		"http://github.test", boundary, sourceIssueCommentAuditor{err: errors.New("no audit in this test")},
+		func() time.Time { return time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dispatcher.Pass(t.Context()); err != nil {
+		t.Fatalf("pass over an approved closure card = %v, want nil", err)
 	}
 }

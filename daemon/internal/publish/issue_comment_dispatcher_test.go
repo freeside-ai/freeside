@@ -1124,3 +1124,145 @@ func TestIssueCommentDispatcherAmbiguityBlocksAdoptionOnItsIssueOnly(t *testing.
 	}
 	h.assertPosted(otherIssue.ID, 42, h.issueCommentsOn(42)[0].ID)
 }
+
+func TestIssueCommentDispatcherResolvesItsStallNoticeOncePosted(t *testing.T) {
+	t.Parallel()
+	h := newFilingHarness(t)
+	h.trustComments()
+	comment := h.proposeComment(h.seedRun("run-a", nil, nil), 0, 41, domain.ActionApprove)
+	h.issueComments.listFailures = 100
+	_ = h.commentPass()
+	h.advance(16 * time.Minute)
+	_ = h.commentPass()
+	if item := h.commentNotice(comment.ID, "issue_comment_stalled"); item == nil || item.Status != domain.StatusOpen {
+		t.Fatalf("stall notice = %+v, want open", item)
+	}
+	h.issueComments.listFailures = 0
+	h.mustCommentPass()
+	h.assertPosted(comment.ID, 41, h.issueCommentsOn(41)[0].ID)
+	if item := h.commentNotice(comment.ID, "issue_comment_stalled"); item == nil || item.Status != domain.StatusResolved {
+		t.Fatalf("stall notice after the post = %+v, want resolved", item)
+	}
+}
+
+func TestIssueCommentDispatcherNoticesAnUnreadableIntentWithoutAStall(t *testing.T) {
+	t.Parallel()
+	h := newFilingHarness(t)
+	h.trustComments()
+	comment := h.proposeComment(h.seedRun("run-a", nil, nil), 0, 41, domain.ActionApprove)
+	if err := h.store.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+		_, err := tx.OpenIssueCommentIntent(t.Context(), comment.ID, h.now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.tamper(`UPDATE issue_comment_intents SET pre_dispatch_comment_ids = 'not json',
+		pre_dispatch_bot_user_id = ?, pre_dispatch_recorded_at = ? WHERE instance_id = ?`,
+		filingBotID, h.now.UTC().Format(time.RFC3339Nano), string(comment.ID))
+	h.open()
+	for range 3 {
+		if err := h.commentPass(); err == nil || !strings.Contains(err.Error(), string(comment.ID)) {
+			t.Fatalf("pass error = %v, want one naming %q", err, comment.ID)
+		}
+		h.advance(16 * time.Minute)
+	}
+	item := h.commentNotice(comment.ID, "issue_comment_unreadable")
+	if item == nil || item.Status != domain.StatusOpen || !strings.Contains(item.Reason, string(comment.ID)) {
+		t.Fatalf("unreadable notice = %+v, want open naming the instance", item)
+	}
+	if stall := h.commentNotice(comment.ID, "issue_comment_stalled"); stall != nil {
+		t.Fatalf("stall notice beside the unreadable one: %+v", stall)
+	}
+	if h.issueComments.posts != 0 {
+		t.Fatalf("comment posts = %d, want none", h.issueComments.posts)
+	}
+}
+
+func TestIssueCommentDispatcherGivesAPolicyCommentItsCardSubject(t *testing.T) {
+	t.Parallel()
+	h := newFilingHarness(t)
+	h.trustComments()
+	comment := h.proposePolicyComment(h.seedRun("run-a", nil, nil), 0, 41)
+	h.mustCommentPass()
+	item := h.commentNotice(comment.ID, issueCommentPostedNoticeCode)
+	if item == nil || item.Subject.Type != domain.SubjectProposalBatch ||
+		item.Subject.ID != domain.SubjectID(comment.ProposalBatchID) {
+		t.Fatalf("posted notice = %+v, want the subject of batch %q", item, comment.ProposalBatchID)
+	}
+}
+
+func TestIssueCommentDispatcherRecordsNoSetFromAFailedListing(t *testing.T) {
+	t.Parallel()
+	h := newFilingHarness(t)
+	h.trustComments()
+	comment := h.proposeComment(h.seedRun("run-a", nil, nil), 0, 41, domain.ActionApprove)
+	h.issueComments.listFailures = 1
+	if err := h.commentPass(); err == nil {
+		t.Fatal("pass over a failed listing reported no error")
+	}
+	if intent := h.commentIntent(comment.ID); intent == nil || intent.PreDispatch != nil || len(intent.Attempts) != 0 {
+		t.Fatalf("intent after a failed listing = %+v, want open with no set and no attempt", intent)
+	}
+	if h.issueComments.posts != 0 {
+		t.Fatalf("comment posts = %d, want none", h.issueComments.posts)
+	}
+	h.mustCommentPass()
+	h.assertPosted(comment.ID, 41, h.issueCommentsOn(41)[0].ID)
+}
+
+func TestIssueCommentDispatcherBuildsItsRequestBeforeTheDispatchMarker(t *testing.T) {
+	t.Parallel()
+	h := newFilingHarness(t)
+	h.trustComments()
+	comment := h.proposeComment(h.seedRun("run-a", nil, nil), 0, 41, domain.ActionApprove)
+	working := h.tokens
+	previous := ""
+	h.step = func(name string) {
+		if name == "token" && previous == "receive GET "+testRepoPath+"/issues/41/comments" {
+			h.tokens = errTokenSource{errors.New("token service down")}
+		}
+		previous = name
+	}
+	if err := h.commentPass(); err == nil {
+		t.Fatal("pass with a failing create token reported no error")
+	}
+	h.step = nil
+	if intent := h.commentIntent(comment.ID); intent == nil || intent.PreDispatch == nil || len(intent.Attempts) != 0 {
+		t.Fatalf("intent after the token failed = %+v, want its set recorded and no attempt", intent)
+	}
+	h.tokens = working
+	h.mustCommentPass()
+	h.assertPosted(comment.ID, 41, h.issueCommentsOn(41)[0].ID)
+	if h.issueComments.posts != 1 {
+		t.Fatalf("comment posts = %d, want 1", h.issueComments.posts)
+	}
+}
+
+func TestIssueCommentDispatcherRetriesAFailedWorkflowAudit(t *testing.T) {
+	t.Parallel()
+	h := newFilingHarness(t)
+	h.trustComments()
+	comment := h.proposeComment(h.seedRun("run-a", nil, nil), 0, 41, domain.ActionApprove)
+	auditErr := errors.New("github audit unavailable")
+	failing := true
+	h.auditFn = func(_, baseRef string) (domain.WorkflowAudit, error) {
+		if failing {
+			return domain.WorkflowAudit{}, auditErr
+		}
+		a := h.audit
+		a.AuditedRef = baseRef
+		return a, nil
+	}
+	if err := h.commentPass(); !errors.Is(err, auditErr) {
+		t.Fatalf("pass error = %v, want %v", err, auditErr)
+	}
+	if intent := h.commentIntent(comment.ID); intent == nil || intent.Terminal != nil || len(intent.Attempts) != 0 {
+		t.Fatalf("intent after a failed audit = %+v, want open with no attempt", intent)
+	}
+	if h.issueComments.posts != 0 {
+		t.Fatalf("comment posts = %d, want none", h.issueComments.posts)
+	}
+	failing = false
+	h.mustCommentPass()
+	h.assertPosted(comment.ID, 41, h.issueCommentsOn(41)[0].ID)
+}
