@@ -4404,6 +4404,31 @@ the daemon logs one line when it skips Codex discovery. The CLI answers
 catalog shows what the pinned CLI lists, which may not be what the account
 can run.
 
+Antigravity enrollments get a `model_catalog` from `agy models`, the CLI's
+own account call, which starts no model turn. At daemon start, when the
+reviewer is an unattended CLI-held one (`-review-auth-mode cli_held`),
+each enabled identity's Antigravity enrollment is discovered after the
+Claude and Codex ones, in a guest of `-review-image` with the enrollment's
+home mounted read-only; the daemon reads nothing from the home. Each run
+first takes the home's read hold, which needs a standing approval naming
+`model_list` on the enrollment's current sign-in. The CLI prints one model
+per line, the id and its display name separated by a tab, and lists other
+vendors' models too: only Google's (`gemini-` ids) are kept. The effort is
+part of an Antigravity id, so each id is one entry whose only effort level
+is the one its last segment names (`low`, `medium`, `high`, or `xhigh`),
+or none for an id such as `gemini-pro-orchestrator`. A selection names a
+listed id exactly, at that effort or at `harness_default`; `max` resolves
+to `xhigh`, and the launch passes only the id, which carries the effort.
+Until an enrollment has a catalog, an Antigravity selection is checked as
+if the catalog listed only its id: it must be a Google id, at the effort
+the id carries or at `harness_default`. That lets the first start resolve
+an Antigravity reviewer before discovery has run, and never admits another
+vendor's model through `agy`. A missing approval logs one line and keeps
+the last catalog; a signed-out home, output that doesn't decode, or a list
+with no Google model logs a warning and keeps it too, and the signed-out
+warning says to sign in again with `freesided auth re-enroll`. The daemon
+logs one line when it skips Antigravity discovery.
+
 `auth add` cannot enroll a Claude identity whose volume already exists;
 `auth adopt` (below) enrolls an identity
 over the volume it already holds. An enrollment runs nothing until an agent in
