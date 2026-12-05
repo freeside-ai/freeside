@@ -178,6 +178,22 @@ func TestReconcileQuarantinesACorruptIntentAndAdoptsTheRest(t *testing.T) {
 	}
 }
 
+func TestReconcileAdoptsARepairedIntent(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := newTestDriver(t, lostRecoveryGate("", nil), newStubExports())
+	corrupt := []byte(`{"invocation_id":"` + string(testInvoke) + `","phase":"runn`)
+	if err := os.WriteFile(d.intentPath(testRunIDFor(testInvoke)), corrupt, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reconcileQuarantined(t, ctx, d)
+	requireQuarantinedRunning(t, ctx, d, testInvoke)
+
+	orphanInvocation(t, d, testInvoke, phaseRunning, nil, specFor(testInvoke))
+	reconcileClean(t, ctx, d)
+	requireAdopted(t, ctx, d, testInvoke)
+}
+
 // TestReconcileQuarantinesAnExportConflictAndAdoptsTheRest is the regression
 // for errExportAuthorityConflict stopping every intent after it (#386). The
 // conflicting intent, its export directory, and its export record stay as

@@ -18,6 +18,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
+	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -241,6 +242,25 @@ func awaitPipeline(t *testing.T, d *Driver) {
 	d.mu.Unlock()
 	if sess != nil {
 		<-sess.done
+	}
+}
+
+func TestCordonedStartRecordsNoPreparation(t *testing.T) {
+	t.Parallel()
+	cordon := &fakeCordon{}
+	d, base := newCordonDriver(t, cordon, &stubGate{}, newStubExports())
+	d.prepare = []string{projectimage.PreparationPath}
+	runID := testRunIDFor(testInvoke)
+	cordon.exportFn = func(CordonExportRequest) (CordonExport, error) {
+		return cordonExport(t, cordon.runsRoot, runID, base), nil
+	}
+	if err := startCordoned(t, d, cordonSpec(base)); err != nil {
+		t.Fatalf("cordoned start with a composed preparation: %v", err)
+	}
+	awaitPipeline(t, d)
+	in, err := d.loadIntent(context.Background(), testInvoke)
+	if err != nil || len(in.Preparation) != 0 {
+		t.Fatalf("intent preparation = %v, %v; want none", in.Preparation, err)
 	}
 }
 
@@ -580,6 +600,85 @@ func TestCordonedCancelGoesThroughThePort(t *testing.T) {
 	}
 	if result, err := d.Collect(ctx, testInvoke); err != nil || result.Status != exec.StatusCanceled {
 		t.Fatalf("Collect = %+v, %v; want canceled", result, err)
+	}
+}
+
+func detachingCordon(launched chan<- struct{}) *fakeCordon {
+	return &fakeCordon{launchFn: func(ctx context.Context, _ CordonLaunch) (CordonEnd, error) {
+		close(launched)
+		<-ctx.Done()
+		return CordonEnd{}, ErrCordonDetached
+	}}
+}
+
+func refusingWardGate(t *testing.T) *stubGate {
+	return &stubGate{
+		cancelFn: func(string) error { return errors.New("ward has no such run") },
+		quiescentFn: func(string) error {
+			return errors.New("ward has no such run")
+		},
+		handoffStarted: func(string) (bool, error) {
+			t.Error("a cordoned run asked ward whether its handoff started")
+			return false, nil
+		},
+	}
+}
+
+func TestCloseAsksWardNothingForACordonedRun(t *testing.T) {
+	t.Parallel()
+	launched := make(chan struct{})
+	cordon := detachingCordon(launched)
+	d, base := newCordonDriver(t, cordon, refusingWardGate(t), newStubExports())
+	if err := startCordoned(t, d, cordonSpec(base)); err != nil {
+		t.Fatal(err)
+	}
+	<-launched
+	if err := d.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+}
+
+func TestCancelOfALiveCordonedRunKeepsThePipelinesDisposition(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	launched := make(chan struct{})
+	cordon := detachingCordon(launched)
+	exports := newStubExports()
+	d, base := newCordonDriver(t, cordon, refusingWardGate(t), exports)
+	if err := startCordoned(t, d, cordonSpec(base)); err != nil {
+		t.Fatal(err)
+	}
+	<-launched
+	if err := d.Cancel(ctx, testInvoke); err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	in, err := d.loadIntent(ctx, testInvoke)
+	if err != nil || in.Phase != phaseRunning || len(exports.outcomes) != 0 {
+		t.Fatalf("intent = %q, %v, outcomes %v; want the pipeline's running phase", in.Phase, err, exports.outcomes)
+	}
+}
+
+func TestCancelAndConfirmOfACordonedRunAsksWardNoQuiescence(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	launched := make(chan struct{})
+	cordon := &fakeCordon{launchFn: func(ctx context.Context, _ CordonLaunch) (CordonEnd, error) {
+		close(launched)
+		<-ctx.Done()
+		return CordonEnd{EndedBy: CordonEndedByCanceled, ExitCode: -1}, nil
+	}}
+	gate := refusingWardGate(t)
+	gate.cancelFn = func(string) error {
+		t.Error("a cordoned cancellation reached the ward")
+		return nil
+	}
+	d, base := newCordonDriver(t, cordon, gate, newStubExports())
+	if err := startCordoned(t, d, cordonSpec(base)); err != nil {
+		t.Fatal(err)
+	}
+	<-launched
+	if err := d.CancelAndConfirm(ctx, testInvoke); err != nil {
+		t.Fatalf("CancelAndConfirm: %v", err)
 	}
 }
 
