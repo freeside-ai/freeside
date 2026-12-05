@@ -373,3 +373,100 @@ func TestCredentialReaderRequiresItsDependencies(t *testing.T) {
 		}
 	}
 }
+
+func TestCredentialReaderRefusesAClaudeCodeEnrollmentThatIsNotSetupToken(t *testing.T) {
+	r := newCredentialReadRig(t)
+	identity, bootstrap := claudeEnrollmentFixture(readIdentity, "acct-claude-main")
+	identity.Interim.AuthStoreVolume = readVolume
+	bootstrap.Enrollment.AuthMethod = domain.AuthMethodOAuth
+	bootstrap.Binding.AuthStoreVolume = readVolume
+	expiry := enrollmentTestAt.Add(24 * time.Hour)
+	r.bootstrap(identity, bootstrap, &expiry)
+	ctx := context.Background()
+	token, err := r.reader().Read(ctx, bootstrap.Enrollment.ID, 1)
+	assertRefused(t, token, err, wardstore.ErrCredentialReadUnsupported)
+	token, err = r.reader().ReadUnheld(ctx, bootstrap.Enrollment.ID, 1)
+	assertRefused(t, token, err, wardstore.ErrCredentialReadUnsupported)
+	if len(r.read) != 0 {
+		t.Errorf("volumes read = %v, want none", r.read)
+	}
+}
+
+func TestCredentialReaderReleasesItsHoldWhenTheCallerCancels(t *testing.T) {
+	r := newCredentialReadRig(t)
+	tokenHash := probeDigest("token bytes")
+	enrollment := r.enrollment(r.enrollClaude(readIdentity, tokenHash))
+	ctx, cancel := context.WithCancel(context.Background())
+	answer := stored(t, tokenHash, probeDigest("volume tree"))
+	r.volumes[readVolume] = func() (ward.SetupTokenRead, error) {
+		cancel()
+		return answer()
+	}
+	if token, err := r.reader().Read(ctx, enrollment.ID, 1); err == nil || len(token.Reveal()) != 0 {
+		t.Fatalf("a read whose caller cancelled = %v with a token", err)
+	}
+	if _, err := r.adapters.Leaser.Acquire(
+		context.Background(), readIdentity, "mutator", r.clock, r.clock.Add(time.Minute),
+	); err != nil {
+		t.Errorf("a cancelled read kept its hold: %v", err)
+	}
+}
+
+func TestCredentialReaderRefusalIsItsFixedSentence(t *testing.T) {
+	tokenHash := probeDigest("token bytes")
+	for name, tc := range map[string]struct {
+		during func(*credentialReadRig, domain.ClientEnrollmentID)
+		want   error
+	}{
+		"hold ended": {
+			during: func(r *credentialReadRig, _ domain.ClientEnrollmentID) {
+				r.clock = r.clock.Add(wardstore.DefaultCredentialReadHold)
+			},
+			want: wardstore.ErrCredentialReadHoldEnded,
+		},
+		"generation changed": {
+			during: func(r *credentialReadRig, id domain.ClientEnrollmentID) {
+				ahead := r.clock.Add(2 * wardstore.DefaultCredentialReadHold)
+				if err := r.appendGeneration(readIdentity, id, tokenHash, ahead); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: wardstore.ErrCredentialReadGenerationChanged,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newCredentialReadRig(t)
+			id := r.enrollClaude(readIdentity, tokenHash)
+			answer := stored(t, tokenHash, probeDigest("volume tree"))
+			r.volumes[readVolume] = func() (ward.SetupTokenRead, error) {
+				tc.during(r, id)
+				return answer()
+			}
+			_, err := r.reader().Read(context.Background(), id, 1)
+			if err == nil || err.Error() != tc.want.Error() {
+				t.Errorf("refusal = %v, want exactly %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestCredentialReadsOnOneIdentityEachTakeTheirOwnHold(t *testing.T) {
+	r := newCredentialReadRig(t)
+	tokenHash := probeDigest("token bytes")
+	enrollment := r.enrollment(r.enrollClaude(readIdentity, tokenHash))
+	ctx := context.Background()
+	answer := stored(t, tokenHash, probeDigest("volume tree"))
+	nested := false
+	r.volumes[readVolume] = func() (ward.SetupTokenRead, error) {
+		if !nested {
+			nested = true
+			if token, err := r.reader().Read(ctx, enrollment.ID, 1); err != nil || string(token.Reveal()) != readSentinelToken {
+				t.Errorf("a read beside another = %v, want its token", err)
+			}
+		}
+		return answer()
+	}
+	if token, err := r.reader().Read(ctx, enrollment.ID, 1); err != nil || string(token.Reveal()) != readSentinelToken {
+		t.Errorf("a read whose neighbour finished first = %v, want its token", err)
+	}
+}
