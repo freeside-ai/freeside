@@ -511,3 +511,29 @@ func TestReviewTeardownReapsTheInputVolume(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewLaunchWithInputsLeasesTheInputVolumeAfterTheReviewSet(t *testing.T) {
+	t.Parallel()
+	lifecycle, _, cfg, launchSpec, _ := testCodexReviewLifecycle(t)
+	leaser, ok := cfg.VolumeLifecycleLeaser.(*fakeCodexReviewVolumeLeaser)
+	if !ok {
+		t.Fatal("lifecycle fixture did not install the volume leaser")
+	}
+	files, blobs := testInputs("task/A.png", "upper")
+	lifecycle.cfg.InputBlobs = blobs
+	launchSpec.Inputs = files
+	launch, err := lifecycle.CodexReview(context.Background(), cfg, launchSpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = launch.Close() })
+	names := codexReviewNames(launchSpec.RunID)
+	if want := []string{
+		launchSpec.WorkspaceVolume,
+		codexReviewShadowVolumeName(launchSpec.RunID),
+		codexReviewSnapshotVolumeName(launchSpec.RunID),
+		names.inputsVolume,
+	}; !slices.Equal(leaser.volumes, want) {
+		t.Fatalf("lease volumes = %v, want %v", leaser.volumes, want)
+	}
+}
