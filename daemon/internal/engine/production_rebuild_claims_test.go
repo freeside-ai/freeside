@@ -287,3 +287,26 @@ func TestRefusedRebuildVerificationEvidenceConvergesOnReplay(t *testing.T) {
 		t.Fatalf("evidence created at %s, want the export's %s", got, recordedAt)
 	}
 }
+
+func TestBoundRebuiltImageIsRegatedAgainstTheRunningPreparationSources(t *testing.T) {
+	t.Parallel()
+	f := newReentryImageFixture(t)
+	head, err := projectimage.ObserveBaseInputs(t.Context(), "git", f.repo.dir, f.merge, f.admitted.InputLayout())
+	if err != nil {
+		t.Fatal(err)
+	}
+	decision := projectimage.RebuildDecision{Needed: true, Head: head}
+	binding := f.binding()
+	binding.rebuilt = &f.served
+	if _, refusal, err := f.lane.bindRebuiltImage(
+		t.Context(), productionPublicationTask{}, binding, f.repo.dir, f.merge, decision,
+	); err != nil || refusal != nil {
+		t.Fatalf("bound image under its own preparation sources = %v, %v; want it kept", refusal, err)
+	}
+	f.lane.preparationDigest = domain.Digest("sha256:" + strings.Repeat("6", 64))
+	if _, _, err := f.lane.bindRebuiltImage(
+		t.Context(), productionPublicationTask{}, binding, f.repo.dir, f.merge, decision,
+	); !errors.Is(err, domain.ErrProjectImageIncompatible) {
+		t.Fatalf("bound image after the preparation sources moved = %v, want it refused", err)
+	}
+}

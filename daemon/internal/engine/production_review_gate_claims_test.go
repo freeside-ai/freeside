@@ -9,11 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
+	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type productionReviewGateClaimsAbortSource struct {
@@ -128,5 +130,126 @@ func TestEnsureReviewAdmissionRefusesAResolverAnswerForAnotherInvocation(t *test
 		if _, found, err := w.storedReviewAdmission(ctx, domain.RoleReviewer, runID, id); err != nil || found {
 			t.Fatalf("stored admission for %s = %t, %v; want none", id, found, err)
 		}
+	}
+}
+
+func TestReviewAdmissionRetiresAMemoryNoticeARecordedBudgetRaisedWithNoStartupBudget(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newSpecificationFixture(t, false, 4)
+	f.submit(t)
+	runID := domain.RunID("specification-run")
+	run, err := f.run(runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recordFakeReviewIdentities(t, f.store)
+	w := &productionPublicationWorkflow{
+		store: f.store, attention: f.signet, reviewAdmitter: fake.AdmitReview,
+		now:              func() time.Time { return *f.now },
+		reviewRetryAfter: make(map[domain.RunID]time.Time),
+		launchBound:      ward.LaunchBound{RuntimeVersion: ward.RuntimeNone},
+	}
+	id := ProductionReviewInvocationID(runID, 1)
+	size := ward.DefaultLaunchSize(ward.LaunchReview).MemoryMiB
+	recordBudget(t, f.store, size-1)
+	_, err = w.ensureReviewAdmission(ctx, domain.RoleReviewer, runID, id)
+	if !launchMemoryRefusal(err) {
+		t.Fatalf("admission under a recorded budget below the review = %v, want a refusal for good", err)
+	}
+	if err := noticeLaunchMemoryRefusal(ctx, f.store, f.signet, &w.holdPace, runID, id, run.ProjectID, err); err != nil {
+		t.Fatal(err)
+	}
+	if item, found := memoryNotice(t, f.store, runID); !found || item.Status != domain.StatusOpen {
+		t.Fatalf("notice = %#v, %v; want it open", item, found)
+	}
+	recordBudget(t, f.store, 4*size)
+	_, _, _, _ = w.requestReviewRound(ctx,
+		productionPublicationTask{RunID: runID, ProjectID: run.ProjectID, HeadSHA: strings.Repeat("b", 40)},
+		productionBinding{}, productionVerificationCheckpoint{}, exec.ReviewInstructionBinding{}, 1)
+	if item, _ := memoryNotice(t, f.store, runID); item.Status == domain.StatusOpen {
+		t.Fatal("an admitted review left the notice a recorded budget raised open under an unbudgeted startup bound")
+	}
+}
+
+func productionReviewGateClaimsClaim(label string, invocation domain.InvocationID) domain.AgentClaim {
+	return domain.AgentClaim{
+		Label: label, Artifact: domain.ArtifactID("artifact-" + label),
+		Digest: domain.Digest(contentaddr.Sum([]byte(label))),
+		Provenance: domain.Provenance{
+			ProducerClass:        domain.ProducerAgent,
+			ProducerInvocationID: invocation, HeadBinding: domain.HeadIndependent,
+			SensitivityClass: domain.SensitivityNormal,
+		},
+		Metadata: domain.EvidenceMetadata{
+			MediaType: domain.EvidenceMediaTextPlain, SizeBytes: int64(len(label)),
+			CreatedAt: time.Date(2026, 1, 2, 5, 0, 0, 0, time.UTC),
+			Source:    domain.EvidenceSourceClaim, Availability: domain.EvidenceAvailable,
+		},
+	}
+}
+
+func TestOpenDisputeWithStaleClaimsAdvancesItsWholeSurfaceUnderOneVersion(t *testing.T) {
+	t.Parallel()
+	f := newFindingAdjudicationFixture(t, domain.FindingSeverityP1, nil, "low", "high")
+	ctx, st, w, task, record := f.ctx, f.store, f.workflow, f.task, f.record
+	id := productionReviewItemID(task.RunID, record.Round)
+	actions := []domain.Action{domain.ActionDiscuss, domain.ActionStop}
+	first := productionReviewGateClaimsClaim("first-claim", record.InvocationID)
+	second := productionReviewGateClaimsClaim("second-claim", record.InvocationID)
+	if err := w.putReviewAttentionWithActionsAndID(ctx, task, record, "first reason",
+		domain.AttentionReviewDispute, id, actions, []domain.AgentClaim{first}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() domain.AttentionItem {
+		var item domain.AttentionItem
+		if err := st.Read(ctx, func(tx *store.ReadTx) error {
+			var err error
+			item, err = tx.GetAttentionItem(ctx, id)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return item
+	}
+	before := read()
+	if err := w.putReviewAttentionWithActionsAndID(ctx, task, record, "second reason",
+		domain.AttentionReviewDiminishing, id, actions, []domain.AgentClaim{second}); err != nil {
+		t.Fatal(err)
+	}
+	after := read()
+	if after.ItemVersion != before.ItemVersion+1 || after.Type != domain.AttentionReviewDispute ||
+		after.Reason != "second reason" || len(after.AgentClaims) != 1 || after.AgentClaims[0].Label != second.Label ||
+		after.CreatedAt == nil || before.CreatedAt == nil || !after.CreatedAt.Equal(*before.CreatedAt) {
+		t.Fatalf("repaired dispute = %#v, want the reason and claims advanced under one new version, routing kept", after)
+	}
+}
+
+func TestUnpinnedAdmissionConfigurationFailureEscalatesInsteadOfParking(t *testing.T) {
+	t.Parallel()
+	f := newFindingAdjudicationFixture(t, domain.FindingSeverityP1, nil, "low", "high")
+	ctx, st, w, task, record := f.ctx, f.store, f.workflow, f.task, f.record
+	failure := domain.ReviewFailure{
+		InvocationID: "review-configuration-failure", RunID: record.RunID, Round: record.Round + 1,
+		BaseSHA: record.BaseSHA, HeadSHA: record.HeadSHA, Class: domain.ReviewFailureConfiguration,
+		Reason: "configuration no longer approved", ObservedAt: time.Date(2026, 1, 2, 5, 0, 0, 0, time.UTC),
+	}
+	if err := st.Write(ctx, func(tx *store.WriteTx) error { return tx.PutReviewFailure(ctx, failure) }); err != nil {
+		t.Fatal(err)
+	}
+	state, err := w.parkReviewConfiguration(ctx, task, productionBinding{}, failure)
+	if err != nil || state != productionReviewEscalated {
+		t.Fatalf("unpinned configuration failure = %v, %v; want escalated", state, err)
+	}
+	var item domain.AttentionItem
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		item, err = tx.GetAttentionItem(ctx, productionReviewItemID(task.RunID, failure.Round))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if item.Type != domain.AttentionReviewDispute || item.ReviewConfigurationRecovery != nil {
+		t.Fatalf("unpinned configuration failure item = %#v, want the terminalizing dispute with no recovery binding", item)
 	}
 }
