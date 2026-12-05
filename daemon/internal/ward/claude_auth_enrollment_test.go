@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -593,5 +594,112 @@ func assertClaudeEnrollmentLeftNothing(t *testing.T, fx *claudeEnrollmentFixture
 	}
 	if !fx.leaser.released {
 		t.Fatal("failed enrollment did not release its lease")
+	}
+}
+
+func TestSetupTokenRevealsACopyAndTheZeroTokenNothing(t *testing.T) {
+	t.Parallel()
+	token, err := NewSetupToken([]byte(claudeEnrollmentTestToken))
+	if err != nil {
+		t.Fatal(err)
+	}
+	revealed := token.Reveal()
+	revealed[0] = 'X'
+	if got := string(token.Reveal()); got != claudeEnrollmentTestToken {
+		t.Fatalf("token after its revealed bytes changed = %q, want it unchanged", got)
+	}
+	if zero := (SetupToken{}).Reveal(); len(zero) != 0 {
+		t.Fatalf("zero token revealed %q, want nothing", zero)
+	}
+}
+
+func TestEnrollClaudeSetupTokenAuthorizesEachHelperBeforeItsCreate(t *testing.T) {
+	t.Parallel()
+	fx := newClaudeEnrollmentFixture(t)
+	authorized := map[string]bool{}
+	fx.cfg.Authorize = func(_ context.Context, names RuntimeResourceNames) error {
+		for _, name := range names.Containers {
+			authorized[name] = true
+		}
+		return nil
+	}
+	var unauthorized []string
+	recordSpec := fx.rt.onCreateContainer
+	fx.rt.onCreateContainer = func(spec ContainerSpec) error {
+		if !authorized[spec.Name] {
+			unauthorized = append(unauthorized, spec.Name)
+		}
+		return recordSpec(spec)
+	}
+	if _, err := enrollClaudeInBubble(t, fx.cfg); err != nil {
+		t.Fatalf("EnrollClaudeSetupToken: %v", err)
+	}
+	if len(fx.specs) == 0 || len(unauthorized) != 0 {
+		t.Fatalf("created %d helpers, these before their authorization: %v", len(fx.specs), unauthorized)
+	}
+}
+
+func TestEnrollClaudeSetupTokenWithoutAProbeRunsTheLineupProbe(t *testing.T) {
+	t.Parallel()
+	fx := newClaudeEnrollmentFixture(t)
+	fx.cfg.probe = nil
+	if _, err := EnrollClaudeSetupToken(context.Background(), fx.cfg); err != nil {
+		t.Fatalf("EnrollClaudeSetupToken: %v", err)
+	}
+	if !slices.ContainsFunc(fx.specs, func(spec ContainerSpec) bool { return spec.Image == fx.cfg.AgentImage }) {
+		t.Fatal("no container ran the agent image, want the lineup probe to run it")
+	}
+}
+
+func TestEnrollClaudeSetupTokenRefusesAVolumeThatAppearsAfterBegin(t *testing.T) {
+	t.Parallel()
+	fx := newClaudeEnrollmentFixture(t)
+	lists := 0
+	fx.rt.onListVolumes = func(list []VolumeSummary) ([]VolumeSummary, error) {
+		lists++
+		if lists > 1 {
+			list = append(list, VolumeSummary{Name: fx.cfg.Volume})
+		}
+		return list, nil
+	}
+	_, err := enrollClaudeInBubble(t, fx.cfg)
+	if !errors.Is(err, ErrCredentialVolumeExists) || fx.store.identity.ID == "" {
+		t.Fatalf("err = %v with begun identity %q, want ErrCredentialVolumeExists under the lease", err, fx.store.identity.ID)
+	}
+	if fx.rt.callIndex("create-volume "+fx.cfg.Volume) >= 0 || fx.rt.callIndex("delete-volume "+fx.cfg.Volume) >= 0 {
+		t.Fatalf("volume that appeared after Begin was touched; calls = %v", fx.rt.calls)
+	}
+}
+
+func TestEnrollClaudeSetupTokenCreatesAnUnlabeledVolume(t *testing.T) {
+	t.Parallel()
+	fx := newClaudeEnrollmentFixture(t)
+	if _, err := enrollClaudeInBubble(t, fx.cfg); err != nil {
+		t.Fatalf("EnrollClaudeSetupToken: %v", err)
+	}
+	if vol := fx.rt.vols[fx.cfg.Volume]; vol == nil || len(vol.labels) != 0 {
+		t.Fatalf("credential volume = %+v, want one with no labels", vol)
+	}
+}
+
+func TestCredentialSeederLeavesARootOwnedReadOnlyTokenOffline(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig()
+	spec := buildCredentialSeederSpec(cfg, "enroll-run", "freeside-enroll-credential-x", "freeside-claude-main-auth", testOwnershipLabel())
+	script := strings.Join(spec.Command, " ")
+	root := shellQuote(claudeCredentialVolumeTarget)
+	token := shellQuote(claudeCredentialVolumeTarget + "/token")
+	for _, want := range []string{
+		"chown 0:0 " + root + " " + token,
+		"chmod 0755 " + root,
+		"chmod 0400 " + token,
+		"[ \"$n\" -le " + strconv.Itoa(seederScriptTicks(cfg)) + " ] || exit 1",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("seeder script lacks %q:\n%s", want, script)
+		}
+	}
+	if !spec.NetworkDisabled {
+		t.Error("seeder runs with a network")
 	}
 }
