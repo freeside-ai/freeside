@@ -732,3 +732,16 @@ func TestIntentExpiryNotice(t *testing.T) {
 		t.Fatalf("notice after expiry = %q", expired)
 	}
 }
+
+func TestOnboardArmsTheInstallationPollForTheIntentItRecords(t *testing.T) {
+	t.Parallel()
+	fixture := newOnboardIntentFixture(t)
+	var output bytes.Buffer
+	if err := runOnboardCommand(t.Context(), fixture.args, &output, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), `"installation_pending"`) || !fixture.pollArmed(t) {
+		t.Fatalf("intent output %s, poll armed %t; want installation_pending with the poll armed",
+			output.String(), fixture.pollArmed(t))
+	}
+}
