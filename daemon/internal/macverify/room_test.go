@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
@@ -431,31 +432,33 @@ func TestRunRefusesJobDirectoryNotPrivateToSlot(t *testing.T) {
 
 func TestRunTimeoutKillsBySlotUID(t *testing.T) {
 	t.Parallel()
-	fake := newFakeLauncher()
-	fake.command = func(_ runRequest, out io.Writer, reaped <-chan struct{}) runOutcome {
-		_, _ = io.WriteString(out, "started\n")
-		select {
-		case <-reaped:
-			return runOutcome{ExitCode: -1}
-		case <-time.After(5 * time.Second):
-			return runOutcome{ExitCode: 0}
+	synctest.Test(t, func(t *testing.T) {
+		fake := newFakeLauncher()
+		fake.command = func(_ runRequest, out io.Writer, reaped <-chan struct{}) runOutcome {
+			_, _ = io.WriteString(out, "started\n")
+			select {
+			case <-reaped:
+				return runOutcome{ExitCode: -1}
+			case <-time.After(5 * time.Second):
+				return runOutcome{ExitCode: 0}
+			}
 		}
-	}
-	room := newTestRoom(t, fake)
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
+		room := newTestRoom(t, fake)
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
 
-	res, err := room.Run(ctx, t.TempDir(), []string{"sleep", "600"})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if res.ExitCode != -1 || string(res.Output) != "started\n" {
-		t.Fatalf("result = %+v, want the signal death -1", res)
-	}
-	calls, _, _ := fake.snapshot()
-	if want := withProbe("prepare slot1", "run slot1", "reap slot1", "reap slot1", "cleanup slot1"); !slices.Equal(calls, want) {
-		t.Fatalf("calls = %v, want %v", calls, want)
-	}
+		res, err := room.Run(ctx, t.TempDir(), []string{"sleep", "600"})
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if res.ExitCode != -1 || string(res.Output) != "started\n" {
+			t.Fatalf("result = %+v, want the signal death -1", res)
+		}
+		calls, _, _ := fake.snapshot()
+		if want := withProbe("prepare slot1", "run slot1", "reap slot1", "reap slot1", "cleanup slot1"); !slices.Equal(calls, want) {
+			t.Fatalf("calls = %v, want %v", calls, want)
+		}
+	})
 }
 
 func TestRunQuarantinesSlotWhenCanceledCommandNeverExits(t *testing.T) {
