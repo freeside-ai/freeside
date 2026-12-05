@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
@@ -1004,4 +1005,95 @@ func assertFinding(t *testing.T, findings []publish.CredentialFinding, want publ
 		}
 	}
 	t.Fatalf("findings = %+v, want code %q", findings, want)
+}
+
+func TestCredentialOnboardingStepsCarryOnlyTheirOwnFields(t *testing.T) {
+	t.Parallel()
+	ks := newTestKeystore(t)
+	onboarder, forge, _ := newTestOnboarder(t, ks, activeJanitorStatus{})
+	request := publish.CredentialRequest{
+		Operator: "freeside-ai", OperatorID: testOwnerID,
+		RepositoryOwner: "repo-org",
+		Manifest:        publish.Manifest{URL: "https://freeside.example"},
+	}
+	steps := map[publish.CredentialStepKind]publish.CredentialStep{}
+	next := func() {
+		t.Helper()
+		step, err := onboarder.Next(context.Background(), request)
+		if err != nil {
+			t.Fatalf("Next: %v", err)
+		}
+		steps[step.Kind] = step
+	}
+	next()
+	registration := publicFixtureRegistration()
+	request.Registration = &registration
+	next()
+	if _, err := onboarder.ImportKey(context.Background(), registration, bytes.NewReader(fixtureKeyPEM(t))); err != nil {
+		t.Fatalf("ImportKey: %v", err)
+	}
+	next()
+	forge.setInstalled(true)
+	next()
+	for _, kind := range []publish.CredentialStepKind{
+		publish.CredentialStepRegister, publish.CredentialStepKey,
+		publish.CredentialStepInstall, publish.CredentialStepReady,
+	} {
+		step, ok := steps[kind]
+		if !ok {
+			t.Errorf("flow never reached %q", kind)
+			continue
+		}
+		if (step.ManifestFields != nil) != (kind == publish.CredentialStepRegister) {
+			t.Errorf("%q manifest fields = %v", kind, step.ManifestFields)
+		}
+		if (step.URL != "") != (kind == publish.CredentialStepKey || kind == publish.CredentialStepInstall) {
+			t.Errorf("%q URL = %q", kind, step.URL)
+		}
+		if (step.Binding != nil) != (kind == publish.CredentialStepReady) {
+			t.Errorf("%q binding = %+v", kind, step.Binding)
+		}
+	}
+}
+
+func TestCredentialOnboardingKeySettingsURLRefusesAPrivateRegistration(t *testing.T) {
+	t.Parallel()
+	onboarder, _, _ := newTestOnboarder(t, newTestKeystore(t), activeJanitorStatus{})
+	registration := publicFixtureRegistration()
+	registration.Visibility = publish.AppVisibilityPrivate
+	if url, err := onboarder.KeySettingsURL(registration); err == nil {
+		t.Fatalf("KeySettingsURL for a private registration = %q, want refusal", url)
+	}
+}
+
+func TestCredentialOnboardingWaitForInstallationObservesOnlyTransientAbsence(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ks := newTestKeystore(t)
+		if err := ks.SaveApp(publicFixtureCredentials(t)); err != nil {
+			t.Fatal(err)
+		}
+		onboarder := publish.NewCredentialOnboarder(
+			ks, http.DefaultClient, "https://api.github.example", "https://github.example",
+			fixedNow, inactiveJanitorStatus{},
+		)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		start := time.Now()
+		if _, err := onboarder.WaitForInstallation(ctx, fixtureAppID, "repo-org", time.Second); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("wait through inactive coverage = %v, want the context deadline", err)
+		}
+		if waited := time.Since(start); waited != time.Minute {
+			t.Errorf("waited %v, want the whole context lifetime", waited)
+		}
+		ctx, cancel = context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		start = time.Now()
+		if _, err := onboarder.WaitForInstallation(ctx, fixtureAppID+1, "repo-org", time.Second); !errors.Is(err, publish.ErrNoAppRegistration) {
+			t.Fatalf("wait for an unknown registration = %v, want ErrNoAppRegistration", err)
+		}
+		if waited := time.Since(start); waited != 0 {
+			t.Errorf("unknown registration waited %v, want an immediate refusal", waited)
+		}
+	})
 }

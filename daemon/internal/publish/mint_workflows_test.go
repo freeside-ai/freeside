@@ -161,3 +161,36 @@ func TestCachedTokenSourceRemintsWhenStanceChanges(t *testing.T) {
 		t.Fatalf("advisory request = %v", requests[1])
 	}
 }
+
+func TestRegistrationPermissionsCoverEveryMintAndReserveTheirWrites(t *testing.T) {
+	t.Parallel()
+	scopes := func(p publish.Permissions) map[string]string {
+		encoded, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded map[string]string
+		if err := json.Unmarshal(encoded, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		return decoded
+	}
+	level := map[string]int{"": 0, "read": 1, "write": 2}
+	registration := scopes(publish.RegistrationPermissions)
+	for name, set := range map[string]publish.Permissions{
+		"publication": publish.PublishPermissions, "advisory publication": publish.PublishWorkflowPermissions,
+		"follow-up filing": publish.FollowUpFilingPermissions, "issue read": publish.IssueReadPermissions,
+		"issue inspection": publish.IssueInspectionPermissions, "hand-back label": publish.HandBackLabelPermissions,
+		"check rerun": publish.CheckRerunPermissions, "workflow audit": publish.WorkflowAuditPermissions,
+	} {
+		for scope, value := range scopes(set) {
+			if level[value] > level[registration[scope]] {
+				t.Errorf("%s needs %s:%s beyond the registration's %q", name, scope, value, registration[scope])
+			}
+			if value == "write" && (scope == "workflows" && name != "advisory publication" ||
+				scope == "actions" && name != "check rerun" || name == "workflow audit") {
+				t.Errorf("%s requests %s:write reserved for another source", name, scope)
+			}
+		}
+	}
+}

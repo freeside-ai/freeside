@@ -950,3 +950,69 @@ func TestRegisterDenied(t *testing.T) {
 		t.Errorf("Register without code = %v, want ErrRegistrationDenied", err)
 	}
 }
+
+func TestNewRegistrarTrimsATrailingSlashFromItsAPIBaseURL(t *testing.T) {
+	t.Parallel()
+	var gotPath string
+	srv := conversionServer(t, &gotPath)
+	defer srv.Close()
+	r := publish.NewRegistrar(newTestKeystore(t), srv.Client(), srv.URL+"/", "https://github.example")
+	if _, err := r.ExchangeCode(context.Background(), "CODE123", testRegistrationTarget()); err != nil {
+		t.Fatalf("ExchangeCode: %v", err)
+	}
+	if want := "POST /app-manifests/CODE123/conversions"; gotPath != want {
+		t.Errorf("request = %q, want %q", gotPath, want)
+	}
+}
+
+func TestExchangeCodePendingAuthorityStoresTheRegistrationPending(t *testing.T) {
+	t.Parallel()
+	var gotPath string
+	srv := conversionServer(t, &gotPath)
+	defer srv.Close()
+	ks := newTestKeystore(t)
+	r := publish.NewRegistrar(ks, srv.Client(), srv.URL, "https://github.example")
+	creds, err := r.ExchangeCodePendingAuthority(context.Background(), "CODE123", testRegistrationTarget())
+	if err != nil {
+		t.Fatalf("ExchangeCodePendingAuthority: %v", err)
+	}
+	if _, err := ks.LoadApp(creds.OwnerID); !errors.Is(err, publish.ErrPendingAppAuthority) {
+		t.Fatalf("LoadApp after pending exchange = %v, want ErrPendingAppAuthority", err)
+	}
+	pending, err := ks.ListAppsIncludingPendingAuthority()
+	if err != nil || len(pending) != 1 || !pending[0].AuthorityPending || pending[0].AppID != fixtureAppID {
+		t.Fatalf("setup enumeration = (%+v, %v), want the converted App pending", pending, err)
+	}
+}
+
+func TestRegisterRedeemsOnlyTheFirstCallbackCode(t *testing.T) {
+	t.Parallel()
+	var gotPath string
+	api := conversionServer(t, &gotPath)
+	defer api.Close()
+	r := publish.NewRegistrar(newTestKeystore(t), api.Client(), api.URL, "https://github.example")
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	openURL := func(u string) error {
+		redirect := fetchRedirectURL(t, u)
+		if redirect == "" {
+			return errors.New("no redirect URL")
+		}
+		for _, code := range []string{"FIRSTCODE", "SECONDCODE"} {
+			resp, err := http.Get(redirect + "?code=" + code)
+			if err != nil {
+				return err
+			}
+			_ = resp.Body.Close()
+		}
+		return nil
+	}
+	if _, err := r.Register(context.Background(), testRegistrationTarget(), "bennelsonweiss", 0, testManifest(), l, openURL); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if want := "POST /app-manifests/FIRSTCODE/conversions"; gotPath != want {
+		t.Errorf("redeemed = %q, want %q", gotPath, want)
+	}
+}
