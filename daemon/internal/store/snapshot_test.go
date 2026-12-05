@@ -293,6 +293,37 @@ func TestDeviceSnapshotMetadata(t *testing.T) {
 	}
 }
 
+func TestIdenticalDeviceReplayLeavesItsSnapshotUnchanged(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openStore(t, store.Options{ApprovedRecipes: approvedFixtureRecipes()})
+	f := newFixtures(t)
+	put := func() {
+		t.Helper()
+		if err := s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutDevice(ctx, f.device) }); err != nil {
+			t.Fatalf("put device: %v", err)
+		}
+	}
+	snapshot := func() store.Snapshot {
+		t.Helper()
+		var snap store.Snapshot
+		if err := s.Read(ctx, func(tx *store.ReadTx) error {
+			var err error
+			_, snap, err = tx.GetDeviceSnapshot(ctx, f.device.ID)
+			return err
+		}); err != nil {
+			t.Fatalf("GetDeviceSnapshot: %v", err)
+		}
+		return snap
+	}
+	put()
+	before := snapshot()
+	put()
+	if after := snapshot(); after != before {
+		t.Fatalf("identical replay moved the snapshot from %+v to %+v", before, after)
+	}
+}
+
 // errAbandonReplay stands in for the sentinel a command-acceptance service
 // returns to abandon a Write whose command turned out to be a replay.
 var errAbandonReplay = errors.New("abandon replay")

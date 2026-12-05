@@ -107,6 +107,34 @@ func TestHandoffJournalColumnsAreCrossChecked(t *testing.T) {
 			`UPDATE handoff_journal_records
 			 SET body = json_set(body, '$.lease.fence', 8) WHERE run_id = 'journal-run'`,
 		},
+		{
+			"spec digest column only",
+			`UPDATE handoff_journal_records SET spec_digest = 'cd' WHERE run_id = 'journal-run'`,
+		},
+		{
+			"observed base column only",
+			`UPDATE handoff_journal_records SET observed_base_sha = 'abc' WHERE run_id = 'journal-run'`,
+		},
+		{
+			"credential pre-digest column only",
+			`UPDATE handoff_journal_records SET credential_pre_digest = 'abc' WHERE run_id = 'journal-run'`,
+		},
+		{
+			"export dir column only",
+			`UPDATE handoff_journal_records SET export_dir = '/tmp/export' WHERE run_id = 'journal-run'`,
+		},
+		{
+			"outcome column only",
+			`UPDATE handoff_journal_records SET outcome = 'loss' WHERE run_id = 'journal-run'`,
+		},
+		{
+			"opened at column only",
+			`UPDATE handoff_journal_records SET opened_at = '2026-07-28T13:00:00Z' WHERE run_id = 'journal-run'`,
+		},
+		{
+			"lease holder column only",
+			`UPDATE handoff_journal_records SET lease_holder = 'inv-2' WHERE run_id = 'journal-run'`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := openTemplateStoreAt(t, filepath.Join(t.TempDir(), "store.db"), Options{})

@@ -190,6 +190,27 @@ func TestGetArtifactRejectsUnapprovedRecipe(t *testing.T) {
 	}
 }
 
+func TestPutArtifactIdenticalReplayIsGatedUnderCurrentPolicy(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := tempDBPath(t)
+	f := newFixtures(t)
+
+	approving := openStoreAt(t, path, store.Options{ApprovedRecipes: approvedFixtureRecipes()})
+	if err := approving.Write(ctx, func(tx *store.WriteTx) error { return tx.PutArtifact(ctx, f.artifact) }); err != nil {
+		t.Fatalf("seed eligible artifact: %v", err)
+	}
+	if err := approving.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	closed := openStoreAt(t, path, store.Options{})
+	err := closed.Write(ctx, func(tx *store.WriteTx) error { return tx.PutArtifact(ctx, f.artifact) })
+	if !errors.Is(err, domain.ErrPublishEligibleInconsistent) {
+		t.Fatalf("identical replay under empty policy error = %v, want ErrPublishEligibleInconsistent", err)
+	}
+}
+
 // TestPutAttentionItemRejectsUnapprovedEvidence is issue #31 acceptance 1/3/4
 // for embedded evidence: an item whose evidence snapshot rides an artifact under
 // an unapproved recipe fails closed at the persistence boundary. The gate runs

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -101,13 +102,24 @@ func TestGetCommandRejectsInconsistentRow(t *testing.T) {
 	// diverge from it one at a time.
 	const body = `{"command_id":"cmd-1","device_id":"device-1","item_id":"item-1","item_version":1,"pr_head_sha":"cafebabe","artifact_digests":["sha256:img","sha256:log"],"action":"open_pr"}`
 
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO attention_items (id, project_id, conversation_id, entity_version, as_of_revision, body) VALUES ('item-2', 'proj-1', NULL, 1, 1, '{}')`); err != nil {
+		t.Fatalf("insert second parent item: %v", err)
+	}
+
 	cases := []struct {
 		name    string
+		item    string
 		version int
+		head    string
+		device  string
 		action  string
 	}{
-		{"version column differs from body", 2, "open_pr"},
-		{"action column differs from body", 1, "stop"},
+		{"version column differs from body", "item-1", 2, "cafebabe", "device-1", "open_pr"},
+		{"action column differs from body", "item-1", 1, "cafebabe", "device-1", "stop"},
+		{"head column differs from body", "item-1", 1, "deadbeef", "device-1", "open_pr"},
+		{"device column differs from body", "item-1", 1, "cafebabe", "device-2", "open_pr"},
+		{"item column differs from body", "item-2", 1, "cafebabe", "device-1", "open_pr"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -115,8 +127,8 @@ func TestGetCommandRejectsInconsistentRow(t *testing.T) {
 				t.Fatalf("reset: %v", err)
 			}
 			if _, err := db.ExecContext(ctx,
-				`INSERT INTO commands (command_id, item_id, item_version, pr_head_sha, device_id, action, entity_version, as_of_revision, body) VALUES ('cmd-1', 'item-1', ?, 'cafebabe', 'device-1', ?, 1, 1, ?)`,
-				tc.version, tc.action, body); err != nil {
+				`INSERT INTO commands (command_id, item_id, item_version, pr_head_sha, device_id, action, entity_version, as_of_revision, body) VALUES ('cmd-1', ?, ?, ?, ?, ?, 1, 1, ?)`,
+				tc.item, tc.version, tc.head, tc.device, tc.action, body); err != nil {
 				t.Fatalf("insert corrupt row: %v", err)
 			}
 			err := s.Read(ctx, func(tx *ReadTx) error {
@@ -625,6 +637,68 @@ func TestListRejectsInconsistentRow(t *testing.T) {
 			err := s.Read(ctx, func(tx *ReadTx) error { return tc.list(tx) })
 			if !errors.Is(err, errRowInconsistent) {
 				t.Fatalf("error = %v, want errRowInconsistent", err)
+			}
+		})
+	}
+}
+
+func TestAttentionItemReadRefusesAGateColumnThatDivergesFromItsBody(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	runItem := func(t *testing.T) domain.AttentionItem {
+		return attentionItemForRun(t, "gate-column-item", "run-gate-column")
+	}
+	healthItem := func(t *testing.T) domain.AttentionItem {
+		item, err := domain.NewAttentionItem(domain.AttentionItemInput{
+			ID: "gate-column-item", ProjectID: "proj-1",
+			Subject:           domain.Subject{Type: domain.SubjectSystem, ID: "daemon"},
+			Type:              domain.AttentionSystemHealth,
+			Priority:          domain.PriorityNormal,
+			Reason:            "diagnostic finding",
+			RequestedDecision: []domain.Action{domain.ActionAcknowledge},
+			ItemVersion:       1,
+			InterruptionClass: domain.InterruptionExceptional,
+			Posture:           healthPosturePtr(domain.HealthPostureBlocking),
+			Status:            domain.StatusOpen,
+		}, nil)
+		if err != nil {
+			t.Fatalf("NewAttentionItem: %v", err)
+		}
+		return item
+	}
+	for _, tc := range []struct {
+		name   string
+		item   func(*testing.T) domain.AttentionItem
+		tamper string
+	}{
+		{"item type", runItem, `UPDATE attention_items SET item_type = 'ready_for_final_review' WHERE id = ?`},
+		{"status", runItem, `UPDATE attention_items SET status = 'resolved' WHERE id = ?`},
+		{"health posture set", runItem, `UPDATE attention_items SET health_posture = 'blocking' WHERE id = ?`},
+		{"health posture cleared", healthItem, `UPDATE attention_items SET health_posture = NULL WHERE id = ?`},
+		{"subject run retargeted", runItem, `UPDATE attention_items SET subject_run_id = 'run-other' WHERE id = ?`},
+		{"subject run cleared", runItem, `UPDATE attention_items SET subject_run_id = NULL WHERE id = ?`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			st := openTemplateStoreAt(t, filepath.Join(t.TempDir(), "store.db"), Options{})
+			item := tc.item(t)
+			if err := st.Write(ctx, func(tx *WriteTx) error { return putTestAttentionItem(ctx, tx, &item) }); err != nil {
+				t.Fatalf("PutAttentionItem: %v", err)
+			}
+			read := func() error {
+				return st.Read(ctx, func(tx *ReadTx) error {
+					_, err := tx.GetAttentionItemRecord(ctx, item.ID)
+					return err
+				})
+			}
+			if err := read(); err != nil {
+				t.Fatalf("read before tamper: %v", err)
+			}
+			if _, err := st.db.ExecContext(ctx, tc.tamper, item.ID); err != nil {
+				t.Fatalf("tamper: %v", err)
+			}
+			if err := read(); !errors.Is(err, errRowInconsistent) {
+				t.Fatalf("read after tamper = %v, want %v", err, errRowInconsistent)
 			}
 		})
 	}
