@@ -1,8 +1,12 @@
 package daemoncompose
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -120,4 +124,43 @@ func TestJudgmentCredentialsShareOneReadAndWaitNoLongerThanTheirDeadline(t *test
 			t.Fatalf("callers that missed at once made %d reads, want 1", reads)
 		}
 	})
+}
+
+func TestJudgmentCredentialsNeverPrintAHeldToken(t *testing.T) {
+	t.Parallel()
+	const enrollment = domain.ClientEnrollmentID("claude-main/claude_code")
+	source := NewJudgmentCredentials(func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error) {
+		return judgmentTestToken(t, judgmentSentinelToken), nil
+	}, nil)
+	if _, err := source.Token(context.Background(), enrollment, 1); err != nil {
+		t.Fatal(err)
+	}
+	entry, ok := source.held[enrollment]
+	if !ok {
+		t.Fatal("the read token is not held")
+	}
+	var logged bytes.Buffer
+	slog.New(slog.NewTextHandler(&logged, nil)).Info("credentials", "source", source, "entry", entry)
+	printed := fmt.Sprintf("%v %+v %#v | %v %+v %#v", source, source, source, entry, entry, entry)
+	for name, text := range map[string]string{"fmt": printed, "slog": logged.String()} {
+		if strings.Contains(text, judgmentSentinelToken) {
+			t.Fatalf("%s rendering prints the held token: %s", name, text)
+		}
+	}
+}
+
+func TestJudgmentCredentialRefusalCarriesNoCauseAndLogsIt(t *testing.T) {
+	t.Parallel()
+	const cause = "exporter failed on volume freeside-auth-claude-main"
+	var logged bytes.Buffer
+	source := NewJudgmentCredentials(func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error) {
+		return ward.SetupToken{}, errors.New(cause)
+	}, slog.New(slog.NewTextHandler(&logged, nil)))
+	_, err := source.Token(context.Background(), "claude-main/claude_code", 1)
+	if !errors.Is(err, ErrJudgmentCredentialUnavailable) || strings.Contains(err.Error(), cause) {
+		t.Fatalf("refusal = %v, want the fixed refusal without its cause", err)
+	}
+	if !strings.Contains(logged.String(), cause) {
+		t.Fatalf("log = %q, want the cause", logged.String())
+	}
 }

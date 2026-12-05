@@ -119,3 +119,26 @@ func TestProductionCredentialIntegrityObserversBindSetupTokenObserver(t *testing
 		t.Fatalf("bound containers = %v, want the integrity observer %q", manifest.Resources.Containers, runtime.created[0])
 	}
 }
+
+func TestCodexIntegrityObservationFailsWithNoReviewRoot(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "review")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "auth.json")
+	if err := os.WriteFile(path, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ProductionCredentialIntegrityObservers(ClaudeDriverConfig{ReviewInputRoot: root}, nil).codexStore(path); err != nil {
+		t.Fatalf("store under the review root: %v", err)
+	}
+	_, err = ProductionCredentialIntegrityObservers(ClaudeDriverConfig{}, nil).codexStore(path)
+	if err == nil || errors.Is(err, ward.ErrCredentialStoreAbsent) {
+		t.Fatalf("observation with no review root = %v, want a failure that is not absence", err)
+	}
+}
