@@ -4298,7 +4298,8 @@
                         let evidence = RunFixtures.reviewEvidence(runID: activeRun.run.id, round: round)
                         let presentation = ReviewEvidencePresentation(
                             events: Array(evidence.events?.data ?? []),
-                            result: evidence.result.map { Array($0.data) }, exitStatus: evidence.exit_status)
+                            result: evidence.result.map { Array($0.data) }, exitStatus: evidence.exit_status,
+                            provider: round.provider)
                         surfaces.append(
                             Surface(
                                 name:

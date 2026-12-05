@@ -851,10 +851,12 @@ private struct ReviewEvidenceView: View {
             do {
                 let loaded = try await coordinator.reviewEvidence(for: runID, round: round)
                 if loaded.availability == .available {
+                    let provider = round.provider
                     let parsing = Task.detached(priority: .userInitiated) {
                         ReviewEvidencePresentation(
                             events: Array(loaded.events?.data ?? []),
-                            result: loaded.result.map { Array($0.data) }, exitStatus: loaded.exit_status)
+                            result: loaded.result.map { Array($0.data) }, exitStatus: loaded.exit_status,
+                            provider: provider)
                     }
                     presentation = await parsing.value
                     try Task.checkCancellation()
@@ -942,6 +944,13 @@ struct ReviewEvidenceContent: View {
                             ? "The retained result is absent or empty."
                             : "The retained result does not match the supported findings format."
                     ).foregroundStyle(Color.inkDim)
+                case .failed(let response):
+                    Text("The reviewer reported a failed review.")
+                    if let response, !response.isEmpty {
+                        Text(response)
+                    } else {
+                        Text("No failure message was retained.").foregroundStyle(Color.inkDim)
+                    }
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
