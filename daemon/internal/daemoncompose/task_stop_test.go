@@ -35,8 +35,13 @@ const stopTestInvocation = domain.InvocationID("inv-implement-stop-run")
 // warded class when admitted is set, and nothing of it otherwise.
 func stopStore(t *testing.T, admitted bool) *store.Store {
 	t.Helper()
-	st := storetest.Open(t, filepath.Join(t.TempDir(), "store.db"), store.Options{
-		AdmissionFloors: map[domain.OperatingMode]domain.CapabilitySnapshot{domain.ModeAttendedDev: {}},
+	return stopStoreAt(t, filepath.Join(t.TempDir(), "store.db"), domain.CapabilitySnapshot{}, admitted)
+}
+
+func stopStoreAt(t *testing.T, path string, floor domain.CapabilitySnapshot, admitted bool) *store.Store {
+	t.Helper()
+	st := storetest.Open(t, path, store.Options{
+		AdmissionFloors: map[domain.OperatingMode]domain.CapabilitySnapshot{domain.ModeAttendedDev: floor},
 	})
 	t.Cleanup(func() {
 		if err := st.Close(); err != nil {
@@ -127,6 +132,20 @@ func TestStopStageAttempt(t *testing.T) {
 				t.Fatalf("never-launched proofs = %d, want %d", driver.proofs, test.proofs)
 			}
 		})
+	}
+}
+
+func TestStopStageAttemptReadsTheRecordWithoutCurrentPolicy(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "store.db")
+	if err := stopStoreAt(t, path, domain.CapabilitySnapshot{}, true).Close(); err != nil {
+		t.Fatal(err)
+	}
+	st := stopStoreAt(t, path, domain.NewCapabilitySnapshot(domain.CapReadOnlyRemount), false)
+	driver := &stopDriver{cancelErr: exec.ErrUnknownInvocation}
+	reason, err := stopStageAttempt(t.Context(), st, driver, stopTestInvocation)
+	if err != nil || reason != "" || driver.proofs != 1 {
+		t.Fatalf("stop under a raised floor = %q, %v after %d proofs; want the never-launched proof", reason, err, driver.proofs)
 	}
 }
 
