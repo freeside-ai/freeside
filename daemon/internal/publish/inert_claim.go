@@ -15,11 +15,6 @@ import (
 // element, so escaping only HTML leaves links, images, emphasis, math,
 // footnotes, and autolinks live in a claim. The disposition history keeps
 // dispositionCode, because the publication intent binds its bytes.
-//
-// The encoded set comes from GitHub's renderer (POST /markdown, mode gfm,
-// 2026-11-18), not from a specification; see
-// devlog/2026-11-18-1040-inert-markdown-claims.md for why each member is
-// there.
 
 // inertClaimUnits renders value one character at a time, so a truncation can
 // cut between two characters' renderings and never inside an escape.

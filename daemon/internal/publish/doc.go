@@ -73,6 +73,32 @@
 // environment — with transport errors carrying a classified refusal and
 // no output streams.
 //
+// Facts about GitHub and git the package relies on, which no test here
+// can check:
+//
+//   - GitHub's create-ref API names a commit the repository already
+//     holds, so a candidate's HeadSHA must exist there before
+//     publication; the publisher creates refs and never uploads git
+//     objects.
+//   - GitHub accepts an installation token over git HTTPS as basic auth
+//     with the user x-access-token, which writeCredentialConfig encodes
+//     into the http.extraHeader line. The base64 alphabet needs no
+//     quoting in a git config value.
+//   - git reports and matches config section and variable names
+//     lowercased, so the transport's config allowlist is written and
+//     compared in lowercase.
+//   - GitHub authorizes issue comments under the issues permission, so
+//     the follow-up filing set (issues: write, metadata: read) covers the
+//     issue comment dispatcher, which daemoncompose builds on the filing
+//     token source. Replies to pull-request review threads need the
+//     pull_requests permission, which PublishPermissions grants, so the
+//     external review replier runs on the publish token source.
+//   - GitHub parses Markdown inside a raw-HTML <code> element. The set
+//     inertClaimUnits encodes was taken from GitHub's renderer (POST
+//     /markdown, mode gfm) on 2026-11-18, not from a specification;
+//     devlog/2026-11-18-1040-inert-markdown-claims.md gives the reason
+//     for each member.
+//
 // Later units: the EvidencePublisher (1B, §5.15).
 //
 // Lane: publish. See docs/plan.md §5.5 (the CI trust boundary), §5.9
