@@ -49,3 +49,22 @@ func TestDecisionSurfacePreimageGolden(t *testing.T) {
 		t.Fatalf("digest = %s (record %s), want %s", got, surface.Digest, decisionSurfacePreimageDigest)
 	}
 }
+
+func TestDecisionSurfacePreimageEncodesNoOfferedActionAsEmptySet(t *testing.T) {
+	runID := RunID("run-1")
+	surface, err := NewDecisionSurface(AttentionItem{
+		ID:        "item-1",
+		Subject:   Subject{Type: SubjectRun, ID: "run-1", RunID: &runID},
+		PRHeadSHA: "cafebabe",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	preimage, err := surface.preimage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(preimage), `"requested_decision":[]`) {
+		t.Fatalf("preimage with no offered action = %s, want requested_decision []", preimage)
+	}
+}

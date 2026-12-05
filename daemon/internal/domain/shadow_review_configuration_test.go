@@ -91,3 +91,13 @@ func TestShadowReviewConfigurationApprovalGolden(t *testing.T) {
 	}
 	golden.Assert(t, "shadow_review_configuration_approval", append(body, '\n'))
 }
+
+func TestShadowReviewConfigurationApprovalRequiresExactOwnerNameForm(t *testing.T) {
+	for _, repo := range []string{"freeside", "/freeside", "freeside-ai/", " freeside-ai/freeside", "freeside-ai/freeside\n"} {
+		in := validShadowReviewConfigurationApprovalInput()
+		in.Repo = repo
+		if _, err := domain.NewShadowReviewConfigurationApproval(in); !errors.Is(err, domain.ErrRepositoryIdentityMismatch) {
+			t.Errorf("repo %q: error = %v, want %v", repo, err, domain.ErrRepositoryIdentityMismatch)
+		}
+	}
+}

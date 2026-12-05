@@ -520,3 +520,89 @@ func TestWaiverValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestCandidateAuthorizationDetachesFindingsFromCallerPointers(t *testing.T) {
+	category := domain.ControlPlaneReviewerInstructions
+	finding := domain.CandidateFinding{
+		Class: domain.FindingClassControlPlane, Category: &category,
+		Origin: domain.FindingOriginImport, Kind: "reviewer_instruction_path",
+		Path: "AGENTS.md", Disposition: domain.DispositionBlocking,
+	}
+	waived := blockingFinding()
+	waived.Disposition = domain.DispositionWaived
+	waived.Waiver = validWaiver()
+	in := validAuthorizationInput()
+	in.Findings = []domain.CandidateFinding{finding, waived}
+	authorization, err := domain.NewCandidateAuthorization(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	category = domain.ControlPlaneWorkflowConfiguration
+	waived.Waiver.Justification = "rewritten after the fact"
+	if err := authorization.Validate(); err != nil {
+		t.Fatalf("caller mutation after construction reached the authorization: %v", err)
+	}
+}
+
+func TestEvidenceSnapshotDigestBindsArtifactIdentityTypeAndProvenance(t *testing.T) {
+	artifact := domain.Artifact{
+		ID: "artifact-1", Type: domain.ArtifactKindEvidence, Digest: "sha256:blob",
+		Provenance: domain.Provenance{ProducerClass: domain.ProducerVerifier, ProducerInvocationID: "inv-1"},
+	}
+	base, err := domain.ComputeEvidenceSnapshotDigest([]domain.Artifact{artifact})
+	if err != nil {
+		t.Fatal(err)
+	}
+	variants := map[string]func(*domain.Artifact){
+		"id":         func(a *domain.Artifact) { a.ID = "artifact-2" },
+		"type":       func(a *domain.Artifact) { a.Type = domain.ArtifactKindVerifyLog },
+		"provenance": func(a *domain.Artifact) { a.Provenance.ProducerInvocationID = "inv-2" },
+	}
+	for name, mutate := range variants {
+		changed := artifact
+		mutate(&changed)
+		got, err := domain.ComputeEvidenceSnapshotDigest([]domain.Artifact{changed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got == base {
+			t.Errorf("snapshot digest ignores the artifact's %s", name)
+		}
+	}
+}
+
+func TestNewCandidateAuthorizationCollapsesEmptyFindingsToNil(t *testing.T) {
+	withNil, err := domain.NewCandidateAuthorization(validAuthorizationInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := validAuthorizationInput()
+	in.Findings = []domain.CandidateFinding{}
+	withEmpty, err := domain.NewCandidateAuthorization(in)
+	if err != nil {
+		t.Fatalf("empty finding list refused: %v", err)
+	}
+	if withEmpty.Findings != nil || withEmpty.ID != withNil.ID {
+		t.Fatalf("empty findings = %#v id %q, want nil and id %q", withEmpty.Findings, withEmpty.ID, withNil.ID)
+	}
+}
+
+func TestComputeIDIsOrderIndependentOnAnUnsortedLiteral(t *testing.T) {
+	second := blockingFinding()
+	second.Kind, second.Path = "allowlist_violation", "vendor/dep.go"
+	in := validAuthorizationInput()
+	in.Findings = []domain.CandidateFinding{blockingFinding(), second}
+	authorization, err := domain.NewCandidateAuthorization(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reversed := authorization
+	reversed.Findings = []domain.CandidateFinding{authorization.Findings[1], authorization.Findings[0]}
+	got, err := reversed.ComputeID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != authorization.ID {
+		t.Fatalf("ComputeID on an unsorted literal = %q, want %q", got, authorization.ID)
+	}
+}

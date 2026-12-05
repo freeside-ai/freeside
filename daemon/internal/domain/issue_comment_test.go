@@ -218,3 +218,30 @@ func TestEffectGateOn(t *testing.T) {
 		})
 	}
 }
+
+func TestGateIssueCommentRefusesASourceNamingAnotherKey(t *testing.T) {
+	search := duplicateSearchFixture(t, "candidate-1")
+	proposal := commentProposal(t, commentInput(t))
+	for name, mutate := range map[string]func(*domain.IssueCommentSource){
+		"another finding": func(s *domain.IssueCommentSource) { s.FindingID = "finding-2" },
+		"another adjudication": func(s *domain.IssueCommentSource) {
+			s.AdjudicationDigest = domain.Digest("sha256:" + strings.Repeat("b", 64))
+		},
+	} {
+		forged := proposal
+		comment := *proposal.CommentProposal
+		mutate(&comment.Source)
+		forged.CommentProposal = &comment
+		if err := domain.GateIssueComment(forged, commentRepository(), search); !errors.Is(err, domain.ErrIssueCommentSourceMismatch) {
+			t.Errorf("%s: gate = %v, want ErrIssueCommentSourceMismatch", name, err)
+		}
+	}
+}
+
+func TestIssueCommentParametersRefuseANonPositiveIssue(t *testing.T) {
+	comment := *commentProposal(t, commentInput(t)).CommentProposal
+	comment.IssueNumber = 0
+	if err := comment.Validate(); !errors.Is(err, domain.ErrNonPositive) {
+		t.Fatalf("issue number 0 = %v, want ErrNonPositive", err)
+	}
+}

@@ -257,3 +257,19 @@ func TestAttentionItemAgentQuestionFacts(t *testing.T) {
 		t.Fatal("agent question decisions remained caller-owned")
 	}
 }
+
+func TestDecisionValidateRefusesEmptyText(t *testing.T) {
+	for name, mutate := range map[string]func(*domain.Decision){
+		"question":     func(d *domain.Decision) { d.Question = "" },
+		"why_blocking": func(d *domain.Decision) { d.WhyBlocking = "" },
+		"option label": func(d *domain.Decision) { d.Options[1].Label = "" },
+		"tradeoffs":    func(d *domain.Decision) { d.Options[0].Tradeoffs = "" },
+	} {
+		decision := validDecisions()[0]
+		decision.Options = append([]domain.DecisionOption(nil), decision.Options...)
+		mutate(&decision)
+		if err := decision.Validate(); !errors.Is(err, domain.ErrDecisionInvalid) {
+			t.Errorf("empty %s: Validate() = %v, want %v", name, err, domain.ErrDecisionInvalid)
+		}
+	}
+}
