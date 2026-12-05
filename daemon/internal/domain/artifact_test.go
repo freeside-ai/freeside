@@ -145,6 +145,18 @@ func TestArtifactRejectsUnknownKind(t *testing.T) {
 	}
 }
 
+func TestArtifactRejectsClaimChannelMetadata(t *testing.T) {
+	t.Parallel()
+	artifact := domain.Artifact{
+		ID: "a1", Type: domain.ArtifactKindVerifyLog, Digest: "sha256:x",
+		Provenance: provenance(domain.ProducerVerifier, ptr(approvedRecipe)),
+		Metadata:   claimMeta(domain.EvidenceMediaApplicationJSON),
+	}
+	if err := artifact.Validate(); !errors.Is(err, domain.ErrEvidenceSourceMismatch) {
+		t.Fatalf("claim-channel artifact = %v, want %v", err, domain.ErrEvidenceSourceMismatch)
+	}
+}
+
 // TestAgentArtifactRejectedFromItemEvidence checks the gate is wired into item
 // construction: an agent artifact in the evidence snapshot fails NewAttentionItem.
 func TestAgentArtifactRejectedFromItemEvidence(t *testing.T) {
