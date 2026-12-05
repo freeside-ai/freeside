@@ -411,6 +411,25 @@ func TestAntigravityHomeBytesReachNoFreesideSurface(t *testing.T) {
 		assertNoAgyMarker(t, "the inconclusive check's error", err)
 	}
 
+	for _, stdoutEchoes := range []bool{false, true} {
+		models := newAgyModelsFixture(t, func(
+			_ context.Context, home map[string][]byte, _ io.Reader, stdout, stderr io.Writer,
+		) (int, error) {
+			_, _ = io.WriteString(stdout, agyModelsAnswer(agyModelsTestVersion, agyModelsSpikeList(t)))
+			if stdoutEchoes {
+				echoHome(home, stdout)
+			}
+			echoHome(home, stderr)
+			return 0, nil
+		})
+		report, err := models.discover(t)
+		if stdoutEchoes == (err == nil) {
+			t.Fatalf("model list with the home echoed on stdout %t = %v", stdoutEchoes, err)
+		}
+		assertNoAgyMarker(t, "the model list", report)
+		assertNoAgyMarker(t, "the model list's error", err)
+	}
+
 	// Adoption runs no guest at all.
 	adoptRT := newAgyStandIn(t)
 	if err := adoptRT.CreateVolume(t.Context(), agyTestVolume, antigravityHomeVolumeSizeMB, nil); err != nil {

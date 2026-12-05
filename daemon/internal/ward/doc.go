@@ -321,6 +321,9 @@
 //     both harnesses share
 //   - codex_model_discovery.go the Codex model/list probe's pages, decoded
 //     into the same report
+//   - antigravity_model_discovery.go the agy models guest, run under a
+//     read hold, and its list decoded into the same report, Google's
+//     models only
 //   - auth_enrollment.go EnrollmentBootstrap, a harness client's first
 //     enrollment (§5.4)
 //   - auth_adoption.go adopting a flag-era identity's existing store as an
