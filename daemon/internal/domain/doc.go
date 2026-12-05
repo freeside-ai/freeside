@@ -227,4 +227,9 @@
 //   - A validity switch uses default; a switch that dispatches behaviour on an
 //     enum omits default so the exhaustive linter forces new members to be
 //     handled (see artifact.go).
+//
+// # Forge Facts
+//
+// GitHub limits a label name to 50 characters. MaxFollowUpFilingLabelBytes
+// holds that limit in bytes, which is never looser than the forge's own.
 package domain

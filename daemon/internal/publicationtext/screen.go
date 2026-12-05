@@ -1,5 +1,3 @@
-// Package publicationtext screens publication prose before inference audit
-// storage and again when the engine reconstructs an authored artifact.
 package publicationtext
 
 import (

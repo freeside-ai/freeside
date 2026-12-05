@@ -204,4 +204,9 @@
 //
 // See docs/plan.md §5.3 (execution), §5.12 (workflow definition), §5.14
 // (conversations and effectively-once acceptance), and §11 (the 1A.0 exit).
+//
+// # Forge Facts
+//
+// GitHub-Flavored Markdown treats a trailing run of # in an ATX heading as a
+// closing sequence, not heading text.
 package engine
