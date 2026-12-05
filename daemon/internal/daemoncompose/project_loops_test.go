@@ -155,3 +155,24 @@ func TestServedLoopsGiveAProjectServedFromSettingsItsAdoptionCards(t *testing.T)
 		}
 	}
 }
+
+func TestServedLoopRepositoriesNameTheEnabledProjectAndNoneFromFlags(t *testing.T) {
+	t.Parallel()
+	stored := ClaudeDriverConfig{Served: []ServedProject{
+		{ProjectID: "project-a", Repo: "owner/a", RepositoryID: 1, BaseRef: "main"},
+		{ProjectID: "project-b", Repo: "owner/b", RepositoryID: 2, BaseRef: "trunk"},
+	}}
+	want := []loopRepository{
+		{Repo: "owner/a", RepositoryID: 1, BaseRef: "main", Project: "project-a"},
+		{Repo: "owner/b", RepositoryID: 2, BaseRef: "trunk", Project: "project-b"},
+	}
+	if got := servedLoopRepositories(stored); !reflect.DeepEqual(got, want) {
+		t.Fatalf("stored start's loop repositories = %+v, want %+v", got, want)
+	}
+	flags := ClaudeDriverConfig{Repo: "owner/c", RepositoryID: 3, BaseRef: "main"}
+	if got := servedLoopRepositories(flags); !reflect.DeepEqual(got, []loopRepository{
+		{Repo: "owner/c", RepositoryID: 3, BaseRef: "main"},
+	}) {
+		t.Fatalf("flag composition's loop repositories = %+v, want one with no project", got)
+	}
+}

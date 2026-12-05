@@ -220,3 +220,64 @@ func TestActiveResourceRerunsNothingElse(t *testing.T) {
 		})
 	}
 }
+
+func TestActiveResourceIgnoresWhenTheRequiredCheckWasRead(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pull := exactPull("open", false)
+	check := publish.RequiredCheckObservation{State: domain.RequiredCheckPending}
+	var checkErr error
+	reads := 0
+	r, item := checkReconciler(t, &pull, &check, &checkErr, &reads)
+	if _, err := reconcileActiveResource(r, ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.Now = func() time.Time { return activeResourceTestTime.Add(time.Hour) }
+	if _, err := reconcileActiveResource(r, ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := readActiveItem(t, r.Store, item.ID)
+	if reads != 2 || got.ItemVersion != item.ItemVersion+1 || !got.RequiredCheck.ObservedAt.Equal(activeResourceTestTime) {
+		t.Fatalf("after %d reads: version %d reading %+v, want the first reading kept", reads, got.ItemVersion, got.RequiredCheck)
+	}
+}
+
+func TestConvergeRequiredCheckWritesOnlyAnOpenItemOnTheReadHead(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	check := publish.RequiredCheckObservation{State: domain.RequiredCheckPending}
+	for _, tc := range []struct {
+		name  string
+		head  func(domain.AttentionItem) string
+		close bool
+	}{
+		{name: "another head", head: func(domain.AttentionItem) string { return "beefcafe" }},
+		{name: "closed item", head: func(item domain.AttentionItem) string { return item.PRHeadSHA }, close: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			st := schedTestStore(t)
+			item := activeReadyItem(t, st)
+			if tc.close {
+				closed, err := item.ConcludeByDaemon(domain.ConcludedByDaemon, activeResourceTestTime, "closed", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				closed.ItemVersion++
+				if err := st.Write(ctx, func(tx *store.WriteTx) error { return tx.PutAttentionItem(ctx, closed) }); err != nil {
+					t.Fatal(err)
+				}
+				item = closed
+			}
+			r := &ActiveResourceReconciler{Store: st}
+			binding := domain.ReadyItemPRBinding{Repo: "owner/repo", PRNumber: 450, BaseRef: "main", HeadSHA: tc.head(item)}
+			if err := r.convergeRequiredCheck(ctx, item.ID, binding, check, false, activeResourceTestTime); err != nil {
+				t.Fatal(err)
+			}
+			got := readActiveItem(t, st, item.ID)
+			if got.RequiredCheck != nil || got.ItemVersion != item.ItemVersion {
+				t.Fatalf("wrote %+v at version %d, want nothing at %d", got.RequiredCheck, got.ItemVersion, item.ItemVersion)
+			}
+		})
+	}
+}

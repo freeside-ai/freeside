@@ -155,3 +155,38 @@ func TestOpenBuildCachesDegrades(t *testing.T) {
 		t.Fatal("opened a store over a file")
 	}
 }
+
+func TestScheduledUpkeepPassOfOneRepositoryDoesNotWaitOnAnothers(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		reached := make(chan struct{})
+		upkeeps := imageUpkeeps{
+			{loop: repositoryLoop{Repo: "owner/stuck"}, upkeep: &engine.ImageUpkeep{
+				ReadTip: func(context.Context) (string, error) {
+					<-release
+					return "", errors.New("tip unreadable")
+				},
+			}},
+			{loop: repositoryLoop{Repo: "owner/quick"}, upkeep: &engine.ImageUpkeep{
+				ReadTip: func(context.Context) (string, error) {
+					close(reached)
+					return "", errors.New("tip unreadable")
+				},
+			}},
+		}
+		done := make(chan error, 1)
+		go func() { done <- upkeeps.runScheduled(t.Context(), slog.New(slog.DiscardHandler)) }()
+		synctest.Wait()
+		select {
+		case <-reached:
+		default:
+			t.Error("owner/quick's pass waited on owner/stuck's")
+		}
+		close(release)
+		err := <-done
+		if err == nil || !strings.Contains(err.Error(), "owner/stuck") || !strings.Contains(err.Error(), "owner/quick") {
+			t.Fatalf("runScheduled = %v, want both repositories' failures", err)
+		}
+	})
+}
