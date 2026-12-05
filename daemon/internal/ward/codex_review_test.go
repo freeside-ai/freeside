@@ -4199,3 +4199,30 @@ func TestCodexReviewCredentialStagingFailuresStayRetryable(t *testing.T) {
 		}
 	})
 }
+
+func TestCodexReviewHoldsTheHostAuthLeaseThroughStartOnly(t *testing.T) {
+	t.Parallel()
+	backend, rt, cfg, launch, _ := testCodexReviewLifecycle(t)
+	cfg.AuthStoreLeaser = &fakeLeaser{rt: rt, volume: launch.AuthSnapshot}
+	review, err := backend.CodexReview(t.Context(), cfg, launch)
+	if err != nil {
+		t.Fatalf("CodexReview = %v", err)
+	}
+	_ = review.Close()
+	start := rt.callIndex("start-container " + codexReviewContainerName(launch.RunID))
+	var acquires, releases []int
+	for index, call := range rt.calls {
+		switch {
+		case strings.HasPrefix(call, "lease-acquire "):
+			acquires = append(acquires, index)
+		case strings.HasPrefix(call, "lease-release "):
+			releases = append(releases, index)
+		}
+	}
+	if len(acquires) != 1 || len(releases) != 1 {
+		t.Fatalf("auth lease acquires %v, releases %v: want one of each", acquires, releases)
+	}
+	if acquire, release := acquires[0], releases[0]; start == -1 || acquire > start || release < start {
+		t.Fatalf("auth lease acquire %d, review start %d, release %d: want held across start and released after", acquire, start, release)
+	}
+}
