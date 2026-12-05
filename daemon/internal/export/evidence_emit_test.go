@@ -1,7 +1,9 @@
 package export_test
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -217,4 +219,22 @@ func twoSources(a, b string) string {
 	return `{"version":"freeside.export.evidence-source/v1","sources":[` +
 		`{"label":"a","media_type":"image/png","path":"` + a + `","head_binding":"head_independent","sensitivity_class":"normal","producer_invocation_id":"r"},` +
 		`{"label":"b","media_type":"image/png","path":"` + b + `","head_binding":"head_independent","sensitivity_class":"normal","producer_invocation_id":"r"}]}`
+}
+
+func TestEvidenceAndRepoChannelsKeepSeparateBlobStores(t *testing.T) {
+	const body = "same bytes"
+	dir := t.TempDir()
+	mustWrite(t, dir, "shot.png", body)
+	mustWrite(t, dir, ".freeside-evidence/shot.png", body)
+	mustWrite(t, dir, export.EvidenceDescriptorPath, oneSource(".freeside-evidence/shot.png"))
+	out := t.TempDir()
+	if _, err := export.Export(os.DirFS(dir), out, export.Options{}); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	hexName := fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
+	for _, store := range []string{"blobs", export.EvidenceBlobsDirname} {
+		if _, err := os.Stat(filepath.Join(out, store, "sha256", hexName)); err != nil {
+			t.Errorf("%s store lacks its own copy of the shared content: %v", store, err)
+		}
+	}
 }

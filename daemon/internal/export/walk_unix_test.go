@@ -65,6 +65,17 @@ func TestWalkWorkspaceRealFilesystem(t *testing.T) {
 	assertEntriesEqual(t, want, got)
 }
 
+func TestWalkTreatsADanglingDotGitSymlinkAsASubmodule(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, dir, "vendor/dep/code.go", "package dep\n", 0o644)
+	mustSymlink(t, dir, "vendor/dep/.git", "/nonexistent/gitdir")
+	got, err := walkWorkspace(os.DirFS(dir), Options{})
+	if err != nil {
+		t.Fatalf("walkWorkspace: %v", err)
+	}
+	assertEntriesEqual(t, []Entry{{Path: "vendor/dep", Kind: EntrySubmodule}}, got)
+}
+
 func mustMkdir(t *testing.T, dir, rel string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(rel)), 0o750); err != nil {

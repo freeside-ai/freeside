@@ -168,6 +168,17 @@ func TestWalkSymlinkTargetNonUTF8(t *testing.T) {
 	}
 }
 
+func TestWalkRecordsSetgidAsUnusualMode(t *testing.T) {
+	fsys := fstest.MapFS{
+		"sgid/helper": {Data: []byte("bin"), Mode: 0o755 | fs.ModeSetgid},
+	}
+	got, err := walkWorkspace(fsys, Options{})
+	if err != nil {
+		t.Fatalf("walkWorkspace: %v", err)
+	}
+	assertEntriesEqual(t, []Entry{{Path: "sgid/helper", Kind: EntryUnusualMode, Mode: ptrTo("02755")}}, got)
+}
+
 func assertEntriesEqual(t *testing.T, want, got []Entry) {
 	t.Helper()
 	if len(got) != len(want) {
