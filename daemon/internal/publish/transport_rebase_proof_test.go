@@ -3,11 +3,14 @@ package publish
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 )
 
 // rebaseFixture is what a lander leaves behind (issue #2129): a reviewed
@@ -312,5 +315,37 @@ func TestRangeDiffMismatch(t *testing.T) {
 	long := truncateDetail(strings.Repeat("x", domain.WorkUnitRebaseProofDetailLimit+10))
 	if len(long) != domain.WorkUnitRebaseProofDetailLimit {
 		t.Errorf("truncated detail is %d bytes, want %d", len(long), domain.WorkUnitRebaseProofDetailLimit)
+	}
+}
+
+func TestProveRebaseRefusesOversizedListings(t *testing.T) {
+	t.Parallel()
+	for subcommand, want := range map[string]string{
+		"range-diff": "the range-diff listing exceeded its bound",
+		"diff-tree":  "a commit's change listing exceeded its bound",
+	} {
+		t.Run(subcommand, func(t *testing.T) {
+			t.Parallel()
+			f := newRebaseFixture(t)
+			landed := f.land(t, func(work string) { gitOut(t, work, "rebase", f.reviewedBase) })
+			co := f.remote.fetchBase(t, f.reviewedBase)
+			if err := f.remote.transport.FetchPullHead(t.Context(), co, 450, landed, f.reviewedHead); err != nil {
+				t.Fatal(err)
+			}
+			real, err := exec.LookPath("git")
+			if err != nil {
+				t.Fatal(err)
+			}
+			script := "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in " + subcommand + ") head -c " +
+				strconv.Itoa(maxRangeDiffListingBytes+1) + " /dev/zero | tr '\\000' x; exit 0;; esac; done\nexec '" +
+				real + "' \"$@\"\n"
+			wrapper := filepath.Join(t.TempDir(), "git")
+			execfixture.Write(t, wrapper, []byte(script), 0o700)
+			f.remote.transport.gitPath = wrapper
+			proof, err := f.remote.transport.ProveRebase(t.Context(), co, f.reviewedBase, f.reviewedHead, landed)
+			if err != nil || proof.Proven || proof.Detail != want {
+				t.Errorf("ProveRebase = %+v, %v; want refusal %q", proof, err, want)
+			}
+		})
 	}
 }
