@@ -292,3 +292,23 @@ func TestMigrationErrorNamesTheFile(t *testing.T) {
 		t.Fatalf("err text = %q, want the established migration prefix", err.Error())
 	}
 }
+
+func TestMigrateRefusesARecordedHistoryWithAGap(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openRaw(t)
+	fsys := mapFS(map[string]string{
+		"0001_a.sql": "CREATE TABLE a (id INTEGER PRIMARY KEY) STRICT;",
+		"0002_b.sql": "CREATE TABLE b (id INTEGER PRIMARY KEY) STRICT;",
+		"0003_c.sql": "CREATE TABLE c (id INTEGER PRIMARY KEY) STRICT;",
+	})
+	if err := migrate(ctx, db, fsys); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version = 2`); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(ctx, db, fsys); err == nil || !strings.Contains(err.Error(), "not contiguous") {
+		t.Fatalf("migrate: err = %v, want a history with a gap refused", err)
+	}
+}
