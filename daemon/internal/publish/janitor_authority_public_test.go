@@ -55,3 +55,38 @@ func TestInstallationAuthorityAllowsRepositoryRevalidatesCredentialBinding(t *te
 		}
 	}
 }
+
+func TestTrustedOwnerNeedsBothLoginAndID(t *testing.T) {
+	t.Parallel()
+	const repositoryID = int64(1278475858)
+	app := publish.AppCredentials{
+		Owner: "freeside-ai", OwnerID: 67890,
+		Visibility: publish.AppVisibilityPublic, AppID: 12345,
+	}
+	at := time.Date(2026, 8, 17, 12, 0, 0, 0, time.UTC)
+	bound := func(account string, accountID int64) publish.InstallationAuthority {
+		return publish.InstallationAuthority{
+			ActiveEpoch: 1, DurableIntentRevision: 1,
+			TrustedOwners: []publish.TrustedOwner{
+				{Login: "freeside-ai", ID: 67890},
+				{Login: "partner", ID: 202},
+			},
+			TrustedInstallations: []publish.TrustedInstallation{{
+				RegistrationID: 12345, InstallationID: 777,
+				Account: account, AccountID: accountID,
+				RepositoryIDs: []int64{repositoryID},
+			}},
+		}
+	}
+	if allowed, err := publish.InstallationAuthorityAllowsRepository(app, bound("partner", 202), repositoryID, at); err != nil || !allowed {
+		t.Fatalf("trusted owner = %t, %v, want allowed", allowed, err)
+	}
+	for _, account := range []struct {
+		login string
+		id    int64
+	}{{"partner", 303}, {"renamed", 202}} {
+		if _, err := publish.InstallationAuthorityAllowsRepository(app, bound(account.login, account.id), repositoryID, at); err == nil {
+			t.Errorf("binding %s/%d inherited a trusted owner's authority", account.login, account.id)
+		}
+	}
+}

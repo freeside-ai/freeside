@@ -431,3 +431,44 @@ func chmod(t *testing.T, path string, mode os.FileMode) {
 		t.Fatalf("chmod %s: %v", path, err)
 	}
 }
+
+func TestInitializeDocumentReplayKeepsTheExistingAuthority(t *testing.T) {
+	t.Parallel()
+	_, store := newAuthorityStore(t, validAuthorityJSON)
+	if err := store.InitializeDocument(t.Context()); err != nil {
+		t.Fatalf("replayed initialization: %v", err)
+	}
+	authority, err := store.InstallationAuthority(t.Context(), 91)
+	if err != nil {
+		t.Fatalf("authority after replayed initialization: %v", err)
+	}
+	if len(authority.TrustedInstallations) != 1 || authority.TrustedInstallations[0].InstallationID != 77 {
+		t.Fatalf("replayed initialization narrowed the authority to %+v", authority.TrustedInstallations)
+	}
+}
+
+func TestDocumentRefusesWhatTheStrictDecoderRefuses(t *testing.T) {
+	t.Parallel()
+	_, store := newAuthorityStore(t, strings.Replace(validAuthorityJSON, `"version": 1,`, `"version": 1, "version": 1,`, 1))
+	if document, err := store.Document(t.Context()); err == nil {
+		t.Fatalf("Document served %+v from a file with a repeated key", document)
+	}
+}
+
+func TestOversizedAuthorityFileIsReportedAsOverTheLimit(t *testing.T) {
+	t.Parallel()
+	_, store := newAuthorityStore(t, validAuthorityJSON+strings.Repeat(" ", 1<<20))
+	_, err := store.InstallationAuthority(t.Context(), 91)
+	if err == nil || !strings.Contains(err.Error(), "over the 1048576 byte limit") {
+		t.Fatalf("oversized authority error = %v, want it reported as over the limit", err)
+	}
+}
+
+func TestAuthorityStoreAcceptsAnOtherReadableStateDirectory(t *testing.T) {
+	t.Parallel()
+	dir, store := newAuthorityStore(t, validAuthorityJSON)
+	chmod(t, dir, 0o755)
+	if _, err := store.InstallationAuthority(t.Context(), 91); err != nil {
+		t.Fatalf("a readable but owner-writable state directory was refused: %v", err)
+	}
+}

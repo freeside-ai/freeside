@@ -1651,3 +1651,43 @@ func TestInstallationJanitorClearsBackoffWhenTheRemovalResolves(t *testing.T) {
 		})
 	}
 }
+
+func TestCanceledRemovalStartsNoBackoff(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var mu sync.Mutex
+	deletes := 0
+	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/app/installations":
+			_, _ = io.WriteString(w, `[{"id":701,"app_id":501,"target_id":201,"account":{"login":"unknown-one","id":201}}]`)
+		case r.Method == http.MethodDelete && r.URL.Path == "/app/installations/701":
+			mu.Lock()
+			deletes++
+			first := deletes == 1
+			mu.Unlock()
+			if first {
+				cancel()
+			}
+			http.Error(w, "server error", http.StatusInternalServerError)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	})))
+	defer srv.Close()
+
+	clock := &janitorClock{now: fixtureTime}
+	janitor := newClockedJanitor(t, srv, &removalRecorder{}, clock, 10)
+	if err := janitor.RunScheduledPass(ctx); err == nil {
+		t.Fatal("a pass canceled during its delete reported success")
+	}
+	if err := janitor.RunScheduledPass(context.Background()); err != nil {
+		t.Fatalf("pass after cancellation: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if deletes != 2 {
+		t.Fatalf("delete requests = %d, want 2: a canceled attempt must not defer the next", deletes)
+	}
+}

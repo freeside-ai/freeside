@@ -208,3 +208,32 @@ func TestFinalizeRejectsSubstitutedIntentCoordinates(t *testing.T) {
 		t.Fatalf("pending intents after rejected finalization = %d, want 1", len(pending))
 	}
 }
+
+func TestJanitorFilesReachNoDecisionSurface(t *testing.T) {
+	t.Parallel()
+	sources, err := filepath.Glob("janitor*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	for _, name := range sources {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range file.Imports {
+			if strings.HasSuffix(imp.Path.Value, `/internal/signet"`) {
+				t.Errorf("%s imports signet; the janitor may not open a decision path", name)
+			}
+		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			if ident, ok := node.(*ast.Ident); ok && strings.Contains(ident.Name, "Attention") {
+				t.Errorf("%s names %s; the janitor may not create attention", name, ident.Name)
+			}
+			return true
+		})
+	}
+}

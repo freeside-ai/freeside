@@ -859,3 +859,51 @@ func TestConcurrentStoresKeepEveryWithdrawal(t *testing.T) {
 		)
 	}
 }
+
+func TestRotationReplacesTheArchiveThatNothingReads(t *testing.T) {
+	t.Parallel()
+	dir, store := newDocumentStore(t, operatorDocument(operatorBinding(701, fixtureRepositoryID)))
+	archivePath := filepath.Join(dir, journalArchiveFileName)
+	if err := os.WriteFile(archivePath, []byte("not a journal"), 0o600); err != nil {
+		t.Fatalf("write stale archive: %v", err)
+	}
+	if _, err := store.InstallationAuthority(t.Context(), 501); err != nil {
+		t.Fatalf("an unreadable archive denied the authority: %v", err)
+	}
+
+	writeNearlyFullJournal(t, dir, ascendingRepositoryIDs(1_000))
+	record := removalRecord(702, publish.InstallationRemovalGrantDrift)
+	record.ObservedRepositoryIDs = ascendingRepositoryIDs(1_001)
+	if err := store.RecordInstallationRemoval(record); err != nil {
+		t.Fatalf("record into a full journal beside a stale archive: %v", err)
+	}
+	if archive := decodeJournalFile(t, archivePath); len(archive.Entries) == 0 {
+		t.Fatal("rotation left an archive with no entries")
+	}
+}
+
+func TestRotationLeavesTheLiveJournalWholeWhenTheArchiveCannotBeWritten(t *testing.T) {
+	t.Parallel()
+	dir, store := newDocumentStore(t, operatorDocument(operatorBinding(701, fixtureRepositoryID)))
+	before := writeNearlyFullJournal(t, dir, ascendingRepositoryIDs(1_000))
+	archivePath := filepath.Join(dir, journalArchiveFileName)
+	if err := os.Mkdir(archivePath, 0o700); err != nil {
+		t.Fatalf("block the archive path: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(archivePath, "occupied"), nil, 0o600); err != nil {
+		t.Fatalf("occupy the archive path: %v", err)
+	}
+
+	record := removalRecord(702, publish.InstallationRemovalGrantDrift)
+	record.ObservedRepositoryIDs = ascendingRepositoryIDs(1_001)
+	if err := store.RecordInstallationRemoval(record); err == nil {
+		t.Fatal("a rotation whose archive could not be written reported success")
+	}
+	after, err := os.ReadFile(filepath.Join(dir, journalFileName)) //nolint:gosec // test-owned path under t.TempDir
+	if err != nil {
+		t.Fatalf("read journal: %v", err)
+	}
+	if string(after) != string(before) {
+		t.Fatal("the live journal changed although its entries were never archived")
+	}
+}
