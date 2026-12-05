@@ -113,8 +113,8 @@ func (r *Reconciler) jobLogTarget(location string) (*url.URL, error) {
 		return nil, fmt.Errorf("job log: redirect to a %q URL on host %q is refused", target.Scheme, target.Hostname())
 	}
 	allowed := publicLogHost
-	if r.logHostAllowed != nil {
-		allowed = r.logHostAllowed
+	if r.testLogHostAllowed != nil {
+		allowed = r.testLogHostAllowed
 	}
 	if !allowed(target.Hostname()) {
 		return nil, fmt.Errorf("job log: redirect to host %q is refused", target.Hostname())

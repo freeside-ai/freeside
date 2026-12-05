@@ -34,17 +34,15 @@ import (
 type Reconciler struct {
 	forge *forge
 
-	mu             sync.Mutex
-	cacheEpoch     uint64
-	refs           map[string]refCacheEntry
-	pulls          map[string]pullCacheEntry
-	issues         map[string]issueCacheEntry
-	reviewActivity map[string]reviewActivityCacheEntry
-	labelIssues    map[string]labelIssuesCacheEntry
-	checkReads     map[string]checkReadCacheEntry
-	// logHostAllowed replaces publicLogHost when set, so a test can serve
-	// a job log from a loopback server. Production never sets it.
-	logHostAllowed func(host string) bool
+	mu                 sync.Mutex
+	cacheEpoch         uint64
+	refs               map[string]refCacheEntry
+	pulls              map[string]pullCacheEntry
+	issues             map[string]issueCacheEntry
+	reviewActivity     map[string]reviewActivityCacheEntry
+	labelIssues        map[string]labelIssuesCacheEntry
+	checkReads         map[string]checkReadCacheEntry
+	testLogHostAllowed func(host string) bool
 }
 
 type refCacheEntry struct {

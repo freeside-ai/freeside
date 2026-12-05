@@ -93,7 +93,7 @@ var ErrJanitorUnsafeForTest = errJanitorUnsafe
 // AllowJobLogHost lets a job log download reach a test server's host, which
 // is a loopback address publicLogHost refuses.
 func (r *Reconciler) AllowJobLogHost(host string) {
-	r.logHostAllowed = func(h string) bool { return h == host }
+	r.testLogHostAllowed = func(h string) bool { return h == host }
 }
 
 // PublicLogHost and ReadTail expose the job log read's host rule and tail
