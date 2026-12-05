@@ -1398,3 +1398,46 @@ func TestPublishExecutionAuthenticatesFrozenAdmissionAndExport(t *testing.T) {
 	}
 	assertDecisionRows(t, current, 1, 1)
 }
+
+func TestStorePublicationDecisionCommitsAuditWhenTheInvocationIsReserved(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	seedDecisionRecords(t, s)
+	candidate := testCandidate(t)
+	other, err := publish.NewReservation(candidate.InvocationID, "run-other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+		return publish.ClaimInvocation(t.Context(), tx, other)
+	}); err != nil {
+		t.Fatalf("ClaimInvocation: %v", err)
+	}
+	gh := newFakeGitHub(t)
+	p := storeBackedPublisher(t, s, gh, fixedWorkflowAuditor{audit: testWorkflowAudit(t)})
+
+	if _, err := p.Publish(t.Context(), candidate, testApprovedRecipes()); !errors.Is(err, publish.ErrInvocationReserved) {
+		t.Fatalf("Publish error = %v, want ErrInvocationReserved", err)
+	}
+	assertDecisionRows(t, s, 1, 0)
+	if writes := gh.writeRequests(); len(writes) != 0 {
+		t.Fatalf("reserved invocation reached forge writes: %v", writes)
+	}
+}
+
+func TestStorePublicationDecisionRecordsNothingWhenTheFreshAuditFails(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	seedDecisionRecords(t, s)
+	auditErr := errors.New("github audit unavailable")
+	gh := newFakeGitHub(t)
+	p := storeBackedPublisher(t, s, gh, fixedWorkflowAuditor{err: auditErr})
+
+	if _, err := p.Publish(t.Context(), testCandidate(t), testApprovedRecipes()); !errors.Is(err, auditErr) {
+		t.Fatalf("Publish error = %v, want %v", err, auditErr)
+	}
+	assertDecisionRows(t, s, 0, 0)
+	if writes := gh.writeRequests(); len(writes) != 0 {
+		t.Fatalf("failed audit reached forge writes: %v", writes)
+	}
+}

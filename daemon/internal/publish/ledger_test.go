@@ -180,3 +180,15 @@ func TestMemoryLedgerConverges(t *testing.T) {
 
 // memoryLedger must satisfy the port it fakes.
 var _ publish.IntentLedger = (*memoryLedger)(nil)
+
+func TestValidateIntentDispositionHistoryRefusesHistoryTheCandidateLacks(t *testing.T) {
+	t.Parallel()
+	intent := fixtureIntent()
+	if err := publish.ValidateIntentDispositionHistory(intent, publish.Candidate{}); err != nil {
+		t.Fatalf("intent and candidate without history: %v", err)
+	}
+	intent.DispositionHistoryDigest = "sha256:03c663f9a986e10d214b2c31c75fa5088e2995674a8e8f2ba959111e06a23fb8"
+	if err := publish.ValidateIntentDispositionHistory(intent, publish.Candidate{}); !errors.Is(err, publish.ErrPublicationConflict) {
+		t.Fatalf("intent with history, candidate without = %v, want ErrPublicationConflict", err)
+	}
+}

@@ -685,3 +685,19 @@ func TestReconcileIssueRejectsPullRequest(t *testing.T) {
 		t.Error("a PR observed through the issue surface, want error")
 	}
 }
+
+func TestReconcileRefusesUnsolicited304OnIssueAndReviewActivity(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotModified)
+	})))
+	t.Cleanup(srv.Close)
+	r := publish.NewReconciler(testTokenSource(), srv.Client(), srv.URL)
+
+	if _, err := r.ReconcileIssue(context.Background(), testRepo, 7); err == nil {
+		t.Error("unsolicited issue 304 accepted, want error")
+	}
+	if _, err := r.ReconcilePullReviewActivity(context.Background(), testRepo, 7); err == nil {
+		t.Error("unsolicited review activity 304 accepted, want error")
+	}
+}
