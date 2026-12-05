@@ -263,3 +263,44 @@ func TestFindingAdjudicationFailedCallStillParksWholeBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFindingDecisionSplitAddsParkingRoutesOnlyToACardAnotherAnswerRaises(t *testing.T) {
+	t.Parallel()
+	for name, waiting := range map[string]bool{"with a waiting answer": true, "alone": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newFindingAdjudicationFixtureWithOptions(t, domain.FindingSeverityP2, nil, "low", "high",
+				findingAdjudicationFixtureOptions{extraFindingIDs: []domain.FindingID{"finding-other"}, extraFindingSeverity: domain.FindingSeverityP2})
+			otherConfidence := domain.ConfidenceHigh
+			if waiting {
+				otherConfidence = domain.ConfidenceMedium
+			}
+			f.workflow.findingAdjudicator = &scriptedFindingAdjudicator{entries: []domain.FindingAdjudicationEntry{
+				modelRouteEntry(t, f.finding.ID, domain.RouteParkSeparateWork, domain.ConfidenceHigh),
+				modelRouteEntry(t, "finding-other", domain.RouteDecline, otherConfidence),
+			}}
+			if _, err := f.workflow.reconcileFindingAdjudication(f.ctx, f.task, f.binding, f.record, f.baseRoot, f.headRoot); err != nil {
+				t.Fatal(err)
+			}
+			var artifact domain.FindingAdjudication
+			if err := f.store.Read(f.ctx, func(tx *store.ReadTx) error {
+				var err error
+				artifact, err = tx.LatestModelFindingAdjudication(f.ctx, f.task.RunID, 1)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			split, err := f.workflow.pendingAdjudicatedFindings(f.ctx, artifact)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := findingDecisionSplit{}
+			if waiting {
+				want.mustAnswer = []domain.FindingID{f.finding.ID, "finding-other"}
+				slices.Sort(want.mustAnswer)
+			}
+			if !reflect.DeepEqual(split, want) {
+				t.Fatalf("split = %#v, want %#v", split, want)
+			}
+		})
+	}
+}

@@ -309,3 +309,15 @@ func TestDuplicateSearchLeavesOutTheBoundIssue(t *testing.T) {
 		t.Fatalf("site saw %#v, want the bound issue left out", requests)
 	}
 }
+
+func TestDuplicateSearchBoundsHoldOneForgeListingPage(t *testing.T) {
+	t.Parallel()
+	if domain.MaxDuplicateSearchCandidates != publish.MaxOpenIssueListing {
+		t.Errorf("candidate bound = %d, want one listing page of %d",
+			domain.MaxDuplicateSearchCandidates, publish.MaxOpenIssueListing)
+	}
+	if publish.MaxOpenIssueTitleBytes > domain.MaxDuplicateSearchTitleBytes {
+		t.Errorf("listing cuts titles at %d bytes, past the stored bound of %d",
+			publish.MaxOpenIssueTitleBytes, domain.MaxDuplicateSearchTitleBytes)
+	}
+}

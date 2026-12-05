@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -419,5 +420,198 @@ func TestImageUpkeepRaisesNoCardForAnUnnamableHost(t *testing.T) {
 	}
 	if refusals := h.refusals(); len(refusals) != 1 {
 		t.Fatalf("refusals = %#v, want one", refusals)
+	}
+}
+
+func TestAdoptionAnswersOnlyWhenEveryFindingHasItsFact(t *testing.T) {
+	t.Parallel()
+	digest := verify.RecipeDigest([]byte(adoptionOtherRecipe))
+	refusal := func(clauses ...domain.RebuildRefusal) domain.ImageUpkeepRefusal {
+		var findings []domain.ImageUpkeepClauseFinding
+		for _, clause := range clauses {
+			findings = append(findings, domain.ImageUpkeepClauseFinding{Clause: clause})
+		}
+		return domain.ImageUpkeepRefusal{Findings: findings}
+	}
+	full := projectimage.UpkeepAdoption{RecipeDigest: &digest, Hosts: []string{adoptionUndeclaredAt}}
+	for name, test := range map[string]struct {
+		adoption projectimage.UpkeepAdoption
+		refusal  domain.ImageUpkeepRefusal
+		want     bool
+	}{
+		"recipe and host answered": {full, refusal(domain.RebuildRefusalRecipeChanged,
+			domain.RebuildRefusalUndeclaredAuthority, domain.RebuildRefusalNoRegistrySet), true},
+		"changed recipe without the tip's digest": {
+			projectimage.UpkeepAdoption{Hosts: full.Hosts},
+			refusal(domain.RebuildRefusalRecipeChanged), false,
+		},
+		"undeclared authority without a host": {
+			projectimage.UpkeepAdoption{RecipeDigest: &digest, Hosts: []string{}},
+			refusal(domain.RebuildRefusalUndeclaredAuthority), false,
+		},
+		"no registry set without a host": {
+			projectimage.UpkeepAdoption{RecipeDigest: &digest, Hosts: []string{}},
+			refusal(domain.RebuildRefusalNoRegistrySet), false,
+		},
+		"a clause no adoption answers": {
+			full,
+			refusal(domain.RebuildRefusalRecipeChanged, domain.RebuildRefusalUnpinnedSource), false,
+		},
+		"no findings": {full, refusal(), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := adoptionAnswers(test.adoption, test.refusal); got != test.want {
+				t.Fatalf("adoptionAnswers = %t, want %t", got, test.want)
+			}
+		})
+	}
+}
+
+func TestImageUpkeepRaisesNoCardForATipWithoutARecipe(t *testing.T) {
+	t.Parallel()
+	h, _ := newAdoptionHarness(t, upkeepRegistrySet)
+	h.repo.git("rm", "-q", verify.DefaultRecipePath)
+	h.advanceTip(map[string]string{"package.json": upkeepHeadJSON, "package-lock.json": upkeepUndeclaredLock})
+	if cards := h.cards(); len(cards) != 0 {
+		t.Fatalf("adoption cards = %d, want 0", len(cards))
+	}
+	if refusals := h.refusals(); len(refusals) != 1 {
+		t.Fatalf("refusals = %#v, want one", refusals)
+	}
+}
+
+func TestImageUpkeepRaisesNoCardForMoreHostsThanACardCarries(t *testing.T) {
+	t.Parallel()
+	h, _ := newAdoptionHarness(t, upkeepRegistrySet)
+	members := []string{upkeepLeft}
+	dependencies := []string{`"left":"^1.0.0"`}
+	for index := range domain.MaxImagePolicyAdoptionAuthorities + 1 {
+		name := fmt.Sprintf("dep%02d", index)
+		dependencies = append(dependencies, `"`+name+`":"^1.0.0"`)
+		members = append(members, `"node_modules/`+name+`":{"version":"1.0.0","resolved":"https://`+
+			name+`.example.com/`+name+`/-/`+name+`-1.0.0.tgz","integrity":"`+upkeepIntegrity+`"}`)
+	}
+	manifest := `{"name":"app","dependencies":{` + strings.Join(dependencies, ",") + `}}`
+	h.advanceTip(map[string]string{
+		"package.json": manifest, "package-lock.json": upkeepLockfile(manifest, members...),
+	})
+	if cards := h.cards(); len(cards) != 0 {
+		t.Fatalf("adoption cards = %d, want 0", len(cards))
+	}
+	if refusals := h.refusals(); len(refusals) != 1 {
+		t.Fatalf("refusals = %#v, want one", refusals)
+	}
+}
+
+func TestImageUpkeepFilesTheCardUnderTheFirstProjectOnItsRepository(t *testing.T) {
+	t.Parallel()
+	h, _ := newAdoptionHarness(t, upkeepRegistrySet)
+	ctx := context.Background()
+	for _, registration := range []struct {
+		id           domain.ProjectID
+		repositoryID int64
+	}{{"proj-elsewhere", 43}, {"proj-later", 42}} {
+		project, err := domain.NewProject(registration.id, "owner/repo", registration.repositoryID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.st.Write(ctx, func(tx *store.WriteTx) error { return tx.RegisterProject(ctx, project) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.upkeep.Projects = []domain.ProjectID{"proj-unregistered", "proj-elsewhere", adoptionProject, "proj-later"}
+	var got domain.ProjectID
+	if err := h.st.Read(ctx, func(tx *store.ReadTx) error {
+		project, found, err := h.upkeep.adoptionProject(ctx, tx)
+		if !found {
+			t.Fatal("no project found")
+		}
+		got = project
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got != adoptionProject {
+		t.Fatalf("adoption project = %s, want %s", got, adoptionProject)
+	}
+}
+
+func TestImageUpkeepWithdrawsEveryCardOnceATipSettlesWithoutARefusal(t *testing.T) {
+	t.Parallel()
+	h, _ := newAdoptionHarness(t, upkeepRegistrySet)
+	h.advanceTip(map[string]string{verify.DefaultRecipePath: adoptionOtherRecipe})
+	card, _ := h.onlyCard()
+	refusals := h.refusals()
+	if len(refusals) != 1 {
+		t.Fatalf("refusals = %#v, want one", refusals)
+	}
+	h.advanceTip(map[string]string{verify.DefaultRecipePath: upkeepRecipe})
+	if withdrawn, _ := h.onlyCard(); withdrawn.Status != domain.StatusSuperseded {
+		t.Fatalf("card status after the tip settled = %s, want superseded", withdrawn.Status)
+	}
+	item, pending, err := h.upkeep.PendingAdoption(context.Background(), refusals[0])
+	if err != nil || item != card.ID || pending {
+		t.Fatalf("PendingAdoption of the withdrawn card = %s %t, %v; want %s not pending", item, pending, err, card.ID)
+	}
+}
+
+func TestImageUpkeepWithdrawalKeepsADecisionThatLandsAfterItsRead(t *testing.T) {
+	t.Parallel()
+	h, _ := newAdoptionHarness(t, upkeepRegistrySet)
+	h.advanceTip(map[string]string{verify.DefaultRecipePath: adoptionOtherRecipe})
+	card, _ := h.onlyCard()
+	clock := h.upkeep.Now
+	decided := false
+	h.upkeep.Now = func() time.Time {
+		if !decided {
+			decided = true
+			h.decide(card, domain.ActionDecline)
+		}
+		return clock()
+	}
+	if err := h.upkeep.withdrawAdoptions(context.Background(), nil); err != nil {
+		t.Fatalf("withdraw after a decision landed: %v", err)
+	}
+	if !decided {
+		t.Fatal("the withdrawal never read its clock between its read and its write")
+	}
+	if got, _ := h.onlyCard(); got.Status != domain.StatusDismissed {
+		t.Fatalf("card status = %s, want the operator's dismissal kept", got.Status)
+	}
+}
+
+func TestPendingAdoptionFindsEachRefusalsOwnCard(t *testing.T) {
+	t.Parallel()
+	h, _ := newAdoptionHarness(t, upkeepRegistrySet)
+	h.advanceTip(map[string]string{verify.DefaultRecipePath: adoptionOtherRecipe})
+	h.advanceTip(map[string]string{verify.DefaultRecipePath: adoptionThirdRecipe})
+	cards := h.cards()
+	refusals := h.refusals()
+	if len(cards) != 2 || len(refusals) != 2 {
+		t.Fatalf("cards = %d, refusals = %d; want two of each", len(cards), len(refusals))
+	}
+	cardOf := map[domain.Digest]domain.AttentionItem{}
+	if err := h.st.Read(context.Background(), func(tx *store.ReadTx) error {
+		for _, card := range cards {
+			instance, _, err := tx.ProposalForItem(context.Background(), card.ID)
+			if err != nil {
+				return err
+			}
+			cardOf[instance.Proposal.AdoptionProposal.RefusalRecordID] = card
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, refusal := range refusals {
+		card, ok := cardOf[refusal.ID]
+		if !ok {
+			t.Fatalf("no card answers refusal %s", refusal.ID)
+		}
+		item, pending, err := h.upkeep.PendingAdoption(context.Background(), refusal)
+		if err != nil || item != card.ID || pending != (card.Status == domain.StatusOpen) {
+			t.Fatalf("PendingAdoption(%s) = %s %t, %v; want its own card %s (%s)", refusal.ID, item, pending, err, card.ID, card.Status)
+		}
 	}
 }
