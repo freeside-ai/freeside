@@ -4864,3 +4864,113 @@ func TestAbortRecoveredReviewDoesNotInventUnknownReview(t *testing.T) {
 		t.Fatalf("invented outcome for unknown review: %v", err)
 	}
 }
+
+func TestCodexReviewRetainedCollectionKeepsInvalidUTF8ThroughThePersistenceCodec(t *testing.T) {
+	t.Parallel()
+	outcome := codexGoldenReviewOutcome(`{"type":"turn.completed"}` + "\n\xff\xfe stderr\n")
+	body, err := json.Marshal(outcome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded CodexReviewSourceOutcome
+	if err := strictjson.Decode(body, &decoded, strictjson.TolerateInvalidUTF8, strictjson.NoLimit); err != nil {
+		t.Fatal(err)
+	}
+	if err := decoded.verifyCompletionEvidence(codexReviewProvider{}); err != nil {
+		t.Fatalf("decoded outcome with invalid UTF-8 no longer resolves its evidence: %v", err)
+	}
+}
+
+func TestCodexReviewSourceTaskWorkGuardFencesFreshAndRecoveredLaunches(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fx := newHandoffFixture(t)
+	seedSpec := fx.seed(t)
+	backend := fx.codexReviewLifecycle(t)
+	cfg, requestSpec := testCodexReview(t)
+	journal := &fakeCodexReviewJournal{}
+	source, err := NewCodexReviewSource(codexReviewSourceConfigForTest(t, backend, cfg, requestSpec, journal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fenced := errors.New("the task is stopping")
+	var guarded []domain.RunID
+	source.SetTaskWorkGuard(func(_ context.Context, run domain.RunID) (context.Context, func(), error) {
+		guarded = append(guarded, run)
+		return nil, nil, fenced
+	})
+	id := domain.InvocationID("review-task-fenced")
+	request := exec.ReviewRequest{
+		Admission: testReviewAdmission("run-task-fenced"),
+		RunID:     "run-task-fenced", Round: 1, Repo: seedSpec.Seed.Base.Repo,
+		RepositoryID: seedSpec.Seed.Base.RepositoryID, BaseRef: seedSpec.Seed.Base.BaseRef,
+		BaseSHA: strings.Repeat("a", 40), HeadSHA: seedSpec.Seed.Base.BaseSHA,
+		Workspace: seedSpec.Seed.SourceDir, Verification: testReviewVerificationEvidence(),
+		Instructions: requestSpec.InstructionBinding, RequestedAt: codexReviewEpoch,
+	}
+	if err := source.RequestReview(ctx, id, request); !errors.Is(err, fenced) || journal.intent != nil {
+		t.Fatalf("fresh launch under a fenced task = %v, intent %v; want the fence and no launch", err, journal.intent)
+	}
+	if err := journal.PutCodexReviewRequest(ctx, string(id), request); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.Inspect(ctx, id); !errors.Is(err, fenced) || journal.intent != nil {
+		t.Fatalf("recovered launch under a fenced task = %v, intent %v; want the fence and no launch", err, journal.intent)
+	}
+	if len(guarded) != 2 || guarded[0] != request.RunID || guarded[1] != request.RunID {
+		t.Fatalf("the guard saw %v, want the run from both launch paths", guarded)
+	}
+}
+
+func TestCodexReviewOutcomeValidateRefusesOverlappingOrMalformedTerminalPayloads(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		edit func(*CodexReviewSourceOutcome)
+		want error
+	}{
+		{"result with a failure class", func(o *CodexReviewSourceOutcome) { o.FailureClass = domain.ReviewFailureTransient }, domain.ErrParentKeyMismatch},
+		{"result with a failure message", func(o *CodexReviewSourceOutcome) { o.Failure = "also failed" }, domain.ErrParentKeyMismatch},
+		{"result with an abort", func(o *CodexReviewSourceOutcome) { o.AbortRequired = true }, domain.ErrParentKeyMismatch},
+		{"failure with an unknown class", func(o *CodexReviewSourceOutcome) {
+			o.Result, o.FailureClass, o.Failure = nil, "unknown", "failed"
+		}, domain.ErrInvalidReviewFailureClass},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			outcome := codexGoldenReviewOutcome(`{"type":"turn.completed"}`)
+			tc.edit(&outcome)
+			if err := outcome.Validate(); !errors.Is(err, tc.want) {
+				t.Fatalf("Validate = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestCodexReviewRetainedCollectionStaysInsideTheBoundsCollectionAdmits(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		edit func(*CodexReviewRetainedCollection)
+	}{
+		{"negative exit status", func(c *CodexReviewRetainedCollection) { c.ExitStatus = -1 }},
+		{"exit status past a byte", func(c *CodexReviewRetainedCollection) { c.ExitStatus = 256 }},
+		{"transcript over the export cap", func(c *CodexReviewRetainedCollection) {
+			c.Events = bytes.Repeat([]byte("x"), maxCodexReviewEventsBytes+1)
+		}},
+		{"result over the export cap", func(c *CodexReviewRetainedCollection) {
+			c.Result = bytes.Repeat([]byte("x"), maxCodexReviewResultBytes+1)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			outcome := codexGoldenReviewOutcome(`{"type":"turn.completed"}`)
+			retained := *outcome.Collection
+			tc.edit(&retained)
+			outcome.Collection = &retained
+			if err := outcome.Validate(); !errors.Is(err, domain.ErrInvalidReviewCompletionEvidence) {
+				t.Fatalf("Validate = %v, want ErrInvalidReviewCompletionEvidence", err)
+			}
+		})
+	}
+}
