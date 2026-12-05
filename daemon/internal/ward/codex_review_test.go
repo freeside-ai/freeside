@@ -3806,3 +3806,43 @@ func digestBody(body []byte) domain.Digest {
 	sum := sha256.Sum256(body)
 	return domain.Digest(fmt.Sprintf("sha256:%x", sum))
 }
+
+func TestCollectCodexReviewReadsNothingFromAContainerItCannotAuthenticate(t *testing.T) {
+	t.Parallel()
+	backend, rt, cfg, launchSpec, _ := testCodexReviewLifecycle(t)
+	launch, err := backend.CodexReview(context.Background(), cfg, launchSpec)
+	if err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	if err := launch.Close(); err != nil {
+		t.Fatalf("close proxy: %v", err)
+	}
+	reviewContainer := codexReviewContainerName(launchSpec.RunID)
+	rt.onInspect = func(id string, report InspectReport) (InspectReport, error) {
+		if id == reviewContainer {
+			report.Env = append(slices.Clone(report.Env), "EXTRA=inert")
+		}
+		return report, nil
+	}
+	if _, err := backend.CollectCodexReview(context.Background(), cfg, launchSpec.RunID); !errors.Is(err, ErrConformance) {
+		t.Fatalf("CollectCodexReview = %v, want an authentication refusal", err)
+	}
+}
+
+func TestInspectCodexReviewRefusesAnIntentNamingAContainerTheRunIDDoesNotDerive(t *testing.T) {
+	t.Parallel()
+	backend, _, cfg, launchSpec, journal := testCodexReviewLifecycle(t)
+	launch, err := backend.CodexReview(context.Background(), cfg, launchSpec)
+	if err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	if err := launch.Close(); err != nil {
+		t.Fatalf("close proxy: %v", err)
+	}
+	journal.intent.ReviewContainer = codexReviewContainerName("review-run-sibling")
+	journal.binding.ReviewContainer = journal.intent.ReviewContainer
+	_, err = backend.InspectCodexReview(context.Background(), cfg, launchSpec.RunID)
+	if !errors.Is(err, ErrConformance) || errors.Is(err, ErrCodexReviewOperational) {
+		t.Fatalf("InspectCodexReview = %v, want a conformance refusal before the runtime is asked", err)
+	}
+}
