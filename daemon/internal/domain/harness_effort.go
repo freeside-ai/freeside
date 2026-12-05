@@ -1,6 +1,9 @@
 package domain
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // ClaudeCodeNativeDefaultRouteModelID is the route model id reserved for the
 // baseline Claude offer (§5.4, "The baseline is honest"): a claude_code
@@ -162,6 +165,20 @@ func AntigravityCLISendableEfforts() []EffortLevel {
 		}
 	}
 	return sendable
+}
+
+func AntigravityModelEffort(id string) (string, bool) {
+	at := strings.LastIndexByte(id, '-')
+	if at < 0 {
+		return "", false
+	}
+	suffix := id[at+1:]
+	for _, level := range AllEffortLevels {
+		if native, ok := antigravityCLINativeEffort(level); ok && native != "" && native == suffix {
+			return native, true
+		}
+	}
+	return "", false
 }
 
 // ClaudeCodeLaunchModel is the model a claude_code launch passes for an

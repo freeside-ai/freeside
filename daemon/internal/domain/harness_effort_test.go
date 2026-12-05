@@ -89,6 +89,27 @@ func TestTranslateEffortClampsMaxToXHighForCodexAndAntigravity(t *testing.T) {
 	}
 }
 
+func TestAntigravityModelEffortReadsOnlyTheTablesNativeSuffix(t *testing.T) {
+	t.Parallel()
+	for id, want := range map[string]string{
+		"gemini-4-neon-low":             "low",
+		"gemini-4-neon-medium":          "medium",
+		"gemini-4-neon-high":            "high",
+		"gemini-4-hydrogen-xhigh":       "xhigh",
+		"gemini-pro-orchestrator":       "",
+		"gemini-pro-orchestrator-neon":  "",
+		"gemini-4-neon-max":             "",
+		"gemini-4-neon-harness_default": "",
+		"gemini-4-neon-":                "",
+		"high":                          "",
+	} {
+		got, ok := domain.AntigravityModelEffort(id)
+		if got != want || ok != (want != "") {
+			t.Errorf("AntigravityModelEffort(%q) = %q, %t; want %q", id, got, ok, want)
+		}
+	}
+}
+
 func TestTranslateEffortRefusals(t *testing.T) {
 	cases := []struct {
 		name    string
