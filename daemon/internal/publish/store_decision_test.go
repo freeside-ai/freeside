@@ -121,6 +121,7 @@ type executionChainOptions struct {
 	exportHead       *string
 	omitReservation  bool
 	attended         bool
+	productionID     bool
 }
 
 const testBackendConfigurationDigest = domain.Digest(
@@ -262,7 +263,11 @@ func seedExecutionPublicationChain(
 	if opts.reservationRunID == "" {
 		opts.reservationRunID = run.ID
 	}
-	reservation, err := publish.NewReservation("inv-0001", opts.reservationRunID)
+	reservationID := domain.InvocationID("inv-0001")
+	if opts.productionID {
+		reservationID = domain.ProductionPublicationInvocationID(opts.reservationRunID)
+	}
+	reservation, err := publish.NewReservation(reservationID, opts.reservationRunID)
 	if err != nil {
 		t.Fatalf("NewReservation: %v", err)
 	}
@@ -1516,5 +1521,57 @@ func TestPublishSuccessorRefusesASuccessorTheStoreDidNotRecord(t *testing.T) {
 	assertDecisionRows(t, s, 0, 0)
 	if requests := gh.requestLog(); len(requests) != 0 {
 		t.Fatalf("unrecorded successor reached forge: %v", requests)
+	}
+}
+
+func TestPublishExecutionRefusesAFirstPublicationAHandoffConflictReplaced(t *testing.T) {
+	t.Parallel()
+	head := testHeadSHA
+	s := newExecutionBoundStoreAt(t, filepath.Join(t.TempDir(), "store.db"), executionChainOptions{exportHead: &head})
+	seedDecisionRecords(t, s)
+	reservation := seedExecutionPublicationChain(t, s, executionChainOptions{exportHead: &head, productionID: true})
+	gh := newFakeGitHub(t)
+	p := storeBackedPublisher(t, s, gh, fixedWorkflowAuditor{audit: executionWorkflowAudit(t)})
+	candidate := testCandidate(t)
+	candidate.RunID = reservation.RunID
+	candidate.InvocationID = domain.ProductionPublicationInvocationID(candidate.RunID)
+	sealMovedHandoff(t, s, &candidate, nil)
+	check := candidate.HandoffCheck
+	successor := domain.PublicationSuccessor{
+		Version: domain.PublicationHandoffConflictVersion, Origin: domain.PublicationSuccessorHandoffConflict,
+		RunID: candidate.RunID, PredecessorItemID: domain.ProductionReadyItemID(candidate.RunID),
+		PriorReviewInvocationID: "review-" + domain.InvocationID(candidate.RunID), ReviewRound: 2,
+		Reentry:              &domain.PublicationSuccessorReentry{BaseSHA: check.TipSHA, HeadSHA: check.HeadSHA},
+		HandoffConflictCause: domain.HandoffConflictTextual, FirstPublication: true,
+	}
+	if err := s.Write(t.Context(), func(tx *store.WriteTx) error {
+		return tx.RecordPublicationSuccessor(t.Context(), successor)
+	}); err != nil {
+		t.Fatalf("record handoff conflict successor: %v", err)
+	}
+	_, err := p.PublishExecution(t.Context(), publish.ExecutionCandidate{
+		Candidate: candidate, ProducingInvocationID: testProducingInvocationID,
+	}, testApprovedRecipes())
+	if !errors.Is(err, publish.ErrUnauthorizedPublication) || !strings.Contains(err.Error(), "was replaced by") {
+		t.Fatalf("PublishExecution error = %v, want the replaced first publication refused", err)
+	}
+	if requests := gh.requestLog(); len(requests) != 0 {
+		t.Fatalf("replaced publication reached forge: %v", requests)
+	}
+	key, err := reservation.Key()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Read(t.Context(), func(tx *store.ReadTx) error {
+		entry, err := tx.GetOutbox(t.Context(), key)
+		if err != nil {
+			return err
+		}
+		if entry.Kind != publish.IntentKindReservation {
+			t.Errorf("replaced publication committed a %q intent", entry.Kind)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
