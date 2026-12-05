@@ -4226,3 +4226,28 @@ func TestCodexReviewHoldsTheHostAuthLeaseThroughStartOnly(t *testing.T) {
 		t.Fatalf("auth lease acquire %d, review start %d, release %d: want held across start and released after", acquire, start, release)
 	}
 }
+
+func TestCodexReviewWorkspaceCopyBelongsToContainerRoot(t *testing.T) {
+	t.Parallel()
+	fx := newHandoffFixture(t)
+	seedSpec := fx.seed(t)
+	backend := fx.codexReviewLifecycle(t)
+	var commands []string
+	fx.rt.onCreateContainer = func(spec ContainerSpec) error {
+		commands = append(commands, strings.Join(spec.Command, " "))
+		return nil
+	}
+	candidate := domain.BaseRevision{
+		Repo: seedSpec.Seed.Base.Repo, RepositoryID: seedSpec.Seed.Base.RepositoryID,
+		BaseRef: seedSpec.Seed.Base.BaseRef, BaseSHA: seedSpec.Seed.Base.BaseSHA,
+	}
+	if _, err := backend.PrepareCodexReviewWorkspace(
+		t.Context(), &fakeCodexReviewJournal{}, "review-chown", seedSpec.Seed.SourceDir, candidate, 64,
+	); err != nil {
+		t.Fatal(err)
+	}
+	const chown = "; chown -R 0:0 "
+	if !slices.ContainsFunc(commands, func(command string) bool { return strings.Contains(command, chown) }) {
+		t.Fatalf("no workspace seeder ran %q: %v", chown, commands)
+	}
+}
