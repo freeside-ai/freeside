@@ -1530,3 +1530,408 @@ func prelaunchMintAudits(t *testing.T, dbPath string) []store.MintAudit {
 	}
 	return audits
 }
+
+func TestPrelaunchGroupsAppearInTheirRegisteredOrder(t *testing.T) {
+	t.Parallel()
+	f := newPrelaunchFixture(t)
+	record, body, _, _ := f.run(t, f.windowArgs())
+	last := -1
+	for _, group := range AllPrelaunchGroups {
+		first := slices.IndexFunc(record.Checks, func(c prelaunchCheck) bool { return c.Group == group })
+		if first < 0 {
+			t.Fatalf("no %s check in a windowed record\n%s", group, body)
+		}
+		if first < last {
+			t.Fatalf("group %s first appears at %d, before the group registered ahead of it at %d\n%s", group, first, last, body)
+		}
+		last = first
+	}
+}
+
+func TestPrelaunchHoldsItsLeaseTokenApartFromTheDeputys(t *testing.T) {
+	t.Parallel()
+	f := newPrelaunchFixture(t)
+	var held string
+	f.host.prodAuthority = func(_ context.Context, _ deputyHomes, _ loadedDeputySettings, tokenFile, _ string) error {
+		held = tokenFile
+		if _, err := os.Stat(tokenFile); err != nil {
+			t.Errorf("the lease token is not on disk under the lease: %v", err)
+		}
+		if _, err := os.Stat(f.paths.Acquisition); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the deputy's acquisition file exists under prelaunch's lease: %v", err)
+		}
+		return nil
+	}
+	if _, body, _, err := f.run(t, f.args("-no-live")); err != nil {
+		t.Fatalf("prelaunch: %v\n%s", err, body)
+	}
+	if held == "" || held == f.paths.Acquisition {
+		t.Fatalf("lease token %q, want a file other than the deputy's %s", held, f.paths.Acquisition)
+	}
+}
+
+func TestPrelaunchLeavesTheManifestDigestNullWithoutAComposition(t *testing.T) {
+	t.Parallel()
+	f := newPrelaunchFixture(t)
+	lease := f.holdRig(t, f.paths.StateRoot, deputyOwnerNote)
+	defer func() { _ = lease.Close() }()
+	record, body, _, err := f.run(t, f.args())
+	if !errors.Is(err, errPrelaunchFailed) {
+		t.Fatalf("err %v, want a failed prelaunch", err)
+	}
+	if record.ManifestDigest != nil || !bytes.Contains(body, []byte(`"manifest_digest": null`)) {
+		t.Fatalf("manifest_digest %v without a composition, want null\n%s", record.ManifestDigest, body)
+	}
+}
+
+func TestClosesOnDeputyStartLeavesARetiredIdentitysCard(t *testing.T) {
+	t.Parallel()
+	for id, want := range map[domain.ItemID]bool{
+		domain.ItemID(daemoncompose.AgentSelectionItemPrefix + daemoncompose.RoleCausePrefix + "implementer"): true,
+		domain.ItemID(daemoncompose.AgentSelectionItemPrefix + "retired-claude-main"):                         false,
+	} {
+		if got := closesOnDeputyStart(systemHealthItem{ID: id}); got != want {
+			t.Errorf("closesOnDeputyStart(%s) = %v, want %v", id, got, want)
+		}
+	}
+}
+
+func prelaunchRigLeaseHeld(t *testing.T, f *prelaunchFixture) bool {
+	t.Helper()
+	settings := f.load(t)
+	lease, err := daemonlock.AcquireRig(daemonlock.RigAcquireConfig{
+		Owner:     daemonlock.RigOwner{User: "operator", Host: "host", PID: 4242},
+		StateRoot: f.paths.StateRoot, DatabasePath: f.paths.DB,
+		ListenAddress: settings.Listen, SeedRoot: settings.SeedRoot, LeaseRoot: f.host.leaseRoot,
+	})
+	if err == nil {
+		_ = lease.Close()
+		return false
+	}
+	conflict := (*daemonlock.RigConflictError)(nil)
+	return errors.As(err, &conflict)
+}
+
+type authorityObservingRig struct {
+	*fakeRigHost
+	stateDir      string
+	lockTaken     bool
+	authorityFree []bool
+}
+
+func (r *authorityObservingRig) RuntimeCLIActive(ctx context.Context, bin string) (bool, error) {
+	if r.lockTaken {
+		lock, err := publish.AcquireAuthorityWriterLock(r.stateDir)
+		r.authorityFree = append(r.authorityFree, err == nil)
+		if err == nil {
+			_ = lock.Close()
+		}
+	}
+	return r.fakeRigHost.RuntimeCLIActive(ctx, bin)
+}
+
+func TestPrelaunchRunsTheLeaseBoundChecksUnderTheLease(t *testing.T) {
+	t.Parallel()
+	f := newPrelaunchFixture(t)
+	settings := f.load(t)
+	lockDir := filepath.Dir(f.root)
+	rig := &authorityObservingRig{fakeRigHost: &fakeRigHost{}, stateDir: lockDir}
+	f.host.rig = rig
+	var lockedDir string
+	var underLease []string
+	f.host.authorityLock = func(stateDir string) (*publish.AuthorityWriterLock, error) {
+		lockedDir = stateDir
+		rig.lockTaken = true
+		if prelaunchRigLeaseHeld(t, f) {
+			underLease = append(underLease, "authority lock")
+		}
+		return publish.AcquireAuthorityWriterLock(lockDir)
+	}
+	f.host.prodAuthority = func(context.Context, deputyHomes, loadedDeputySettings, string, string) error {
+		if prelaunchRigLeaseHeld(t, f) {
+			underLease = append(underLease, "prod authority")
+		}
+		return nil
+	}
+	f.host.readIssue = func(context.Context, preflightConfig, time.Time, int) (prelaunchIssueObservation, error) {
+		if prelaunchRigLeaseHeld(t, f) {
+			underLease = append(underLease, "issue read")
+		}
+		return prelaunchIssueObservation{Status: http.StatusOK, State: "open"}, nil
+	}
+	_, body, _, err := f.run(t, f.args())
+	if want := []string{"authority lock", "prod authority", "issue read"}; !slices.Equal(underLease, want) {
+		t.Fatalf("ran under the lease: %v, want %v", underLease, want)
+	}
+	if err != nil {
+		t.Fatalf("prelaunch: %v\n%s", err, body)
+	}
+	if lockedDir != settings.Prod.AppStateDir {
+		t.Fatalf("authority lock on %q, want prod's App state directory %q", lockedDir, settings.Prod.AppStateDir)
+	}
+	if len(rig.authorityFree) == 0 || slices.Contains(rig.authorityFree, false) {
+		t.Fatalf("authority lock free at the release's runtime checks: %v, want it closed before the release proves the rig clear", rig.authorityFree)
+	}
+}
+
+func TestPrelaunchRecordsTheWindowEndInUTC(t *testing.T) {
+	t.Parallel()
+	f := newPrelaunchFixture(t)
+	offset := prelaunchTestUntil.In(time.FixedZone("east", 2*60*60)).Format(time.RFC3339)
+	record, body, _, _ := f.run(t, f.args("-no-live", "-until", offset))
+	if record.Until == nil || !strings.Contains(string(body), `"until": "`+prelaunchTestUntil.UTC().Format(time.RFC3339)+`"`) {
+		t.Fatalf("until %v from %s, want it recorded in UTC\n%s", record.Until, offset, body)
+	}
+}
+
+func TestFirstPrelaunchMissingNamesNothingItCouldNotRead(t *testing.T) {
+	t.Parallel()
+	treeUnreadable := prelaunchRecord{}
+	treeUnreadable.fail(prelaunchGroupAgentTree, "agent_tree", "permission denied", "make it readable")
+	for name, tc := range map[string]struct {
+		record prelaunchRecord
+		state  prelaunchState
+	}{
+		"agent tree unreadable":       {treeUnreadable, prelaunchState{}},
+		"trust profiles unread":       {prelaunchRecord{}, prelaunchState{present: true, read: true}},
+		"project image record unread": {prelaunchRecord{}, prelaunchState{present: true, read: true, trustRead: true, trustProfile: true}},
+	} {
+		if missing := firstPrelaunchMissing(tc.record, false, loadedDeputySettings{}, deputyPaths{}, tc.state, nil); missing != nil {
+			t.Errorf("%s: first missing %+v, want none", name, missing)
+		}
+	}
+}
+
+func TestPrelaunchImageChecksShareTheCompositionsNames(t *testing.T) {
+	t.Parallel()
+	f := newPrelaunchFixture(t)
+	record, body, _, err := f.run(t, f.args("-no-live"))
+	if err != nil {
+		t.Fatalf("prelaunch: %v\n%s", err, body)
+	}
+	for _, image := range prelaunchImages(f.load(t)) {
+		if findPrelaunchCheck(record, prelaunchGroupComposition, image.check).Name == "" {
+			t.Errorf("the composition has no %s check\n%s", image.check, body)
+		}
+	}
+}
+
+func TestPrelaunchSkipsWhatTheAuthorityLockGuardsWhenItIsHeld(t *testing.T) {
+	t.Parallel()
+	f := newPrelaunchFixture(t)
+	f.host.authorityLock = func(string) (*publish.AuthorityWriterLock, error) {
+		return nil, errors.New("held by an executing prod")
+	}
+	record, body, _, err := f.run(t, f.args())
+	if !errors.Is(err, errPrelaunchFailed) ||
+		findPrelaunchCheck(record, prelaunchGroupRig, "app_authority_lock").Status != compositionFailed {
+		t.Fatalf("err %v, want a failed app_authority_lock\n%s", err, body)
+	}
+	for _, check := range []struct {
+		group prelaunchGroup
+		name  string
+	}{
+		{prelaunchGroupRig, "installed_daemon"},
+		{prelaunchGroupComposition, "composition"},
+		{prelaunchGroupInputs, "launch_binding"},
+		{prelaunchGroupLive, "target_issue"},
+		{prelaunchGroupLive, "lineup_probe"},
+	} {
+		if got := findPrelaunchCheck(record, check.group, check.name).Status; got != compositionNotRun {
+			t.Errorf("%s %s = %q without the authority lock, want not_run", check.group, check.name, got)
+		}
+	}
+}
+
+func TestPrelaunchTaskLinesWithoutAnOpenStore(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		root func(*testing.T, *prelaunchFixture) func()
+		want compositionStatus
+	}{
+		"fresh root": {func(t *testing.T, f *prelaunchFixture) func() {
+			if err := os.Remove(f.paths.DB); err != nil {
+				t.Fatal(err)
+			}
+			return func() {}
+		}, compositionPassed},
+		"database held by a daemon": {func(t *testing.T, f *prelaunchFixture) func() {
+			lock, err := daemonlock.Acquire(f.paths.DB)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return func() { _ = lock.Close() }
+		}, compositionNotRun},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newPrelaunchFixture(t)
+			tree := loadAgentTreeAt(t, f.load(t))
+			i := slices.IndexFunc(tree.Lineup, func(l agenttree.LineupLine) bool { return l.Key == string(domain.RoleImplementer) })
+			if i < 0 {
+				t.Fatal("the tree has no implementer line")
+			}
+			defer tc.root(t, f)()
+			line := "implementer=" + tree.Lineup[i].Selection.TaskLineSelection().Text()
+			record, body, _, _ := f.run(t, f.args("-no-live", "--task-line", line))
+			if got := findPrelaunchCheck(record, prelaunchGroupInputs, "task_lines").Status; got != tc.want {
+				t.Fatalf("task_lines = %q, want %q\n%s", got, tc.want, body)
+			}
+		})
+	}
+}
+
+func TestPrelaunchReadsTheIssueOnTheCurrentClock(t *testing.T) {
+	t.Parallel()
+	f := newPrelaunchFixture(t)
+	clock := prelaunchTestNow
+	f.host.now = func() time.Time {
+		clock = clock.Add(time.Minute)
+		return clock
+	}
+	var signedAt time.Time
+	f.host.readIssue = func(_ context.Context, _ preflightConfig, now time.Time, _ int) (prelaunchIssueObservation, error) {
+		signedAt = now
+		return prelaunchIssueObservation{Status: http.StatusOK, State: "open"}, nil
+	}
+	record, body, _, err := f.run(t, f.args())
+	if err != nil {
+		t.Fatalf("prelaunch: %v\n%s", err, body)
+	}
+	if !signedAt.After(record.CheckedAt) {
+		t.Fatalf("the issue read signed at %s, not after the checks began at %s", signedAt, record.CheckedAt)
+	}
+}
+
+func TestPrelaunchIssueReaderReleasesTheDaemonLockBeforeTheRead(t *testing.T) {
+	t.Parallel()
+	var dbPath string
+	cfg, server, _ := newPrelaunchIssueReaderFixture(t, true, func(w http.ResponseWriter, _ *http.Request) {
+		lock, err := daemonlock.Acquire(dbPath)
+		if err != nil {
+			t.Errorf("the daemon lock is held during the issue read: %v", err)
+		} else {
+			_ = lock.Close()
+		}
+		_, _ = fmt.Fprint(w, `{"number":7,"state":"open"}`)
+	})
+	dbPath = cfg.DBPath
+	if _, err := readManagedIssue(t.Context(), cfg, prelaunchTestNow, 7, server.Client(), server.URL); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPrelaunchAppliesSubmitsPolicyChecks(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		key, value string
+	}{
+		"launch size":          {"execution.writer_cpus", "lots"},
+		"specification policy": {"specification.max_iterations", "many"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newPrelaunchFixture(t)
+			var keys []map[string]any
+			body, err := os.ReadFile(f.policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(body, &keys); err != nil {
+				t.Fatal(err)
+			}
+			keys = slices.DeleteFunc(keys, func(k map[string]any) bool { return k["key"] == tc.key })
+			keys = append(keys, map[string]any{"key": tc.key, "value": tc.value, "provenance": keys[0]["provenance"]})
+			body, err = json.Marshal(keys)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(f.policy, body, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			record, out, _, _ := f.run(t, f.args("-no-live"))
+			if got := findPrelaunchCheck(record, prelaunchGroupInputs, "submission"); got.Status != compositionFailed {
+				t.Fatalf("submission %+v with %s=%s, want failed\n%s", got, tc.key, tc.value, out)
+			}
+		})
+	}
+}
+
+func TestPrelaunchClassifiesAnAgentTreePatchMismatch(t *testing.T) {
+	t.Parallel()
+	differing := "diff --git a/policy/agents/extra b/policy/agents/extra\nnew file mode 100644\n" +
+		"--- /dev/null\n+++ b/policy/agents/extra\n@@ -0,0 +1 @@\n+extra\n"
+	for name, tc := range map[string]struct {
+		place   func(*testing.T, string)
+		missing bool
+	}{
+		"patch differs from the commit": {func(t *testing.T, path string) {
+			if err := os.WriteFile(path, []byte(differing), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		"patch unreadable": {func(t *testing.T, path string) {
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newPrelaunchFixture(t)
+			tc.place(t, f.paths.Patch)
+			record, body, _, _ := f.run(t, f.args("-no-live"))
+			if got := findPrelaunchCheck(record, prelaunchGroupAgentTree, "agent_tree").Status; got != compositionFailed {
+				t.Fatalf("agent_tree = %q, want failed\n%s", got, body)
+			}
+			missing := record.FirstMissing != nil && record.FirstMissing.Prerequisite == prelaunchNeedsAgentTree
+			if missing != tc.missing {
+				t.Fatalf("first_missing %+v, want agent_tree named %v\n%s", record.FirstMissing, tc.missing, body)
+			}
+		})
+	}
+}
+
+func TestPrelaunchFailsIdentitiesWhoseFixedBindingsDiffer(t *testing.T) {
+	t.Parallel()
+	f := newPrelaunchFixture(t)
+	for _, path := range []string{f.paths.DB, f.paths.DB + "-wal", f.paths.DB + "-shm"} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	identities, err := deputyIdentities(f.load(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	identities[0].AuthStoreMutationLease = !identities[0].AuthStoreMutationLease
+	f.withStore(t, func(tx *store.WriteTx) error {
+		for _, identity := range identities {
+			if err := tx.RecordAuthIdentity(t.Context(), identity, prelaunchTestNow.Add(time.Hour)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	record, body, _, _ := f.run(t, f.args("-no-live"))
+	check := findPrelaunchCheck(record, prelaunchGroupState, "identities")
+	if check.Status != compositionFailed || !strings.Contains(check.Evidence, string(identities[0].ID)) {
+		t.Fatalf("identities %+v, want a failure naming %s\n%s", check, identities[0].ID, body)
+	}
+}
+
+func TestPrelaunchKeepsATokenWriteFailureBesideTheRelease(t *testing.T) {
+	t.Parallel()
+	f := newPrelaunchFixture(t)
+	token := filepath.Join(f.paths.StateRoot, prelaunchAcquisitionName)
+	if err := os.MkdirAll(filepath.Join(token, "occupied"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	record, body, _, _ := f.run(t, f.args("-no-live"))
+	lease := findPrelaunchCheck(record, prelaunchGroupRig, "rig_lease")
+	if lease.Status != compositionFailed || !strings.Contains(lease.Evidence, "could not write the lease token") ||
+		!strings.Contains(lease.Evidence, "could not be released cleanly") {
+		t.Fatalf("rig_lease %+v, want the token-write and release failures together\n%s", lease, body)
+	}
+}
