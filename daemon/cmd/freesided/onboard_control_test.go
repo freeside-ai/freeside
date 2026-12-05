@@ -3333,3 +3333,74 @@ func TestOnboardRefusesStaleControlFileWithHeldLock(t *testing.T) {
 		t.Fatalf("canceled onboard with stale control file = %v, want context.Canceled", err)
 	}
 }
+
+func TestOnboardRouteRefusesAnotherDatabase(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name               string
+		envelopeDB, argsDB func(f *daemonOnboardFixture) string
+	}{
+		{
+			name:       "envelope names another database",
+			envelopeDB: func(f *daemonOnboardFixture) string { return filepath.Join(f.root, "other.db") },
+			argsDB:     func(f *daemonOnboardFixture) string { return f.dbPath },
+		},
+		{
+			name:       "-db names another database",
+			envelopeDB: func(f *daemonOnboardFixture) string { return f.dbPath },
+			argsDB:     func(f *daemonOnboardFixture) string { return filepath.Join(f.root, "other.db") },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newDaemonOnboardFixture(t, daemonOnboardOptions{})
+			canonical, err := canonicalDatabasePath(f.dbPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client, err := newControlClient(canonical)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			envelopeDB, err := canonicalDatabasePath(tc.envelopeDB(f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			client.dbPath = envelopeDB
+			args := f.baseArgs("example/second", onboardTestNewRepoID)
+			args[slices.Index(args, "-db")+1] = tc.argsDB(f)
+			before := captureOnboardWriteSnapshot(t, f, "example/second", onboardTestNewRepoID, "")
+			var out bytes.Buffer
+			err = callOnboardStream(t.Context(), client, args, &out, io.Discard)
+			if err == nil || !strings.Contains(err.Error(), "database path mismatch") {
+				t.Fatalf("onboard against another database = %v (output %q), want a mismatch refusal", err, out.String())
+			}
+			assertOnboardWroteNothing(t, f, before, "example/second", onboardTestNewRepoID, "")
+		})
+	}
+}
+
+func TestCanonicalPathResolvesASymlinkedRootUnderMissingSegments(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	real := filepath.Join(root, "real")
+	if err := os.Mkdir(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	viaLink, err := canonicalPath(filepath.Join(link, "missing", "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	viaReal, err := canonicalPath(filepath.Join(real, "missing", "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if viaLink != viaReal || filepath.Base(filepath.Dir(viaLink)) != "missing" {
+		t.Fatalf("canonical paths %q and %q, want one path ending in missing/state", viaLink, viaReal)
+	}
+}

@@ -348,3 +348,61 @@ func TestAcknowledgeDoesNotResolveCodexReenrollment(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRecordedCodexRecoveryFailsItsReadAfterANewerOperationOpens(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	binding := seedVerifiedCodexReenrollment(t, f)
+	item := seedCodexRecoveryItem(t, f, binding)
+	command := codexCommandOn(item, "command-resolve-reenrollment", domain.ActionResolveReenrollment)
+	if _, err := f.service.Submit(ctx, command); err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	next, err := store.NewCodexReenrollmentMarker(
+		binding.AuthIdentityID, 2, "proj-1", 1, domain.StatusOpen, nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.PutItem(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+	later := f.now.Add(time.Hour)
+	if err := f.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		_, _, err := tx.BeginCodexReenrollmentJournal(
+			ctx, binding.AuthIdentityID, next.ID, "enroll-2", later, later.Add(time.Minute))
+		return err
+	}); err != nil {
+		t.Fatalf("begin newer re-enrollment: %v", err)
+	}
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		_, _, err := tx.LatestCodexReenrollmentRecoveryTransition(ctx, binding.AuthIdentityID)
+		return err
+	}); !errors.Is(err, store.ErrCodexReenrollmentNotVerified) {
+		t.Fatalf("recovery read after a newer pending operation = %v, want not verified", err)
+	}
+}
+
+func TestCodexRecoveryTransitionRefusesACommandWithAnotherAction(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	binding := seedVerifiedCodexReenrollment(t, f)
+	item := seedCodexRecoveryItem(t, f, binding)
+	acknowledge := codexCommandOn(item, "command-acknowledge", domain.ActionAcknowledge)
+	if _, err := f.service.Submit(ctx, acknowledge); err != nil {
+		t.Fatalf("Submit acknowledge: %v", err)
+	}
+	commandID := acknowledge.CommandID
+	transition := domain.CodexReenrollmentRecoveryTransition{
+		AuthIdentityID: binding.AuthIdentityID, LeaseFence: binding.LeaseFence,
+		AuthStoreDigest: binding.AuthStoreDigest, AccessTokenExpiresAt: binding.AccessTokenExpiresAt,
+		CommandID: &commandID, Reason: "verified re-enrollment", OccurredAt: *f.now,
+	}
+	if err := f.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return tx.RecordCodexReenrollmentRecoveryTransition(ctx, transition)
+	}); !errors.Is(err, domain.ErrTransitionCommandMismatch) {
+		t.Fatalf("transition backed by an acknowledge command = %v, want command mismatch", err)
+	}
+}

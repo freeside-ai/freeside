@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"flag"
 	"io"
@@ -914,4 +915,36 @@ func TestOnboardRecipeReadsTheMovedTip(t *testing.T) {
 			t.Fatalf("recipe at an unfetched commit: err = %v", err)
 		}
 	})
+}
+
+func TestParseExternalReviewerKeepsSeparatorsInTheLogin(t *testing.T) {
+	t.Parallel()
+	reviewer, err := parseExternalReviewer("github:41:we:ird=bot=drive_round")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reviewer.AccountID != 41 || reviewer.Login != "we:ird=bot" || reviewer.Authority != domain.ExternalReviewDriveRound {
+		t.Fatalf("reviewer = %+v, want account 41, login we:ird=bot, drive_round", reviewer)
+	}
+}
+
+func TestProtectedPathClassesNameTheirConfigFields(t *testing.T) {
+	t.Parallel()
+	for class := range strings.SplitSeq(protectedPathClasses, ", ") {
+		var paths protectedPathList
+		if err := paths.Set(class + "=docs/**"); err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := json.Marshal(domain.ProtectedPathConfig(paths))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string][]string
+		if err := json.Unmarshal(encoded, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if got := fields["extra_"+class+"_patterns"]; !slices.Equal(got, []string{"docs/**"}) {
+			t.Errorf("class %s set %s, want extra_%s_patterns", class, encoded, class)
+		}
+	}
 }

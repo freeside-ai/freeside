@@ -1,7 +1,10 @@
 package store_test
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -283,4 +286,60 @@ func newItem(t *testing.T, id domain.ItemID, conv *domain.ConversationID, itemVe
 		t.Fatalf("NewAttentionItem(%q): %v", id, err)
 	}
 	return item
+}
+
+func TestCheckpointRefusesToOverwriteAnExistingFile(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openStore(t, store.Options{})
+	path := filepath.Join(t.TempDir(), "checkpoint.db")
+	existing := []byte("an earlier checkpoint")
+	if err := os.WriteFile(path, existing, 0o600); err != nil {
+		t.Fatalf("seed existing file: %v", err)
+	}
+	if err := s.Checkpoint(ctx, path); err == nil {
+		t.Fatal("Checkpoint wrote over an existing file")
+	}
+	got, err := os.ReadFile(path) //nolint:gosec // test-owned path
+	if err != nil {
+		t.Fatalf("read existing file: %v", err)
+	}
+	if !bytes.Equal(got, existing) {
+		t.Fatal("Checkpoint changed an existing file it refused")
+	}
+}
+
+func TestRestoreRefusesACheckpointFromAnotherSchemaVersion(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openStore(t, store.Options{})
+	checkpoint := filepath.Join(t.TempDir(), "checkpoint.db")
+	if err := s.Checkpoint(ctx, checkpoint); err != nil {
+		t.Fatalf("Checkpoint: %v", err)
+	}
+	db, err := sql.Open("sqlite", checkpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, execErr := db.ExecContext(ctx,
+		`INSERT INTO schema_migrations (version, name, digest, applied_at)
+		 SELECT MAX(version) + 1, 'from_a_newer_daemon', 'sha256:newer', '2026-12-05T00:00:00Z'
+		 FROM schema_migrations`)
+	if err := errors.Join(execErr, db.Close()); err != nil {
+		t.Fatalf("advance the checkpoint's schema: %v", err)
+	}
+	before, err := s.ServerState(ctx)
+	if err != nil {
+		t.Fatalf("ServerState before restore: %v", err)
+	}
+	if _, err := s.Restore(ctx, checkpoint); err == nil || !strings.Contains(err.Error(), "schema version") {
+		t.Fatalf("Restore = %v, want the schema mismatch refused", err)
+	}
+	after, err := s.ServerState(ctx)
+	if err != nil {
+		t.Fatalf("ServerState after refused restore: %v", err)
+	}
+	if after != before {
+		t.Fatalf("ServerState after refused restore = %+v, want %+v unchanged", after, before)
+	}
 }

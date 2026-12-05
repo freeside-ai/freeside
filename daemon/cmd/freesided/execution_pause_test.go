@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
@@ -302,4 +303,41 @@ func TestExecutionPauseFailedStartReleasesTheLock(t *testing.T) {
 		t.Fatal("prod composed a driver from a bare state root")
 	}
 	requireLockFree(t, p.stateDir)
+}
+
+func TestExecutionStatusLeavesNoPauseBehind(t *testing.T) {
+	t.Parallel()
+	_, leaseRoot, _ := acquireTestRig(t)
+	p := newPausableProd(t, leaseRoot)
+	h := p.start(t)
+	defer closeDaemon(t, h)
+	for range 2 {
+		stdout, _ := execution(t, p.dbPath, executionPauseStatus)
+		var status daemoncompose.ExecutionPauseStatus
+		if err := json.Unmarshal([]byte(stdout), &status); err != nil || status.Pause != nil || status.Restarting {
+			t.Fatalf("status = %+v, %v; want no pause and no restart", status, err)
+		}
+	}
+	requireNoRestartRequested(t, h, time.Second)
+}
+
+func TestExecutionPauseWaitOutlastsADaemonThatDoesNotAnswer(t *testing.T) {
+	t.Parallel()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*executionPausePollInterval)
+		defer cancel()
+		var stderr bytes.Buffer
+		requested := daemoncompose.ExecutionPauseStatus{
+			Pause: &domain.ExecutionPauseSettings{State: domain.ExecutionPauseRequested},
+		}
+		err := awaitExecutionPauseRelease(ctx, executionPauseCommandConfig{DBPath: dbPath, Action: executionPauseRequest},
+			requested, &bytes.Buffer{}, &stderr)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("wait = %v, want it to run until the deadline", err)
+		}
+		if n := strings.Count(stderr.String(), "waiting for it to restart"); n != 1 {
+			t.Fatalf("stderr %q: want one restart notice, got %d", stderr.String(), n)
+		}
+	})
 }

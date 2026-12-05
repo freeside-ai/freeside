@@ -11,10 +11,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
@@ -518,5 +521,99 @@ func TestParseAntigravityCallApproval(t *testing.T) {
 	if _, err := parseAntigravityCallApproval("none,review"); err == nil ||
 		!strings.Contains(err.Error(), "none can't be listed with a kind") {
 		t.Errorf("parse(none,review) = %v, want the none-with-a-kind refusal", err)
+	}
+}
+
+func TestAuthAddRefusesADatabaseADaemonHolds(t *testing.T) {
+	t.Parallel()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	seedTemplateStore(t, dbPath)
+	before := runAuthListRawForTest(t, dbPath)
+	lock, err := daemonlock.Acquire(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Close() }()
+	err = runAuthAddCommand(context.Background(), claudeAuthAddArgs(dbPath),
+		strings.NewReader(authAddTestToken+"\n"), io.Discard, io.Discard, authAddTestDeps())
+	if err == nil || !strings.Contains(err.Error(), "stop the daemon first") {
+		t.Fatalf("held database: %v, want the stop-the-daemon refusal", err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if after := runAuthListRawForTest(t, dbPath); after != before {
+		t.Fatalf("a refused run changed the store:\n%s\n%s", before, after)
+	}
+}
+
+func TestAuthAddAdoptionKeepsTheIdentitysCostOwnerWhenNoneIsGiven(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	seedTemplateStore(t, dbPath)
+	args, _, _ := codexAuthAddArgs(t, dbPath)
+	withoutCostOwner := slices.Clone(args)
+	i := slices.Index(withoutCostOwner, "-cost-owner")
+	withoutCostOwner = append(withoutCostOwner[:i], withoutCostOwner[i+2:]...)
+	enrollArgs := slices.Clone(withoutCostOwner)
+	for _, flag := range []string{"-client", "-route"} {
+		j := slices.Index(enrollArgs, flag)
+		enrollArgs = append(enrollArgs[:j], enrollArgs[j+2:]...)
+	}
+	refresher := &commandCodexAuthRefresher{}
+	if err := runEnrollCodexCommandWithRefresher(ctx, enrollArgs, io.Discard, io.Discard, refresher); err != nil {
+		t.Fatalf("enroll-codex: %v", err)
+	}
+	deps := authAddTestDeps()
+	deps.codexRefresher = refresher
+	if err := runAuthAddCommand(ctx, withoutCostOwner, nil, io.Discard, io.Discard, deps); err == nil ||
+		!strings.Contains(err.Error(), "has no cost owner") {
+		t.Fatalf("ownerless identity without -cost-owner = %v, want the no-cost-owner refusal", err)
+	}
+	if err := runAuthAddCommand(ctx, args, nil, io.Discard, io.Discard, deps); err != nil {
+		t.Fatalf("auth add with -cost-owner: %v", err)
+	}
+	var stdout bytes.Buffer
+	if err := runAuthAddCommand(ctx, withoutCostOwner, nil, &stdout, io.Discard, deps); err != nil {
+		t.Fatalf("owned identity without -cost-owner = %v, want the stored owner kept", err)
+	}
+	if identity := runAuthListForTest(t, dbPath).Identities[0]; identity.CostOwner != "operator" {
+		t.Fatalf("cost owner = %q, want operator", identity.CostOwner)
+	}
+}
+
+type leakingReader struct{ secret string }
+
+func (r leakingReader) Read([]byte) (int, error) {
+	return 0, errors.New("read failed after " + r.secret)
+}
+
+func TestReadSetupTokenErrorsCarryNoReaderBytes(t *testing.T) {
+	t.Parallel()
+	_, err := readSetupToken(leakingReader{secret: authAddTestToken}, io.Discard)
+	if err == nil || err.Error() != "read setup token from standard input" {
+		t.Fatalf("read error = %v, want the fixed refusal", err)
+	}
+}
+
+func TestAuthListNamesTheEffectivePoolOfAnIdentityWithoutItsOwn(t *testing.T) {
+	t.Parallel()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	seedTemplateStore(t, dbPath)
+	identity := domain.AuthIdentity{ID: "claude-poolless", Provider: "claude", Enabled: true, CostOwner: "operator"}
+	st := storetest.Open(t, dbPath, store.Options{})
+	if err := st.Write(context.Background(), func(tx *store.WriteTx) error {
+		return tx.RecordAuthIdentity(context.Background(), identity, time.Now().UTC())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	listed := runAuthListForTest(t, dbPath).Identities
+	if len(listed) != 1 || listed[0].UsagePool == "" || listed[0].UsagePool != identity.EffectiveUsagePool() ||
+		listed[0].MaxParallelExecutions == 0 {
+		t.Fatalf("listed = %+v, want the effective pool %q with its limits", listed, identity.EffectiveUsagePool())
 	}
 }

@@ -255,3 +255,20 @@ func TestDecodeResearchEvidenceAcceptsAPreFailureEnvelope(t *testing.T) {
 		t.Fatalf("pre-failure envelope = %+v, %v", evidence, err)
 	}
 }
+
+func TestFetchRefusesToReplayAnOrdinalForAnotherURL(t *testing.T) {
+	t.Parallel()
+	fetcher, _, calls := newFailureFetcher(t)
+	fetch := func(path string) error {
+		_, err := fetcher.Fetch(t.Context(), "inv-retarget", 1,
+			specify.FetchRequest{URL: "https://docs.example/" + path, Purpose: "test"},
+			specify.ManagedRepository{}, []string{"https://docs.example"}, 100)
+		return err
+	}
+	if err := fetch("first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := fetch("second"); !errors.Is(err, domain.ErrParentKeyMismatch) || calls.Load() != 1 {
+		t.Fatalf("replay for another URL = %v; transport calls = %d", err, calls.Load())
+	}
+}

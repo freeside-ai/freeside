@@ -3,7 +3,9 @@ package daemoncompose
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -11,9 +13,11 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
+	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
@@ -926,4 +930,257 @@ func TestProjectReadinessFetchesAMovedRepository(t *testing.T) {
 	if f.fetches != 2 {
 		t.Fatalf("fetches = %d, want the moved repository fetched again", f.fetches)
 	}
+}
+
+func TestProjectReadinessObservesNewSettingsWithinTheInterval(t *testing.T) {
+	t.Parallel()
+	f := newReadinessFixture(t)
+	e := f.evaluator(&domain.SettingsRevisions{Instance: 1, Project: 1})
+	if !f.observeIfDue(e) {
+		t.Fatal("the first tick observed nothing")
+	}
+	f.authority.SettingsRevision = 2
+	f.now = f.now.Add(projectReadinessRetryInterval)
+	if !f.observeIfDue(e) {
+		t.Fatal("a tick did not observe settings that have no record")
+	}
+}
+
+func TestProjectReadinessRetriesAFailedCheckBesidePasses(t *testing.T) {
+	t.Parallel()
+	f := newReadinessFixture(t)
+	f.bot.err = &publish.APIError{Status: 404, RequestPath: "/repos/owner/repo/installation"}
+	e := f.evaluator(nil)
+	readiness := f.evaluate(e)
+	if notPassed := readiness.NotPassed(); len(notPassed) != 1 ||
+		notPassed[0].Check != domain.ProjectReadinessPublicationAuthority ||
+		notPassed[0].Status != domain.ProjectReadinessFailed {
+		t.Fatalf("record = %+v, want publication_authority failed alone", readiness.NotPassed())
+	}
+	f.bot.err = nil
+	f.now = f.now.Add(projectReadinessRetryInterval)
+	if !f.observeIfDue(e) {
+		t.Fatal("a tick did not retry a failed check")
+	}
+}
+
+func TestProjectReadinessStoreLocalFailureWaitsForTheFullInterval(t *testing.T) {
+	t.Parallel()
+	f := newReadinessFixture(t)
+	e := f.evaluator(nil)
+	f.evaluate(e)
+	f.trust(readinessReviewDigest, selectorRepositoryID+1, "broken/**")
+	f.refresh(e)
+	if got := status(t, f.stored(nil), domain.ProjectReadinessTrustProfile); got.Status != domain.ProjectReadinessFailed {
+		t.Fatalf("trust_profile = %+v, want failed", got)
+	}
+	f.now = f.now.Add(projectReadinessRetryInterval)
+	if f.observeIfDue(e) {
+		t.Fatal("a store-local failure made a tick read GitHub inside the full interval")
+	}
+}
+
+func TestProjectReadinessUnreachableGitHubKeepsOnlyAPass(t *testing.T) {
+	t.Parallel()
+	f := newReadinessFixture(t)
+	e := f.evaluator(nil)
+	f.tipErr = &publish.APIError{Status: 404, RequestPath: "/repos/owner/repo/git/ref/heads/main"}
+	f.evaluate(e)
+	f.now = f.now.Add(time.Hour)
+	f.tipErr = &url.Error{Op: "Get", URL: "https://api.github.com/repos/owner/repo", Err: errors.New("connection refused")}
+	got := status(t, f.evaluate(e), domain.ProjectReadinessRepositoryBase)
+	if got.Status != domain.ProjectReadinessUnavailable || !got.CheckedAt.Equal(f.now) {
+		t.Fatalf("unreachable GitHub after a failure: repository_base = %+v, want unavailable now", got)
+	}
+}
+
+func TestProjectReadinessDropsAnObservationOfLeftSettings(t *testing.T) {
+	t.Parallel()
+	f := newReadinessFixture(t)
+	e := f.evaluator(&domain.SettingsRevisions{Instance: 1, Project: 1})
+	in, prior, found, err := e.readPrior(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	observation, err := e.observeChecks(t.Context(), in, prior, found)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.authority.SettingsRevision = 2
+	if readiness, err := e.commit(t.Context(), observation, f.doctor()); err != nil || len(readiness.Results) != 0 {
+		t.Fatalf("commit = %+v, %v; want nothing written", readiness, err)
+	}
+	if _, _, found, err := e.readPrior(t.Context()); err != nil || found {
+		t.Fatalf("record under the new settings: found %v, err %v; want none", found, err)
+	}
+}
+
+func TestProjectReadinessRefreshKeepsAnUnchangedRecord(t *testing.T) {
+	t.Parallel()
+	f := newReadinessFixture(t)
+	e := f.evaluator(nil)
+	evaluatedAt := f.evaluate(e).EvaluatedAt
+	f.now = f.now.Add(time.Hour)
+	f.refresh(e)
+	if got := f.stored(nil).EvaluatedAt; !got.Equal(evaluatedAt) {
+		t.Fatalf("an unchanged refresh rewrote the record at %v, want %v kept", got, evaluatedAt)
+	}
+}
+
+func TestProjectReadinessRefreshRecordsAChangedDetail(t *testing.T) {
+	t.Parallel()
+	f := newReadinessFixture(t)
+	e := f.evaluator(nil)
+	f.evaluate(e)
+	f.trust(domain.Digest("sha256:"+strings.Repeat("7", 64)), selectorRepositoryID)
+	f.refresh(e)
+	another := domain.Digest("sha256:" + strings.Repeat("8", 64))
+	f.trust(another, selectorRepositoryID)
+	f.refresh(e)
+	got := status(t, f.stored(nil), domain.ProjectReadinessReviewConfiguration)
+	if got.Status != domain.ProjectReadinessFailed || !strings.Contains(got.Detail, string(another)) {
+		t.Fatalf("review_configuration = %+v, want failed naming %s", got, another)
+	}
+}
+
+func TestProjectReadinessGateReadsARepairedProfileBeforeTheRefresh(t *testing.T) {
+	t.Parallel()
+	f := newReadinessFixture(t)
+	e := f.evaluator(nil)
+	f.evaluate(e)
+	f.trust(readinessReviewDigest, selectorRepositoryID+1, "broken/**")
+	f.refresh(e)
+	f.trust(readinessReviewDigest, selectorRepositoryID, "repaired/**")
+	if err := f.gateErr(e, readinessProject); err != nil {
+		t.Fatalf("gate after a repair the record has not seen = %v", err)
+	}
+}
+
+func TestProjectReadinessRefreshReachesEveryProjectPastAFailure(t *testing.T) {
+	t.Parallel()
+	f := newReadinessFixture(t)
+	g := f.secondProject()
+	widgets, gadgets := f.evaluator(nil), g.evaluator(nil)
+	f.evaluate(widgets)
+	g.evaluate(gadgets)
+	f.trust(readinessReviewDigest, selectorRepositoryID+1, "broken/**")
+	g.trust(readinessReviewDigest, otherReadinessRepositoryID+1, "broken/**")
+	broken := f.doctor()
+	broken.Attention = nil
+	set := &projectReadinessSet{evaluators: []*projectReadinessEvaluator{widgets, gadgets}}
+	if err := set.refresh(t.Context(), broken); err == nil {
+		t.Fatal("a refresh with no attention service succeeded")
+	}
+	if got := status(t, g.stored(nil), domain.ProjectReadinessTrustProfile); got.Status != domain.ProjectReadinessFailed {
+		t.Fatalf("second project's trust_profile = %+v, want the failure recorded past the first's", got)
+	}
+}
+
+func TestGitHubUnreachableSeparatesNoAnswerFromAnAnswer(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"server error":           {&publish.APIError{Status: 502}, true},
+		"rate limit":             {&publish.APIError{Status: 429}, true},
+		"not found":              {&publish.APIError{Status: 404}, false},
+		"forbidden":              {&publish.APIError{Status: 403}, false},
+		"fetch refused":          {&publish.TransportGitError{Refusal: publish.RefusalUnknown}, true},
+		"fetch unauthenticated":  {&publish.TransportGitError{Refusal: publish.RefusalAuth}, false},
+		"transport":              {&url.Error{Op: "Get", URL: "https://api.github.com", Err: errors.New("refused")}, true},
+		"network":                {&net.DNSError{Err: "no such host", Name: "api.github.com"}, true},
+		"timeout":                {fmt.Errorf("read: %w", context.DeadlineExceeded), true},
+		"janitor inactive":       {fmt.Errorf("mint: %w", publish.ErrJanitorInactive), true},
+		"janitor mint held":      {fmt.Errorf("mint: %w", publish.ErrJanitorMintHeld), true},
+		"base input unavailable": {fmt.Errorf("base: %w", exec.ErrInputUnavailable), true},
+		"refused authority":      {errors.New("no installation grants owner/repo"), false},
+	} {
+		if got := githubUnreachable(tc.err); got != tc.want {
+			t.Errorf("%s: githubUnreachable(%v) = %t, want %t", name, tc.err, got, tc.want)
+		}
+	}
+}
+
+func TestReadinessDetailStaysWithinTheRecordBoundOnARuneBoundary(t *testing.T) {
+	t.Parallel()
+	if got := boundDetail("short"); got != "short" {
+		t.Fatalf("short detail = %q", got)
+	}
+	got := boundDetail("a" + strings.Repeat("é", 600))
+	if !utf8.ValidString(got) || !strings.HasSuffix(got, "...") || len(got) > maxReadinessDetail+len("...") {
+		t.Fatalf("bounded detail of %d bytes, valid UTF-8 %t", len(got), utf8.ValidString(got))
+	}
+}
+
+func TestProjectReadinessWriterImageFallsBackToTheStoredTip(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		branch string
+		want   domain.ProjectReadinessStatus
+	}{
+		"stored tip of the base":    {"main", domain.ProjectReadinessPassed},
+		"stored tip of another ref": {"release", domain.ProjectReadinessUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newReadinessFixture(t)
+			if err := f.store.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+				return tx.RecordRepositoryTipObservation(t.Context(), domain.RepositoryTipObservation{
+					RepositoryID: selectorRepositoryID, Repository: selectorRepo, Branch: tc.branch,
+					TipSHA: selectorBase, ObservedAt: f.now, UpkeepTipSHA: selectorBase,
+				})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			f.tipErr = &url.Error{Op: "Get", URL: "https://api.github.com", Err: errors.New("refused")}
+			if got := status(t, f.evaluate(f.evaluator(nil)), domain.ProjectReadinessWriterImage); got.Status != tc.want {
+				t.Fatalf("writer_image = %+v, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestProjectReadinessRecordsAnUntrustedRepositoryAsFailed(t *testing.T) {
+	t.Parallel()
+	f := newReadinessFixture(t)
+	f.authority.Repo = "owner/untrusted"
+	readiness := f.evaluate(f.evaluator(nil))
+	for _, check := range []domain.ProjectReadinessCheck{
+		domain.ProjectReadinessTrustProfile, domain.ProjectReadinessReviewConfiguration,
+	} {
+		if got := status(t, readiness, check); got.Status != domain.ProjectReadinessFailed {
+			t.Fatalf("%s = %+v, want failed", check, got)
+		}
+	}
+}
+
+func TestProjectReadinessLoopTriesAgainAfterAFailedObservation(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newReadinessFixture(t)
+		e := f.evaluator(nil)
+		live := e.authority
+		reads := 0
+		e.authority = func(ctx context.Context, tx *store.ReadTx, project domain.ProjectID) (engine.ProjectAuthority, error) {
+			reads++
+			if reads == 1 {
+				return engine.ProjectAuthority{}, errors.New("settings store unavailable")
+			}
+			return live(ctx, tx, project)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			e.run(ctx, 24*time.Hour, &sync.Mutex{}, f.doctor(), slog.New(slog.DiscardHandler))
+		}()
+		time.Sleep(projectReadinessRetryInterval)
+		synctest.Wait()
+		cancel()
+		<-done
+		if _, _, found, err := e.readPrior(t.Context()); err != nil || !found {
+			t.Fatalf("record after the retry tick: found %v, err %v", found, err)
+		}
+	})
 }

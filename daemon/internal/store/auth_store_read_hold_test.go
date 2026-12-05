@@ -264,3 +264,30 @@ func TestReadHoldSurvivesReopen(t *testing.T) {
 		t.Fatalf("lease after restart = %v, want %v", err, store.ErrLeaseHeld)
 	}
 }
+
+func TestReadHoldBeforeTheLeaseGenerationIsRefused(t *testing.T) {
+	t.Parallel()
+	t.Run("before the lease was acquired", func(t *testing.T) {
+		s := openWithIdentity(t, testAuthIdentity())
+		if err := acquireLease(t, s, "mutator", leaseEpoch, leaseEpoch.Add(time.Minute)); err != nil {
+			t.Fatalf("lease: %v", err)
+		}
+		if _, err := acquireReadHold(t, s, "inv-1", leaseEpoch.Add(-time.Second), leaseEpoch.Add(time.Hour)); !errors.Is(err, store.ErrLeaseWindowRegresses) {
+			t.Fatalf("read hold before the lease = %v, want %v", err, store.ErrLeaseWindowRegresses)
+		}
+	})
+	t.Run("before the lease's release", func(t *testing.T) {
+		s := openWithIdentity(t, testAuthIdentity())
+		if err := acquireLease(t, s, "mutator", leaseEpoch, leaseEpoch.Add(time.Minute)); err != nil {
+			t.Fatalf("lease: %v", err)
+		}
+		if err := s.WriteInternal(context.Background(), func(tx *store.InternalTx) error {
+			return tx.ReleaseAuthStoreMutationLease(context.Background(), "auth-1", "mutator", 1, leaseEpoch.Add(10*time.Second))
+		}); err != nil {
+			t.Fatalf("release lease: %v", err)
+		}
+		if _, err := acquireReadHold(t, s, "inv-1", leaseEpoch.Add(5*time.Second), leaseEpoch.Add(time.Hour)); !errors.Is(err, store.ErrLeaseWindowRegresses) {
+			t.Fatalf("read hold before the lease's release = %v, want %v", err, store.ErrLeaseWindowRegresses)
+		}
+	})
+}

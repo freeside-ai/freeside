@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -214,4 +215,37 @@ func TestBuildHeartbeatNamesTheStepAndTheLastBuildsTime(t *testing.T) {
 			t.Fatalf("second build heartbeats =\n%s\nwant\n%s", got, second)
 		}
 	})
+}
+
+func TestBuildRecordsAProbeThatReachedForTheNetworkAsPassed(t *testing.T) {
+	t.Parallel()
+	backend := newFakeBackend()
+	logDir := filepath.Join(t.TempDir(), "project-image-logs")
+	builder := newBuilder(&fakeSource{}, backend, t.TempDir())
+	builder.log, builder.logDir = io.Discard, logDir
+	if _, err := builder.Build(t.Context(), validRequest()); err != nil {
+		t.Fatal(err)
+	}
+	imageDir := filepath.Join(logDir, "freeside-project-freeasinbird-gh-imgup")
+	builds, err := os.ReadDir(imageDir)
+	if err != nil || len(builds) != 1 {
+		t.Fatalf("build directories = %v, %v; want one", builds, err)
+	}
+	body, err := os.ReadFile(filepath.Join(imageDir, builds[0].Name(), timingFileName)) //nolint:gosec // G304: the record the test's own build wrote
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record timingRecord
+	if err := json.Unmarshal(body, &record); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range record.Steps {
+		if step.Name == "cache-masked probe" {
+			if step.Outcome != outcomePassed {
+				t.Fatalf("cache-masked probe outcome = %q, want %q for a probe that ran", step.Outcome, outcomePassed)
+			}
+			return
+		}
+	}
+	t.Fatalf("timing record has no cache-masked probe step: %+v", record.Steps)
 }

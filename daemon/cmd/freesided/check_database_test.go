@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -345,5 +346,84 @@ func TestCheckDatabaseRefusesADatabaseInsideItsCopyDirectory(t *testing.T) {
 	}
 	if _, err := os.Stat(inside); err != nil {
 		t.Fatalf("the named database after the refusal: %v", err)
+	}
+}
+
+func TestCheckDatabaseThroughRunningDaemonWithRelativePaths(t *testing.T) {
+	f := newCheckDatabaseFixture(t)
+	seedTemplateStore(t, f.dbPath)
+	h, err := run(t.Context(), nil, config{Environment: environmentEphemeral, DBPath: f.dbPath, ListenAddr: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := h.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Chdir(f.stateDir)
+	var out bytes.Buffer
+	err = runCheckDatabaseCommand(t.Context(),
+		[]string{"-environment", "ephemeral", "-db", "freeside.db", "-state-dir", "."},
+		&out, io.Discard, checkDatabaseSeams{})
+	if err != nil {
+		t.Fatalf("check-database with relative paths through the daemon: %v", err)
+	}
+	if !strings.HasPrefix(out.String(), "database check passed: ") {
+		t.Fatalf("output = %q, want a pass", out.String())
+	}
+	f.requireNoCopy(t)
+}
+
+func TestCheckDatabaseRefusesAnotherTiersPaths(t *testing.T) {
+	t.Parallel()
+	f := newCheckDatabaseFixture(t)
+	seedTemplateStore(t, f.dbPath)
+	err := runCheckDatabaseCommand(t.Context(),
+		[]string{"-environment", "prod", "-db", f.dbPath, "-state-dir", f.stateDir},
+		io.Discard, io.Discard, checkDatabaseSeams{})
+	if !errors.Is(err, errCheckDatabaseUsage) {
+		t.Fatalf("err = %v, want a usage error for an ephemeral path checked as prod", err)
+	}
+	f.requireNoCopy(t)
+}
+
+func TestCheckDatabaseReleasesTheDaemonLockAfterAStoppedCheck(t *testing.T) {
+	t.Parallel()
+	f := newCheckDatabaseFixture(t)
+	seedTemplateStore(t, f.dbPath)
+	if _, err := f.run(t, t.Context(), checkDatabaseSeams{}); err != nil {
+		t.Fatalf("check-database: %v", err)
+	}
+	lock, err := daemonlock.Acquire(f.dbPath)
+	if err != nil {
+		t.Fatalf("daemon lock after the check: %v", err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRemoveCheckDatabaseDirReportsACopyItCannotRemove(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), checkDatabaseDirName)
+	locked := filepath.Join(dir, "locked")
+	if err := os.MkdirAll(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "freeside.db"), []byte("copy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o500); err != nil { //nolint:gosec // a test-owned directory made unwritable so its file cannot be removed
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(locked, 0o700); err != nil { //nolint:gosec // a test-owned directory needs its search bit back for cleanup
+			t.Error(err)
+		}
+	})
+	err := removeCheckDatabaseDir(dir)
+	if err == nil || !strings.Contains(err.Error(), dir) {
+		t.Fatalf("removeCheckDatabaseDir = %v, want the unremovable copy reported by path", err)
 	}
 }

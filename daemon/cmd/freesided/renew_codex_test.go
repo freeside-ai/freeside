@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -227,5 +229,45 @@ func TestRenewCodexCommandFlagValidation(t *testing.T) {
 		if err == nil {
 			t.Fatal("invalid flags accepted")
 		}
+	}
+}
+
+func TestCodexOAuthEnrollmentsListsOnlyTheIdentitysCodexOAuthEnrollments(t *testing.T) {
+	t.Parallel()
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	at := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	codex := domain.ClientEnrollment{
+		ID: "codex-primary/codex_cli", AuthIdentityID: "codex-primary", HarnessClient: domain.HarnessClientCodexCLI,
+		Route: "openai_chatgpt_codex", AuthMethod: domain.AuthMethodOAuth,
+		CredentialMode:  domain.CredentialSubscriptionContained,
+		RefreshStrategy: domain.RefreshOnDemand, SupportsReadOnlyAuthSnapshot: true, AccountBinding: "acct-fixture-0001",
+	}
+	claude := codex
+	claude.ID, claude.HarnessClient = "codex-primary/claude_code", domain.HarnessClientClaudeCode
+	claude.Route = "anthropic-subscription"
+	setupToken := codex
+	setupToken.ID, setupToken.AuthMethod = "codex-primary/codex_cli-setup", domain.AuthMethodSetupToken
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+		if err := tx.RecordAuthIdentity(t.Context(), domain.AuthIdentity{
+			ID: "codex-primary", Provider: domain.AuthProviderOpenAI, AccountBinding: "acct-fixture-0001",
+			AuthStoreMutationLease: true, Enabled: true,
+		}, at); err != nil {
+			return err
+		}
+		for _, enrollment := range []domain.ClientEnrollment{claude, codex, setupToken} {
+			if err := tx.RecordClientEnrollment(t.Context(), enrollment, at); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := codexOAuthEnrollments(t.Context(), st, "codex-primary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, []domain.ClientEnrollmentID{codex.ID}) {
+		t.Fatalf("renewal enrollments = %v, want only %s", got, codex.ID)
 	}
 }

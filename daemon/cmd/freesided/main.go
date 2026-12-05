@@ -1,5 +1,3 @@
-// Command freesided serves the local control plane. Agent execution is disabled
-// until a driver is selected; the permanent fake is an explicit demo/test mode.
 package main
 
 import (

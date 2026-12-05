@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
+	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -1897,4 +1898,254 @@ func TestProductionPreflightDatabaseChecksAClaudeReviewIdentity(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPreflightKeepsAnUninterpretableInputOutOfTheManifest(t *testing.T) {
+	t.Parallel()
+	args, env := preflightFixture(t)
+	args = append(args, "-work-unit", declaredWorkUnit(t), "-submission-id", "source")
+	cfg, err := parsePreflightConfig(args, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg.PublicationPath, []byte(`{"source_issue": "do-not-echo`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout bytes.Buffer
+	err = runPreflightCommandWithEnvironment(t.Context(), args, &stdout, &bytes.Buffer{}, env,
+		time.Date(2026, 8, 17, 12, 0, 0, 0, time.UTC), "2dce6570ee23")
+	if !errors.Is(err, errCompositionPreflight) {
+		t.Fatalf("preflight = %v, want composition refusal", err)
+	}
+	var manifest compositionManifest
+	if err := json.Unmarshal(stdout.Bytes(), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	check := sourceIdentityCheck(t, manifest)
+	if check.Status != compositionFailed || check.Evidence != "submission inputs could not be interpreted canonically" {
+		t.Fatalf("identity check = %+v, want the generic refusal", check)
+	}
+	if strings.Contains(stdout.String(), "do-not-echo") {
+		t.Fatalf("manifest repeats submitted bytes: %s", stdout.String())
+	}
+}
+
+func TestPreflightLeavesTheReviewerImageUnprobedWithoutAResolvedLine(t *testing.T) {
+	t.Parallel()
+	args, environment := preflightFixture(t)
+	environment.agentsError = &daemoncompose.RoleAdmissionError{Role: domain.RoleReviewer, Err: engine.ErrAgentNotAdmissible}
+	manifest, err := runSourcePreflight(t, args, environment)
+	if !errors.Is(err, errCompositionPreflight) {
+		t.Fatalf("preflight = %v, want composition refusal", err)
+	}
+	if status := checkStatus(manifest, "reviewer_image"); status != compositionNotRun {
+		t.Fatalf("reviewer_image = %s, want not_run", status)
+	}
+}
+
+func TestProbeImageToolsReadsTheVersionFromStdoutAlone(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runtime := filepath.Join(dir, "container")
+	execfixture.Write(t, runtime, []byte("#!/bin/sh\necho 'WARNING: image platform does not match' >&2\nPATH="+dir+"/bin:/usr/bin:/bin\nexport PATH\nshift 6\nexec \"$@\"\n"), 0o700)
+	if err := os.Mkdir(filepath.Join(dir, "bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	execfixture.Write(t, filepath.Join(dir, "bin", "codex"), []byte("#!/bin/sh\nsleep 0.2\necho 'codex-cli 0.162.1'\n"), 0o700)
+	ref := "ghcr.io/x/codex@sha256:" + strings.Repeat("1", 64)
+	version, err := probeImageTools(t.Context(), runtime, ref, []string{"sh", "codex"}, "codex")
+	if err != nil || version != "codex-cli 0.162.1" {
+		t.Fatalf("probe = %q, %v; want the CLI's stdout line, not the runtime's warning", version, err)
+	}
+}
+
+func TestAcquireAppAuthorityNamesWhoLikelyHoldsIt(t *testing.T) {
+	t.Parallel()
+	stateDir := t.TempDir()
+	held, err := acquireAppAuthority(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = held.Close() })
+	_, err = acquireAppAuthority(stateDir)
+	if !errors.Is(err, publish.ErrAuthorityWriterLockHeld) ||
+		!strings.Contains(err.Error(), "an executing prod or a deputy run") ||
+		!strings.Contains(err.Error(), "freesided execution pause") {
+		t.Fatalf("second acquire = %v, want the held lock naming prod and the deputy", err)
+	}
+}
+
+func TestSecondWriterCredentialsWaitForShadowApproval(t *testing.T) {
+	t.Parallel()
+	manifest := compositionManifest{Status: compositionPassed, Checks: []compositionCheck{{Name: secondClaudeCredentialCheck}}}
+	cfg := preflightConfig{DBPath: "/db", SecondAuthIdentityID: "claude-second", SecondAuthVolume: "vol"}
+	cfg.Agents.SecondAuthError = errors.New("unresolved")
+	evaluateSecondClaudeCredentials(t.Context(), &manifest, cfg, nil, databaseInspection{}, true, nil)
+	if status := checkStatus(manifest, secondClaudeCredentialCheck); status != compositionNotRun {
+		t.Fatalf("%s = %s, want not_run before shadow approval", secondClaudeCredentialCheck, status)
+	}
+}
+
+func TestProductionPreflightDatabaseChecksTheWriterVolumeTheLineupResolves(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		resolved string
+		ok       bool
+	}{
+		"lineup mounts the configured volume": {"claude-writer-auth", true},
+		"lineup mounts another volume":        {"claude-other-auth", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			dbPath := filepath.Join(t.TempDir(), "freeside.db")
+			st := storetest.Open(t, dbPath, store.Options{})
+			if err := st.Write(ctx, func(tx *store.WriteTx) error {
+				return tx.RecordAuthIdentity(ctx, domain.AuthIdentity{
+					ID: "writer", Provider: "claude", AuthStoreMutationLease: true, Enabled: true,
+					Interim: domain.InterimClientFacts{AuthStoreVolume: "claude-interim-auth", RefreshStrategy: domain.RefreshOnDemand},
+				}, time.Now().UTC())
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.Close(); err != nil {
+				t.Fatal(err)
+			}
+			inspection := (productionPreflightEnvironment{}).InspectDatabase(ctx, preflightConfig{
+				DBPath: dbPath, Repo: "owner/repo", RepositoryID: 42,
+				ApprovedRecipe: domain.Digest("sha256:" + strings.Repeat("7", 64)),
+				ReviewAuthMode: ward.CodexAuthAPIKey,
+				AuthVolume:     "claude-writer-auth",
+				Agents:         preflightAgentSelection{AuthIdentityID: "writer", AuthVolume: tc.resolved},
+			}, domain.Digest("sha256:"+strings.Repeat("8", 64)))
+			if inspection.OpenError != nil || inspection.ShadowReviewError != nil {
+				t.Fatalf("inspection stopped early: %+v", inspection)
+			}
+			if (inspection.CredentialError == nil) != tc.ok {
+				t.Fatalf("credential error = %v, want ok=%t", inspection.CredentialError, tc.ok)
+			}
+			if inspection.ReviewCredentialError != nil {
+				t.Fatalf("an API-key reviewer has no identity to inspect: %v", inspection.ReviewCredentialError)
+			}
+		})
+	}
+}
+
+func TestProductionPreflightRefusesAMarkedSecondWriter(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newAuthAdoptFixture(t)
+	f.recordSecondWriter(t, adoptSecondVolume)
+	if _, _, err := f.run(t, f.secondWriterArgs()); err != nil {
+		t.Fatalf("auth adopt: %v", err)
+	}
+	f.withStore(t, func(st *store.Store) {
+		if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+			generation, err := tx.CurrentEnrollmentGeneration(ctx, "claude-second/claude_code")
+			if err != nil {
+				return err
+			}
+			_, err = tx.RecordGenerationIntegrityMark(ctx, domain.GenerationIntegrityMark{
+				EnrollmentID: generation.EnrollmentID, Ordinal: generation.Ordinal,
+				Finding: domain.CredentialIntegrityCorruption, ObservedAt: time.Now().UTC(),
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if volume, err := resolvePreflightSecondWriter(ctx, st, "claude-second"); err == nil {
+			t.Fatalf("a marked second writer resolves to %q, want a refusal", volume)
+		}
+	})
+}
+
+func TestPreflightRefusesWriterRolesOnTwoCredentialVolumes(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newAuthAdoptFixture(t)
+	f.recordSecondWriter(t, adoptSecondVolume)
+	_, patch, err := f.run(t, f.secondWriterArgs())
+	if err != nil {
+		t.Fatalf("auth adopt: %v", err)
+	}
+	tree := loadAdoptedPatch(t, patch)
+	moved := false
+	for i, line := range tree.Lineup {
+		if line.Key == string(domain.RoleRemediator) {
+			tree.Lineup[i].Selection.Names.Enrollment = "claude-second/claude_code"
+			moved = true
+		}
+	}
+	if !moved {
+		t.Fatalf("lineup has no remediator line: %+v", tree.Lineup)
+	}
+	revision, err := treeRevision(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.withStore(t, func(st *store.Store) {
+		_, err := resolvePreflightAgents(ctx, st, tree, revision, ward.CodexAuthSubscription, false, time.Now().UTC())
+		var admission *daemoncompose.RoleAdmissionError
+		if !errors.As(err, &admission) || admission.Role != domain.RoleRemediator ||
+			!strings.Contains(err.Error(), "another credential volume") {
+			t.Fatalf("writer roles on two volumes = %v, want the remediator refused", err)
+		}
+	})
+}
+
+func TestPreflightResolvesEachWriterThroughItsLaunchAdapter(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newAuthAdoptFixture(t)
+	_, patch, err := f.run(t, f.args())
+	if err != nil {
+		t.Fatalf("auth adopt: %v", err)
+	}
+	tree := loadAdoptedPatch(t, patch)
+	for i, line := range tree.Lineup {
+		if line.Key == string(domain.RoleRemediator) {
+			tree.Lineup[i].Selection.Names.Effort = "unsent"
+		}
+	}
+	revision, err := treeRevision(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.withStore(t, func(st *store.Store) {
+		_, err := resolvePreflightAgents(ctx, st, tree, revision, ward.CodexAuthSubscription, false, time.Now().UTC())
+		var admission *daemoncompose.RoleAdmissionError
+		if !errors.As(err, &admission) || admission.Role != domain.RoleRemediator ||
+			!strings.Contains(err.Error(), "covers the stage launch") {
+			t.Fatalf("a remediator effort no launch adapter sends = %v, want the remediator refused", err)
+		}
+	})
+}
+
+func TestPreflightResolvesTheShadowReviewerOnlyWhileItsArmIsOn(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newAuthAdoptFixture(t)
+	_, patch, err := f.run(t, f.args())
+	if err != nil {
+		t.Fatalf("auth adopt: %v", err)
+	}
+	tree := loadAdoptedPatch(t, patch)
+	if slices.ContainsFunc(tree.Lineup, func(line agenttree.LineupLine) bool {
+		return line.Key == string(domain.RoleShadowReviewer)
+	}) {
+		t.Fatalf("the adopted lineup carries a shadow reviewer line: %+v", tree.Lineup)
+	}
+	revision, err := treeRevision(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.withStore(t, func(st *store.Store) {
+		now := time.Now().UTC()
+		if _, err := resolvePreflightAgents(ctx, st, tree, revision, ward.CodexAuthSubscription, false, now); err != nil {
+			t.Fatalf("no shadow arm, no shadow line = %v, want resolved", err)
+		}
+		if _, err := resolvePreflightAgents(ctx, st, tree, revision, ward.CodexAuthSubscription, true, now); err == nil {
+			t.Fatal("a shadow arm with no shadow line resolved, want a refusal")
+		}
+	})
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -149,6 +150,32 @@ func TestInstallationWaitReportsAClearedFaultAndReturnsReady(t *testing.T) {
 			waitRegistrationID, held.Err, waitRegistrationID)
 		if stderr.String() != want {
 			t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+		}
+	})
+}
+
+func TestInstallationWaitReadsTheLastFaultBeforeStoppingTheJanitor(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var stopped atomic.Bool
+		done := make(chan error, 1)
+		cancel := func() {
+			if !stopped.Swap(true) {
+				done <- nil
+			}
+		}
+		faults := func() []publish.JanitorRegistrationFault {
+			if stopped.Load() {
+				return nil
+			}
+			return []publish.JanitorRegistrationFault{{
+				RegistrationID: waitRegistrationID, Err: errors.New("grant read refused"),
+			}}
+		}
+		var stderr bytes.Buffer
+		err := awaitTrustedInstallation(notReady, faults, waitRegistrationID, time.Minute, &stderr, cancel, done)
+		if err == nil || !strings.Contains(err.Error(), "last fault") || !strings.Contains(err.Error(), "grant read refused") {
+			t.Fatalf("err = %v, want a timeout naming the fault the janitor still reported", err)
 		}
 	})
 }

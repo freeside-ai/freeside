@@ -2522,3 +2522,35 @@ func TestApplePublishBuildRecordHook(t *testing.T) {
 		t.Fatal("shared registry Publish set a recordBuild hook")
 	}
 }
+
+func TestAppleBuildGivesAnAgentBaseOnlyTheProxyArguments(t *testing.T) {
+	t.Parallel()
+	for _, agentBase := range []bool{false, true} {
+		runner := &recordingRunner{}
+		spec := testBuildSpec()
+		spec.BuildProxy = "http://192.168.64.1:53536"
+		spec.AgentBase = agentBase
+		if err := (appleBackend{containerPath: "container", runner: runner, registryLockDir: t.TempDir()}).Build(t.Context(), spec); err != nil {
+			t.Fatal(err)
+		}
+		var buildArgs []string
+		for _, command := range runner.specs {
+			if len(command.Args) > 0 && command.Args[0] == "build" {
+				for index, arg := range command.Args {
+					if arg == "--build-arg" && index+1 < len(command.Args) {
+						name, _, _ := strings.Cut(command.Args[index+1], "=")
+						buildArgs = append(buildArgs, name)
+					}
+				}
+			}
+		}
+		want := []string{"HTTP_PROXY", "HTTPS_PROXY"}
+		if !agentBase {
+			want = append(want, "BASE_IMAGE", "BASE_DIGEST", "PROJECT_REPOSITORY",
+				"PROJECT_REPOSITORY_ID", "PROJECT_COMMIT", "PROJECT_RECIPE_DIGEST")
+		}
+		if !slices.Equal(buildArgs, want) {
+			t.Fatalf("agent base %t: build arguments = %q, want %q", agentBase, buildArgs, want)
+		}
+	}
+}

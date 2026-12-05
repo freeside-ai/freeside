@@ -338,3 +338,18 @@ func TestLeaseGenerationBindingValidate(t *testing.T) {
 		})
 	}
 }
+
+func TestEffectiveUsagePoolFallsBackToAPoolOfItsOwn(t *testing.T) {
+	uncharacterized := authIdentity()
+	if got := uncharacterized.EffectiveUsagePool(); got != "identity:auth-1" {
+		t.Fatalf("uncharacterized pool = %q, want identity:auth-1", got)
+	}
+	if uncharacterized.UsagePool != "" {
+		t.Fatalf("deriving the pool set UsagePool to %q", uncharacterized.UsagePool)
+	}
+	characterized := authIdentity()
+	characterized.UsagePool = "pool-1"
+	if got := characterized.EffectiveUsagePool(); got != "pool-1" {
+		t.Fatalf("characterized pool = %q, want pool-1", got)
+	}
+}

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
@@ -80,3 +82,23 @@ func TestRecoverRejectsAMixedResearchEnvelope(t *testing.T) {
 type roundTripper func(*http.Request) (*http.Response, error)
 
 func (f roundTripper) RoundTrip(request *http.Request) (*http.Response, error) { return f(request) }
+
+func TestBoundedFailureStaysValidUTF8WithinItsCap(t *testing.T) {
+	t.Parallel()
+	if got := boundedFailure("server said \xff"); !utf8.ValidString(got) {
+		t.Fatalf("boundedFailure kept invalid UTF-8: %q", got)
+	}
+	long := strings.Repeat("a", maxResearchFailureBytes-1) + strings.Repeat("é", 4)
+	got := boundedFailure(long)
+	if !utf8.ValidString(got) || len(got) != maxResearchFailureBytes-1 {
+		t.Fatalf("boundedFailure of %d bytes = %d bytes, valid %t", len(long), len(got), utf8.ValidString(got))
+	}
+}
+
+func TestSecureResearchTransportIgnoresAmbientProxy(t *testing.T) {
+	t.Parallel()
+	transport, ok := secureResearchTransport().(*http.Transport)
+	if !ok || transport.Proxy != nil {
+		t.Fatalf("research transport = %T with a proxy function", secureResearchTransport())
+	}
+}

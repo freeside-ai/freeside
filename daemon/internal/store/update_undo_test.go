@@ -587,3 +587,107 @@ func execSQL(t *testing.T, path, statement string) {
 		t.Fatal(err)
 	}
 }
+
+func TestUndoUpdateMovesALeftoverJournalAside(t *testing.T) {
+	t.Parallel()
+	f := newUndoFixture(t, migrated(t))
+	if err := os.WriteFile(f.db+"-journal", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := store.UndoUpdate(t.Context(), f.db, f.checkpoint, f.sha256)
+	if err != nil {
+		t.Fatalf("UndoUpdate: %v", err)
+	}
+	requireRestored(t, f, result)
+}
+
+func TestUndoUpdateRefusesADrainRowThatDoesNotValidate(t *testing.T) {
+	t.Parallel()
+	f := newUndoFixture(t, newerBuildWrites{
+		drainRowSQL(domain.UpdateDrainState("state-from-a-newer-build"), newerDrainBuild,
+			admissionEpoch.Add(time.Minute)),
+	})
+	before := f.fileDigests(t)
+	_, err := store.UndoUpdate(t.Context(), f.db, f.checkpoint, f.sha256)
+	if err == nil || !strings.Contains(err.Error(), "update drain row") {
+		t.Fatalf("UndoUpdate: err = %v, want the invalid drain row refused", err)
+	}
+	requireUnchanged(t, f, before)
+}
+
+func TestUndoUpdateReplacesALeftoverStagedCopy(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		interrupt func(*testing.T, undoFixture)
+	}{
+		{name: "before the first rename", interrupt: func(*testing.T, undoFixture) {}},
+		{
+			name: "after setting the database aside",
+			interrupt: func(t *testing.T, f undoFixture) {
+				renameFile(t, f.db, f.db+".update-failed")
+				renameFile(t, f.db+"-wal", f.db+".update-failed-wal")
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newUndoFixture(t, migrated(t))
+			tc.interrupt(t, f)
+			if err := os.WriteFile(f.db+".update-restore", []byte("a torn staged copy"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			result, err := store.UndoUpdate(t.Context(), f.db, f.checkpoint, f.sha256)
+			if err != nil {
+				t.Fatalf("UndoUpdate over a leftover staged copy: %v", err)
+			}
+			requireRestored(t, f, result)
+		})
+	}
+}
+
+func TestUndoUpdateRefusesARestoredCopyAtANewerSchema(t *testing.T) {
+	t.Parallel()
+	f := newUndoFixture(t, migrated(t))
+	renameFile(t, f.db, f.db+".update-failed")
+	renameFile(t, f.db+"-wal", f.db+".update-failed-wal")
+	copyFile(t, f.checkpoint, f.db)
+	execSQL(t, f.db, `UPDATE server_state SET sync_epoch = 'reopened' WHERE id = 1`)
+	for _, statement := range migrated(t) {
+		execSQL(t, f.db, statement)
+	}
+	before := f.fileDigests(t)
+	if _, err := store.UndoUpdate(t.Context(), f.db, f.checkpoint, f.sha256); err == nil ||
+		!strings.Contains(err.Error(), "not this undo's") {
+		t.Fatalf("UndoUpdate: err = %v, want a refusal that keeps the set-aside database", err)
+	}
+	requireUnchanged(t, f, before)
+}
+
+func TestUndoUpdateRemovesTheCheckpointLastSoAFailedRemovalResumes(t *testing.T) {
+	t.Parallel()
+	f := newUndoFixture(t, migrated(t))
+	localBackupDir := filepath.Dir(f.localBackup)
+	if err := os.Chmod(localBackupDir, 0o500); err != nil { //nolint:gosec // a test-owned directory made unwritable so its backup cannot be removed
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(localBackupDir, 0o700); err != nil { //nolint:gosec // a test-owned directory needs its write bit back for cleanup
+			t.Error(err)
+		}
+	})
+	if _, err := store.UndoUpdate(t.Context(), f.db, f.checkpoint, f.sha256); err == nil {
+		t.Fatal("UndoUpdate removed a backup in an unwritable directory")
+	}
+	if _, err := os.Stat(f.checkpoint); err != nil {
+		t.Fatalf("checkpoint after a failed removal: %v, want it kept for the rerun", err)
+	}
+	if err := os.Chmod(localBackupDir, 0o700); err != nil { //nolint:gosec // a test-owned directory gets its write bit back for the rerun
+		t.Fatal(err)
+	}
+	result, err := store.UndoUpdate(t.Context(), f.db, f.checkpoint, f.sha256)
+	if err != nil {
+		t.Fatalf("rerun UndoUpdate: %v", err)
+	}
+	requireRestored(t, f, result)
+}

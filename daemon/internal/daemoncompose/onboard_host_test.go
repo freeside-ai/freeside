@@ -437,3 +437,26 @@ func (stubOnboardTokenSource) Token(context.Context, string) (publish.Installati
 type sessionCloserFunc func(context.Context) error
 
 func (f sessionCloserFunc) Close(ctx context.Context) error { return f(ctx) }
+
+func TestOnboardHostCommandEndsWithTheDaemonContext(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		parent, cancelParent := context.WithCancel(t.Context())
+		host := NewOnboardHost(parent, OnboardHostConfig{})
+		cmdCtx, done, err := host.Begin(t.Context())
+		if err != nil {
+			t.Fatalf("Begin: %v", err)
+		}
+		cancelParent()
+		synctest.Wait()
+		select {
+		case <-cmdCtx.Done():
+		default:
+			t.Fatal("ending the daemon context did not cancel the running onboarding command")
+		}
+		done()
+		if err := host.Close(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

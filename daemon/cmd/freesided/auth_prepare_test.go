@@ -217,3 +217,15 @@ func TestAuthPrepareDigestIsTheOneProdsStartRequires(t *testing.T) {
 		t.Fatalf("prod's start requires %s, auth prepare printed %s", digest, prepared.ReviewConfigurationDigest)
 	}
 }
+
+func TestAuthPrepareRefusesAMissingDatabaseWithoutCreatingIt(t *testing.T) {
+	t.Parallel()
+	f := newAuthPrepareFixture(t)
+	f.db = filepath.Join(filepath.Dir(f.db), "freesde.db")
+	if _, err := f.run(t); err == nil || !strings.Contains(err.Error(), "-db") {
+		t.Fatalf("missing database: %v, want the -db refusal", err)
+	}
+	if _, err := os.Stat(f.db); !os.IsNotExist(err) {
+		t.Fatalf("a refused run created %s: %v", f.db, err)
+	}
+}

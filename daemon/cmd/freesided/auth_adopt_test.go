@@ -1771,3 +1771,127 @@ func TestAuthAdoptRefusesPartialOrSharedAntigravityFlags(t *testing.T) {
 		})
 	}
 }
+
+func TestAuthAdoptRefusesAnOversizedPromptPackage(t *testing.T) {
+	t.Parallel()
+	f := newAuthAdoptFixture(t)
+	oversized := filepath.Join(f.promptDir, "oversized")
+	if err := os.WriteFile(oversized, bytes.Repeat([]byte("p"), maxAdoptPromptBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, patch, err := f.run(t, f.args("-prompt-package", oversized))
+	if err == nil || !strings.Contains(err.Error(), "-prompt-package") || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("auth adopt = %v, want the oversized prompt refusal", err)
+	}
+	if snap := f.snapshot(t); len(patch) != 0 || len(snap.Enrollments) != 0 {
+		t.Fatalf("a refused adoption emitted %d patch bytes or recorded %+v", len(patch), snap.Enrollments)
+	}
+}
+
+func TestAuthAdoptAcceptsAndIgnoresTheOfferFlags(t *testing.T) {
+	t.Parallel()
+	f := newAuthAdoptFixture(t)
+	args := f.args("-terms-basis-date", "2026-10-24")
+	_, plain, err := f.run(t, args)
+	if err != nil {
+		t.Fatalf("auth adopt: %v", err)
+	}
+	_, withOffers, err := f.run(t, append(slices.Clone(args),
+		"-pricing-revision", "2026-10", "-offer-not-after", "2027-10-24T00:00:00Z"))
+	if err != nil {
+		t.Fatalf("auth adopt with the offer flags: %v", err)
+	}
+	if !bytes.Equal(plain, withOffers) {
+		t.Fatalf("the offer flags changed the patch:\n%s\n%s", plain, withOffers)
+	}
+}
+
+func TestAuthAdoptLinesNameThePromptsTheDaemonRuns(t *testing.T) {
+	t.Parallel()
+	f := newAuthAdoptFixture(t)
+	_, patch, err := f.run(t, f.shadowArgs())
+	if err != nil {
+		t.Fatalf("auth adopt: %v", err)
+	}
+	lineup, err := loadAdoptedPatch(t, patch).ResolveLineup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewName, reviewDigest := ward.ProductionReviewPromptIdentity()
+	want := map[domain.RoleName][2]string{
+		domain.RoleReviewer:       {reviewName, string(reviewDigest)},
+		domain.RoleShadowReviewer: {reviewName, string(reviewDigest)},
+	}
+	for _, role := range []domain.RoleName{domain.RoleSpecifier, domain.RoleImplementer, domain.RoleRemediator} {
+		body, err := os.ReadFile(filepath.Join(f.promptDir, string(role)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[role] = [2]string{string(role), string(contentaddr.Sum(body))}
+	}
+	for role, prompt := range want {
+		line, ok := lineup.Line(role)
+		if !ok || line.PromptName != prompt[0] || string(line.PromptDigest) != prompt[1] {
+			t.Fatalf("line for %s = %+v, %t; want prompt %s %s", role, line, ok, prompt[0], prompt[1])
+		}
+	}
+}
+
+func TestAuthAdoptUnadoptableAntigravityIdentityEmitsNoPatch(t *testing.T) {
+	t.Parallel()
+	f := newAuthAdoptFixture(t)
+	args := f.args(antigravityArgs(adoptAntigravityHome)...)
+	args[slices.Index(args, "acct-fixture-0009")] = adoptClaudeAccount
+	report, patch, err := f.run(t, args)
+	if err == nil || !strings.Contains(err.Error(), "auth identity google-agy is unadoptable, so no tree patch was emitted") {
+		t.Fatalf("auth adopt = %v", err)
+	}
+	if len(patch) != 0 || report.Patch != "" || len(report.Identities) != 3 ||
+		report.Identities[0].Status != authAdoptAdopted || report.Identities[2].Status != authAdoptUnadoptable {
+		t.Fatalf("report = %+v, patch %d bytes", report, len(patch))
+	}
+}
+
+func TestRequireDaemonAdoptPathsRefusesEachRelativeFileFlag(t *testing.T) {
+	t.Parallel()
+	absolute := authAdoptConfig{
+		PatchPath: "/abs/adopt.patch", PromptPackage: "/abs/implementer",
+		SpecificationPromptPackage: "/abs/specifier", RemediationPromptPackage: "/abs/remediator",
+		JudgmentPublicationAuthorPrompt: "/abs/author", AuthStoreRoot: "/abs/store",
+	}
+	if err := requireDaemonAdoptPaths(absolute); err != nil {
+		t.Fatalf("absolute paths = %v", err)
+	}
+	for flag, relative := range map[string]func(*authAdoptConfig){
+		"patch":                              func(c *authAdoptConfig) { c.PatchPath = "adopt.patch" },
+		"prompt-package":                     func(c *authAdoptConfig) { c.PromptPackage = "implementer" },
+		"specification-prompt-package":       func(c *authAdoptConfig) { c.SpecificationPromptPackage = "specifier" },
+		"remediation-prompt-package":         func(c *authAdoptConfig) { c.RemediationPromptPackage = "remediator" },
+		"judgment-publication-author-prompt": func(c *authAdoptConfig) { c.JudgmentPublicationAuthorPrompt = "author" },
+		"auth-store-root":                    func(c *authAdoptConfig) { c.AuthStoreRoot = "store" },
+	} {
+		cfg := absolute
+		relative(&cfg)
+		if err := requireDaemonAdoptPaths(cfg); err == nil ||
+			!strings.Contains(err.Error(), "-"+flag+" must be an absolute path") {
+			t.Errorf("relative -%s = %v, want the absolute-path refusal", flag, err)
+		}
+	}
+}
+
+func TestAuthAdoptSecondWriterMayShareADisabledIdentitysVolume(t *testing.T) {
+	t.Parallel()
+	f := newAuthAdoptFixture(t)
+	f.recordIdentity(t, domain.AuthIdentity{
+		ID: "claude-retired", Provider: "claude", AuthStoreMutationLease: true, Enabled: false,
+		Interim: domain.InterimClientFacts{AuthStoreVolume: adoptSecondVolume, RefreshStrategy: domain.RefreshOnDemand},
+	})
+	f.recordSecondWriter(t, adoptSecondVolume)
+	report, _, err := f.run(t, f.secondWriterArgs())
+	if err != nil {
+		t.Fatalf("auth adopt beside a disabled identity on the volume: %v", err)
+	}
+	if len(report.Identities) != 3 || report.Identities[2].Status != authAdoptAdopted {
+		t.Fatalf("report = %+v", report)
+	}
+}

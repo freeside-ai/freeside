@@ -58,4 +58,8 @@
 //   - Reads that must be consistent run inside Read; Puts validate before
 //     writing and Gets validate after reading, so a corrupt row fails loudly
 //     at the boundary instead of leaking an invalid value into the daemon.
+//
+// SQLite refuses VACUUM inside a transaction. VACUUM INTO takes the write
+// lock itself and writes a consistent copy, so Checkpoint runs it on a bare
+// connection.
 package store

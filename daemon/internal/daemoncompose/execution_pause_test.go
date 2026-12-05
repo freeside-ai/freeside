@@ -3,6 +3,7 @@ package daemoncompose
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -557,4 +558,105 @@ func TestExecutionPauseWaiterRetriesFreedAuthority(t *testing.T) {
 			}
 		})
 	})
+}
+
+func releasedPause(t *testing.T, st *store.Store) {
+	t.Helper()
+	if err := RequestExecutionPause(t.Context(), st, "cli:operator", pauseEpoch); err != nil {
+		t.Fatal(err)
+	}
+	if released, err := releaseExecutionPause(t.Context(), st, pauseEpoch); err != nil || !released {
+		t.Fatalf("release = %t, %v", released, err)
+	}
+}
+
+func TestResumeConcludesTheUnusedPauseCardThePauseCardPrefixMisses(t *testing.T) {
+	t.Parallel()
+	st := openPauseStore(t)
+	releasedPause(t, st)
+	if err := syncUnusedPauseCard(t.Context(), st, true, "", pauseEpoch); err != nil {
+		t.Fatal(err)
+	}
+	var pauseOnly []domain.AttentionItem
+	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+		var err error
+		pauseOnly, err = openPauseCards(t.Context(), tx, executionPauseItemPrefix)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(pauseOnly) != 1 {
+		t.Fatalf("pause card prefix matches %d open cards, want only the pause card", len(pauseOnly))
+	}
+	if _, err := ResumeExecution(t.Context(), st, "cli:operator", pauseEpoch); err != nil {
+		t.Fatal(err)
+	}
+	if open, concluded := pauseCards(t, st, unusedExecutionPauseItemPrefix, unusedExecutionPauseCode); open != 0 || concluded != 1 {
+		t.Fatalf("unused-pause cards after resume: %d open, %d concluded; want 0 open, 1 concluded", open, concluded)
+	}
+}
+
+func TestUnusedPauseCardNeedsAReleasedPause(t *testing.T) {
+	t.Parallel()
+	st := openPauseStore(t)
+	if err := RequestExecutionPause(t.Context(), st, "cli:operator", pauseEpoch); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncUnusedPauseCard(t.Context(), st, true, "", pauseEpoch); err != nil {
+		t.Fatal(err)
+	}
+	if open, _ := pauseCards(t, st, unusedExecutionPauseItemPrefix, unusedExecutionPauseCode); open != 0 {
+		t.Fatalf("unused-pause cards beside a requested pause = %d, want none", open)
+	}
+}
+
+func TestExecutionPauseWaiterStopsOnAFailedRead(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		st := openPauseStore(t)
+		if err := RequestExecutionPause(t.Context(), st, "cli:operator", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		readErr := errors.New("readiness unavailable")
+		waiter := executionPauseWaiter{
+			store: st,
+			readiness: func(context.Context) (signet.RestartReadinessResponse, error) {
+				return signet.RestartReadinessResponse{}, readErr
+			},
+			restart:   func() { t.Error("restart requested after a failed read") },
+			leaseRoot: t.TempDir(), now: time.Now, logger: slog.New(slog.DiscardHandler),
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		if err := waiter.run(ctx); !errors.Is(err, readErr) {
+			t.Fatalf("run = %v, want the readiness error", err)
+		}
+	})
+}
+
+func TestExecutionPauseWaiterServesOnWhenTheLeaseRootIsUnreadable(t *testing.T) {
+	t.Parallel()
+	st := openPauseStore(t)
+	releasedPause(t, st)
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	waiter := executionPauseWaiter{
+		store:     st,
+		leaseRoot: filepath.Join(file, "below"),
+		now:       func() time.Time { return pauseEpoch.Add(2 * executionPauseUnusedAfter) },
+		logger:    slog.New(slog.NewTextHandler(&log, nil)),
+	}
+	leaseSeen := pauseEpoch
+	if message, err := waiter.step(t.Context(), &leaseSeen); err != nil || message != "" {
+		t.Fatalf("step = %q, %v; want no restart and no error", message, err)
+	}
+	if !strings.Contains(log.String(), "cannot check for a rig lease") {
+		t.Fatalf("log = %q, want the lease root warning", log.String())
+	}
+	if open, _ := pauseCards(t, st, unusedExecutionPauseItemPrefix, unusedExecutionPauseCode); open != 0 {
+		t.Fatalf("unused-pause cards = %d, want the card left as it was", open)
+	}
 }

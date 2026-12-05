@@ -268,3 +268,49 @@ func TestGitFetchRejectsMismatchedOrWriteTokenBeforeClone(t *testing.T) {
 		}
 	}
 }
+
+func TestGitFetchFailsWhenTheHeaderFileCannotBeRemoved(t *testing.T) {
+	t.Parallel()
+	runner := &recordingRunner{
+		run: func(spec commandSpec) (commandOutput, error) {
+			for _, e := range spec.Env {
+				if config, ok := strings.CutPrefix(e, "GIT_CONFIG_GLOBAL="); ok {
+					if err := os.Remove(config); err != nil {
+						t.Errorf("remove header file early: %v", err)
+					}
+				}
+			}
+			return commandOutput{}, nil
+		},
+	}
+	source := gitSource{
+		gitPath: "/usr/bin/git", runner: runner,
+		tokens:        &projectImageTokenSource{token: testProjectImageToken()},
+		credentialDir: t.TempDir(),
+	}
+	err := source.Fetch(
+		t.Context(), "freeasinbird/gh-imgup", 1278475858, testCommit,
+		t.TempDir()+"/repository.git",
+	)
+	if err == nil || !strings.Contains(err.Error(), "remove clone credential config") {
+		t.Fatalf("Fetch after a failed header removal = %v, want the removal failure", err)
+	}
+}
+
+func TestPrivateCredentialDirRefusesALinkToAPrivateDirectory(t *testing.T) {
+	t.Parallel()
+	target := filepath.Join(t.TempDir(), "private")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "git-credentials")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := privateCredentialDir(link); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("privateCredentialDir(link to a 0700 directory) = %v, want ErrInvalidRequest", err)
+	}
+	if err := privateCredentialDir(target); err != nil {
+		t.Fatalf("privateCredentialDir(the 0700 directory itself) = %v", err)
+	}
+}

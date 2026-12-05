@@ -1189,3 +1189,67 @@ func TestBuildRecordsRegistryBuildBeforeRecorderAndFailsClosed(t *testing.T) {
 		}
 	})
 }
+
+func TestSelectInputLayoutCountsADanglingManifestAndDefaultsToNPM(t *testing.T) {
+	t.Parallel()
+	empty := t.TempDir()
+	layout, err := selectInputLayout(empty, "", "")
+	if err != nil || layout != (domain.ProjectImageInputLayout{Toolchain: domain.ProjectToolchainNPM}) {
+		t.Fatalf("selectInputLayout(no manifests) = %+v, %v; want the npm layout", layout, err)
+	}
+	if _, err := createBuildContext(filepath.Join(t.TempDir(), "context"), empty, validRequest(), "sha256:recipe"); err == nil ||
+		!strings.Contains(err.Error(), "copy package.json") {
+		t.Fatalf("createBuildContext(no manifests) = %v, want the missing package.json named", err)
+	}
+	dangling := t.TempDir()
+	if err := os.Symlink("absent.json", filepath.Join(dangling, "package.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dangling, "go.mod"), []byte("module example.test/m\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	layout, err = selectInputLayout(dangling, "", "")
+	if err != nil || layout.Toolchain != domain.ProjectToolchainNPM {
+		t.Fatalf("selectInputLayout(dangling package.json beside go.mod) = %+v, %v; want npm", layout, err)
+	}
+}
+
+func TestBuildContextWritesAnExecutablePreparationHelper(t *testing.T) {
+	t.Parallel()
+	source := t.TempDir()
+	if err := writeNPMFixture(source); err != nil {
+		t.Fatal(err)
+	}
+	contextDir := filepath.Join(t.TempDir(), "context")
+	if _, err := createBuildContext(contextDir, source, validRequest(), "sha256:recipe"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(contextDir, "prepare"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o100 == 0 {
+		t.Fatalf("preparation helper mode = %v, want owner-executable", info.Mode().Perm())
+	}
+}
+
+func TestBuildNamesItsScratchDirectoryWithTheSweptPrefix(t *testing.T) {
+	t.Parallel()
+	tempDir := t.TempDir()
+	var scratchDirs []string
+	source := &fakeSource{fixture: func(destination string) error {
+		scratchDirs = append(scratchDirs, filepath.Dir(destination))
+		return writeNPMFixture(destination)
+	}}
+	if _, err := newBuilder(source, newFakeBackend(), tempDir).Build(t.Context(), validRequest()); err != nil {
+		t.Fatal(err)
+	}
+	if len(scratchDirs) == 0 {
+		t.Fatal("Build materialized no workspace")
+	}
+	for _, dir := range scratchDirs {
+		if filepath.Dir(dir) != tempDir || !strings.HasPrefix(filepath.Base(dir), ScratchDirPrefix) {
+			t.Fatalf("workspace parent = %q, want a %q directory under %q", dir, ScratchDirPrefix, tempDir)
+		}
+	}
+}

@@ -306,3 +306,97 @@ func TestCodexReenrollmentReconstructionRejectsUnknownAndTrailingBody(t *testing
 		})
 	}
 }
+
+func TestCodexReenrollmentMarkerOccurrenceAuthenticatesTheMarkerShape(t *testing.T) {
+	t.Parallel()
+	id := domain.AuthIdentityID("codex-primary")
+	marker, err := NewCodexReenrollmentMarker(id, 2, "project-1", 1, domain.StatusOpen, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if occurrence, err := CodexReenrollmentMarkerOccurrence(marker, id); err != nil || occurrence != 2 {
+		t.Fatalf("canonical marker = %d, %v; want 2", occurrence, err)
+	}
+	unrelated := marker
+	unrelated.ID = "system-health-unrelated"
+	if occurrence, err := CodexReenrollmentMarkerOccurrence(unrelated, id); err != nil || occurrence != 0 {
+		t.Fatalf("unrelated item = %d, %v; want 0", occurrence, err)
+	}
+	padded := marker
+	padded.ID = domain.ItemID(CodexReenrollmentMarkerPrefix(id) + "02")
+	if _, err := CodexReenrollmentMarkerOccurrence(padded, id); !errors.Is(err, domain.ErrCodexReenrollmentMarkerMismatch) {
+		t.Fatalf("non-canonical occurrence = %v, want marker mismatch", err)
+	}
+	diverged := marker
+	diverged.Reason = "a different reason"
+	if _, err := CodexReenrollmentMarkerOccurrence(diverged, id); !errors.Is(err, domain.ErrCodexReenrollmentMarkerMismatch) {
+		t.Fatalf("diverged marker = %v, want marker mismatch", err)
+	}
+}
+
+func TestCodexReenrollmentColumnsCrossCheckedAgainstBody(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := openTemplateStoreAt(t, t.TempDir()+"/freeside.db", Options{})
+	at := time.Date(2026, 8, 11, 1, 2, 3, 0, time.UTC)
+	identity := domain.AuthIdentity{
+		ID: "codex-primary", Provider: domain.AuthProviderOpenAI, AuthStoreMutationLease: true,
+		Interim: domain.InterimClientFacts{AuthStoreVolume: "codex-auth", RefreshStrategy: domain.RefreshOnDemand},
+	}
+	marker, err := NewCodexReenrollmentMarker(identity.ID, 1, "project-1", 1, domain.StatusOpen, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Write(ctx, func(tx *WriteTx) error {
+		if err := tx.RecordAuthIdentity(ctx, identity, at); err != nil {
+			return err
+		}
+		return tx.PutAttentionItem(ctx, marker)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var rec CodexReenrollmentJournal
+	if err := st.WriteInternal(ctx, func(tx *InternalTx) error {
+		var err error
+		rec, _, err = tx.BeginCodexReenrollmentJournal(ctx, identity.ID, marker.ID, "enroll-1", at, at.Add(time.Minute))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.ExecContext(ctx,
+		`UPDATE codex_reenrollment_operations SET holder = ? WHERE auth_identity_id = ? AND lease_fence = ?`,
+		"enroll-other", identity.ID, rec.LeaseFence); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Read(ctx, func(tx *ReadTx) error {
+		if _, err := tx.GetCodexReenrollmentJournal(ctx, identity.ID, rec.LeaseFence); !errors.Is(err, errRowInconsistent) {
+			t.Fatalf("get with tampered holder = %v, want row inconsistent", err)
+		}
+		if _, _, err := tx.LatestCodexReenrollmentJournal(ctx, identity.ID); !errors.Is(err, errRowInconsistent) {
+			t.Fatalf("latest with tampered holder = %v, want row inconsistent", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFailedCodexReenrollmentYieldsNoRecoveryBinding(t *testing.T) {
+	t.Parallel()
+	completedAt := time.Date(2026, 8, 11, 1, 2, 4, 0, time.UTC)
+	class := CodexReenrollmentVerificationFailed
+	journal := CodexReenrollmentJournal{
+		AuthIdentityID: "codex-primary", LeaseFence: 1,
+		MarkerItemID: "marker-1", Holder: "enroll-1",
+		OpenedAt: completedAt.Add(-time.Second),
+		Terminal: &CodexReenrollmentTerminal{
+			Outcome: CodexReenrollmentFailed, FailureClass: &class, CompletedAt: completedAt,
+		},
+	}
+	if err := journal.Validate(); err != nil {
+		t.Fatalf("failed journal invalid: %v", err)
+	}
+	if _, err := journal.RecoveryBinding(); !errors.Is(err, ErrCodexReenrollmentNotVerified) {
+		t.Fatalf("failed recovery binding = %v, want not verified", err)
+	}
+}

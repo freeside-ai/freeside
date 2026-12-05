@@ -325,3 +325,107 @@ func restoreCheckpoint(t *testing.T, src, dst *Store) {
 		t.Fatalf("restore: %v", err)
 	}
 }
+
+func TestRestoreRefusesATableNameThatIsNotAPlainIdentifier(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := openTemplateStoreAt(t, filepath.Join(t.TempDir(), "store.db"), Options{})
+	if _, err := st.db.ExecContext(ctx, `CREATE TABLE "odd name" (id INTEGER PRIMARY KEY)`); err != nil {
+		t.Fatalf("create oddly named table: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "checkpoint.db")
+	if err := st.Checkpoint(ctx, path); err != nil {
+		t.Fatalf("checkpoint: %v", err)
+	}
+	if _, err := st.Restore(ctx, path); err == nil || !strings.Contains(err.Error(), "unexpected name") {
+		t.Fatalf("Restore = %v, want the oddly named table refused", err)
+	}
+}
+
+func TestRestoreLateCopyTriggersReadNoOtherLateTable(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := openTemplateStoreAt(t, filepath.Join(t.TempDir(), "store.db"), Options{})
+	for name, handling := range insertTriggerRestoreHandling {
+		if handling != "late-copy" {
+			continue
+		}
+		var table, definition string
+		if err := st.db.QueryRowContext(ctx,
+			`SELECT tbl_name, sql FROM sqlite_master WHERE type = 'trigger' AND name = ?`, name,
+		).Scan(&table, &definition); err != nil {
+			t.Fatalf("read trigger %s: %v", name, err)
+		}
+		for _, late := range restoreLateCopyTables {
+			if late == table {
+				continue
+			}
+			if regexp.MustCompile(`\b` + late + `\b`).MatchString(definition) {
+				t.Errorf("late-copy trigger %s on %s reads late-copy table %s, so one late group no longer suffices",
+					name, table, late)
+			}
+		}
+	}
+}
+
+func driftTrigger(t *testing.T, st *Store, name string) {
+	t.Helper()
+	ctx := context.Background()
+	var definition string
+	if err := st.db.QueryRowContext(ctx,
+		`SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?`, name,
+	).Scan(&definition); err != nil {
+		t.Fatalf("read trigger %s: %v", name, err)
+	}
+	drifted := strings.Replace(definition, "BEGIN", "BEGIN\n   ", 1)
+	if drifted == definition {
+		t.Fatalf("trigger %s has no BEGIN to drift", name)
+	}
+	if _, err := st.db.ExecContext(ctx, `DROP TRIGGER "`+name+`"`); err != nil {
+		t.Fatalf("drop trigger %s: %v", name, err)
+	}
+	if _, err := st.db.ExecContext(ctx, drifted); err != nil {
+		t.Fatalf("recreate drifted trigger %s: %v", name, err)
+	}
+}
+
+func TestRestoreRefusesADriftedSuspendedTrigger(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{outboxPublicationInsertTrigger, usageObservationsDeleteTrigger} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			st := openTemplateStoreAt(t, filepath.Join(t.TempDir(), "store.db"), Options{})
+			path := filepath.Join(t.TempDir(), "checkpoint.db")
+			if err := st.Checkpoint(ctx, path); err != nil {
+				t.Fatalf("checkpoint: %v", err)
+			}
+			driftTrigger(t, st, name)
+			if _, err := st.Restore(ctx, path); err == nil || !strings.Contains(err.Error(), "not canonical") {
+				t.Fatalf("Restore = %v, want the drifted trigger refused", err)
+			}
+		})
+	}
+}
+
+func TestRestoreReinstatesEverySuspendedTriggerCanonically(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := openTemplateStoreAt(t, filepath.Join(t.TempDir(), "store.db"), Options{})
+	restoreCheckpoint(t, st, st)
+	want := map[string]string{outboxPublicationInsertTrigger: canonicalOutboxPublicationInsertTriggerSQL}
+	for _, guard := range appendOnlyDeleteGuards {
+		want[guard.name] = guard.canonicalSQL
+	}
+	for name, canonical := range want {
+		var definition string
+		if err := st.db.QueryRowContext(ctx,
+			`SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?`, name,
+		).Scan(&definition); err != nil {
+			t.Fatalf("read trigger %s after restore: %v", name, err)
+		}
+		if definition != canonical {
+			t.Fatalf("trigger %s after restore = %q, want the canonical definition", name, definition)
+		}
+	}
+}
