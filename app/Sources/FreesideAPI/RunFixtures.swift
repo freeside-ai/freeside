@@ -705,15 +705,9 @@ public enum RunFixtures {
     public static func reviewEvidence(
         runID: String, round: Components.Schemas.RunReviewRound
     ) -> Components.Schemas.ReviewEvidence {
-        let findings = round.findings_count == 3
-        let result =
-            findings
-            ? #"{"findings":[{"severity":"P1","location":{"path":"Sources/Cache.swift","start_line":42,"end_line":45},"explanation":"A failed write clears the last saved value. Keep the previous value until `save(_:)` returns."},{"severity":"P2","location":{"path":"Tests/CacheTests.swift","start_line":18,"end_line":22},"explanation":"Cover the failed-write path so a later change cannot silently lose the saved value."},{"severity":"P3","location":{"path":"README.md","whole_file":true},"explanation":"Document whether a failed refresh keeps the last saved value."}]}"#
-            : #"{"findings":[]}"#
-        let message =
-            findings
-            ? "I inspected the candidate diff and the cache tests. I found a data-loss path and two related gaps. I did not run the tests."
-            : "I inspected the candidate diff and traced the cache read and write paths. I found no actionable defects. I did not run the tests; this review does not replace verification."
+        if round.provider == "google" { return antigravityReviewEvidence(runID: runID, round: round) }
+        let result = reviewFindingsDocument(round)
+        let message = reviewMessage(round)
         let activity = """
             freeside-review-access-v1 base=\(round.base_sha) head=\(round.head_sha) cwd=/workspace
             reviewer startup: using the configured model
@@ -730,14 +724,64 @@ public enum RunFixtures {
             {"type":"turn.started"}
             {"type":"turn.failed","error":{"message":"The reviewer could not inspect the bound diff."}}
             """
-        return .init(
+        return retainedReviewEvidence(
+            runID: runID, round: round, events: round.state == .failed ? diagnostics : activity,
+            result: round.state == .failed ? "" : result)
+    }
+
+    private static func antigravityReviewEvidence(
+        runID: String, round: Components.Schemas.RunReviewRound
+    ) -> Components.Schemas.ReviewEvidence {
+        let message = reviewMessage(round)
+        let resultLine =
+            #"{"event":"result","result":{"status":"SUCCESS","response":"\#(message)","structured_output":\#(reviewFindingsDocument(round)),"usage":{"input_tokens":18240,"output_tokens":412,"thinking_tokens":1630,"cache_read_tokens":9600,"total_tokens":20282},"num_turns":3,"duration_seconds":74}}"#
+        let activity = """
+            {"event":"init","conversation_id":"fixture-agy","init":{"model":"gemini-3-pro","cwd":"/workspace/project","tools":["run_command"],"permission_mode":"request-review"}}
+            {"event":"step_update","step_update":{"step_index":0,"step_type":"user_input","state":"DONE"}}
+            {"event":"step_update","step_update":{"step_index":1,"step_type":"agent_response","state":"DONE","usage":{"input_tokens":6120,"output_tokens":48,"total_tokens":6168}}}
+            {"event":"step_update","step_update":{"step_index":2,"step_type":"tool","state":"ACTIVE","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":"git diff --stat BASE HEAD"}}}}
+            {"event":"step_update","step_update":{"step_index":2,"step_type":"tool","state":"DONE","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":"git diff --stat BASE HEAD"},"output":"Sources/Cache.swift | 12 ++++++------\\nTests/CacheTests.swift | 4 ++--"}}}
+            {"event":"step_update","step_update":{"step_index":3,"step_type":"agent_response","state":"DONE","text_delta":"\(message)"}}
+            {"event":"step_update","step_update":{"step_index":4,"step_type":"finish","state":"DONE"}}
+            agy: telemetry is off for this session
+            \(resultLine)
+            """
+        let failedResultLine =
+            #"{"event":"result","result":{"status":"SUCCESS","response":"A command the review settings deny was not run.","structured_output":null,"usage":{"input_tokens":5310,"output_tokens":22,"total_tokens":5332},"num_turns":1,"duration_seconds":12}}"#
+        let failed = """
+            {"event":"init","conversation_id":"fixture-agy","init":{"model":"gemini-3-pro","cwd":"/workspace/project","tools":["run_command"],"permission_mode":"request-review"}}
+            {"event":"step_update","step_update":{"step_index":0,"step_type":"user_input","state":"DONE"}}
+            {"event":"step_update","step_update":{"step_index":1,"step_type":"finish","state":"ERROR"}}
+            {"event":"step_update","step_update":{"step_index":2,"step_type":"to
+            agy: command auto-denied by settings: git diff --stat BASE HEAD
+            \(failedResultLine)
+            """
+        return retainedReviewEvidence(
+            runID: runID, round: round, events: round.state == .failed ? failed : activity,
+            result: round.state == .failed ? failedResultLine : resultLine)
+    }
+
+    private static func reviewFindingsDocument(_ round: Components.Schemas.RunReviewRound) -> String {
+        round.findings_count == 3
+            ? #"{"findings":[{"severity":"P1","location":{"path":"Sources/Cache.swift","start_line":42,"end_line":45},"explanation":"A failed write clears the last saved value. Keep the previous value until `save(_:)` returns."},{"severity":"P2","location":{"path":"Tests/CacheTests.swift","start_line":18,"end_line":22},"explanation":"Cover the failed-write path so a later change cannot silently lose the saved value."},{"severity":"P3","location":{"path":"README.md","whole_file":true},"explanation":"Document whether a failed refresh keeps the last saved value."}]}"#
+            : #"{"findings":[]}"#
+    }
+
+    private static func reviewMessage(_ round: Components.Schemas.RunReviewRound) -> String {
+        round.findings_count == 3
+            ? "I inspected the candidate diff and the cache tests. I found a data-loss path and two related gaps. I did not run the tests."
+            : "I inspected the candidate diff and traced the cache read and write paths. I found no actionable defects. I did not run the tests; this review does not replace verification."
+    }
+
+    private static func retainedReviewEvidence(
+        runID: String, round: Components.Schemas.RunReviewRound, events: String, result: String
+    ) -> Components.Schemas.ReviewEvidence {
+        .init(
             source: round.source, run_id: runID, round: round.round, invocation_id: round.invocation_id,
             content_kind: .reviewer_output, head_binding: .head_bound, source_head_sha: round.head_sha,
             sensitivity_class: .sensitive, publish_eligible: false, availability: round.evidence.availability,
-            events: round.evidence.availability == .available
-                ? .init((round.state == .failed ? diagnostics : activity).utf8) : nil,
-            result: round.evidence.availability == .available
-                ? .init((round.state == .failed ? "" : result).utf8) : nil,
+            events: round.evidence.availability == .available ? .init(events.utf8) : nil,
+            result: round.evidence.availability == .available ? .init(result.utf8) : nil,
             exit_status: round.evidence.availability == .available ? 0 : nil)
     }
 
