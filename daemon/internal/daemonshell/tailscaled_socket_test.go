@@ -172,6 +172,23 @@ func TestSocketOwnedByRefusesASocketTheAccountOwns(t *testing.T) {
 	}
 }
 
+func TestSocketOwnedByRefusesALinkToASocket(t *testing.T) {
+	t.Parallel()
+	socket := shortSocketPath(t)
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	link := filepath.Join(filepath.Dir(socket), "link")
+	if err := os.Symlink(socket, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := socketOwnedBy(link, ownUID(t)); err == nil || !strings.Contains(err.Error(), "not a socket") {
+		t.Fatalf("socketOwnedBy(link to a socket) = %v; want a refusal", err)
+	}
+}
+
 func TestReadTailscaledIPsWithoutASocket(t *testing.T) {
 	t.Parallel()
 	_, err := readTailscaledIPs(context.Background(), filepath.Join(t.TempDir(), "missing"), 0)
