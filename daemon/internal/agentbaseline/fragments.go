@@ -7,8 +7,9 @@ import "github.com/freeside-ai/freeside/daemon/internal/domain"
 // Containerfiles, so an image bump that forgets the adapter fails there: a
 // new harness build is a new adapter digest with no conformance record.
 const (
-	ClaudeCodeHarnessBuild = "claude-code 2.1.319"
-	CodexHarnessBuild      = "codex-cli 0.162.1"
+	ClaudeCodeHarnessBuild  = "claude-code 2.1.319"
+	CodexHarnessBuild       = "codex-cli 0.162.1"
+	AntigravityHarnessBuild = "agy 1.5.22"
 )
 
 // ClaudeCallHarnessBuild is the Claude CLI build the judgment call launch was
@@ -29,11 +30,12 @@ const ClaudeCallHarnessBuild = "claude-code 2.1.267"
 // reason: v1 sends no effort, and v2 sends each effort the codex_cli table
 // can.
 const (
-	ClaudeWardAdapterBuild    = "claude_code_ward_v1"
-	ClaudeCallAdapterBuild    = "claude_code_call_v2"
-	ClaudeCallAdapterV1Build  = "claude_code_call_v1"
-	CodexReviewAdapterBuild   = "codex_review_v2"
-	CodexReviewAdapterV1Build = "codex_review_v1"
+	ClaudeWardAdapterBuild        = "claude_code_ward_v1"
+	ClaudeCallAdapterBuild        = "claude_code_call_v2"
+	ClaudeCallAdapterV1Build      = "claude_code_call_v1"
+	CodexReviewAdapterBuild       = "codex_review_v2"
+	CodexReviewAdapterV1Build     = "codex_review_v1"
+	AntigravityReviewAdapterBuild = "antigravity_review_v1"
 )
 
 // Tree names of the baseline adapters. Names enter no digest.
@@ -148,6 +150,20 @@ func codexReviewAdapter(build string, sendable []domain.EffortLevel) (domain.Ada
 	})
 }
 
+func AntigravityReviewAdapter() (domain.AdapterFragment, error) {
+	return sealAdapter(domain.AdapterFragment{
+		EncodingVersion: domain.AgentFragmentEncodingVersion,
+		AdapterBuild:    AntigravityReviewAdapterBuild, HarnessBuild: AntigravityHarnessBuild,
+		ClientKind: domain.HarnessClientAntigravityCLI, Vendor: domain.AgentVendorAntigravity,
+		LaunchCapabilities: domain.NewLaunchCapabilitySet(
+			domain.LaunchCapReadTools, domain.LaunchCapInstructionDelivery,
+			domain.LaunchCapStructuredOutput, domain.LaunchCapContextSeverance,
+			domain.LaunchCapRouteStoreContract,
+		),
+		SendableEfforts: domain.AntigravityCLISendableEfforts(),
+	})
+}
+
 func sealAdapter(adapter domain.AdapterFragment) (domain.AdapterFragment, error) {
 	digest, err := adapter.ComputeDigest()
 	if err != nil {
@@ -172,5 +188,9 @@ func Adapters() ([]domain.AdapterFragment, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []domain.AdapterFragment{claude, codex, codexV1}, nil
+	antigravity, err := AntigravityReviewAdapter()
+	if err != nil {
+		return nil, err
+	}
+	return []domain.AdapterFragment{claude, codex, codexV1, antigravity}, nil
 }

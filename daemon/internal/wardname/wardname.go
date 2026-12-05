@@ -60,6 +60,7 @@ const (
 	InputsObs    = "inputs-obs"
 	Codex        = "codex"
 	Claude       = "claude"
+	Agy          = "agy"
 
 	Agents = "agents"
 	Snap   = "snap"
@@ -188,7 +189,7 @@ func RigShapes() []Shape {
 			Prefix: ReviewPrefix, RunID: reviewRunID,
 			Containers: []string{
 				WorkspaceObs, AgentsInit, AgentsObs,
-				SnapInit, SnapObs, InputsInit, InputsObs, Codex, Claude,
+				SnapInit, SnapObs, InputsInit, InputsObs, Codex, Claude, Agy,
 			},
 			Volumes:  []string{Agents, Snap, Inputs},
 			Networks: []string{Egress},

@@ -282,7 +282,9 @@ func NewCodexReviewSource(cfg CodexReviewSourceConfig) (*CodexReviewSource, erro
 	}
 	if cfg.Journal == nil || cfg.Review.Journal != cfg.Journal ||
 		cfg.Review.VolumeLifecycleLeaser == nil || cfg.WorkspaceSizeMB <= 0 ||
-		cfg.AuthIdentityID == "" || cfg.AuthSnapshot == "" || cfg.InstructionArtifacts == nil ||
+		cfg.AuthIdentityID == "" ||
+		(cfg.AuthSnapshot == "") != (cfg.provider.credentialDelivery() == deliverCLIHeldHome) ||
+		cfg.InstructionArtifacts == nil ||
 		!contentaddr.Valid(string(cfg.ConfigurationDigest)) || cfg.CostOwner == "" {
 		return nil, errors.New("codex review source: incomplete configuration")
 	}
@@ -344,6 +346,7 @@ type reviewLaunch struct {
 	identity   domain.AuthIdentityID
 	snapshot   string
 	credential *ReviewCredential
+	home       *ReviewHome
 }
 
 // requestLaunch derives a request's launch from its admission snapshot, so a
@@ -357,6 +360,18 @@ func (s *CodexReviewSource) requestLaunch(ctx context.Context, req exec.ReviewRe
 	admission := req.Admission
 	launch.review.Model = admission.AgentBinding.RouteModelID
 	launch.review.ReasoningEffort = admission.AgentBinding.NativeEffort
+	if s.reviewProvider().credentialDelivery() == deliverCLIHeldHome {
+		home := ReviewHome{
+			EnrollmentID: admission.AgentBinding.EnrollmentID,
+			Generation:   admission.AgentBinding.EnrollmentGeneration,
+			Volume:       admission.AgentBinding.AuthStoreVolume,
+		}
+		if err := home.validate(); err != nil {
+			return reviewLaunch{}, fmt.Errorf("the admission names no CLI-held home: %w", err)
+		}
+		launch.identity, launch.snapshot, launch.home = admission.AuthIdentityID, "", &home
+		return launch, nil
+	}
 	if admission.AuthIdentityID == s.cfg.AuthIdentityID {
 		return launch, nil
 	}
@@ -437,11 +452,18 @@ func (s *CodexReviewSource) startRequestedReview(
 	candidate := domain.BaseRevision{
 		Repo: req.Repo, RepositoryID: req.RepositoryID, BaseRef: req.BaseRef, BaseSHA: req.HeadSHA,
 	}
+	var removedPaths []string
+	if s.reviewProvider().stripsRepositoryConfig() {
+		removedPaths, err = antigravityReviewRemovalSet(ctx, req.Workspace, req.HeadSHA)
+		if err != nil {
+			return &exec.ReviewSourceFailure{Class: removalSetFailureClass(err), Err: err}
+		}
+	}
 	workspace, err := s.cfg.Journal.GetCodexReviewWorkspaceBinding(ctx, string(id))
 	if errors.Is(err, ErrCodexReviewWorkspaceNotFound) ||
 		(err == nil && workspace.CreationFingerprint == "") {
-		workspace, err = s.cfg.Lifecycle.PrepareCodexReviewWorkspace(
-			ctx, s.cfg.Journal, string(id), req.Workspace, candidate, s.cfg.WorkspaceSizeMB,
+		workspace, err = s.cfg.Lifecycle.prepareReviewWorkspace(
+			ctx, s.cfg.Journal, string(id), req.Workspace, candidate, s.cfg.WorkspaceSizeMB, removedPaths,
 		)
 	}
 	if err != nil {
@@ -475,10 +497,10 @@ func (s *CodexReviewSource) startRequestedReview(
 		ExpectedHead: req.HeadSHA, ExpectedBase: expectedBase,
 		Prompt:   s.reviewProvider().reviewPrompt(req),
 		Boundary: CodexReviewFreshStart, AuthMode: s.cfg.AuthMode,
-		AuthIdentityID: run.identity, AuthSnapshot: run.snapshot, Credential: run.credential,
+		AuthIdentityID: run.identity, AuthSnapshot: run.snapshot, Credential: run.credential, Home: run.home,
 		Instructions: instructions, InstructionFile: instructionFile,
 		InstructionBinding: req.Instructions, ConfigurationDigest: s.cfg.ConfigurationDigest,
-		Inputs: codexReviewLaunchInputs(req.Inputs),
+		Inputs: codexReviewLaunchInputs(req.Inputs), RemovedPaths: removedPaths,
 	})
 	if err != nil {
 		if classifyCodexLaunchFailure(err) == domain.ReviewFailureTransient {
@@ -1010,7 +1032,7 @@ func (s *CodexReviewSource) Inspect(
 			// failed.
 			class, failure = domain.ReviewFailureConfiguration,
 				fmt.Sprintf("review failed at its container memory limit: %v", err)
-			if reported, message := classifyReviewTerminalFailure(s.reviewProvider(), collection.Events); reported != domain.ReviewFailureTransient {
+			if reported, message := classifyReviewTerminalFailure(s.reviewProvider(), collection.Result, collection.Events); reported != domain.ReviewFailureTransient {
 				class, failure = reported, fmt.Sprintf("%s (the review container was also killed at its memory limit: %v)", message, err)
 			}
 		}
@@ -1162,7 +1184,7 @@ func (s *CodexReviewSource) normalizeCollection(
 	isCodex := provider.sourceLabel() == (codexReviewProvider{}).sourceLabel()
 	_, terminalFailed := codexTerminalFailure(collection.Events)
 	if collection.ExitStatus != 0 || isCodex && terminalFailed {
-		class, terminalMessage := classifyReviewTerminalFailure(provider, collection.Events)
+		class, terminalMessage := classifyReviewTerminalFailure(provider, collection.Result, collection.Events)
 		if isCodex {
 			class, terminalMessage = classifyCodexTerminalFailure(collection.Events, collection.ExitStatus)
 		}
@@ -1203,11 +1225,15 @@ func (s *CodexReviewSource) normalizeCollection(
 			Explanation string `json:"explanation"`
 		} `json:"findings"`
 	}
-	if err := RejectDuplicateJSONKeys(collection.Result); err != nil {
+	document, documentFailure := provider.reviewFindingsDocument(collection.Result, collection.Events)
+	if documentFailure != nil {
+		return failure(documentFailure.class, documentFailure.message)
+	}
+	if err := RejectDuplicateJSONKeys(document); err != nil {
 		return contradiction("Codex review returned malformed structured output")
 	}
 	if err := strictjson.Decode(
-		collection.Result, &raw, strictjson.TolerateInvalidUTF8, strictjson.NoLimit,
+		document, &raw, strictjson.TolerateInvalidUTF8, strictjson.NoLimit,
 	); err != nil {
 		if errors.Is(err, strictjson.ErrTrailingData) {
 			return contradiction("Codex review returned trailing structured output")
@@ -1362,7 +1388,7 @@ func newCodexReviewConfigurationEnvelope(
 ) (codexReviewConfigurationEnvelope, error) {
 	if cfg.WorkspaceTarget == "" || !digestPinnedImagePattern.MatchString(cfg.ApprovedImage) ||
 		!digestPinnedImagePattern.MatchString(cfg.ObserverImage) || cfg.Model == "" ||
-		cfg.ReasoningEffort == "" || len(cfg.ProviderEndpoints) == 0 ||
+		(cfg.ReasoningEffort == "" && provider.requiresReasoningEffort()) || len(cfg.ProviderEndpoints) == 0 ||
 		workspaceSizeMB <= 0 || !authMode.valid() || !provider.acceptsAuthMode(authMode) ||
 		authIdentityID == "" || costOwner == "" {
 		return codexReviewConfigurationEnvelope{}, ErrInvalidCodexReviewSpec
@@ -1883,13 +1909,13 @@ func classifyCodexTerminalFailure(events []byte, exitStatus int) (domain.ReviewF
 	if line, ok := codexUnfinishedTurnRejection(events); ok && exitStatus != 0 {
 		return domain.ReviewFailureConfiguration, line
 	}
-	return classifyReviewTerminalFailure(codexReviewProvider{}, events)
+	return classifyReviewTerminalFailure(codexReviewProvider{}, nil, events)
 }
 
 func classifyReviewTerminalFailure(
-	provider reviewProvider, events []byte,
+	provider reviewProvider, result, events []byte,
 ) (domain.ReviewFailureClass, string) {
-	message := provider.terminalFailureMessage(events)
+	message := provider.terminalFailureMessage(result, events)
 	text := strings.ToLower(message)
 	switch {
 	case codexRefreshAttemptFailure([]byte(message)):

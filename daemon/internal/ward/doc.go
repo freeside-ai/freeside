@@ -345,11 +345,17 @@
 //     credential strategy
 //   - cli_held_review.go the CLI-held credential strategy: the home gate,
 //     the read hold a launch takes, and the checks it runs under it
+//   - antigravity_review.go the Antigravity review provider: the agy -p
+//     command and its settings, and the result line a review's findings
+//     come from
+//   - antigravity_review_tree.go the paths an Antigravity review removes
+//     from its workspace, derived from the reviewed commit's git objects
 //   - codex_review.go, codex_review_lifecycle.go, codex_review_lifecycle_owner.go
 //     the review topology request and its refusals, the durable launch
 //     journal and intent states, and CodexReviewLifecycle, the runtime owner
 //   - codex_review_workspace.go the candidate checkout snapshot into a
-//     ward-owned volume, its HEAD and tree proof, and its cleanup
+//     ward-owned volume, its HEAD and tree proof, the strip of a removal
+//     set, and its cleanup
 //   - codex_review_inputs.go the task's attachments seeded into a ward-owned
 //     input volume for the reviewer, and its listing proof
 //   - codex_review_access.go the sandboxed probe that the review can read the

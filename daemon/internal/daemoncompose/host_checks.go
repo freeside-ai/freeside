@@ -108,7 +108,10 @@ func checkHost(ctx context.Context, cfg ClaudeDriverConfig, probes hostProbes) e
 			Err: err,
 		}
 	}
-	forbidden := []string{cfg.ReviewAuthSnapshot}
+	var forbidden []string
+	if cfg.ReviewAuthSnapshot != "" {
+		forbidden = append(forbidden, cfg.ReviewAuthSnapshot)
+	}
 	if cfg.ShadowReviewAuthSnapshot != "" {
 		forbidden = append(forbidden, cfg.ShadowReviewAuthSnapshot)
 	}

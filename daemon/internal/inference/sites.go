@@ -191,6 +191,9 @@ func ClassifierSite(budget Budget) Site {
 				{Source: "claude_local", Native: "p1", Normalized: "high"},
 				{Source: "claude_local", Native: "p2", Normalized: "medium"},
 				{Source: "claude_local", Native: "p3", Normalized: "low"},
+				{Source: "antigravity_local", Native: "p1", Normalized: "high"},
+				{Source: "antigravity_local", Native: "p2", Normalized: "medium"},
+				{Source: "antigravity_local", Native: "p3", Normalized: "low"},
 			},
 			UnknownSeverityFallback: "high",
 			NormalizedSeverityCeilings: []SeverityCeiling{

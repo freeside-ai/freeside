@@ -68,11 +68,7 @@ type reviewProvider interface {
 	vendor() domain.AgentVendor
 	// reviewPrompt builds the production review prompt for one request.
 	reviewPrompt(req exec.ReviewRequest) string
-	// terminalFailureMessage extracts the provider's final structured CLI error
-	// message. Unstructured stderr and non-error envelopes are never authority
-	// for failure classification, except the Codex source's 401 fallback for a
-	// turn with no terminal event (classifyCodexTerminalFailure, #2110).
-	terminalFailureMessage(events []byte) string
+	terminalFailureMessage(result, events []byte) string
 	// usageMeasurements extracts numbers-only telemetry from the provider's
 	// authenticated event stream. Providers without trusted telemetry return nil.
 	usageMeasurements(events []byte, observedAt time.Time) []exec.UsageMeasurement
@@ -110,6 +106,14 @@ type reviewProvider interface {
 	// to the lifecycle that will invoke it during launch.
 	newCredentialStrategy(lc *CodexReviewLifecycle) credentialStrategy
 	credentialDelivery() reviewCredentialDelivery
+	requiresReasoningEffort() bool
+	stripsRepositoryConfig() bool
+	reviewFindingsDocument(result, events []byte) ([]byte, *reviewDocumentFailure)
+}
+
+type reviewDocumentFailure struct {
+	class   domain.ReviewFailureClass
+	message string
 }
 
 type reviewCredentialDelivery string
@@ -156,7 +160,7 @@ type reviewAuthLease interface {
 // result's provider label against this set. Adding a provider registers it in
 // one place.
 func allReviewProviders() []reviewProvider {
-	return []reviewProvider{codexReviewProvider{}, claudeReviewProvider{}}
+	return []reviewProvider{codexReviewProvider{}, claudeReviewProvider{}, antigravityReviewProvider{}}
 }
 
 // codexReviewProvider is the first reviewProvider: the OpenAI Codex CLI review
@@ -189,7 +193,7 @@ func (codexReviewProvider) reviewPrompt(req exec.ReviewRequest) string {
 	return codexProductionReviewPrompt(req)
 }
 
-func (codexReviewProvider) terminalFailureMessage(events []byte) string {
+func (codexReviewProvider) terminalFailureMessage(_, events []byte) string {
 	return codexTerminalFailureMessage(events)
 }
 
@@ -228,6 +232,14 @@ func (codexReviewProvider) newCredentialStrategy(lc *CodexReviewLifecycle) crede
 }
 
 func (codexReviewProvider) credentialDelivery() reviewCredentialDelivery { return deliverSnapshot }
+
+func (codexReviewProvider) requiresReasoningEffort() bool { return true }
+
+func (codexReviewProvider) stripsRepositoryConfig() bool { return false }
+
+func (codexReviewProvider) reviewFindingsDocument(result, _ []byte) ([]byte, *reviewDocumentFailure) {
+	return result, nil
+}
 
 // codexCredentialStrategy delivers Codex credentials: subscription mode holds
 // the OAuth host-refresh lease across start, api-key mode holds none. It is a
@@ -314,7 +326,10 @@ func LookupRoutedReviewProvider(client domain.HarnessClientKind) (RoutedReviewPr
 			provider: claudeReviewProvider{},
 		}, true
 	case domain.HarnessClientAntigravityCLI:
-		// No Antigravity provider has passed the review source contract.
+		return RoutedReviewProvider{
+			HarnessClient: client, Vendor: domain.AgentVendorAntigravity, CLI: "agy",
+			provider: antigravityReviewProvider{},
+		}, true
 	}
 	return RoutedReviewProvider{}, false
 }

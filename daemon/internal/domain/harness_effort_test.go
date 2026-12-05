@@ -45,9 +45,7 @@ func TestTranslateEffortClaudeCode(t *testing.T) {
 	}
 }
 
-// Codex has no max: max is sent as xhigh, its highest level, and the
-// translation is a clamp.
-func TestTranslateEffortCodexCLI(t *testing.T) {
+func TestTranslateEffortClampsMaxToXHighForCodexAndAntigravity(t *testing.T) {
 	want := map[domain.EffortLevel]string{
 		domain.EffortHarnessDefault: "",
 		domain.EffortLow:            "low",
@@ -55,30 +53,39 @@ func TestTranslateEffortCodexCLI(t *testing.T) {
 		domain.EffortHigh:           "high",
 		domain.EffortMax:            "xhigh",
 	}
-	for _, effort := range domain.AllEffortLevels {
-		t.Run(string(effort), func(t *testing.T) {
-			native, ok := want[effort]
-			if !ok {
-				t.Fatalf("no expected native value for %q: extend this table with the translation", effort)
-			}
-			got, err := domain.TranslateEffort(domain.HarnessClientCodexCLI, effort)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got.Requested != effort || got.Native != native {
-				t.Fatalf("TranslateEffort(%q) = %+v, want native %q", effort, got, native)
-			}
-			if clamped := effort == domain.EffortMax; got.Clamped() != clamped {
-				t.Fatalf("TranslateEffort(%q) clamped = %t, want %t", effort, got.Clamped(), clamped)
-			}
-		})
+	clients := []struct {
+		client   domain.HarnessClientKind
+		sendable func() []domain.EffortLevel
+	}{
+		{domain.HarnessClientCodexCLI, domain.CodexCLISendableEfforts},
+		{domain.HarnessClientAntigravityCLI, domain.AntigravityCLISendableEfforts},
 	}
-	max, err := domain.TranslateEffort(domain.HarnessClientCodexCLI, domain.EffortMax)
-	if err != nil || max.String() != "max → xhigh" {
-		t.Fatalf("max renders as %q, %v", max.String(), err)
-	}
-	if got := domain.CodexCLISendableEfforts(); !slices.Equal(got, domain.AllEffortLevels) {
-		t.Fatalf("CodexCLISendableEfforts() = %v, want every level", got)
+	for _, c := range clients {
+		for _, effort := range domain.AllEffortLevels {
+			t.Run(string(c.client)+"/"+string(effort), func(t *testing.T) {
+				native, ok := want[effort]
+				if !ok {
+					t.Fatalf("no expected native value for %q: extend this table with the translation", effort)
+				}
+				got, err := domain.TranslateEffort(c.client, effort)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got.Requested != effort || got.Native != native {
+					t.Fatalf("TranslateEffort(%q) = %+v, want native %q", effort, got, native)
+				}
+				if clamped := effort == domain.EffortMax; got.Clamped() != clamped {
+					t.Fatalf("TranslateEffort(%q) clamped = %t, want %t", effort, got.Clamped(), clamped)
+				}
+			})
+		}
+		max, err := domain.TranslateEffort(c.client, domain.EffortMax)
+		if err != nil || max.String() != "max → xhigh" {
+			t.Fatalf("%s max renders as %q, %v", c.client, max.String(), err)
+		}
+		if got := c.sendable(); !slices.Equal(got, domain.AllEffortLevels) {
+			t.Fatalf("%s sendable efforts = %v, want every level", c.client, got)
+		}
 	}
 }
 
@@ -91,6 +98,7 @@ func TestTranslateEffortRefusals(t *testing.T) {
 	}{
 		{"codex level outside the table", domain.HarnessClientCodexCLI, "minimal", domain.ErrEffortUntranslatable},
 		{"claude level outside the table", domain.HarnessClientClaudeCode, "xhigh", domain.ErrEffortUntranslatable},
+		{"antigravity level outside the table", domain.HarnessClientAntigravityCLI, "xhigh", domain.ErrEffortUntranslatable},
 		{"unknown client", "pi", domain.EffortHigh, domain.ErrInvalidHarnessClientKind},
 	}
 	for _, tc := range cases {

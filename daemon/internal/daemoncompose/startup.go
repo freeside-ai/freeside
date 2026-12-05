@@ -30,11 +30,8 @@ const (
 	DefaultJanitorRemovalBound = 10
 )
 
-// ReviewAuthModes are the -review-auth-mode values: Codex delivers a
-// subscription or an API key, Claude a setup token. Which of them suits the
-// reviewer is checked against its line's harness (RequireReviewAuthMode).
 var ReviewAuthModes = []ward.CodexAuthMode{
-	ward.CodexAuthSubscription, ward.CodexAuthAPIKey, ward.CodexAuthSetupToken,
+	ward.CodexAuthSubscription, ward.CodexAuthAPIKey, ward.CodexAuthSetupToken, ward.CodexAuthCLIHeld,
 }
 
 func LogEffectiveReviewConfiguration(logger *slog.Logger, digest domain.Digest) {

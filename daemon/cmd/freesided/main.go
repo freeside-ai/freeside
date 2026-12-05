@@ -540,7 +540,7 @@ func main() {
 			reviewAuthMode = ward.CodexAuthMode(review.AuthMode)
 			if !slices.Contains(daemoncompose.ReviewAuthModes, reviewAuthMode) {
 				fmt.Fprintf(os.Stderr,
-					"freesided: -review-auth-mode %q is not subscription, api_key, or setup_token\n", review.AuthMode)
+					"freesided: -review-auth-mode %q is not subscription, api_key, setup_token, or cli_held\n", review.AuthMode)
 				os.Exit(2)
 			}
 		}

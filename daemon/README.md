@@ -4532,10 +4532,11 @@ a separate volume, is not part of, and only the named result files are
 read from it. A probe exports nothing: it reads its call's output from the
 attached streams. A review's snapshot volume holds the instruction file
 alone. Its network
-admits the same three Google hosts the sign-in guest does. Settings
-validation still refuses an Antigravity reviewer, and no daemon path
-launches one, until the provider is composed (#3952); the operator probe
-and the adapter proof take the home once #4042 wires them.
+admits the same three Google hosts the sign-in guest does. The daemon
+composes the Antigravity reviewer when the review's auth mode is
+`cli_held` (below); stored settings can't name that mode yet, since they
+require `review.auth_snapshot` (#4060). The operator probe and the adapter
+proof take the home once #4042 wires them.
 
 - **Sharing rule.** Any number of runs read one home at once. A sign-in,
   the home's only writer, never runs beside them.
@@ -4567,6 +4568,62 @@ and the adapter proof take the home once #4042 wires them.
   mutation lease.
 - **No refresh.** Freeside never refreshes a CLI-held sign-in. When it
   lapses, sign in again with `auth re-enroll`.
+
+**The Antigravity reviewer.** A review the lineup routes to Antigravity
+runs `agy -p` headless in the ward on the CLI-held home above, with review
+auth mode `cli_held` and no `-review-auth-snapshot` (a snapshot under
+`cli_held` refuses). A reviewed repository's hooks and MCP servers run as
+root outside the CLI's sandbox, and no flag or setting stops them, so the
+review removes the CLI's configuration files from its working tree before
+launch. Decision record:
+`devlog/2026-12-04-1454-antigravity-review-provider.md`.
+
+- **Removal set.** A pure function of the reviewed commit, read from git
+  objects, so a resumed round computes the same set: the roots `.agents`,
+  `.agent`, `_agents`, `_agent`, and `.gemini`; every `GEMINI.md` and
+  `AGENTS.md` in the tree; and every path named by a `skills.json` or
+  `plugins.json` directly under one of the first four roots. A registry must
+  be `{"entries":[{"path":...}]}` with no other key, at most 64 entries and
+  64 KiB; a path that is empty, `.`, absolute, unclean, under `..` or
+  `.git`, or holds a control character refuses the round as a
+  configuration failure before any container starts, as does a set over
+  1,024 paths. Git history stays, so the reviewer can still read a change
+  to those files through `git`.
+- **Strip and proof.** After the seeded base is observed, a networkless
+  container of the exporter image, with only the workspace mounted, removes
+  each path. Its exit status is not evidence: the review workspace observer
+  then refuses the launch unless every path in the set is absent and every
+  other tracked file matches the commit. Codex and Claude reviews strip
+  nothing, and a removal set on one refuses.
+- **Launch settings.** `agy -p "$1" --output-format stream-json
+  --json-schema <findings schema> --model <model id> --settings <file>
+  --add-dir <snapshot>`, from the read-only workspace. The settings file
+  allows exactly `command(git)` and denies `write_file`, `read_url`,
+  `execute_url`, `download_url`, and `mcp`. No `agentMode` is set, so model
+  commands run in the CLI's terminal sandbox, and the command sends no
+  effort flag. The instruction snapshot reaches the CLI as a root
+  `GEMINI.md` in the added directory, never in the prompt. Its network
+  admits the three Google hosts, never `play.googleapis.com`.
+- **The null rule.** The result is the last `"type":"result"` line agy
+  prints, taken from its output through a pipe, with its exit status; the
+  events file keeps every line for display and usage, but nothing a run
+  writes there decides the round. The result is the model's answer, so a
+  process the model starts that forges it gains only a failure class. No null answer records "no
+  findings": a status other than `SUCCESS` fails the round with the line's
+  `response` as the failure text, classified as a quota, configuration, or
+  transient failure, and a `SUCCESS` line whose `structured_output` is
+  missing or null fails it as a contradiction, whatever the exit code says
+  (a soft-denied command ends this way). The usage token counts in the
+  events file's last result line become the round's usage, best effort.
+- **What it can't stop.** Web search and subagents run on Google's side
+  under these settings; no permission action names them.
+- **Live suite.** `antigravity_review_live_test.go` observes the six
+  containment cases on the real CLI under `FREESIDE_WARD_LIVE_TEST=1`,
+  with `FREESIDE_WARD_AGY_AGENT_IMAGE`,
+  `FREESIDE_WARD_ANTIGRAVITY_HOME_VOLUME`, and
+  `FREESIDE_WARD_ANTIGRAVITY_MODEL`. It plants a marker beside the token
+  in that home and spends the account's quota, so run it only under the
+  owner's approval for that run.
 
 **Adopt a signed-in home.** `freesided auth adopt` records an Antigravity
 home that already exists, alongside the identities it adopts, when all five

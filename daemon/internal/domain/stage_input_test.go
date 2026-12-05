@@ -171,6 +171,7 @@ func TestVendorInstructionBindingConformance(t *testing.T) {
 	for _, vendor := range []domain.AgentVendor{
 		domain.AgentVendorClaude,
 		domain.AgentVendorCodex,
+		domain.AgentVendorAntigravity,
 	} {
 		if err := domain.ValidateVendorInstructionBinding(
 			vendor, domain.VendorInstructionDeliveryAppendFile,
@@ -188,6 +189,7 @@ func TestVendorInstructionBindingConformance(t *testing.T) {
 		{"missing delivery", domain.AgentVendorCodex, ""},
 		{"replace authority", domain.AgentVendorCodex, "instructions_key"},
 		{"cross-vendor CLI flag", domain.AgentVendorCodex, "append_system_prompt_file"},
+		{"antigravity replace authority", domain.AgentVendorAntigravity, "instructions_key"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := domain.ValidateVendorInstructionBinding(tc.vendor, tc.delivery)

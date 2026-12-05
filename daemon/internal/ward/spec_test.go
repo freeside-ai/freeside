@@ -130,6 +130,10 @@ func TestHandoffSpecValidate(t *testing.T) {
 			s.Agent.VendorInstructions.Vendor = domain.AgentVendorCodex
 			s.Agent.VendorInstructions.Delivery = domain.VendorInstructionDeliveryAppendFile
 		}},
+		{"antigravity instructions on the writer path", func(s *HandoffSpec) {
+			s.Agent.VendorInstructions.Vendor = domain.AgentVendorAntigravity
+			s.Agent.VendorInstructions.Delivery = domain.VendorInstructionDeliveryAppendFile
+		}},
 		{"replace-authority instruction binding", func(s *HandoffSpec) {
 			s.Agent.VendorInstructions.Delivery = "instructions_key"
 		}},
@@ -519,7 +523,7 @@ func TestObserverGitScriptComparesAgainstCommit(t *testing.T) {
 		scratch := t.TempDir()
 		script := "h=\"$(cat " + shellQuote(filepath.Join(checkout, ".git", "HEAD")) + ")\"; " +
 			"d=yes; s=none; w=error; r=error; " +
-			observerGitScript(checkout, filepath.Join(scratch, "git")) +
+			observerGitScript(checkout, filepath.Join(scratch, "git"), false) +
 			"printf '%s\\n%s\\n%s\\n' \"$s\" \"$w\" \"$r\""
 		shell := "sh"
 		if dash, err := osexec.LookPath("dash"); err == nil {

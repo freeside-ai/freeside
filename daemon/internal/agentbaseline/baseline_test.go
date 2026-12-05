@@ -619,6 +619,7 @@ func TestHarnessBuildsMatchTheImagePins(t *testing.T) {
 	for _, tc := range []struct{ image, arg, prefix, build string }{
 		{"agent-claude", "CLAUDE_CODE_VERSION", "claude-code ", agentbaseline.ClaudeCodeHarnessBuild},
 		{"agent-codex", "CODEX_VERSION", "codex-cli ", agentbaseline.CodexHarnessBuild},
+		{"agent-agy", "AGY_VERSION", "agy ", agentbaseline.AntigravityHarnessBuild},
 	} {
 		path := filepath.Join("..", "..", "..", "images", tc.image, "Containerfile")
 		body, err := os.ReadFile(path) //nolint:gosec // G304: fixed repository path
