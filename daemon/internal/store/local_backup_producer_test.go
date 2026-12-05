@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -710,5 +712,220 @@ func assertHealthyLocalBackup(t *testing.T, s *store.Store) {
 	want := healthyBackupHealth()
 	if health != want {
 		t.Fatalf("BackupHealth = %+v, want %+v", health, want)
+	}
+}
+
+func TestLocalBackupRefreshIntervalsLeaveHalfTheirWindowForRecovery(t *testing.T) {
+	t.Parallel()
+	if got := 2 * store.DefaultLocalCheckpointRefreshInterval; got != store.DefaultLocalCheckpointMaxAge {
+		t.Fatalf("checkpoint refresh doubled = %v, want the max age %v",
+			got, store.DefaultLocalCheckpointMaxAge)
+	}
+	if got := 2 * store.DefaultLocalRestoreTestRefreshInterval; got != store.DefaultLocalRestoreTestMaxAge {
+		t.Fatalf("restore-test refresh doubled = %v, want the max age %v",
+			got, store.DefaultLocalRestoreTestMaxAge)
+	}
+}
+
+func TestLocalBackupProducerNamesTheFirstUnreadableRow(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	files, err := store.NewDefaultLocalBackupFiles(dbPath)
+	if err != nil {
+		t.Fatalf("NewDefaultLocalBackupFiles: %v", err)
+	}
+	source, err := files.NewCheckpointHealthSource(backupArtifactSet{}, nil, nil)
+	if err != nil {
+		t.Fatalf("NewCheckpointHealthSource: %v", err)
+	}
+	s := openStoreAt(t, dbPath, store.Options{BackupHealthSource: source})
+	for _, row := range []struct{ key, kind string }{
+		{"first-1", "backup.first-unknown-kind"},
+		{"second-1", "backup.second-unknown-kind"},
+	} {
+		if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+			_, _, err := tx.EnqueueOutbox(ctx, row.key, row.kind, []byte("payload"))
+			return err
+		}); err != nil {
+			t.Fatalf("enqueue %s: %v", row.key, err)
+		}
+	}
+	producer, err := files.NewProducer(s)
+	if err != nil {
+		t.Fatalf("NewProducer: %v", err)
+	}
+	err = producer.Maintain(ctx)
+	if !errors.Is(err, store.ErrBackupClosureIncomplete) {
+		t.Fatalf("Maintain = %v, want ErrBackupClosureIncomplete", err)
+	}
+	if !strings.Contains(err.Error(), "backup.first-unknown-kind") {
+		t.Fatalf("Maintain = %v, want the first unreadable row named", err)
+	}
+	if strings.Contains(err.Error(), "backup.second-unknown-kind") {
+		t.Fatalf("Maintain = %v, want only the first unreadable row named", err)
+	}
+}
+
+func TestLocalBackupProducerTreatsAnUnreconstructableOutboxRowAsAGap(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	payloadDigest := domain.Digest("sha256:durable-task-payload")
+	files, err := store.NewDefaultLocalBackupFiles(dbPath)
+	if err != nil {
+		t.Fatalf("NewDefaultLocalBackupFiles: %v", err)
+	}
+	source, err := files.NewCheckpointHealthSource(backupArtifactSet{payloadDigest: true}, nil,
+		map[string]store.BackupPayloadDigestExtractor{
+			"backup.marker": func(store.QueueEntry) ([]domain.Digest, error) {
+				return []domain.Digest{payloadDigest}, nil
+			},
+		})
+	if err != nil {
+		t.Fatalf("NewCheckpointHealthSource: %v", err)
+	}
+	s := openStoreAt(t, dbPath, store.Options{BackupHealthSource: source})
+	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		_, _, err := tx.EnqueueOutbox(ctx, "marker-1", "backup.marker", []byte("payload"))
+		return err
+	}); err != nil {
+		t.Fatalf("enqueue durable task: %v", err)
+	}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, execErr := db.ExecContext(ctx,
+		`UPDATE outbox SET status = 'status-from-a-newer-daemon' WHERE idempotency_key = 'marker-1'`)
+	if err := errors.Join(execErr, db.Close()); err != nil {
+		t.Fatalf("write a status this binary cannot read: %v", err)
+	}
+	producer, err := files.NewProducer(s)
+	if err != nil {
+		t.Fatalf("NewProducer: %v", err)
+	}
+	err = producer.Maintain(ctx)
+	if !errors.Is(err, store.ErrBackupClosureIncomplete) {
+		t.Fatalf("Maintain = %v, want ErrBackupClosureIncomplete", err)
+	}
+	health, err := s.BackupHealth(ctx)
+	if err != nil {
+		t.Fatalf("BackupHealth with an unreconstructable row: %v", err)
+	}
+	if health.ArtifactClosure != domain.BackupHealthUnhealthy {
+		t.Fatalf("closure = %q, want unhealthy", health.ArtifactClosure)
+	}
+}
+
+func TestLocalBackupProducerRunSurvivesAClosureGapAndStopsOnOtherFailures(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		dbPath := filepath.Join(t.TempDir(), "freeside.db")
+		files, err := store.NewDefaultLocalBackupFiles(dbPath)
+		if err != nil {
+			t.Fatalf("NewDefaultLocalBackupFiles: %v", err)
+		}
+		source, err := files.NewCheckpointHealthSource(backupArtifactSet{}, nil, nil)
+		if err != nil {
+			t.Fatalf("NewCheckpointHealthSource: %v", err)
+		}
+		s := openStoreAt(t, dbPath, store.Options{BackupHealthSource: source})
+		if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+			_, _, err := tx.EnqueueOutbox(
+				ctx, "future-1", "backup.kind-this-binary-lacks", []byte("payload"))
+			return err
+		}); err != nil {
+			t.Fatalf("enqueue durable task: %v", err)
+		}
+		producer, err := files.NewProducer(s)
+		if err != nil {
+			t.Fatalf("NewProducer: %v", err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- producer.Run(ctx) }()
+
+		time.Sleep(3 * store.DefaultLocalBackupPollInterval)
+		synctest.Wait()
+		select {
+		case err := <-done:
+			t.Fatalf("Run returned %v on a closure gap, want it to keep running", err)
+		default:
+		}
+
+		if err := os.Chmod(dbPath+".checkpoints", 0o755); err != nil { //nolint:gosec // deliberately widened adversarial fixture
+			t.Fatalf("widen checkpoint directory: %v", err)
+		}
+		time.Sleep(store.DefaultLocalBackupPollInterval)
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if err == nil || errors.Is(err, store.ErrBackupClosureIncomplete) {
+				t.Fatalf("Run = %v, want the widened directory reported", err)
+			}
+		default:
+			t.Fatal("Run kept running past a failure that is not a closure gap")
+		}
+	})
+}
+
+func TestLocalBackupProducerRunReturnsNilWhenCanceled(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		dbPath := filepath.Join(t.TempDir(), "freeside.db")
+		s := openStoreAt(t, dbPath, store.Options{})
+		files, err := store.NewDefaultLocalBackupFiles(dbPath)
+		if err != nil {
+			t.Fatalf("NewDefaultLocalBackupFiles: %v", err)
+		}
+		producer, err := files.NewProducer(s)
+		if err != nil {
+			t.Fatalf("NewProducer: %v", err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- producer.Run(ctx) }()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		if err := <-done; err != nil {
+			t.Fatalf("Run after cancel = %v, want nil", err)
+		}
+	})
+}
+
+func TestLocalBackupProducerCreatesAnOwnerOnlyCheckpointDirectory(t *testing.T) {
+	t.Parallel()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	blobs, err := signet.NewBlobStore(dbPath + ".blobs")
+	if err != nil {
+		t.Fatalf("NewBlobStore: %v", err)
+	}
+	files, err := store.NewDefaultLocalBackupFiles(dbPath)
+	if err != nil {
+		t.Fatalf("NewDefaultLocalBackupFiles: %v", err)
+	}
+	source, err := files.NewCheckpointHealthSource(blobs, approvedFixtureRecipes(), nil)
+	if err != nil {
+		t.Fatalf("NewCheckpointHealthSource: %v", err)
+	}
+	s := openStoreAt(t, dbPath, store.Options{
+		ApprovedRecipes: approvedFixtureRecipes(), BackupHealthSource: source,
+	})
+	producer, err := files.NewProducer(s)
+	if err != nil {
+		t.Fatalf("NewProducer: %v", err)
+	}
+	if err := producer.Maintain(t.Context()); err != nil {
+		t.Fatalf("Maintain: %v", err)
+	}
+	info, err := os.Stat(dbPath + ".checkpoints")
+	if err != nil {
+		t.Fatalf("stat checkpoint directory: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o700 {
+		t.Fatalf("checkpoint directory mode = %04o, want 0700", got)
 	}
 }

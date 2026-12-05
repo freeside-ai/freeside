@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"bytes"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -87,5 +88,42 @@ func TestCopyDatabaseFileNeverCreatesSource(t *testing.T) {
 	}
 	if _, err := os.Lstat(src); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("source after a refused copy: %v, want it absent", err)
+	}
+}
+
+func TestCopyDatabaseFileRemovesTheCopyItCreatedWhenTheCopyFails(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "live.db")
+	if err := os.WriteFile(src, []byte("not a SQLite database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(dir, "copy.db")
+	if err := store.CopyDatabaseFile(t.Context(), src, dst); err == nil {
+		t.Fatal("CopyDatabaseFile from a file that is not a database succeeded")
+	}
+	if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("copy after a failed VACUUM: %v, want it removed", err)
+	}
+}
+
+func TestReadSchemaVersionIsZeroWithoutAMigrationLedger(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "plain.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, execErr := db.ExecContext(ctx, `CREATE TABLE unrelated (id INTEGER PRIMARY KEY)`)
+	if err := errors.Join(execErr, db.Close()); err != nil {
+		t.Fatalf("create a database with no ledger: %v", err)
+	}
+	version, err := store.ReadSchemaVersion(ctx, path)
+	if err != nil {
+		t.Fatalf("ReadSchemaVersion: %v", err)
+	}
+	if version != 0 {
+		t.Fatalf("schema version = %d, want 0", version)
 	}
 }

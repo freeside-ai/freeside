@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -753,5 +754,85 @@ func TestLocalCheckpointHealthRejectsDivergentClosureRows(t *testing.T) {
 				t.Fatal("BackupHealth accepted a divergent closure row")
 			}
 		})
+	}
+}
+
+func TestEncryptedLocalBackupFilesKeepTheirOwnCopyOfTheKey(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	checkpointPath := filepath.Join(dbPath+".checkpoints", "latest.backup")
+	callerKey := bytes.Repeat([]byte{0x11}, 32)
+	files, err := store.NewEncryptedLocalBackupFiles(checkpointPath, callerKey)
+	if err != nil {
+		t.Fatalf("NewEncryptedLocalBackupFiles: %v", err)
+	}
+	source, err := files.NewCheckpointHealthSource(backupArtifactSet{}, nil, nil)
+	if err != nil {
+		t.Fatalf("NewCheckpointHealthSource: %v", err)
+	}
+	s := openStoreAt(t, dbPath, store.Options{BackupHealthSource: source})
+	clear(callerKey)
+	producer, err := files.NewProducer(s)
+	if err != nil {
+		t.Fatalf("NewProducer: %v", err)
+	}
+	if err := producer.Maintain(ctx); err != nil {
+		t.Fatalf("Maintain: %v", err)
+	}
+
+	original, err := store.NewEncryptedLocalBackupFiles(
+		checkpointPath, bytes.Repeat([]byte{0x11}, 32))
+	if err != nil {
+		t.Fatalf("NewEncryptedLocalBackupFiles with the original key: %v", err)
+	}
+	if _, err := original.NewCheckpointHealthSource(backupArtifactSet{}, nil, nil); err != nil {
+		t.Fatalf("original-key health source: %v", err)
+	}
+	if _, _, err := original.RestoreCheckpoint(ctx, s); err != nil {
+		t.Fatalf("RestoreCheckpoint with the key the files were built from: %v", err)
+	}
+}
+
+func TestLocalCheckpointHealthRefusesClosureForAPlaintextCheckpointWithAnUnreadableRow(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	checkpointPath := filepath.Join(root, "checkpoint.db")
+	source, err := store.NewLocalCheckpointHealthSource(store.LocalCheckpointHealthOptions{
+		CheckpointPath:  checkpointPath,
+		RestoreTestPath: filepath.Join(root, "restore.db"),
+		Artifacts:       backupArtifactSet{},
+	})
+	if err != nil {
+		t.Fatalf("NewLocalCheckpointHealthSource: %v", err)
+	}
+	s := openStore(t, store.Options{})
+	closureOf := func() domain.BackupHealthStatus {
+		t.Helper()
+		if err := os.Remove(checkpointPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("remove previous checkpoint: %v", err)
+		}
+		if err := s.Checkpoint(ctx, checkpointPath); err != nil {
+			t.Fatalf("Checkpoint: %v", err)
+		}
+		health, err := source.BackupHealth(ctx, backupHealthContext(t, s))
+		if err != nil {
+			t.Fatalf("BackupHealth: %v", err)
+		}
+		return health.ArtifactClosure
+	}
+	if got := closureOf(); got != domain.BackupHealthHealthy {
+		t.Fatalf("closure of an empty plaintext checkpoint = %q, want healthy", got)
+	}
+	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		_, _, err := tx.EnqueueOutbox(
+			ctx, "future-1", "backup.kind-this-binary-lacks", []byte("payload"))
+		return err
+	}); err != nil {
+		t.Fatalf("enqueue durable task: %v", err)
+	}
+	if got := closureOf(); got != domain.BackupHealthUnhealthy {
+		t.Fatalf("closure of a plaintext checkpoint with an unreadable row = %q, want unhealthy", got)
 	}
 }
