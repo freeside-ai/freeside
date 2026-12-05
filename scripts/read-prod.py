@@ -25,10 +25,13 @@ app/scripts/install-mac-app.sh place them:
   `contract_digest`. Its `version` is unused: the installer doesn't set it.
 - Only while `prod` advertises a control socket in
   `<canonical db>.control.json`: the socket's GET /execution report
-  (version freeside-execution-v1, daemon/cmd/freesided/control_routes.go)
-  and its POST /auth/list command route (envelope {"db_path", "payload"}
-  with an argument-array payload, daemon/cmd/freesided/store_access.go).
-  Both are reads the daemon serves from its own open store.
+  (version freeside-execution-v1, daemon/cmd/freesided/control_routes.go),
+  its GET /project-images read (version freeside-project-images-v1, the
+  bytes `freesided inspect images` prints), and its POST /auth/list command
+  route (envelope {"db_path", "payload"} with an argument-array payload,
+  daemon/cmd/freesided/store_access.go). All are reads the daemon serves
+  from its own open store. scripts/prod-serves-tip.py turns the
+  project_images section into a verdict for one repository and tip.
 
 What it never does: open `prod`'s database, take its lock, run
 `freesided` (every `freesided -db <prod-db>` verb takes the lock and opens
@@ -62,6 +65,7 @@ import urllib.request
 from pathlib import Path
 
 EXECUTION_REPORT_VERSION = 'freeside-execution-v1'
+PROJECT_IMAGES_VERSION = 'freeside-project-images-v1'
 TIMEOUT = 5
 NO_CONTROL = 'not read: prod advertises no control socket'
 
@@ -209,6 +213,21 @@ def read_execution(socket_path: str, db: str) -> dict | str:
     }
 
 
+def read_project_images(socket_path: str, db: str) -> list | str:
+    route = '/project-images?' + urllib.parse.urlencode({'db_path': db})
+    try:
+        report = control_call(socket_path, 'GET', route)
+    except (OSError, ValueError, RuntimeError, http.client.HTTPException) as error:
+        return f'not read: GET /project-images: {error}'
+    if not isinstance(report, dict) or report.get('version') != PROJECT_IMAGES_VERSION:
+        version = report.get('version') if isinstance(report, dict) else None
+        return f'not read: unrecognized project images version {json.dumps(version)}'
+    projects = report.get('projects')
+    if not isinstance(projects, list):
+        return 'not read: project images report lists no projects'
+    return projects
+
+
 def read_credentials(socket_path: str, db: str) -> dict | str:
     envelope = {'db_path': db, 'payload': ['-db', db]}
     try:
@@ -281,11 +300,13 @@ def main() -> int:
         reason = f"not read: {control['error']}" if control['advertised'] else NO_CONTROL
         report['execution'] = reason
         report['credentials'] = reason
+        report['project_images'] = reason
     elif (problem := socket_owner_problem(socket_path)) is not None:
-        report['execution'] = report['credentials'] = f'not read: {problem}'
+        report['execution'] = report['credentials'] = report['project_images'] = f'not read: {problem}'
     else:
         report['execution'] = read_execution(socket_path, db)
         report['credentials'] = read_credentials(socket_path, db)
+        report['project_images'] = read_project_images(socket_path, db)
     json.dump(report, sys.stdout, indent=2)
     sys.stdout.write('\n')
     return 0
