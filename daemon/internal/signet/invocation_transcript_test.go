@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -410,4 +411,39 @@ func (f transcriptFixture) seedStageInvocation(t *testing.T, runID domain.RunID,
 	run.Stages[0].Name = stageName
 	f.mustWrite(t, func(tx *store.WriteTx) error { return tx.PutRun(context.Background(), run) })
 	f.seedAdmission(t, runID, corpusStageID(runID), corpusAttempt(runID, invocation).ID, invocation)
+}
+
+func TestInvocationTranscriptRefusesAClaimNotSensitiveHeadIndependentAndTextless(t *testing.T) {
+	t.Parallel()
+	f := newTranscriptFixture(t)
+	text := domain.ClaimText{MediaType: domain.MediaTypeTextPlain, Content: "stream\n"}
+	digest := f.storeBytes(t, []byte(text.Content))
+	for _, tc := range []struct {
+		name   string
+		mutate func(*domain.AgentClaim)
+	}{
+		{"normal", func(c *domain.AgentClaim) { c.Provenance.SensitivityClass = domain.SensitivityNormal }},
+		{"high", func(c *domain.AgentClaim) { c.Provenance.SensitivityClass = domain.SensitivityHigh }},
+		{"head-bound", func(c *domain.AgentClaim) {
+			c.Provenance.HeadBinding = domain.HeadBound
+			c.Provenance.SourceHeadSHA = strings.Repeat("a", 40)
+		}},
+		{"inline", func(c *domain.AgentClaim) {
+			c.Text = &text
+			c.Metadata.MediaType = domain.EvidenceMediaTextPlain
+			c.Metadata.SizeBytes = int64(len(text.Content))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			runID := domain.RunID("run-claim-" + tc.name)
+			invocation := domain.InvocationID("writer-claim-" + tc.name)
+			claim := transcriptClaimFixture(invocation, domain.ArtifactID("agent-transcript-"+tc.name), digest, domain.EvidenceMediaApplicationJSONL)
+			tc.mutate(&claim)
+			f.seedWriter(t, runID, invocation, claim)
+			if code, body := f.get(t, runID, invocation); code != http.StatusInternalServerError || bytes.Contains(body, []byte(digest)) {
+				t.Errorf("%s claim = %d %s, want 500 with no content", tc.name, code, body)
+			}
+		})
+	}
 }
