@@ -266,3 +266,19 @@ func TestFailureEvidenceReplayRejectsTamperedPrivateFile(t *testing.T) {
 		t.Fatal("accepted tampered failure evidence")
 	}
 }
+
+func TestFailureEvidenceTypedScanRefusalKeepsFailedOutcome(t *testing.T) {
+	t.Parallel()
+	fx, j, hs := failedTranscriptFixture(t)
+	fx.cfg.Scanner = scannerFunc(func(context.Context, string) error {
+		return &OutputScanRefusal{Rule: "pem_private_key", File: "transcript.txt"}
+	})
+	b := fx.backend(t)
+	if _, err := b.Handoff(context.Background(), hs); !errors.Is(err, ErrWriterFailed) {
+		t.Fatalf("handoff: %v", err)
+	}
+	rec := j.snapshot(hs.RunID)
+	if !rec.FailureEvidenceUnavailable || rec.FailureEvidenceDigest != "" || rec.Outcome == nil || *rec.Outcome != HandoffFailed {
+		t.Fatalf("record: %+v", rec)
+	}
+}
