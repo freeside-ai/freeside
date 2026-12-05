@@ -561,3 +561,104 @@ func TestLeaseSurvivesReopen(t *testing.T) {
 		t.Fatalf("acquire after restart = %v, want %v", err, store.ErrLeaseHeld)
 	}
 }
+
+func TestAcquisitionBeforeTheCurrentGenerationIsRefused(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	acquire := func(s *store.Store, holder domain.InvocationID, now time.Time) error {
+		return s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+			_, err := tx.AcquireAuthStoreMutationLease(ctx, "auth-1", holder, now, now.Add(time.Hour))
+			return err
+		})
+	}
+
+	t.Run("before the live lease was acquired", func(t *testing.T) {
+		s := openWithIdentity(t, testAuthIdentity())
+		if err := acquire(s, "inv-1", leaseEpoch); err != nil {
+			t.Fatalf("acquire: %v", err)
+		}
+		if err := acquire(s, "inv-2", leaseEpoch.Add(-time.Second)); !errors.Is(err, store.ErrLeaseWindowRegresses) {
+			t.Fatalf("acquire before the current generation = %v, want %v", err, store.ErrLeaseWindowRegresses)
+		}
+	})
+
+	t.Run("inside the window but before its release", func(t *testing.T) {
+		s := openWithIdentity(t, testAuthIdentity())
+		if err := acquire(s, "inv-1", leaseEpoch); err != nil {
+			t.Fatalf("acquire: %v", err)
+		}
+		if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+			return tx.ReleaseAuthStoreMutationLease(ctx, "auth-1", "inv-1", 1, leaseEpoch.Add(10*time.Second))
+		}); err != nil {
+			t.Fatalf("release: %v", err)
+		}
+		if err := acquire(s, "inv-2", leaseEpoch.Add(5*time.Second)); !errors.Is(err, store.ErrLeaseWindowRegresses) {
+			t.Fatalf("acquire before the release = %v, want %v", err, store.ErrLeaseWindowRegresses)
+		}
+	})
+}
+
+func TestRenewalRefusesAnExpiredOrShortenedLease(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openWithIdentity(t, testAuthIdentity())
+	expires := leaseEpoch.Add(time.Minute)
+	var lease domain.AuthStoreMutationLease
+	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		var err error
+		lease, err = tx.AcquireAuthStoreMutationLease(ctx, "auth-1", "inv-1", leaseEpoch, expires)
+		return err
+	}); err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	renew := func(now, until time.Time) error {
+		return s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+			_, err := tx.RenewAuthStoreMutationLease(ctx, "auth-1", "inv-1", lease.Fence, now, until)
+			return err
+		})
+	}
+	if err := renew(leaseEpoch.Add(10*time.Second), expires.Add(-time.Second)); !errors.Is(err, store.ErrLeaseWindowRegresses) {
+		t.Fatalf("shortening renewal = %v, want %v", err, store.ErrLeaseWindowRegresses)
+	}
+	if err := renew(expires, expires.Add(time.Hour)); !errors.Is(err, store.ErrLeaseNotHeld) {
+		t.Fatalf("renewal of an expired lease by its holder = %v, want %v", err, store.ErrLeaseNotHeld)
+	}
+}
+
+func TestBoundLeaseReacquisitionKeepsItsBinding(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openWithIdentity(t, testAuthIdentity())
+	first := &domain.LeaseGenerationBinding{EnrollmentID: "enroll-1", Generation: 1, AuthStoreVolume: "store-1"}
+	other := &domain.LeaseGenerationBinding{EnrollmentID: "enroll-2", Generation: 4, AuthStoreVolume: "store-2"}
+	acquire := func(binding *domain.LeaseGenerationBinding, now time.Time) (domain.AuthStoreMutationLease, error) {
+		var lease domain.AuthStoreMutationLease
+		err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+			var err error
+			lease, err = tx.AcquireAuthStoreMutationLeaseBound(ctx, "auth-1", "inv-1", binding, now, leaseEpoch.Add(time.Minute))
+			return err
+		})
+		return lease, err
+	}
+	if _, err := acquire(first, leaseEpoch); err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	again, err := acquire(other, leaseEpoch.Add(time.Second))
+	if err != nil {
+		t.Fatalf("re-acquire: %v", err)
+	}
+	if again.GenerationBinding == nil || *again.GenerationBinding != *first {
+		t.Fatalf("re-acquired binding = %+v, want the original %+v", again.GenerationBinding, first)
+	}
+	var stored domain.AuthStoreMutationLease
+	if err := s.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		stored, err = tx.GetAuthStoreMutationLease(ctx, "auth-1")
+		return err
+	}); err != nil {
+		t.Fatalf("GetAuthStoreMutationLease: %v", err)
+	}
+	if stored.GenerationBinding == nil || *stored.GenerationBinding != *first {
+		t.Fatalf("stored binding = %+v, want the original %+v", stored.GenerationBinding, first)
+	}
+}

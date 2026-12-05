@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -140,6 +141,84 @@ VALUES ('auth-1', ?, '', '', 0, 1, 'provider-cred', 'refresh_on_demand', 0, 1, '
 		insert(t, s, "codex")
 		if _, err := read(s); !errors.Is(err, domain.ErrInvalidAuthProvider) {
 			t.Fatalf("read codex row = %v, want %v", err, domain.ErrInvalidAuthProvider)
+		}
+	})
+}
+
+func TestPostAdoptionRefreshColumnNamesNoStrategy(t *testing.T) {
+	t.Parallel()
+	column := domain.RefreshStrategy(interimRefreshColumn(domain.AuthIdentity{ID: "auth-1"}))
+	if column == "" || slices.Contains(domain.AllRefreshStrategies, column) {
+		t.Fatalf("refresh column without interim facts = %q, want a non-empty value outside %v",
+			column, domain.AllRefreshStrategies)
+	}
+}
+
+func TestLeaseAndReadHoldColumnsCrossChecked(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	epoch := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	seed := func(t *testing.T) *Store {
+		t.Helper()
+		s := openTemplateStoreAt(t, filepath.Join(t.TempDir(), "store.db"), Options{})
+		identity := domain.AuthIdentity{
+			ID: "auth-1", Provider: "claude", AuthStoreMutationLease: true,
+			Interim: domain.InterimClientFacts{AuthStoreVolume: "provider-cred", RefreshStrategy: domain.RefreshOnDemand},
+		}
+		if err := s.Write(ctx, func(tx *WriteTx) error {
+			return tx.RecordAuthIdentity(ctx, identity, epoch)
+		}); err != nil {
+			t.Fatalf("record: %v", err)
+		}
+		return s
+	}
+
+	t.Run("lease", func(t *testing.T) {
+		s := seed(t)
+		if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
+			_, err := tx.AcquireAuthStoreMutationLease(ctx, "auth-1", "inv-1", epoch, epoch.Add(time.Minute))
+			return err
+		}); err != nil {
+			t.Fatalf("acquire: %v", err)
+		}
+		if _, err := s.db.ExecContext(ctx,
+			`UPDATE auth_store_mutation_leases SET expires_at = '2026-01-02T05:04:05Z' WHERE auth_identity_id = 'auth-1'`); err != nil {
+			t.Fatalf("tamper: %v", err)
+		}
+		err := s.Read(ctx, func(tx *ReadTx) error {
+			_, err := tx.GetAuthStoreMutationLease(ctx, "auth-1")
+			return err
+		})
+		if !errors.Is(err, errRowInconsistent) {
+			t.Fatalf("read of a lease with a moved expiry column = %v, want %v", err, errRowInconsistent)
+		}
+	})
+
+	t.Run("read hold", func(t *testing.T) {
+		s := seed(t)
+		if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
+			_, err := tx.AcquireAuthStoreReadHold(ctx, "auth-1", "inv-1", epoch, epoch.Add(time.Minute))
+			return err
+		}); err != nil {
+			t.Fatalf("read hold: %v", err)
+		}
+		if _, err := s.db.ExecContext(ctx,
+			`UPDATE auth_store_read_holds SET expires_at = '2026-01-02T05:04:05Z' WHERE auth_identity_id = 'auth-1'`); err != nil {
+			t.Fatalf("tamper: %v", err)
+		}
+		err := s.Read(ctx, func(tx *ReadTx) error {
+			_, err := tx.GetAuthStoreReadHold(ctx, "auth-1", "inv-1")
+			return err
+		})
+		if !errors.Is(err, errRowInconsistent) {
+			t.Fatalf("read of a hold with a moved expiry column = %v, want %v", err, errRowInconsistent)
+		}
+		err = s.WriteInternal(ctx, func(tx *InternalTx) error {
+			_, err := tx.AcquireAuthStoreMutationLease(ctx, "auth-1", "mutator", epoch.Add(time.Second), epoch.Add(time.Hour))
+			return err
+		})
+		if !errors.Is(err, errRowInconsistent) {
+			t.Fatalf("lease beside a malformed read hold = %v, want %v", err, errRowInconsistent)
 		}
 	})
 }
