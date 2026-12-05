@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -1087,5 +1089,138 @@ func TestRigManifestRejectsDatabaseAliasReplacement(t *testing.T) {
 	if _, err := ReadRigManifest(cfg.StateRoot); err == nil ||
 		!strings.Contains(err.Error(), "no longer resolves to the leased path") {
 		t.Fatalf("database alias replacement error = %v", err)
+	}
+}
+
+func TestRigLeaseStaleRecordOfADeadPIDStillRefusesAcquisition(t *testing.T) {
+	root := t.TempDir()
+	cfg := rigTestConfig(t, filepath.Join(root, "state"), filepath.Join(root, "seed"))
+	exited := exec.Command("/usr/bin/true")
+	if err := exited.Run(); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Owner.PID = exited.Process.Pid
+	lease, err := AcquireRig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lease.Abandon(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AcquireRig(cfg); !errors.Is(err, ErrRigStale) {
+		t.Fatalf("acquisition over a dead holder's manifest = %v, want ErrRigStale", err)
+	}
+}
+
+func TestRigAuthorizationHoldsTheAmendmentGateUntilClosed(t *testing.T) {
+	root := t.TempDir()
+	cfg := rigTestConfig(t, filepath.Join(root, "state"), filepath.Join(root, "seed"))
+	lease, err := AcquireRig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AuthorizeRig(cfg.StateRoot, "wrong"); !errors.Is(err, ErrRigToken) {
+		t.Fatalf("wrong-token authorization = %v, want ErrRigToken", err)
+	}
+	gateFree := func() bool {
+		t.Helper()
+		f, err := os.OpenFile(filepath.Join(cfg.StateRoot, rigBindLockName), os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = f.Close() }()
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			return false
+		}
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		return true
+	}
+	if !gateFree() {
+		t.Fatal("a refused authorization kept the amendment gate")
+	}
+	authorization, err := AuthorizeRig(cfg.StateRoot, lease.Token())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gateFree() {
+		t.Fatal("an open authorization left the amendment gate free for a clean release")
+	}
+	if err := authorization.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !gateFree() {
+		t.Fatal("a closed authorization kept the amendment gate")
+	}
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRigLeaseGlobalPublishFailureLeavesTheStateRootRecoverable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses the missing owner write bit on the lease root, which is the global publish failure under test")
+	}
+	root := t.TempDir()
+	cfg := rigTestConfig(t, filepath.Join(root, "state"), filepath.Join(root, "seed"))
+	first, err := AcquireRig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(cfg.LeaseRoot, 0o500); err != nil { //nolint:gosec // directory fixture must refuse new files.
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(cfg.LeaseRoot, 0o700) }) //nolint:gosec // restore private directory traversal for cleanup.
+	if _, err := AcquireRig(cfg); err == nil || !strings.Contains(err.Error(), "publish global rig manifest") {
+		t.Fatalf("acquisition with an unwritable lease root = %v, want a global publish failure", err)
+	}
+	if err := os.Chmod(cfg.LeaseRoot, 0o700); err != nil { //nolint:gosec // restore private directory for recovery.
+		t.Fatal(err)
+	}
+	if _, err := ReadRigManifest(cfg.StateRoot); err != nil {
+		t.Fatalf("global publish failure lost the authoritative manifest: %v", err)
+	}
+	recovery, err := AcquireStaleRig(cfg.StateRoot)
+	if err != nil {
+		t.Fatalf("recover after a global publish failure: %v", err)
+	}
+	if err := recovery.Abandon(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRigLeaseTokenIsNeverWrittenToDisk(t *testing.T) {
+	root := t.TempDir()
+	cfg := rigTestConfig(t, filepath.Join(root, "state"), filepath.Join(root, "seed"))
+	lease, err := AcquireRig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lease.Close() }()
+	token := lease.Token()
+	if token == "" {
+		t.Fatal("lease has no token")
+	}
+	var files int
+	if err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil || entry.IsDir() {
+			return walkErr
+		}
+		body, err := os.ReadFile(path) //nolint:gosec // path is below the test's own temporary directory.
+		if err != nil {
+			return err
+		}
+		files++
+		if bytes.Contains(body, []byte(token)) {
+			t.Errorf("%s holds the lease token", path)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if files == 0 {
+		t.Fatal("the lease wrote no files to inspect")
 	}
 }
