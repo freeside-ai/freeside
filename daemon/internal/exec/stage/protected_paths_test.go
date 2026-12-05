@@ -214,3 +214,70 @@ func TestStartRecordsProtectedPathsAndReconstructs(t *testing.T) {
 		}
 	})
 }
+
+func protectedEditRecoveryDriver(t *testing.T) (*Driver, *stubExports, *releasedExport, exec.StartSpec) {
+	t.Helper()
+	workspace := t.TempDir()
+	full := filepath.Join(workspace, ".github", "workflows", "ci.yml")
+	if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte("edited\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outDir, err := os.MkdirTemp("", "freeside-handoff-"+testRunIDFor(testInvoke)+"-out-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(outDir) })
+	manifest, err := export.Export(os.DirFS(workspace), outDir, export.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, base := emptyBaseRepo(t)
+	records := newStubExports()
+	d := newTestDriver(t, &stubGate{}, records)
+	d.seeder = recoveryGitSeeder{repo: repo}
+	d.imports.Policy, err = d.imports.Policy.WithProtectedPaths(protectingTrustProfile(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := testStartSpec()
+	spec.Base.BaseSHA = base
+	return d, records, &releasedExport{Dir: outDir, Manifest: manifest, ObservedBaseSHA: base}, spec
+}
+
+func TestRunningRecoveryRejectionKeepsItsCauseAndDetail(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d, records, released, spec := protectedEditRecoveryDriver(t)
+	d.gate = &stubGate{recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+		return &ward.RecoveryResult{
+			Outcome: ward.RecoveryExported, ExportDir: released.Dir, Manifest: released.Manifest,
+			Workspace: ward.WorkspaceObservation{ObservedBaseSHA: released.ObservedBaseSHA},
+		}, nil
+	}}
+	orphanWithSpec(t, d, phaseRunning, nil, spec)
+	reconcileClean(t, ctx, d)
+	outcome, ok := records.outcomes[testInvoke]
+	if !ok || outcome.Status != domain.ExecutionOutcomeFailed || outcome.Cause != domain.FailureCauseExportRejected {
+		t.Fatalf("outcome = %+v (present=%t), want failed export_rejected", outcome, ok)
+	}
+	if _, found, err := records.LookupExportRejection(ctx, testInvoke); err != nil || !found {
+		t.Fatalf("rejection detail found=%t, err=%v; want it recorded beside the outcome", found, err)
+	}
+}
+
+func TestRecoveredRejectionCommitFailureStaysRetryable(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d, records, released, spec := protectedEditRecoveryDriver(t)
+	orphanWithSpec(t, d, phaseExported, released, spec)
+	records.outcomeErr = errors.New("database is locked")
+	if err := reconcileHeld(t, ctx, d); !errors.Is(err, ErrRecoveryRetryable) {
+		t.Fatalf("held error = %v, want a retryable rejection commit", err)
+	}
+	if len(records.outcomes) != 0 {
+		t.Fatalf("outcomes = %v, want none while the write fails", records.outcomes)
+	}
+}
