@@ -7,4 +7,10 @@
 // prelaunch reports such a target as not found. GitHub caps an issue body at 65536 characters, so
 // prelaunch reads the answer under a larger byte bound and never truncates
 // a real issue.
+//
+// A host firewall can drop a machine's traffic to its own non-loopback
+// address instead of refusing it; Mullvad does this to the Tailscale range,
+// so a dial to the daemon's own Tailscale listen address times out whether
+// or not anything listens. Binding sends no packets, so the rig's occupancy
+// probe falls back to binding the exact address, which a live daemon holds.
 package main
