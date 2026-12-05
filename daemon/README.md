@@ -1865,7 +1865,7 @@ elevation step, but the stateful daemon always runs as the non-root operator.
 
 ### Read A Task's Record
 
-Six commands print what the daemon has recorded, as JSON for an agent to
+Seven commands print what the daemon has recorded, as JSON for an agent to
 read. All are reads: they write nothing to the database, never migrate it,
 and work the same on every tier. While a daemon holds the database they read
 through the [control socket](#control-socket-and-pairing-codes); with no
@@ -1879,6 +1879,7 @@ freesided inspect conversations -db <db> -task <task-id>
 freesided inspect item -db <db> -item <item-id>
 freesided inspect health -db <db>
 freesided inspect proposals -db <db>
+freesided inspect images -db <db>
 ```
 
 `freesided inspect` prints the index, `freeside-inspect-index-v1`:
@@ -2208,6 +2209,28 @@ by `item_id` and `error` alone; in this read that item is a refused row.
 - **A card gives its kind, its work unit, and its binding,** never its
   reason line, evidence, claims, or the proposal's parameters: no task
   proposal's scope or cost and no filing's text.
+
+`freesided inspect images` prints what the root holds for each project's
+writer image, `freeside-project-images-v1`: the facts that decide whether the
+daemon can serve a repository's tip. Exit-run preparation reads it through
+`scripts/read-prod.py`. It is read in one transaction at `as_of_revision`.
+
+| Field | Holds |
+| --- | --- |
+| `projects` | Every project with stored settings, in project id order. |
+
+A project holds:
+
+| Field | Holds |
+| --- | --- |
+| `project_id`, `repository`, `repository_id` | The project and the repository its `projects` row binds. `repository` and `repository_id` are `null` for a project with settings but no row, and every field below is then `null` or empty. |
+| `approved_recipe` | The project's `approved_recipe` settings section, or `null` when unset. Readiness's writer-image check compares the image's recipe with this alone. |
+| `approved_recipes` | The repository's effective approved recipe set, sorted: the operator's recipes, every stored project's recipe, and the digests the repository's image-policy adoptions approved. A direct read knows the operator's recipes only from `-approved-recipe`. |
+| `admitted_image` | The `claude_code` admitted-image pointer's image: `id`, `image_ref`, `commit_sha`, `recipe_digest`, and the pointer's `advanced_at`. `null` when no pointer is recorded. |
+| `tip` | The recorded default-branch tip observation: `branch`, `tip_sha`, `observed_at`, and `upkeep_tip_sha`, the tip upkeep last measured (`null` when none). `null` when no tip is recorded. |
+| `latest_refusal` | The newest `claude_code` image-upkeep refusal: `id`, `tip_sha`, `class`, `findings`, `measured_from_image_id`, `recorded_at`, and `answered`, true when an image-policy adoption cites it. `null` when none. |
+
+A row that doesn't decode fails the whole read.
 
 ### Stop A Task
 

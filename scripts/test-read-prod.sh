@@ -41,6 +41,11 @@ AUTH_LIST = {'identities': [{
         'recorded_at': '2026-11-01T00:00:00Z', 'model_catalog': None,
     }],
 }]}
+PROJECT_IMAGES = {'version': 'freeside-project-images-v1', 'as_of_revision': 7, 'projects': [{
+    'project_id': 'freeside', 'repository': 'acme/widgets', 'repository_id': 42,
+    'approved_recipe': 'sha256:' + 'a' * 64, 'approved_recipes': ['sha256:' + 'a' * 64],
+    'admitted_image': None, 'tip': None, 'latest_refusal': None,
+}]}
 INSTALLED_DATE = '2026-11-01T00:00:00+00:00'
 
 
@@ -142,6 +147,7 @@ class ReadProd(unittest.TestCase):
         socket_path = str(sockets / 'c.sock')
         self.control = serve(UnixStub(socket_path, Stub), {
             ('GET', '/execution'): EXECUTION,
+            ('GET', '/project-images'): PROJECT_IMAGES,
             ('POST', '/auth/list'): {'output': json.dumps(AUTH_LIST) + '\n'},
         })
         self.addCleanup(self.control.server_close)
@@ -194,9 +200,11 @@ class ReadProd(unittest.TestCase):
             'id': 'ai_1', 'provider': 'anthropic', 'label': '****wxyz', 'enabled': True,
             'enrollments': [{'harness_client': 'claude_code', 'auth_method': 'setup_token',
                              'generation': 2, 'token_expiry': '2027-01-01T00:00:00Z'}]}]})
+        self.assertEqual(report['project_images'], PROJECT_IMAGES['projects'])
         self.assertEqual(self.control.calls, [
             ('GET', '/execution?' + urllib.parse.urlencode({'db_path': self.canonical}), None),
             ('POST', '/auth/list', {'db_path': self.canonical, 'payload': ['-db', self.canonical]}),
+            ('GET', '/project-images?' + urllib.parse.urlencode({'db_path': self.canonical}), None),
         ])
         self.assertEqual([c[:2] for c in self.health.calls], [('GET', '/health')])
 
@@ -210,6 +218,7 @@ class ReadProd(unittest.TestCase):
         self.assertEqual(report['control'], {'advertised': False})
         self.assertEqual(report['execution'], 'not read: prod advertises no control socket')
         self.assertEqual(report['credentials'], 'not read: prod advertises no control socket')
+        self.assertEqual(report['project_images'], 'not read: prod advertises no control socket')
         self.assertEqual(self.control.calls, [])
 
     def test_unrecognized_execution_version(self):
@@ -218,6 +227,18 @@ class ReadProd(unittest.TestCase):
         self.assertEqual(report['execution'],
                          'not read: unrecognized execution report version "freeside-execution-v2"')
         self.assertIn('identities', report['credentials'])
+
+    def test_unrecognized_project_images_version(self):
+        self.control.answers[('GET', '/project-images')] = dict(PROJECT_IMAGES, version='freeside-project-images-v2')
+        report = self.read()
+        self.assertEqual(report['project_images'],
+                         'not read: unrecognized project images version "freeside-project-images-v2"')
+        self.assertEqual(report['execution']['execution'], 'claude')
+
+    def test_failed_project_images_call(self):
+        del self.control.answers[('GET', '/project-images')]
+        report = self.read()
+        self.assertEqual(report['project_images'], 'not read: GET /project-images: HTTP 404: no route')
 
 
 if __name__ == '__main__':

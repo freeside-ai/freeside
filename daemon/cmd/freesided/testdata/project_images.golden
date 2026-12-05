@@ -1,0 +1,90 @@
+{
+  "version": "freeside-project-images-v1",
+  "as_of_revision": 3,
+  "projects": [
+    {
+      "project_id": "alpha",
+      "repository": "owner/alpha",
+      "repository_id": 41,
+      "approved_recipe": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "approved_recipes": [
+        "sha256:4b517e888b1fa0ec18c22102fe297b43244b26cc9ec4535a92f53cfadc3a5999",
+        "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      ],
+      "admitted_image": {
+        "id": "sha256:0ec07563d62da4a627f9f3c15511dba33f73466d942be8ede4741d61947202ea",
+        "image_ref": "ghcr.io/owner/alpha@sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "commit_sha": "dddddddddddddddddddddddddddddddddddddddd",
+        "recipe_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "advanced_at": "2026-12-05T09:00:00Z"
+      },
+      "tip": {
+        "branch": "main",
+        "tip_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "observed_at": "2026-12-05T09:00:00Z",
+        "upkeep_tip_sha": "dddddddddddddddddddddddddddddddddddddddd"
+      },
+      "latest_refusal": {
+        "id": "sha256:b6494cb69da0f682ad04841993105c17b04a0072fb19eaf8bd29fa0b1901421c",
+        "tip_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "class": "policy",
+        "findings": [
+          {
+            "clause": "recipe_changed",
+            "detail": "the recipe changed"
+          }
+        ],
+        "measured_from_image_id": "sha256:0ec07563d62da4a627f9f3c15511dba33f73466d942be8ede4741d61947202ea",
+        "recorded_at": "2026-12-05T09:00:00Z",
+        "answered": false
+      }
+    },
+    {
+      "project_id": "beta",
+      "repository": "owner/beta",
+      "repository_id": 42,
+      "approved_recipe": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "approved_recipes": [
+        "sha256:4b517e888b1fa0ec18c22102fe297b43244b26cc9ec4535a92f53cfadc3a5999",
+        "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      ],
+      "admitted_image": {
+        "id": "sha256:e21c59bb74459283dd5b42cc769c6428ce017ff4b864e419e69b2825dadf0098",
+        "image_ref": "ghcr.io/owner/beta@sha256:3333333333333333333333333333333333333333333333333333333333333333",
+        "commit_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "recipe_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "advanced_at": "2026-12-05T09:00:00Z"
+      },
+      "tip": null,
+      "latest_refusal": {
+        "id": "sha256:5fd580fdb0da6294649e252909e2ed88598e89c190f7cb9b8fc3b40c78e90c64",
+        "tip_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "class": "policy",
+        "findings": [
+          {
+            "clause": "recipe_changed",
+            "detail": "the recipe changed"
+          }
+        ],
+        "measured_from_image_id": "sha256:e21c59bb74459283dd5b42cc769c6428ce017ff4b864e419e69b2825dadf0098",
+        "recorded_at": "2026-12-05T09:00:00Z",
+        "answered": true
+      }
+    },
+    {
+      "project_id": "gamma",
+      "repository": null,
+      "repository_id": null,
+      "approved_recipe": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "approved_recipes": [],
+      "admitted_image": null,
+      "tip": null,
+      "latest_refusal": null
+    }
+  ]
+}

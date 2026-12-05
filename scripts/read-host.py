@@ -80,7 +80,6 @@ MEMORY_KEYS = {
     'free_percent': 'kern.memorystatus_level',
 }
 SYSCTL_TIMEOUT = 10
-# read-prod.py makes up to three network calls of 5 seconds each, plus git.
 READ_PROD_TIMEOUT = 60
 
 
