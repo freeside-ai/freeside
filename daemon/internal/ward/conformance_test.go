@@ -808,3 +808,24 @@ func TestValidateAgentSpecNoCredentials(t *testing.T) {
 		t.Errorf("credential-free agent spec: %v, want nil", err)
 	}
 }
+
+func TestVerifyCredentialObserverAllowlistRefusesWritableOrAlreadyRunObserver(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig()
+	hs := testLeasedHandoffSpec()
+	names := namesFor(hs.RunID)
+	spec := buildCredentialObserverSpec(cfg, hs, names.CredObsPre, testOwnershipLabel())
+	if err := verifyCredentialObserverAllowlist(seedRoleReport(cfg, spec), spec); err != nil {
+		t.Fatalf("conforming report: %v, want nil", err)
+	}
+	for name, mutate := range map[string]func(*InspectReport){
+		"writable mount": func(r *InspectReport) { r.Mounts[0].ReadOnly = false },
+		"running":        func(r *InspectReport) { r.State = StateRunning },
+	} {
+		t.Run(name, func(t *testing.T) {
+			rep := seedRoleReport(cfg, spec)
+			mutate(&rep)
+			wantCheckFailure(t, verifyCredentialObserverAllowlist(rep, spec), CheckAuthStoreMutationLease)
+		})
+	}
+}

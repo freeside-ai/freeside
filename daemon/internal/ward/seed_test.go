@@ -1036,3 +1036,29 @@ func TestVerifySeedSourceDoesNotEchoRejectedGitConfig(t *testing.T) {
 		t.Errorf("rejected Git config leaked its key or value in the error: %v", err)
 	}
 }
+
+func TestVerifyBaseProofRequiresEachExtraExpectationExactlyAsDeclared(t *testing.T) {
+	t.Parallel()
+	const nonce = "0123456789abcdef0123456789abcdef"
+	const tree = "feedfacefeedfacefeedfacefeedfacefeedfacefeedfacefeedfacefeedface"
+	base := "nonce=" + nonce + "\ngit_dir=present\nhead_detached=yes\nbase_sha=" + testBaseSHA +
+		"\nworktree=clean\ngit_replacements=absent\nirregular=absent\ntree_sha256=" + tree + "\n"
+	extra := map[string]string{"review_probe": "ok"}
+	if _, err := verifyBaseProof([]byte(base+"review_probe=ok\n"), nonce, tree, extra); err != nil {
+		t.Fatalf("proof with its extra expectation: %v, want nil", err)
+	}
+	for name, proof := range map[string]string{
+		"omitted":  base,
+		"mismatch": base + "review_probe=no\n",
+		"repeated": base + "review_probe=ok\nreview_probe=ok\n",
+	} {
+		_, err := verifyBaseProof([]byte(proof), nonce, tree, extra)
+		var cf *ConformanceFailure
+		if !errors.As(err, &cf) || cf.Check != CheckObservedBaseIdentity {
+			t.Errorf("%s extra: verifyBaseProof = %v, want an %s failure", name, err, CheckObservedBaseIdentity)
+		}
+	}
+	if _, err := verifyBaseProof([]byte(base+"review_probe=ok\n"), nonce, tree, nil); err == nil {
+		t.Error("extra key accepted under the base contract")
+	}
+}
