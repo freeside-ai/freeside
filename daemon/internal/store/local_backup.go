@@ -26,39 +26,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// BackupArtifactStore is the part of the content-addressed blob store local
-// backup health needs to prove closure.
 type BackupArtifactStore interface {
 	Verify(domain.Digest) (bool, error)
 }
 
-// BackupPayloadDigestExtractor validates one reconstructed durable task and
-// returns every blob digest needed to replay it after restore. An extractor
-// that rejects its row does not fail the scan around it; see
-// ErrBackupClosureIncomplete.
 type BackupPayloadDigestExtractor func(QueueEntry) ([]domain.Digest, error)
 
-// ErrBackupClosureIncomplete reports a durable outbox row whose blob
-// references this binary cannot compute: an unregistered kind, an extractor
-// that rejects the payload, or a row this store cannot reconstruct at all.
-// The dominant cause is a downgrade past a row a newer daemon wrote, which is
-// reversible, so the condition is reported rather than fatal: a daemon that
-// refuses to start cannot be upgraded in place, and the same intolerance
-// reached checkpoint production, backup health, and daemon startup alike.
-//
-// Reported means fail-closed but alive. Backup health reports the artifact
-// closure unhealthy, which is domain.ErrArtifactClosureIncomplete at the
-// admission boundary and holds unattended work until an operator acts, while
-// attended work continues. No checkpoint is sealed from a scan carrying the
-// gap and no checkpoint is verified against one, so a manifest never claims a
-// closure that was not computed.
 var ErrBackupClosureIncomplete = fmt.Errorf(
 	"%w: a durable task's references are not reconstructable by this binary",
 	domain.ErrArtifactClosureIncomplete)
 
-// artifactClosure is one artifact-closure scan: the blob digests the scanned
-// database needs after restore, plus the first row the scan could not read.
-// A non-nil gap means digests describes less than the database holds.
 type artifactClosure struct {
 	digests []domain.Digest
 	gap     error
@@ -128,9 +105,6 @@ func checkBackupJSONValue(decoder *json.Decoder) error {
 	return nil
 }
 
-// recordGap keeps the first unreadable row in outbox order. Later rows are
-// dropped rather than joined: one named row is what an operator acts on, and
-// a downgrade past a version boundary makes every row of that kind fail.
 func (c *artifactClosure) recordGap(gap error) {
 	if c.gap == nil {
 		c.gap = gap
@@ -139,19 +113,10 @@ func (c *artifactClosure) recordGap(gap error) {
 
 const (
 	localBackupMarkerSchemaVersion = 15
-	// DefaultLocalCheckpointMaxAge is the Phase 1A.2 currency window for the
-	// local checkpoint. A daily checkpoint remains current across the writes
-	// it protects while a missed daily cycle closes unattended admission.
-	DefaultLocalCheckpointMaxAge = 24 * time.Hour
-	// DefaultLocalRestoreTestMaxAge requires a successful restored copy at
-	// least monthly. #238 can expose these policy values operationally without
-	// changing the non-encryption health dimensions.
-	DefaultLocalRestoreTestMaxAge = 30 * 24 * time.Hour
+	DefaultLocalCheckpointMaxAge   = 24 * time.Hour
+	DefaultLocalRestoreTestMaxAge  = 30 * 24 * time.Hour
 )
 
-// LocalCheckpointHealthOptions names the owner-only local checkpoint, the
-// restored copy that proves the checkpoint was tested, and the artifact store
-// whose closure the checkpoint requires.
 type LocalCheckpointHealthOptions struct {
 	CheckpointPath    string
 	RestoreTestPath   string
@@ -163,8 +128,6 @@ type LocalCheckpointHealthOptions struct {
 	Now               func() time.Time
 }
 
-// LocalBackupFiles owns the paired checkpoint and restore-test paths plus the
-// in-process lease that keeps health evaluation on one installed generation.
 type LocalBackupFiles struct {
 	dir               string
 	checkpointPath    string
@@ -174,16 +137,7 @@ type LocalBackupFiles struct {
 	approvedRecipes   map[domain.Digest]bool
 	payloadExtractors map[string]BackupPayloadDigestExtractor
 	mu                sync.RWMutex
-	// liveClosureGap carries the producer's last verdict on the live database
-	// to the health evaluator that shares this file set: true once a
-	// maintenance pass finds a durable row whose references this binary cannot
-	// compute (see ErrBackupClosureIncomplete). It is deliberately outside mu,
-	// which leases one installed checkpoint generation; this describes the
-	// live store, not the file, and a maintenance pass records it while
-	// holding no lease. NewProducer sets it until that first pass, so a file
-	// set with a live database behind it never answers from the checkpoint
-	// alone; a file set with no producer keeps the checkpoint-only verdict.
-	liveClosureGap atomic.Bool
+	liveClosureGap    atomic.Bool
 }
 
 type localCheckpointHealthSource struct {
@@ -196,8 +150,6 @@ type localCheckpointHealthSource struct {
 	now               func() time.Time
 }
 
-// NewDefaultLocalBackupFiles uses the daemon's established owner-only
-// checkpoint directory beside the database.
 func NewDefaultLocalBackupFiles(dbPath string) (*LocalBackupFiles, error) {
 	dir, checkpointPath, restoreTestPath, err := defaultLocalBackupPaths(dbPath)
 	if err != nil {
@@ -213,10 +165,6 @@ func NewDefaultLocalBackupFiles(dbPath string) (*LocalBackupFiles, error) {
 	}, nil
 }
 
-// NewEncryptedLocalBackupFiles builds an encrypted checkpoint file set around
-// an externally supplied data key. The key is copied and never persisted by
-// this constructor; production uses NewDefaultLocalBackupFiles, whose
-// host-local key is stored outside the checkpoint directory.
 func NewEncryptedLocalBackupFiles(
 	checkpointPath string, encryptionKey []byte,
 ) (*LocalBackupFiles, error) {
@@ -236,9 +184,6 @@ func NewEncryptedLocalBackupFiles(
 	}, nil
 }
 
-// NewCheckpointHealthSource builds the health evaluator paired with this
-// encrypted checkpoint file set. The producer and evaluator share a lease so
-// each health query sees one complete authenticated generation.
 func (f *LocalBackupFiles) NewCheckpointHealthSource(
 	artifacts BackupArtifactStore,
 	approvedRecipes map[domain.Digest]bool,
@@ -258,9 +203,6 @@ func (f *LocalBackupFiles) NewCheckpointHealthSource(
 	return newEncryptedCheckpointHealthSource(opts, f)
 }
 
-// backupApprovedRecipes preserves the compiled recipe approved by every store
-// open. GetArtifact checks eligibility before the proposal gate, so omitting
-// that recipe rejects healthy proposal evidence before its instance is checked.
 func backupApprovedRecipes(configured map[domain.Digest]bool) map[domain.Digest]bool {
 	approved := maps.Clone(configured)
 	if approved == nil {
@@ -270,9 +212,6 @@ func backupApprovedRecipes(configured map[domain.Digest]bool) map[domain.Digest]
 	return approved
 }
 
-// NewScopedCheckpointHealthSource narrows the initialized file set's recipe
-// approvals for one caller. It shares the producer's generation lease and
-// live-closure-gap state without changing producer policy or other evaluators.
 func (f *LocalBackupFiles) NewScopedCheckpointHealthSource(requested map[domain.Digest]bool) (BackupHealthSource, error) {
 	if f == nil {
 		return nil, errors.New("encrypted checkpoint health: nil backup files")
@@ -288,9 +227,6 @@ func (f *LocalBackupFiles) NewScopedCheckpointHealthSource(requested map[domain.
 	}, f)
 }
 
-// NewLocalCheckpointHealthSource retains the pre-encryption evaluator for
-// compatibility tests. It always reports encryption unhealthy, so it cannot
-// admit unattended work in this build.
 func NewLocalCheckpointHealthSource(opts LocalCheckpointHealthOptions) (BackupHealthSource, error) {
 	return newLocalCheckpointHealthSource(opts, &LocalBackupFiles{
 		checkpointPath:  opts.CheckpointPath,
@@ -336,12 +272,9 @@ func newLocalCheckpointHealthSource(
 }
 
 type backupDatabaseSnapshot struct {
-	state         ServerState
-	schemaVersion int
-	digests       []domain.Digest
-	// closureGap names the first durable row whose blob references this scan
-	// could not compute, and is nil when the closure is complete. It is
-	// meaningful only for a scan that collected digests.
+	state                   ServerState
+	schemaVersion           int
+	digests                 []domain.Digest
 	closureGap              error
 	fileDigest              domain.Digest
 	restoreCheckpointDigest domain.Digest
@@ -387,9 +320,6 @@ func (s *localCheckpointHealthSource) BackupHealth(
 		health.CheckpointCurrency = domain.BackupHealthHealthy
 	}
 
-	// No manifest binds a plaintext checkpoint, so the scan's own gap is the
-	// only evidence here that it described everything the file holds; the live
-	// gap is the same signal for the database the checkpoint protects.
 	closed := checkpoint.closureGap == nil && !s.files.liveClosureGap.Load()
 	for _, digest := range checkpoint.digests {
 		verified, err := s.artifacts.Verify(digest)
@@ -596,9 +526,6 @@ func checkpointArtifactDigests(
 		return artifactClosure{}, err
 	}
 
-	// Each task's list goes through the validated reader rather than a bare
-	// digest query, so a row this store wrote and someone since edited fails
-	// the scan, as all owned state outside the outbox does.
 	attachmentTaskIDs, err := checkpointIDs[domain.TaskID](
 		ctx, sqlTx, `SELECT DISTINCT task_id FROM task_attachments ORDER BY task_id`)
 	if err != nil {
@@ -740,13 +667,6 @@ func checkpointArtifactDigests(
 	return artifactClosure{digests: out, gap: outbox.gap}, nil
 }
 
-// outboxArtifactDigests reconstructs every durable task and returns the blob
-// digests they need after restore. Only this scan tolerates a row it cannot
-// read, because only here is the row a payload written by some binary's
-// version of the intent rather than state this store owns: a row this binary
-// cannot reconstruct is a closure gap (see ErrBackupClosureIncomplete), while
-// a queue read that fails is not. Broken owned state stays loud everywhere
-// else in the closure.
 func outboxArtifactDigests(
 	ctx context.Context,
 	tx *ReadTx,
@@ -759,9 +679,6 @@ func outboxArtifactDigests(
 	}
 	closure := artifactClosure{}
 	for _, key := range keys {
-		// A row this store cannot rebuild at all is the same gap one column
-		// over: a status or timestamp a newer daemon wrote wedges the scan
-		// exactly as an unreadable payload does, and has the same remedy.
 		entry, err := tx.GetOutbox(ctx, key)
 		if err != nil {
 			closure.recordGap(fmt.Errorf("outbox backup references: %w", err))

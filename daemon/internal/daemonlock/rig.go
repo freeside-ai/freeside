@@ -54,8 +54,6 @@ var (
 	rigNetworkNamePattern      = regexp.MustCompile(wardname.RigNetworkPattern())
 )
 
-// RigOwner is the deliberately narrow owner identity shown on a refusal. It
-// never carries process arguments or environment values.
 type RigOwner struct {
 	User string `json:"user"`
 	Host string `json:"host"`
@@ -63,10 +61,6 @@ type RigOwner struct {
 	Note string `json:"note,omitempty"`
 }
 
-// RigResources are the exact host resources one production acceptance
-// campaign binds. Container, volume, and network names are admitted only from
-// ward's owned namespaces, as wardname.RigShapes defines them, before cleanup
-// may act on them.
 type RigResources struct {
 	StateRoot     string   `json:"state_root"`
 	DatabasePath  string   `json:"database_path"`
@@ -78,9 +72,6 @@ type RigResources struct {
 	Networks      []string `json:"networks"`
 }
 
-// RigManifest is the inspectable, non-secret lease record. TokenDigest
-// authenticates a cooperating holder without disclosing the token in
-// refusals; PID is descriptive and is never used as liveness evidence.
 type RigManifest struct {
 	Version            int          `json:"version"`
 	Owner              RigOwner     `json:"owner"`
@@ -90,8 +81,6 @@ type RigManifest struct {
 	AmendmentPublicKey string       `json:"amendment_ed25519_public_key"`
 }
 
-// RigAcquireConfig is the operator binding requested before any production
-// state mutation or daemon launch.
 type RigAcquireConfig struct {
 	Owner         RigOwner
 	StateRoot     string
@@ -102,7 +91,6 @@ type RigAcquireConfig struct {
 	Now           func() time.Time
 }
 
-// RigConflictError reports the current holder without inspecting its process.
 type RigConflictError struct {
 	Manifest *RigManifest
 }
@@ -119,8 +107,6 @@ func (e *RigConflictError) Error() string {
 
 func (*RigConflictError) Unwrap() error { return ErrRigHeld }
 
-// RigStaleError reports an unclean prior release. An old timestamp or a dead
-// manifest PID never clears this condition automatically.
 type RigStaleError struct {
 	Manifest RigManifest
 }
@@ -145,9 +131,6 @@ type rigLock struct {
 	f    *os.File
 }
 
-// RigLease holds both root locks until Close. Close removes the manifests
-// before dropping either flock, so a clean handoff has no manifest-free live
-// window and a crash leaves an explicit stale record.
 type RigLease struct {
 	mu            sync.Mutex
 	locks         []rigLock
@@ -158,8 +141,6 @@ type RigLease struct {
 	closed        bool
 }
 
-// RigAuthorization holds the amendment gate while a token-authorized
-// destructive operation acts on the manifest it authenticated.
 type RigAuthorization struct {
 	mu       sync.Mutex
 	gate     rigLock
@@ -167,10 +148,6 @@ type RigAuthorization struct {
 	closed   bool
 }
 
-// AcquireRig atomically excludes every other production campaign in the
-// coordination domain as well as the canonical roots, database, and listener.
-// The fixed lexical lock order prevents overlapping campaigns from acquiring
-// shared resources in opposite order.
 func AcquireRig(cfg RigAcquireConfig) (*RigLease, error) {
 	manifest, err := newRigManifest(cfg)
 	if err != nil {
@@ -254,15 +231,11 @@ func AcquireRig(cfg RigAcquireConfig) (*RigLease, error) {
 	writeOrder := []string{manifestPaths[0], manifestPaths[1]}
 	for _, path := range writeOrder {
 		if err := writeRigManifest(path, manifest); err != nil {
-			// Publication errors are ambiguous after rename. Preserve any
-			// visible authoritative manifest for explicit stale recovery.
 			releaseOnError()
 			return nil, err
 		}
 	}
 	if err := writeRigManifest(globalRigStatePath(manifest.Resources), manifest); err != nil {
-		// The per-root manifests are already durable, so a failed global
-		// publication remains recoverable from the authoritative state root.
 		releaseOnError()
 		return nil, fmt.Errorf("publish global rig manifest: %w", err)
 	}
@@ -441,19 +414,10 @@ func defaultRigLeaseRoot() (string, error) {
 	return filepath.Join(current.HomeDir, ".freeside", "rig-locks"), nil
 }
 
-// DefaultRigLeaseRoot is the lease root every production rig lease uses
-// unless a test injects another: .freeside/rig-locks under the account's
-// home, never $HOME.
 func DefaultRigLeaseRoot() (string, error) {
 	return defaultRigLeaseRoot()
 }
 
-// RigManifestPresent reports whether a production rig manifest, live or
-// stale, exists under leaseRoot. It takes and probes no lock, so it can't make
-// a concurrent AcquireRig fail. AcquireRig publishes this manifest before its
-// caller checks for a loaded supervised daemon, and only a clean Close or an
-// explicit stale recovery removes it. A missing lease root means no lease; any
-// other error is returned so the caller fails closed.
 func RigManifestPresent(leaseRoot string) (bool, error) {
 	_, err := os.Lstat(filepath.Join(leaseRoot, rigGlobalStateName))
 	if errors.Is(err, os.ErrNotExist) {
@@ -671,9 +635,6 @@ func readRigLockMetadataLog(path string) (*RigManifest, uint64, bool, error) {
 		}
 		current = record.Manifest
 		sequence = record.Sequence
-		// Each record after the first is one bind (it only adds names) or one
-		// unbind (it only drops names). A record that does both matches no
-		// operation the holder performs, so it is refused as substitution.
 		if index == 0 {
 			first = current
 		} else if !rigManifestIdentityEqual(first, current) {
@@ -756,8 +717,6 @@ func readConflictManifest(conflictPath string, manifestPaths []string) *RigManif
 	return nil
 }
 
-// Token returns the one-time secret used by cooperating rig commands. It is
-// never stored in either manifest.
 func (l *RigLease) Token() string {
 	if l == nil {
 		return ""
@@ -783,8 +742,6 @@ func cloneRigManifest(manifest RigManifest) RigManifest {
 	return manifest
 }
 
-// Close performs the clean release. A crash does not call it, leaving the
-// manifest as the explicit stale-recovery gate.
 func (l *RigLease) Close() error {
 	if l == nil {
 		return nil
@@ -825,8 +782,6 @@ func (l *RigLease) Close() error {
 	return result
 }
 
-// ReadRigManifest loads the authoritative state-root manifest for inspection
-// or recovery. It does not establish liveness.
 func ReadRigManifest(stateRoot string) (RigManifest, error) {
 	canonical, err := canonicalPath(stateRoot)
 	if err != nil {
@@ -1032,24 +987,12 @@ func decodeRigTokenDigest(value string) []byte {
 	return digest
 }
 
-// BindRigRuntimeResources atomically amends both manifest copies only while the
-// token matches and another process demonstrably holds both flocks. A bind
-// that adds no new name writes nothing.
 func BindRigRuntimeResources(
 	stateRoot, token string, containers, volumes, networks []string,
 ) (RigManifest, error) {
 	return amendRigRuntimeResources(stateRoot, token, false, containers, volumes, networks)
 }
 
-// UnbindRigRuntimeResources removes names from the held manifest under the
-// same gate, token, and live-lock checks as BindRigRuntimeResources. A name
-// that is not bound is ignored, and an unbind that drops nothing writes
-// nothing.
-//
-// Removing a name drops it from rig cleanup, stale recovery, and the
-// deputy's release proof. The caller must therefore be the name's owner,
-// must have proven every object under it absent after its final teardown,
-// and must bind it again before any later path creates an object under it.
 func UnbindRigRuntimeResources(
 	stateRoot, token string, containers, volumes, networks []string,
 ) (RigManifest, error) {
@@ -1084,25 +1027,15 @@ func amendRigRuntimeResources(
 	if err := manifest.validate(); err != nil {
 		return RigManifest{}, err
 	}
-	// An unchanged name set appends no record. The pre-job hook rebinds the
-	// same names on every start retry, and the authority log is read whole
-	// on every amendment.
 	if rigManifestResourceSubset(manifest, current) && rigManifestResourceSubset(current, manifest) {
 		return manifest, nil
 	}
 	if unbind {
 		return manifest, publishRigUnbind(canonicalStateRoot, manifestPaths, manifest, token)
 	}
-	// Reject an amendment the public manifest decoder could not read before the
-	// signed authority log changes. A failed oversized bind therefore leaves the
-	// prior log and every mirror intact and usable for cleanup or recovery.
 	if _, err := encodeRigManifest(manifest); err != nil {
 		return RigManifest{}, err
 	}
-	// Append authority before publishing any mirror. An interrupted append is
-	// ignored as an incomplete final record, while a completed append may safely
-	// lead mirrors because the bind has not yet returned permission to create
-	// those resources.
 	if err := appendRigLockMetadata(filepath.Join(canonicalStateRoot, rigLockName), manifest, token); err != nil {
 		return RigManifest{}, err
 	}
@@ -1123,12 +1056,6 @@ func amendRigRuntimeResources(
 	return manifest, nil
 }
 
-// publishRigUnbind writes every mirror shrunk before it appends the shrunk
-// authority record, the reverse of bind. Each mirror must stay a subset of
-// the authority, so an unbind interrupted between the two leaves smaller
-// mirrors under the larger authority: ReadRigManifest and stale recovery
-// still succeed and return the larger set, which is the safe direction. For
-// the same reason a failed mirror write needs no rollback.
 func publishRigUnbind(
 	canonicalStateRoot string, manifestPaths []string, manifest RigManifest, token string,
 ) error {
@@ -1156,8 +1083,6 @@ func removeRigNames(current, removed []string) []string {
 	})
 }
 
-// AuthenticateRig returns the manifest only when the caller has the live
-// holder's token and both resource flocks are still held.
 func AuthenticateRig(stateRoot, token string) (RigManifest, error) {
 	manifest, err := ReadRigManifest(stateRoot)
 	if err != nil {
@@ -1173,8 +1098,6 @@ func AuthenticateRig(stateRoot, token string) (RigManifest, error) {
 	return manifest, nil
 }
 
-// AuthorizeRig authenticates a live holder and prevents clean release or a
-// successor acquisition until the caller closes the authorization.
 func AuthorizeRig(stateRoot, token string) (*RigAuthorization, error) {
 	canonicalStateRoot, err := canonicalPath(stateRoot)
 	if err != nil {
@@ -1235,9 +1158,6 @@ func requireRigLocksHeld(paths []string) error {
 	return nil
 }
 
-// AcquireStaleRig proves the holder is gone by acquiring every recorded
-// resource flock. It leaves all manifests in place until explicit recovery
-// finishes.
 func AcquireStaleRig(stateRoot string) (*RigLease, error) {
 	return acquireStaleRig(stateRoot, nil)
 }
@@ -1362,8 +1282,6 @@ func sortedStringsSubset(candidate, authority []string) bool {
 	return true
 }
 
-// Abandon drops stale-recovery flocks without clearing either manifest. It is
-// used when confirmation is absent or any cleanup/liveness check fails.
 func (l *RigLease) Abandon() error {
 	if l == nil {
 		return nil

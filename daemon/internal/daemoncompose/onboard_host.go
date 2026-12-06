@@ -19,25 +19,13 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// ErrOnboardHostClosing is returned when a new in-daemon onboarding command
-// arrives after shutdown has begun.
 var ErrOnboardHostClosing = errors.New("daemon is shutting down")
 
-// ErrOnboardBusy is returned when a second in-daemon onboarding command arrives
-// while another onboarding command is still running or unwinding.
 var ErrOnboardBusy = errors.New("another onboarding command is running in this daemon; wait for it to finish or interrupt it")
 
-// ErrOnboardBuildNotConfigured is returned when an in-daemon onboarding
-// approval needs a project-image build on a daemon composed with no
-// image-build wiring (no BaseBuildRef).
 var ErrOnboardBuildNotConfigured = errors.New("this daemon has no image-build wiring configured")
 
-// OnboardHostConfig carries the live daemon resources an OnboardHost exposes
-// to the /onboard control route.
 type OnboardHostConfig struct {
-	// DBPath is the SQLite database file the running daemon opened, passed to
-	// projectimage.New so loopback registry builds record the daemon's database
-	// path rather than any client argument.
 	DBPath         string
 	Store          *store.Store
 	Authority      *publish.InstallationAuthorityStore
@@ -56,22 +44,9 @@ type OnboardHostConfig struct {
 	APIBase        string
 	RemoteBase     string
 	Now            func() time.Time
-	// NewBuilder is an optional test seam replacing projectimage.New while
-	// keeping Rebuild.RunBuild gating in place. Production leaves it nil.
-	NewBuilder func(tokens publish.TokenSource, stderr io.Writer) (operations.ProjectImageBuilder, error)
+	NewBuilder     func(tokens publish.TokenSource, stderr io.Writer) (operations.ProjectImageBuilder, error)
 }
 
-// OnboardHost lends an executing daemon's App authority, keystore, janitor,
-// scheduler, and image-build gate to the /onboard control route so onboarding
-// runs under the writer lock the daemon already holds (issue #3219).
-//
-// Tier A gate: Begin allows at most one command at a time and refuses new
-// commands once Close starts, and Close cancels every running command and
-// on-demand janitor pass and waits for all of them to return before the daemon
-// releases its App authority writer lock. NewImageBuilder gates every build
-// through Rebuild.RunBuild (build slot, memory reservation, image_build
-// running-work count, and build time bound), failing closed when Rebuild is
-// nil.
 type OnboardHost struct {
 	OnboardHostConfig
 
@@ -90,11 +65,6 @@ type OnboardHost struct {
 	wg        sync.WaitGroup
 }
 
-// composeOnboardSessions builds the executing daemon's OnboardHost when
-// execution is configured and orders it before claudeWiring.Closer so both
-// normal shutdown (Shell.Close) and failed startup (closeStartupSessions)
-// cancel and join running onboarding commands before closing the driver or
-// releasing the App authority writer lock.
 func composeOnboardSessions(
 	parent context.Context,
 	dbPath string,
@@ -116,8 +86,6 @@ func composeOnboardSessions(
 	return host, sessionGroup{host, wiring.Closer}
 }
 
-// newOnboardHost constructs the OnboardHost for an executing Claude
-// composition.
 func newOnboardHost(
 	parent context.Context,
 	dbPath string,
@@ -150,8 +118,6 @@ func newOnboardHost(
 	})
 }
 
-// NewOnboardHost builds an OnboardHost whose in-flight commands cancel when
-// parent ends or Close is called.
 func NewOnboardHost(parent context.Context, cfg OnboardHostConfig) *OnboardHost {
 	daemonCtx, cancel := context.WithCancel(parent)
 	if cfg.Now == nil {
@@ -177,25 +143,16 @@ func NewOnboardHost(parent context.Context, cfg OnboardHostConfig) *OnboardHost 
 	}
 }
 
-// SetScheduler binds the daemon's running scheduler before the control socket
-// publishes so onboarding arms installation-poll schedules on it instead of
-// starting a second scheduler.
 func (h *OnboardHost) SetScheduler(sched *scheduler.Scheduler) {
 	h.schedMu.Lock()
 	h.sched = sched
 	h.schedMu.Unlock()
 }
 
-// ServesRepository reports whether the running daemon currently serves
-// repositoryID.
 func (h *OnboardHost) ServesRepository(repositoryID int64) bool {
 	return slices.Contains(h.ServedRepos, repositoryID)
 }
 
-// Begin registers one in-daemon onboarding command and returns a context
-// canceled when either reqCtx ends or Close runs. At most one onboarding
-// command runs at a time; a second caller receives ErrOnboardBusy until the
-// first unwinds and invokes done.
 func (h *OnboardHost) Begin(reqCtx context.Context) (context.Context, func(), error) {
 	h.mu.Lock()
 	if h.closed {
@@ -227,9 +184,6 @@ func (h *OnboardHost) Begin(reqCtx context.Context) (context.Context, func(), er
 	return cmdCtx, done, nil
 }
 
-// Close refuses new onboarding commands, cancels every running command and
-// on-demand janitor pass, and waits for all of them to return. The shell calls
-// Close before releasing the App authority writer lock and closing the store.
 func (h *OnboardHost) Close(context.Context) error {
 	h.mu.Lock()
 	h.closed = true
@@ -240,8 +194,6 @@ func (h *OnboardHost) Close(context.Context) error {
 	return nil
 }
 
-// ArmInstallationPoll arms an installation-poll schedule on the daemon's
-// running scheduler.
 func (h *OnboardHost) ArmInstallationPoll(
 	ctx context.Context, schedule domain.Schedule, fireAt time.Time,
 ) error {
@@ -259,11 +211,6 @@ type janitorPassFlight struct {
 	err  error
 }
 
-// RequestJanitorPass runs one serialized pass on the daemon's janitor no more
-// often than minInterval. The pass runs on the daemon's shutdown context rather
-// than ctx so canceling one onboarding request cannot cancel the pass and
-// withdraw coverage from served projects; ctx still bounds how long the caller
-// waits for the pass to finish.
 func (h *OnboardHost) RequestJanitorPass(ctx context.Context, minInterval time.Duration) error {
 	if h.Janitor == nil {
 		return errors.New("installation janitor is unavailable")
@@ -317,10 +264,6 @@ func (h *OnboardHost) RequestJanitorPass(ctx context.Context, minInterval time.D
 	}
 }
 
-// NewImageBuilder constructs an onboarding project-image builder wired to the
-// daemon's registry memory, builder VM management, and Rebuild.RunBuild gate.
-// When Rebuild is nil it returns a builder that fails closed on Build so
-// review passes that never build still run.
 func (h *OnboardHost) NewImageBuilder(
 	tokens publish.TokenSource, stderr io.Writer,
 ) (operations.ProjectImageBuilder, error) {

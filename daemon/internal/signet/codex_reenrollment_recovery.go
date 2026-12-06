@@ -8,9 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// applyCodexReenrollmentRecovery concludes the revoked-identity marker and
-// appends its verified-operation-bound transition in the accepting command
-// transaction. The store re-gates the latest journal outcome before commit.
 func (s *Service) applyCodexReenrollmentRecovery(
 	ctx context.Context, tx *store.WriteTx,
 	command domain.Command, item domain.AttentionItem, status domain.ItemStatus,

@@ -24,72 +24,28 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// onboardRoute is the prod-only control socket route that runs freesided
-// onboard under the daemon's held App authority writer lock (issue #3219).
 const onboardRoute = "/onboard"
 
-// onboardStreamWriteTimeout bounds each socket write before cancellation so a
-// suspended or non-reading CLI cannot stall a build progress log, fault
-// notice, or final result frame indefinitely and hold the onboarding slot,
-// build gate, or memory reservation, while staying generous enough that a
-// slow local reader is not cut off.
 const onboardStreamWriteTimeout = 30 * time.Second
 
-// onboardCancelWriteGrace bounds each socket write after an /onboard command's
-// context ends so a canceled command that takes longer than the grace to
-// unwind still delivers teardown stderr and its final result frame, while a
-// client that stopped reading cannot hang daemon shutdown.
 const onboardCancelWriteGrace = 500 * time.Millisecond
 
-// onboardDaemonPassRetryInterval bounds repeated on-demand janitor passes
-// during an in-daemon onboarding wait. Each pass lists every App installation
-// and mints and revokes a token per installation with durable audit records, so
-// requesting a pass every installPollInterval over an hour- or day-long wait
-// would spend the daemon's GitHub quota and risk withdrawing coverage from
-// served projects. The first pass in a wait still uses installPollInterval so
-// an already-granted installation resolves promptly.
 const onboardDaemonPassRetryInterval = 15 * time.Second
 
-// onboardControlDeps holds test hooks for POST /onboard; its zero value uses
-// production defaults.
 type onboardControlDeps struct {
 	cancelWriteGrace time.Duration
 	setWriteDeadline func(*http.ResponseController, time.Time) error
 }
 
-// onboardStreamEvent is one newline-delimited frame sent on /onboard: either a
-// live stderr chunk while onboarding runs, or the final commandOutput carrying
-// stdout and any terminal error.
 type onboardStreamEvent struct {
 	Stderr string         `json:"stderr,omitempty"`
 	Result *commandOutput `json:"result,omitempty"`
 }
 
-// errOnboardRouteUnavailable marks a control socket that does not serve
-// /onboard (a deputy, a non-prod daemon, or an older daemon), so the CLI falls
-// back to the "stop the daemon first" refusal.
 var errOnboardRouteUnavailable = errors.New("daemon does not serve /onboard")
 
-// errOnboardDialFailed marks a transport failure contacting the advertised
-// control socket while the caller's context is still live (for example a stale
-// .control.json while an offline command holds the lock), so the CLI adds the
-// "stop the daemon first" instruction around it.
 var errOnboardDialFailed = errors.New("contact running daemon")
 
-// registerOnboardRoute serves POST /onboard on an executing prod's control
-// socket.
-//
-// Tier A gate: before any write, the handler re-checks that the daemon runs an
-// executing Claude composition (host != nil), that the envelope and parsed -db
-// match this daemon's database, that -repository-id is not already served by
-// this daemon, that -state-dir, -credentials-dir, -git, -container, and
-// -temp-dir agree with what this daemon uses, that -recipe (when given) is a
-// regular file outside /dev, that no execution pause or update
-// drain is in force (tx.RequireNewWorkOpen), that an image approval has
-// image-build wiring (host.Rebuild != nil), that a -no-image project can join
-// the binding (operations.CheckNoImageProject), and that no other onboarding
-// command is running or unwinding (host.Begin). Every refusal fails closed
-// before any write and before writing the streaming response header.
 func (p *pairingControl) registerOnboardRoute(mux *http.ServeMux, host *daemoncompose.OnboardHost) {
 	mux.HandleFunc("POST "+onboardRoute, func(w http.ResponseWriter, r *http.Request) {
 		var envelope controlEnvelope
@@ -140,11 +96,6 @@ func (p *pairingControl) registerOnboardRoute(mux *http.ServeMux, host *daemonco
 		runCtx, cancelRun := context.WithCancel(cmdCtx)
 		defer cancelRun()
 
-		// Bound each socket write (onboardStreamWriteTimeout while running,
-		// cancelWriteGrace once cmdCtx ends) so a suspended or non-reading
-		// client cannot hold the onboarding slot, build gate, or daemon
-		// shutdown, while a slow reading client or slow teardown still
-		// delivers stderr and the final result frame.
 		rc := http.NewResponseController(w)
 		setWriteDeadline := p.onboardDeps.setWriteDeadline
 		if setWriteDeadline == nil {
@@ -162,7 +113,6 @@ func (p *pairingControl) registerOnboardRoute(mux *http.ServeMux, host *daemonco
 			deadlines.close()
 		}()
 
-		// Stream stderr frames as they arrive, then emit one final Result frame.
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusOK)
@@ -195,9 +145,6 @@ func (p *pairingControl) registerOnboardRoute(mux *http.ServeMux, host *daemonco
 	})
 }
 
-// validateDaemonOnboardRequest enforces every pre-flight refusal for in-daemon
-// onboarding before any write and resolves defaulted daemon directories/tools
-// onto cfg.
 func validateDaemonOnboardRequest(
 	ctx context.Context, dbPath string, host *daemoncompose.OnboardHost, cfg onboardConfig,
 ) (onboardConfig, error) {
@@ -275,8 +222,6 @@ func validateDaemonOnboardRequest(
 			"onboard: this daemon has no image-build wiring configured; " +
 				"use the stop-and-start procedure to onboard with a project image, or configure build settings and restart")
 	}
-	// A project the binding cannot join is refused before the installation
-	// step asks an account to grant the App anything.
 	if cfg.NoImage {
 		if err := operations.CheckNoImageProject(
 			ctx, host.Store, cfg.Project, cfg.Repository, cfg.RepositoryID, cfg.BaseRef,
@@ -287,10 +232,6 @@ func validateDaemonOnboardRequest(
 	return cfg, nil
 }
 
-// validateDaemonRecipePath refuses a -recipe path that lives under /dev (such
-// as /dev/stdin or bash's /dev/fd/N process substitution, which would name the
-// daemon's own descriptors) or is not a regular file (such as a FIFO, which
-// would block the HTTP handler before host.Begin and never join on shutdown).
 func validateDaemonRecipePath(path string) error {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -348,10 +289,6 @@ func matchDaemonDir(flagName, requested, daemonDir string) error {
 	return nil
 }
 
-// canonicalPath resolves symlinks along the deepest existing prefix of path
-// and rejoins any non-existent trailing segments, so symlinked roots (such as
-// /var vs /private/var on macOS) match and non-existent paths still compare
-// cleanly without failing on missing intermediate directories.
 func canonicalPath(path string) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -418,15 +355,6 @@ func resolveDaemonToolPath(tool string) (string, error) {
 	return canonicalDatabasePath(resolved)
 }
 
-// onboardWriteDeadline serializes write-deadline updates between
-// context.AfterFunc and stream writes. Each stream write refreshes the write
-// deadline (to onboardStreamWriteTimeout while running, and to grace once
-// cmdCtx ends) so a slow reader keeps its stream and slow teardown delivers
-// stderr and the final result frame, while a client that stops reading fails
-// its blocked write instead of holding the onboarding slot, build gate, or
-// daemon shutdown. AfterFunc bounds a write already blocked when cmdCtx ends.
-// Holding mu across all updates prevents a late AfterFunc from overwriting a
-// fresher post-cancel deadline or touching the response after handler return.
 type onboardWriteDeadline struct {
 	mu         sync.Mutex
 	canceled   func() bool
@@ -549,10 +477,6 @@ func (s *onboardStreamWriter) writeResult(result commandOutput) {
 	}
 }
 
-// daemonOnboardJanitor adapts the running daemon's installation janitor to
-// onboardJanitor without starting a second janitor loop. When the served view
-// does not yet allow a repository or satisfy a pending envelope, it requests a
-// serialized, throttled pass from the daemon's janitor and checks again.
 type daemonOnboardJanitor struct {
 	ctx  context.Context
 	host *daemoncompose.OnboardHost
@@ -608,13 +532,6 @@ func armDaemonInstallationPoll(
 	return nil
 }
 
-// awaitDaemonTrustedInstallation waits up to wait for ready to hold while a
-// background goroutine requests serialized janitor passes: the first pass is
-// throttled at installPollInterval so an already-granted installation resolves
-// promptly, and later passes run no more often than
-// onboardDaemonPassRetryInterval while ready keeps polling at its usual
-// cadence. Keeping ready non-blocking guarantees wait bounds the call even
-// when an in-flight janitor pass is blocked on slow GitHub calls.
 func awaitDaemonTrustedInstallation(
 	ctx context.Context,
 	wait time.Duration,
@@ -719,9 +636,6 @@ func newDaemonOnboardEnv(
 					checkCtx, host.Authority, cfg.RegistrationID, pending.InstallationID, pending.ExpectedAccountID, started,
 				)
 			}
-			// Bound the wait to the pending envelope's expiry directly so a
-			// stopped daemon scheduler loop cannot hold the onboarding slot
-			// past intent expiry.
 			waitCtx, cancelWait := context.WithDeadlineCause(ctx, pending.ExpiresAt, errInstallationPollExpired)
 			defer cancelWait()
 			err = awaitInstallationPollLoop(waitCtx, host.Store, installPollScheduleID(cfg.RegistrationID), nil, onArmed)
@@ -746,11 +660,6 @@ func newDaemonOnboardEnv(
 	}
 }
 
-// runOnboardThroughDaemon forwards freesided onboard to the running daemon
-// holding dbPath's lock. A daemon with no advertised control socket, an
-// unreachable control socket (such as a stale .control.json while another
-// command holds the lock), or no /onboard route falls back to the "stop the
-// daemon first" refusal.
 func runOnboardThroughDaemon(
 	ctx context.Context, cfg onboardConfig, args []string, stdout, stderr io.Writer,
 ) error {
@@ -834,9 +743,6 @@ func callOnboardStream(
 				}
 			}
 			if event.Result != nil {
-				// Wait for the server's chunked EOF so its handler's defer
-				// done() has released the single-command slot before a
-				// back-to-back onboard invocation starts.
 				_, _ = io.Copy(io.Discard, io.LimitReader(reader, 16))
 				if _, err := io.WriteString(stdout, event.Result.Output); err != nil {
 					return err
@@ -859,11 +765,6 @@ func callOnboardStream(
 	}
 }
 
-// absolutizeOnboardArgs rewrites every host path flag in args to an absolute
-// path before sending args to the daemon, whose working directory may differ
-// from the caller's. -db is replaced with canonicalDB so the daemon's database
-// path check matches in place without appending after a trailing positional
-// repository name.
 func absolutizeOnboardArgs(args []string, canonicalDB string) ([]string, error) {
 	out := append([]string(nil), args...)
 	start := 0

@@ -17,36 +17,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// The undo of a failed update (issue #3108) puts the database an installer
-// checkpointed back in place of the live one, after an updated daemon failed
-// to start. It works on database files, never on a *Store: the live file may
-// be at a schema a newer build migrated to, which this binary refuses to
-// open, and Store.Restore refuses a checkpoint whose schema differs for the
-// same reason.
-//
-// The files beside the live database <db> name each step, so a run killed at
-// any point resumes from what is on disk instead of repeating it:
-//
-//	<db>.update-restore   the staged copy of the checkpoint, fresh sync_epoch
-//	<db>.update-failed    the live database, set aside by the swap
-//	<db>.update-failed-*  its -wal, -shm, and -journal files, set aside too
-//
-// The checkpoint file is deleted last, so its absence means the undo
-// finished.
-
-// ErrUpdateDrainLifted refuses an undo because the live drain log shows the
-// drain the checkpoint holds was lifted. A lifted drain means the new build
-// may have launched work and published, so putting the checkpoint back would
-// discard real state.
 var ErrUpdateDrainLifted = errors.New("the update drain was lifted after the checkpoint")
 
-// ErrNoPendingUpdateUndo reports that neither the checkpoint nor a set-aside
-// database exists: there is no undo to start or finish.
 var ErrNoPendingUpdateUndo = errors.New("no pending update undo")
 
-// sideFileSuffixes are SQLite's files beside a database. A leftover -wal or
-// -journal would be replayed into whatever file next sits at the database's
-// path, so each moves aside with the database it belongs to.
 var sideFileSuffixes = []string{"-wal", "-shm", "-journal"}
 
 const (
@@ -54,10 +28,6 @@ const (
 	updateUndoStagedSuffix = ".update-restore"
 )
 
-// UpdateUndoPending reports whether an interrupted UndoUpdate has left its
-// set-aside (<dbPath>.update-failed) or staged (<dbPath>.update-restore) file
-// beside dbPath, using os.Lstat so symlinks are not followed. Any stat error
-// other than os.ErrNotExist is returned so callers fail closed.
 func UpdateUndoPending(dbPath string) (bool, error) {
 	for _, suffix := range []string{updateUndoFailedSuffix, updateUndoStagedSuffix} {
 		exists, err := pathExists(dbPath + suffix)
@@ -71,18 +41,11 @@ func UpdateUndoPending(dbPath string) (bool, error) {
 	return false, nil
 }
 
-// UpdateDrainLogEntry is one row of the update drain log with its row id,
-// which orders the log and lets two copies of it be compared row by row.
 type UpdateDrainLogEntry struct {
 	ID         int64
 	Transition domain.UpdateDrainTransition
 }
 
-// ReadUpdateDrainLog returns every update_drain_transitions row of the
-// database at path in id order, without opening it as a Store, so it reads a
-// database at any schema that has the table. A missing table or a row that
-// does not validate is an error: the caller cannot rule out a lift from a
-// log it cannot read.
 func ReadUpdateDrainLog(ctx context.Context, path string) ([]UpdateDrainLogEntry, error) {
 	db, err := openSchemaAgnostic(path)
 	if err != nil {
@@ -122,22 +85,6 @@ func ReadUpdateDrainLog(ctx context.Context, path string) ([]UpdateDrainLogEntry
 	return log, nil
 }
 
-// CheckUpdateUndo is the gate on putting a checkpoint back: it allows the
-// undo only when the drain log proves the new build never lifted the drain
-// the checkpoint was taken under. It re-checks, from both files' own logs:
-//
-//   - the checkpoint's latest drain row is a draining row, so the checkpoint
-//     was taken while an update drain held every launch;
-//   - the live log holds that same row at the same id, so the live database
-//     descends from the checkpoint;
-//   - the live log has no row after it. A lifted row there returns
-//     ErrUpdateDrainLifted; any other later row refuses too, because the
-//     log moved in a way an update that never reopened cannot explain.
-//
-// The rule relies on two facts outside this file: a new build appends its
-// lifted row at start before anything can launch
-// (engine.UpdateDrain.LiftForBuild), and only an operator's drain command
-// appends any other row.
 func CheckUpdateUndo(checkpoint, live []UpdateDrainLogEntry) error {
 	if len(checkpoint) == 0 {
 		return errors.New("the checkpoint has no update drain row, so it was not taken under an update drain")
@@ -173,38 +120,12 @@ func sameDrainTransition(a, b domain.UpdateDrainTransition) bool {
 	return a.State == b.State && a.Build == b.Build && a.Forced == b.Forced && a.OccurredAt.Equal(b.OccurredAt)
 }
 
-// UpdateUndoResult describes a finished undo.
 type UpdateUndoResult struct {
-	// CheckpointTime is the checkpoint file's modification time: changes
-	// made after it were discarded.
 	CheckpointTime time.Time
-	// SchemaVersion is the restored database's migration version.
-	SchemaVersion int
-	// Resumed reports that an earlier, interrupted run had already set the
-	// live database aside.
-	Resumed bool
+	SchemaVersion  int
+	Resumed        bool
 }
 
-// UndoUpdate puts the checkpoint at checkpointPath back as the database at
-// dbPath, after CheckUpdateUndo allows it, and deletes the checkpoint, the
-// set-aside database, and the local backup checkpoint at
-// <dbPath>.checkpoints once the restored file is in place. checkpointSHA256
-// is the hex sha256 the installer recorded when it took the checkpoint; any
-// other file is refused.
-//
-// The caller must hold the daemon lock on dbPath, so no daemon has the live
-// file open and none starts during the swap.
-//
-// It resumes from what is on disk:
-//
-//   - nothing set aside: check the drain logs, stage, swap, and finalize;
-//   - the live database set aside, nothing at dbPath: the check passed before
-//     the first rename, so finish the swap and finalize;
-//   - both present: the swap finished only if the live database is the
-//     staged copy (restoredFromCheckpoint). Finalize then; otherwise refuse
-//     and keep both, because the live file may be one a daemon created at
-//     the empty path while the undo was dead, and the set-aside file may be
-//     the only copy of the real data.
 func UndoUpdate(ctx context.Context, dbPath, checkpointPath, checkpointSHA256 string) (UpdateUndoResult, error) {
 	failedPath := dbPath + updateUndoFailedSuffix
 	stagedPath := dbPath + updateUndoStagedSuffix
@@ -241,8 +162,6 @@ func UndoUpdate(ctx context.Context, dbPath, checkpointPath, checkpointSHA256 st
 		if err := checkUndoLogs(ctx, checkpointPath, dbPath); err != nil {
 			return UpdateUndoResult{}, err
 		}
-		// A run killed before its first rename can leave a staged copy or,
-		// from an earlier finalize, set-aside side files; neither is in use.
 		if err := removeFiles(append(sideFiles(failedPath), stagedPath)...); err != nil {
 			return UpdateUndoResult{}, err
 		}
@@ -253,8 +172,6 @@ func UndoUpdate(ctx context.Context, dbPath, checkpointPath, checkpointSHA256 st
 			return UpdateUndoResult{}, err
 		}
 	case !liveExists:
-		// Always re-stage: a staged file found here may be a copy a killed
-		// re-stage left torn or without its new sync_epoch.
 		if err := removeFiles(stagedPath); err != nil {
 			return UpdateUndoResult{}, err
 		}
@@ -279,18 +196,10 @@ func UndoUpdate(ctx context.Context, dbPath, checkpointPath, checkpointSHA256 st
 	if err != nil {
 		return UpdateUndoResult{}, fmt.Errorf("read the restored schema version: %w", err)
 	}
-	// The local backup checkpoint goes too: the failed build's first
-	// maintenance pass may have replaced it with one at its newer schema,
-	// which the restored build refuses to start over. Any older one is
-	// superseded by the restored database, and the restored build writes a
-	// fresh one when it starts.
 	_, localBackupPath, _, err := defaultLocalBackupPaths(dbPath)
 	if err != nil {
 		return UpdateUndoResult{}, err
 	}
-	// The local backup and the set-aside database first and the checkpoint
-	// last, so a run killed in between still finds the checkpoint, sees both
-	// databases, and finishes here.
 	if err := removeFiles(append(sideFiles(failedPath), localBackupPath, failedPath, checkpointPath)...); err != nil {
 		return UpdateUndoResult{}, err
 	}
@@ -312,10 +221,6 @@ func checkUndoLogs(ctx context.Context, checkpointPath, dbPath string) error {
 	return CheckUpdateUndo(checkpointLog, liveLog)
 }
 
-// stageUpdateRestore copies the checkpoint to a new owner-only file at
-// stagedPath and gives the copy a fresh sync_epoch, as Store.Restore does, so
-// clients drop caches built on the discarded history. VACUUM INTO writes a
-// rollback-journal database, so the committed copy has no side files.
 func stageUpdateRestore(ctx context.Context, checkpointPath, stagedPath string) error {
 	if err := CopyDatabaseFile(ctx, checkpointPath, stagedPath); err != nil {
 		return fmt.Errorf("stage the checkpoint: %w", err)
@@ -350,11 +255,6 @@ func setSyncEpoch(ctx context.Context, path, epoch string) error {
 	return errors.Join(err, db.Close())
 }
 
-// swapInUpdateRestore sets the live database and its side files aside, then
-// renames the staged copy into place. The live file goes first: from then
-// on the failed file's presence tells a resumed run the check already
-// passed. Its side files follow before the rename, because SQLite would
-// replay a leftover -wal or -journal into the restored file.
 func swapInUpdateRestore(dbPath, failedPath, stagedPath string) error {
 	if exists, err := pathExists(dbPath); err != nil {
 		return err
@@ -379,12 +279,6 @@ func swapInUpdateRestore(dbPath, failedPath, stagedPath string) error {
 	return syncDir(dir)
 }
 
-// restoredFromCheckpoint reports whether the live database is the copy this
-// undo staged from the checkpoint: the same update drain log and schema
-// version, under a different sync_epoch, which only staging gives it. A
-// database a daemon created at the live path while the swap was half done
-// has an empty drain log, and one any daemon reopened after the swap has a
-// later drain row or a newer schema, so neither passes.
 func restoredFromCheckpoint(ctx context.Context, checkpointPath, dbPath string) (bool, error) {
 	checkpointEpoch, err := readSyncEpoch(ctx, checkpointPath)
 	if err != nil {
@@ -495,8 +389,6 @@ func syncFile(path string) error {
 	return errors.Join(file.Sync(), file.Close())
 }
 
-// syncDir makes the renames and removals in dir durable before the next
-// step relies on them.
 func syncDir(dir string) error {
 	file, err := os.Open(dir) //nolint:gosec // G304: the database's own directory
 	if err != nil {

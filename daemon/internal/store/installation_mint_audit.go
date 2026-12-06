@@ -8,31 +8,6 @@ import (
 	"time"
 )
 
-// InstallationMintAudit is one publish-lane installation-scope token mint
-// (plan §5.9 audit, issue #545): the store-side row for publish's
-// InstallationMintRecord, kept as flat typed fields so the store needs no
-// knowledge of publish types. It is the installation-scope sibling of
-// MintAudit: the janitor mints an installation-wide grant-read token to
-// enumerate repository grants, which has no single repository, so this row
-// carries no repo/repository_id. Like MintAudit it has no token field — the
-// secret is unrepresentable in the audited value, so no audit read path can
-// leak it.
-//
-// A row is written for every token GitHub actually minted, not only the
-// validated ones, so a minted token whose revoke later fails is never left
-// unrecorded. Outcome carries the post-mint validation verdict (a non-empty
-// value supplied by publish). Requested scopes are always the fixed grant-read
-// request; granted scopes persist only when the grant was validated and are
-// otherwise empty. ExpiresAt is nil (stored NULL) when the mint's expiry was
-// not validated, because an audit row must never fabricate an instant that
-// never held.
-//
-// Mint audit is daemon-internal bookkeeping like the inbox/outbox queues:
-// never exposed through synchronization, so rows carry no as_of_revision and
-// the write method lives on InternalTx with a non-Put name (the #38
-// invariant: every Put* is a synchronized write on WriteTx). Rows are
-// insert-only with no idempotency key: two identical mints are two real
-// events.
 type InstallationMintAudit struct {
 	ID                      int64
 	MintedAt                time.Time
@@ -51,9 +26,7 @@ type InstallationMintAudit struct {
 	GrantedEnvironments     string
 	GrantedPullRequests     string
 	GrantedMetadata         string
-	// ExpiresAt is nil when the mint's expiry was not validated (a rejected or
-	// undecodable grant); a validated mint always carries it.
-	ExpiresAt *time.Time
+	ExpiresAt               *time.Time
 }
 
 const (
@@ -76,16 +49,7 @@ SELECT id, minted_at, registration_id, installation_id, outcome,
 FROM publish_installation_mint_audits ORDER BY id`
 )
 
-// RecordInstallationMint appends one installation-scope mint to the audit
-// ledger and returns the row with its assigned ID. Call it inside the
-// transaction whose commit the mint's success depends on: a mint whose audit
-// write fails must itself fail (#545's invariant, mirroring #80's for the
-// worker mint), and the commit is the durability barrier.
 func (tx *InternalTx) RecordInstallationMint(ctx context.Context, rec InstallationMintAudit) (InstallationMintAudit, error) {
-	// The schema CHECKs mirror these, but failing here names the problem
-	// instead of surfacing a constraint error. A zero mint time records an
-	// event that cannot have happened; a present-but-zero expiry is the same
-	// malformed row, while a nil expiry is the valid "not validated" case.
 	if rec.RegistrationID <= 0 {
 		return InstallationMintAudit{}, fmt.Errorf(
 			"record installation mint audit: registration id %d is not positive", rec.RegistrationID)
@@ -127,8 +91,6 @@ func (tx *InternalTx) RecordInstallationMint(ctx context.Context, rec Installati
 	return rec, nil
 }
 
-// ListInstallationMintAudits returns every recorded installation-scope mint in
-// insertion order, for inspection surfaces and tests.
 func (tx *ReadTx) ListInstallationMintAudits(ctx context.Context) ([]InstallationMintAudit, error) {
 	rows, err := tx.tx.QueryContext(ctx, listInstallationMintAuditsSQL)
 	if err != nil {

@@ -22,8 +22,6 @@ FROM codex_reenrollment_recovery_transitions
 WHERE auth_identity_id = ? ORDER BY id DESC LIMIT 1`
 )
 
-// RecordCodexReenrollmentRecoveryTransition appends one command-backed
-// resolution after re-deriving its carrier and latest verified operation.
 func (tx *InternalTx) RecordCodexReenrollmentRecoveryTransition(
 	ctx context.Context, transition domain.CodexReenrollmentRecoveryTransition,
 ) error {
@@ -111,8 +109,6 @@ func validateCodexReenrollmentRecoveryCarrier(
 	return nil
 }
 
-// LatestCodexReenrollmentRecoveryTransition reconstructs and re-gates the
-// newest accepted resolution for one identity.
 func (tx *ReadTx) LatestCodexReenrollmentRecoveryTransition(
 	ctx context.Context, id domain.AuthIdentityID,
 ) (domain.CodexReenrollmentRecoveryTransition, bool, error) {
@@ -156,8 +152,6 @@ func (tx *ReadTx) LatestCodexReenrollmentRecoveryTransition(
 	return transition, true, nil
 }
 
-// CodexReenrollmentRecoveryCarrier returns the exact AttentionItem whose
-// accepted command backs transition, after repeating the full authority gate.
 func (tx *ReadTx) CodexReenrollmentRecoveryCarrier(
 	ctx context.Context, transition domain.CodexReenrollmentRecoveryTransition,
 ) (domain.ItemID, error) {

@@ -58,7 +58,6 @@ const (
 	compositionNotRun compositionStatus = "not_run"
 )
 
-// AllCompositionStatuses is the complete manifest-status registration set.
 var AllCompositionStatuses = []compositionStatus{
 	compositionPassed,
 	compositionFailed,
@@ -93,18 +92,12 @@ type compositionIdentity struct {
 }
 
 type compositionImage struct {
-	Role      string `json:"role"`
-	Requested string `json:"requested"`
-	// Inspected names the image the probes ran on when it is not Requested:
-	// the writer image the daemon selects at the base, which can be another
-	// recorded image than the configured seed. ResolvedDigest is its digest.
+	Role           string `json:"role"`
+	Requested      string `json:"requested"`
 	Inspected      string `json:"inspected,omitempty"`
 	ResolvedDigest string `json:"resolved_digest,omitempty"`
 }
 
-// compositionJudgmentRole is what the lineup makes of one judgment role:
-// admitted, off (the role is deliberately left without a prompt), or unbound
-// (no admissible line, so its sites would return their fail-safe).
 type compositionJudgmentRole struct {
 	Role   domain.RoleName    `json:"role"`
 	Status judgmentRoleStatus `json:"status"`
@@ -119,8 +112,6 @@ const (
 	judgmentRoleUnbound  judgmentRoleStatus = "unbound"
 )
 
-// AllJudgmentRoleStatuses is the complete judgment-role status registration
-// set.
 var AllJudgmentRoleStatuses = []judgmentRoleStatus{
 	judgmentRoleAdmitted,
 	judgmentRoleOff,
@@ -137,111 +128,82 @@ func (s judgmentRoleStatus) valid() bool {
 }
 
 type compositionManifest struct {
-	JudgmentConfigurationDigest     string                    `json:"judgment_configuration_digest,omitempty"`
-	JudgmentRoles                   []compositionJudgmentRole `json:"judgment_roles,omitempty"`
-	Version                         string                    `json:"version"`
-	Status                          compositionStatus         `json:"status"`
-	Rig                             daemonlock.RigManifest    `json:"rig"`
-	DaemonBuild                     string                    `json:"daemon_build"`
-	ServerURL                       string                    `json:"server_url"`
-	Repository                      string                    `json:"repository"`
-	RepositoryID                    int64                     `json:"repository_id"`
-	BaseRef                         string                    `json:"base_ref"`
-	BaseSHA                         string                    `json:"base_sha"`
-	ProfileDigest                   domain.Digest             `json:"profile_digest,omitempty"`
-	ReviewConfigurationDigest       domain.Digest             `json:"review_configuration_digest,omitempty"`
-	ShadowReviewConfigurationDigest domain.Digest             `json:"shadow_review_configuration_digest,omitempty"`
-	ReviewInstructionsPresent       bool                      `json:"review_instructions_present"`
-	ReviewInstructionsDigest        domain.Digest             `json:"review_instructions_digest,omitempty"`
-	BuildEgressDigest               domain.Digest             `json:"build_egress_configuration_digest"`
-	AllowedPaths                    []string                  `json:"allowed_paths"`
-	// AgentLineupRevision is the content address of the admitted-agent tree
-	// the roles were resolved against; it pins every identity the run uses.
-	AgentLineupRevision domain.Digest       `json:"agent_lineup_revision,omitempty"`
-	ClaudeAuthVolume    string              `json:"claude_auth_volume"`
-	Identity            compositionIdentity `json:"identity"`
-	// ClaudeSecondAuthVolume is the second writer subscription's volume
-	// (#2653), absent without one.
-	ClaudeSecondAuthVolume string `json:"claude_second_auth_volume,omitempty"`
-	// SettingsDigest, Project, and PublicationAuthor are set only on a
-	// launch manifest, which deputy writes once for a run that serves many
-	// submissions: the settings revision the run was composed from, the one
-	// project it serves, and the App bot identity the repository-bound
-	// registration resolved to. Submit checks each submission's project and
-	// commit author against them in place of the per-submission Identity a
-	// launch manifest leaves empty.
-	SettingsDigest    domain.Digest                  `json:"settings_digest,omitempty"`
-	Project           domain.ProjectID               `json:"project,omitempty"`
-	PublicationAuthor *engine.ProductionCommitAuthor `json:"publication_author,omitempty"`
-	Images            []compositionImage             `json:"images"`
-	Checks            []compositionCheck             `json:"checks"`
+	JudgmentConfigurationDigest     string                         `json:"judgment_configuration_digest,omitempty"`
+	JudgmentRoles                   []compositionJudgmentRole      `json:"judgment_roles,omitempty"`
+	Version                         string                         `json:"version"`
+	Status                          compositionStatus              `json:"status"`
+	Rig                             daemonlock.RigManifest         `json:"rig"`
+	DaemonBuild                     string                         `json:"daemon_build"`
+	ServerURL                       string                         `json:"server_url"`
+	Repository                      string                         `json:"repository"`
+	RepositoryID                    int64                          `json:"repository_id"`
+	BaseRef                         string                         `json:"base_ref"`
+	BaseSHA                         string                         `json:"base_sha"`
+	ProfileDigest                   domain.Digest                  `json:"profile_digest,omitempty"`
+	ReviewConfigurationDigest       domain.Digest                  `json:"review_configuration_digest,omitempty"`
+	ShadowReviewConfigurationDigest domain.Digest                  `json:"shadow_review_configuration_digest,omitempty"`
+	ReviewInstructionsPresent       bool                           `json:"review_instructions_present"`
+	ReviewInstructionsDigest        domain.Digest                  `json:"review_instructions_digest,omitempty"`
+	BuildEgressDigest               domain.Digest                  `json:"build_egress_configuration_digest"`
+	AllowedPaths                    []string                       `json:"allowed_paths"`
+	AgentLineupRevision             domain.Digest                  `json:"agent_lineup_revision,omitempty"`
+	ClaudeAuthVolume                string                         `json:"claude_auth_volume"`
+	Identity                        compositionIdentity            `json:"identity"`
+	ClaudeSecondAuthVolume          string                         `json:"claude_second_auth_volume,omitempty"`
+	SettingsDigest                  domain.Digest                  `json:"settings_digest,omitempty"`
+	Project                         domain.ProjectID               `json:"project,omitempty"`
+	PublicationAuthor               *engine.ProductionCommitAuthor `json:"publication_author,omitempty"`
+	Images                          []compositionImage             `json:"images"`
+	Checks                          []compositionCheck             `json:"checks"`
 }
 
 type preflightConfig struct {
-	SubmissionID       string
-	Judgments          daemoncompose.JudgmentConfig
-	DBPath             string
-	RigTokenFile       string
-	ServerURL          string
-	ContainerBin       string
-	AgentImage         string
-	ExporterImage      string
-	ReviewImage        string
-	Repo               string
-	RepositoryCheckout string
-	RepositoryID       int64
-	BaseRef            string
-	BaseSHA            string
-	ApprovedRecipe     domain.Digest
-	// RetainedRecipes are a deputy root's earlier recipes (#3556): the store
-	// inspection approves them so stored evidence reads. Only the deputy sets
-	// them; the image check still compares ApprovedRecipe alone.
-	RetainedRecipes           []domain.Digest
-	AgentTreeCheckout         string
-	AgentTreeCommit           string
-	AuthVolume                string
-	ReviewInputRoot           string
-	ReviewAuthMode            ward.CodexAuthMode
-	ReviewAuthSnapshot        string
-	ReviewInstructions        string
-	PublicationStateDir       string
-	PublicationCredentialsDir string
-	// AuthorityLock is the App authority writer lock the calling process
-	// already holds: a deputy's and prelaunch's, taken under the rig lease.
-	// Standalone preflight leaves it nil and takes its own only when it
-	// reaches the authority inspection.
+	SubmissionID                string
+	Judgments                   daemoncompose.JudgmentConfig
+	DBPath                      string
+	RigTokenFile                string
+	ServerURL                   string
+	ContainerBin                string
+	AgentImage                  string
+	ExporterImage               string
+	ReviewImage                 string
+	Repo                        string
+	RepositoryCheckout          string
+	RepositoryID                int64
+	BaseRef                     string
+	BaseSHA                     string
+	ApprovedRecipe              domain.Digest
+	RetainedRecipes             []domain.Digest
+	AgentTreeCheckout           string
+	AgentTreeCommit             string
+	AuthVolume                  string
+	ReviewInputRoot             string
+	ReviewAuthMode              ward.CodexAuthMode
+	ReviewAuthSnapshot          string
+	ReviewInstructions          string
+	PublicationStateDir         string
+	PublicationCredentialsDir   string
 	AuthorityLock               *publish.AuthorityWriterLock
 	ReviewWorkspaceSizeMB       int64
 	ShadowReviewImage           string
 	ShadowReviewAuthSnapshot    string
 	ShadowReviewWorkspaceSizeMB int64
 	ShadowReviewRate            float64
-	// SecondAuthIdentityID and SecondAuthVolume are a second Claude writer
-	// subscription (#2653), both or neither: its agents carry no lineup line,
-	// so the second_claude_credentials check finds them by enrollment.
-	SecondAuthIdentityID domain.AuthIdentityID
-	SecondAuthVolume     string
-	// Agents is what the lineup resolved; zero until the rig names the
-	// database the roles are resolved against.
-	Agents            preflightAgentSelection
-	TaskPath          string
-	PolicyPath        string
-	PublicationPath   string
-	WorkUnitPath      string
-	ProjectID         domain.ProjectID
-	BuildProxy        string
-	AllowedPaths      []string
-	PublicationAuthor engine.ProductionCommitAuthor
-	// Launch composes a run rather than one submission: no task, policy,
-	// publication, or work-unit file is read, the source identity check is
-	// not run, and the resolved App bot identity is recorded instead of
-	// compared. SettingsDigest is then the settings revision to record.
-	Launch         bool
-	SettingsDigest domain.Digest
+	SecondAuthIdentityID        domain.AuthIdentityID
+	SecondAuthVolume            string
+	Agents                      preflightAgentSelection
+	TaskPath                    string
+	PolicyPath                  string
+	PublicationPath             string
+	WorkUnitPath                string
+	ProjectID                   domain.ProjectID
+	BuildProxy                  string
+	AllowedPaths                []string
+	PublicationAuthor           engine.ProductionCommitAuthor
+	Launch                      bool
+	SettingsDigest              domain.Digest
 }
 
-// storeRecipes is the recipe set preflight's store reads approve:
-// ApprovedRecipe and every retained recipe. The map is the caller's.
 func (cfg preflightConfig) storeRecipes() map[domain.Digest]bool {
 	recipes := map[domain.Digest]bool{cfg.ApprovedRecipe: true}
 	for _, recipe := range cfg.RetainedRecipes {
@@ -267,22 +229,16 @@ type databaseInspection struct {
 	ReviewReenrollmentError error
 	ReviewAuthStoreVolume   string
 	ReviewRefreshStrategy   domain.RefreshStrategy
-	// ProjectImage is the -agent-image record, the seed.
-	ProjectImage      domain.ProjectImage
-	ProjectImageFound bool
-	// AdmittedImage is the image the admitted-image pointer names, and
-	// ProjectImages the repository's recorded images: what writer selection
-	// reads (selectPreflightWriterImage).
-	AdmittedImage      domain.ProjectImage
-	AdmittedImageFound bool
-	ProjectImages      []domain.ProjectImage
-	ProjectImageError  error
+	ProjectImage            domain.ProjectImage
+	ProjectImageFound       bool
+	AdmittedImage           domain.ProjectImage
+	AdmittedImageFound      bool
+	ProjectImages           []domain.ProjectImage
+	ProjectImageError       error
 }
 
 type imageInspection struct {
-	Digest string
-	// Version is the first line the image's agent CLI printed for --version,
-	// empty when the image carries no agent CLI.
+	Digest  string
 	Version string
 	Error   error
 }
@@ -293,21 +249,12 @@ type codexCredentialInspection struct {
 	Error        error
 }
 
-// preflightAgentSelection is what the roles the production composition uses
-// resolve to: the writer identity and the volume its current generation
-// mounts, and the review identities, cost owners, models, and native efforts
-// the approved review configuration digests take as inputs.
 type preflightAgentSelection struct {
-	LineupRevision domain.Digest
-	AuthIdentityID domain.AuthIdentityID
-	AuthVolume     string
-	// SecondAuthVolume is the one volume every agent on the configured
-	// second writer identity mounts, and SecondAuthError why there is none.
-	// Both stay zero without a second writer.
-	SecondAuthVolume string
-	SecondAuthError  error
-	// ReviewProvider is the routed review provider the reviewer line's
-	// harness selects (#397).
+	LineupRevision              domain.Digest
+	AuthIdentityID              domain.AuthIdentityID
+	AuthVolume                  string
+	SecondAuthVolume            string
+	SecondAuthError             error
 	ReviewProvider              ward.RoutedReviewProvider
 	ReviewAuthIdentityID        domain.AuthIdentityID
 	ReviewCostOwner             string
@@ -322,9 +269,7 @@ type preflightAgentSelection struct {
 type repositoryAuthorityInspection struct {
 	BaseError      error
 	AuthorityError error
-	// Author is the App bot identity the registration resolved to, set when
-	// AuthorityError is nil.
-	Author engine.ProductionCommitAuthor
+	Author         engine.ProductionCommitAuthor
 }
 
 type preflightEnvironment interface {
@@ -396,8 +341,6 @@ func runPreflightCommandWithEnvironment(
 	return nil
 }
 
-// composePreflight evaluates one production composition. The error reports
-// only a failure to evaluate; a failed check is the manifest's status.
 func composePreflight(
 	ctx context.Context,
 	cfg preflightConfig,
@@ -412,8 +355,6 @@ func composePreflight(
 	}
 	identityCfg := cfg
 	if rigErr == nil {
-		// The authenticated rig, rather than the acquisition file, names the
-		// database used to recognize an immutable retained policy.
 		identityCfg.DBPath = manifest.Rig.Resources.DatabasePath
 	}
 	var identityErr error
@@ -423,9 +364,6 @@ func composePreflight(
 		manifest.Identity = identity
 		cfg.PublicationAuthor = identity.CommitAuthor
 	}
-	// The lineup names every identity, and the review configuration digests
-	// take the review identities as inputs, so the roles resolve first. That
-	// needs the database the rig names.
 	agentsErr := errors.New("rig database path was unavailable")
 	if rigErr == nil {
 		resolveCfg := cfg
@@ -460,16 +398,10 @@ func composePreflight(
 			if agentsErr != nil {
 				notRunCheck(&manifest, "judgment_roles", "the lineup must resolve first")
 			} else if protectedAccessBlocked {
-				// The check reads each role's stored credential, so it waits
-				// for the approval every other credential probe waits for.
 				notRunCheck(&manifest, "judgment_roles", "approved shadow review configuration is required before credential probing")
 			} else {
 				rolesCfg := cfg
 				rolesCfg.DBPath = manifest.Rig.Resources.DatabasePath
-				// Reached only after the lineup resolved against the rig's
-				// database, so the manifest resources and token file
-				// authorize each credential observer into the held rig
-				// manifest before it is created.
 				checks, err := environment.CheckJudgmentRoles(ctx, rolesCfg, runtime,
 					daemoncompose.ProductionRigRuntimeAuthorizer(manifest.Rig.Resources.StateRoot, cfg.RigTokenFile), now)
 				evaluateJudgmentRoles(&manifest, checks, err)
@@ -548,8 +480,6 @@ func parsePreflightConfig(args []string, stderr io.Writer) (preflightConfig, err
 		cfg.PublicationPath == "" || cfg.ProjectID == "" {
 		return preflightConfig{}, errors.New("all production composition flags except -work-unit and -build-proxy are required")
 	}
-	// The mode is refused before it can reach any manifest evidence, without
-	// echoing it: a value pasted into the wrong flag may be a credential.
 	if !slices.Contains(daemoncompose.ReviewAuthModes, cfg.ReviewAuthMode) {
 		return preflightConfig{}, errors.New("-review-auth-mode is not subscription, api_key, or setup_token")
 	}
@@ -620,8 +550,6 @@ func newCompositionManifest(cfg preflightConfig, daemonBuild string, now time.Ti
 	return manifest
 }
 
-// launchProject is the project a launch manifest binds; a per-submission
-// manifest binds its project through the run identity instead.
 func launchProject(cfg preflightConfig) domain.ProjectID {
 	if !cfg.Launch {
 		return ""
@@ -671,9 +599,6 @@ func evaluateComposition(
 		case errors.As(agentsErr, &providerMismatch):
 			failCheck(manifest, "agent_selection", providerMismatch.Error(),
 				"select a reviewer agent on codex_cli or claude_code and pass the -review-auth-mode it accepts: subscription or api_key for Codex, setup_token for Claude")
-		// The line resolves; its generation is what admits nothing. This is
-		// checked before the unresolved case so prelaunch, which keys on that
-		// case's fix, does not report the tree as unadopted.
 		case errors.As(agentsErr, &roleFailure) && errors.As(agentsErr, &marked):
 			failCheck(manifest, "agent_selection",
 				fmt.Sprintf("role %s runs enrollment %s, whose current generation %d the credential-integrity probe marked %s",
@@ -780,8 +705,6 @@ func evaluateComposition(
 		passCheck(manifest, "listener_server_url", "operator server URL exactly names the leased listener")
 	}
 
-	// A refusal submit would make carries its own text, which repeats no
-	// submitted bytes; any other input error stays generic.
 	var sourceErr sourceReferenceError
 	refusal, remediation := "", ""
 	switch {
@@ -795,8 +718,6 @@ func evaluateComposition(
 			"launch composition: submit binds each submission's commit author and paths to this manifest")
 	} else if refusal != "" {
 		if rigErr != nil {
-			// The journal that lets a resumed session through lives under the
-			// rig's database path, which is unknown without the rig.
 			remediation += "; a session that submitted before this rule passes once the rig is available"
 		}
 		failCheck(manifest, "source_implementation_identity", refusal, remediation)
@@ -850,9 +771,6 @@ func evaluateComposition(
 		passCheck(manifest, "seed_root", "canonical seed root is clean")
 	}
 
-	// The reviewer image must carry the CLI of the harness the reviewer line
-	// selects. A line that did not resolve leaves it unknown, and the image is
-	// not probed.
 	reviewerCLI := cfg.Agents.ReviewProvider.CLI
 	imageChecks := []struct {
 		check       string
@@ -896,8 +814,6 @@ func evaluateComposition(
 			failCheck(manifest, image.check, image.role+" image reference is not a canonical digest pin", "rebuild and re-pin the "+image.role+" image")
 			continue
 		}
-		// The implementer probes run on the image the daemon would run, not
-		// the configured seed; selection says how it was reached.
 		selection := ""
 		if image.role == "implementer" {
 			if database.OpenError != nil {
@@ -938,9 +854,6 @@ func evaluateComposition(
 		inspection := environment.InspectImage(ctx, cfg.ContainerBin, image.ref, image.tools, image.versionTool)
 		manifest.Images[image.index].ResolvedDigest = inspection.Digest
 		expected := imageDigestFromRef(image.ref)
-		// No digest means the inspect itself failed, before any tool probe:
-		// the store has no entry under the pin, which a reseed fixes and a
-		// rebuild would not. The CLI's output stays out of the manifest.
 		if inspection.Digest == "" && inspection.Error != nil {
 			evidence, fix := daemoncompose.ImageStoreFailure(image.ref, inspection.Error)
 			failCheck(manifest, image.check, image.role+" image "+evidence, fix)
@@ -950,9 +863,6 @@ func evaluateComposition(
 			failCheck(manifest, image.check, image.role+" image digest or required executable capabilities are stale", "rebuild and re-pin the "+image.role+" image")
 			continue
 		}
-		// The adapter digest the conformance records name is built from the
-		// pinned harness build, so an image built before a pin bump would run
-		// work under a record that names another CLI.
 		if image.versionTool != "" {
 			pinned := pinnedHarnessBuild(image.versionTool)
 			reported, ok := reportedHarnessBuild(image.versionTool, inspection.Version)
@@ -980,10 +890,6 @@ func evaluateComposition(
 		notRunCheck(manifest, "claude_credentials", "database inspection did not complete")
 	} else if database.CredentialError != nil || environment.CheckAuthVolume(
 		ctx, cfg.ContainerBin, cfg.AuthVolume, cfg.ExporterImage,
-		// Reached only after rig authentication succeeded (a failed rig leaves
-		// cfg.DBPath empty and lands on not_run above), so the manifest resources
-		// and token file authorize the observer name into the held rig manifest
-		// before it is created.
 		daemoncompose.ProductionRigRuntimeAuthorizer(manifest.Rig.Resources.StateRoot, cfg.RigTokenFile),
 	) != nil {
 		failCheck(manifest, "claude_credentials", "Claude auth identity or setup-token credential manifest is absent or invalid", "record a lease-enabled Claude identity and restore its setup-token volume before production submission")
@@ -1040,16 +946,8 @@ func evaluateComposition(
 	return shadowReviewProtectedAccessBlocked
 }
 
-// secondClaudeCredentialCheck is the second writer subscription's check,
-// in the manifest only when one is configured.
 const secondClaudeCredentialCheck = "second_claude_credentials"
 
-// evaluateSecondClaudeCredentials checks the second writer subscription the
-// way claude_credentials checks the first: its agents resolve to one
-// unmarked generation, that generation mounts the configured volume under a
-// lease-enabled Claude identity, and the volume holds a valid setup-token
-// manifest. Every failure names the volume, which is the operator's own
-// setting.
 func evaluateSecondClaudeCredentials(
 	ctx context.Context, manifest *compositionManifest, cfg preflightConfig, environment preflightEnvironment,
 	database databaseInspection, shadowReviewProtectedAccessBlocked bool, agentsErr error,
@@ -1098,16 +996,6 @@ func validateCompositionRepositoryBase(cfg preflightConfig) error {
 	return nil
 }
 
-// selectPreflightWriterImage is the composition gate's image check run from
-// the operator's checkout, the rule the daemon's project readiness check
-// also runs (daemoncompose.CheckWriterImage). It returns the image the
-// implementer probes run on: the writer image the daemon selects for a run at
-// cfg.BaseSHA. The daemon starts runs at the observed tip of -base-ref, so
-// this predicts its start and its new runs only when -base-sha is that tip,
-// as in a fixture pass, which resets the branch to its baseline first; the
-// daemon re-runs the rule at its observed tip with each doctor pass. The
-// base tree is read from cfg.RepositoryCheckout; a base it cannot read is
-// exec.ErrInputUnavailable, which fails the daemon's start too.
 func selectPreflightWriterImage(
 	ctx context.Context, database databaseInspection, cfg preflightConfig,
 ) (image domain.ProjectImage, serves bool, err error) {
@@ -1140,8 +1028,6 @@ func evaluateDaemonConflict(
 		failCheck(manifest, "daemon_conflict", "leased listener is occupied by "+description, "stop the process occupying the leased listener (#796)")
 		return false
 	}
-	// A Tailscale-bound daemon also serves the loopback twin (#1449); an occupied
-	// twin port would collide at startup, so report it here too.
 	twin, hasTwin, err := loopbackTwinListenAddress(manifest.Rig.Resources.ListenAddress)
 	if err != nil {
 		failCheck(manifest, "daemon_conflict", "leased loopback listener could not be derived", "repair listener access before submission (#796)")
@@ -1160,12 +1046,6 @@ func evaluateDaemonConflict(
 	return true
 }
 
-// evaluateProdExecution proves the prod daemon that owns the App authority
-// runs without a driver, so the run is the authority's only writer (#2080).
-// The App state directory is prod's -state-dir (requireProdAppDirectories
-// admits only prod's), so prod's database and its control advertisement sit
-// there. It runs under the lease, whose manifest keeps a prod started later
-// from taking a driver.
 func evaluateProdExecution(
 	ctx context.Context,
 	manifest *compositionManifest,
@@ -1196,14 +1076,8 @@ func evaluateProdExecution(
 	}
 }
 
-// agentSelectionUnresolvedFix is agent_selection's fix when a role has no
-// lineup line that resolves: the one failure of that check that means the
-// tree is not adopted. Prelaunch's walk keys on it.
 const agentSelectionUnresolvedFix = "run freesided auth adopt, commit its tree patch, and pass that commit as -agent-tree-commit"
 
-// agentSelectionMarkedFix is agent_selection's fix when a role's line
-// resolves but its enrollment's current generation is marked. Only
-// re-enrollment, which appends an unmarked successor, clears a mark.
 func agentSelectionMarkedFix(enrollment domain.ClientEnrollmentID) string {
 	return fmt.Sprintf("re-enroll enrollment %s so it holds an unmarked generation, then rerun preflight", enrollment)
 }
@@ -1250,9 +1124,6 @@ func inspectCompositionIdentity(ctx context.Context, cfg preflightConfig) (compo
 	if err := publication.Validate(); err != nil {
 		return compositionIdentity{}, err
 	}
-	// The same refusal submit makes, raised here so the harness stops before
-	// it starts a daemon. A session that submitted before the rule resumes
-	// through this check with the inputs its journal saved.
 	if _, err := submittedSourceReference(spec.body, publication); err != nil &&
 		!retainedSubmissionHolds(cfg.DBPath, cfg.SubmissionID, spec.body, publicationFile.body) {
 		return compositionIdentity{}, err
@@ -1296,9 +1167,6 @@ func inspectCompositionIdentity(ctx context.Context, cfg preflightConfig) (compo
 		}
 		workUnitDigest = submissionBytes(canonicalBody).digest
 	} else if !retainedUndeclaredSubmissionHolds(cfg.DBPath, cfg.SubmissionID, spec.body, publicationFile.body) {
-		// Submit's declaration refusal, with the exception the source rule
-		// above has: a session that submitted without a declaration before
-		// one was required.
 		return compositionIdentity{}, errWorkUnitRequired
 	}
 	if !validSubmissionID(cfg.SubmissionID) {
@@ -1387,8 +1255,6 @@ func inspectRepositoryAuthority(
 		return repositoryAuthorityInspection{BaseError: errors.Join(localErr, err), AuthorityError: err}
 	}
 	author := engine.ProductionCommitAuthor{AppSlug: resolved.AppSlug, BotUserID: resolved.BotUserID}
-	// Every later return that leaves the authority unrefuted reports the
-	// resolved author, which a launch manifest records.
 	defer func() {
 		if inspection.AuthorityError == nil {
 			inspection.Author = author
@@ -1454,15 +1320,6 @@ func inspectRepositoryAuthority(
 	return repositoryAuthorityInspection{BaseError: localErr}
 }
 
-// selectRepositoryAuthority opens prod's keystore and installation-authority
-// store and selects the one registered App whose durable authority allows the
-// target repository. Every janitor-free mint for the repository selects its
-// App here, so the composition and prelaunch's issue read cannot pick
-// different registrations.
-//
-// It opens the authority under cfg.AuthorityLock, or, when that is nil, under
-// a lock of its own that release closes; release is a no-op for a borrowed
-// lock, whose holder closes it.
 func selectRepositoryAuthority(
 	ctx context.Context, cfg preflightConfig, now time.Time,
 ) (_ *publish.Keystore, _ *publish.InstallationAuthorityStore, _ publish.AppCredentials, _ func(), err error) {
@@ -1520,9 +1377,6 @@ func selectRepositoryAuthority(
 	return keystore, authorityStore, *selected, release, nil
 }
 
-// acquireAppAuthority takes the App authority writer lock on stateDir for a
-// command that opens the authority. A held lock names who likely holds it:
-// only an executing prod and a deputy run hold it for long.
 func acquireAppAuthority(stateDir string) (*publish.AuthorityWriterLock, error) {
 	lock, err := publish.AcquireAuthorityWriterLock(stateDir)
 	if errors.Is(err, publish.ErrAuthorityWriterLockHeld) {
@@ -1549,8 +1403,6 @@ func inspectLocalRepositoryBase(ctx context.Context, cfg preflightConfig) error 
 	return nil
 }
 
-// reviewConfigurationDigest is the digest the daemon would compose for the
-// routed review the reviewer line selects (ClaudeReviewConfigurationDigest).
 func reviewConfigurationDigest(cfg preflightConfig) (domain.Digest, error) {
 	if err := ward.ValidateCodexReviewModelConfiguration(
 		cfg.Agents.ReviewModel, cfg.Agents.ReviewReasoningEffort,
@@ -1566,13 +1418,8 @@ func reviewConfigurationDigest(cfg preflightConfig) (domain.Digest, error) {
 	}), cfg.ReviewWorkspaceSizeMB, cfg.ReviewAuthMode, cfg.Agents.ReviewAuthIdentityID, cfg.Agents.ReviewCostOwner)
 }
 
-// claudeReviewCredentialCheck replaces codex_credentials in the manifest when
-// the reviewer line runs Claude, whose credential is a setup token.
 const claudeReviewCredentialCheck = "claude_review_credentials"
 
-// useReviewCredentialCheck names the reviewer's credential check after the
-// harness its line selects. The manifest lists its checks before the lineup
-// resolves, so a Claude reviewer's check replaces the Codex one in place.
 func useReviewCredentialCheck(manifest *compositionManifest, provider ward.RoutedReviewProvider) {
 	if provider.Vendor != domain.AgentVendorClaude {
 		return
@@ -1584,10 +1431,6 @@ func useReviewCredentialCheck(manifest *compositionManifest, provider ward.Route
 	}
 }
 
-// evaluateClaudeReviewCredentials checks a Claude reviewer's credential: the
-// review identity is a leased Claude identity, and -review-auth-snapshot holds
-// a setup token of the shape the Claude review provider accepts. Runtime
-// repeats the token check before every launch.
 func evaluateClaudeReviewCredentials(
 	manifest *compositionManifest, cfg preflightConfig, database databaseInspection, protectedAccessBlocked bool,
 ) {
@@ -1626,9 +1469,6 @@ func preflightShadowReviewConfigurationDigest(cfg preflightConfig) (domain.Diges
 	return daemoncompose.ShadowReviewCompositionDigest(runtimeDigest, cfg.ShadowReviewRate)
 }
 
-// inspectShadowReviewSetupToken mirrors the Claude review provider's token
-// shape check at preflight without returning credential bytes. Runtime remains
-// authoritative and repeats the check immediately before launch.
 func inspectShadowReviewSetupToken(cfg preflightConfig) error {
 	if cfg.ShadowReviewImage == "" {
 		return nil
@@ -1713,10 +1553,6 @@ func preflightUIDMatches(stat *syscall.Stat_t, euid int) bool {
 	return stat != nil && euid >= 0 && uint64(stat.Uid) == uint64(euid)
 }
 
-// ResolveAgentSelection reads the admitted-agent tree at its exact commit and
-// resolves, against the rig's database, every role the production composition
-// uses: the three writer roles, the reviewer, and the shadow reviewer while
-// its image enables the arm.
 func (productionPreflightEnvironment) ResolveAgentSelection(
 	ctx context.Context, cfg preflightConfig, now time.Time,
 ) (preflightAgentSelection, error) {
@@ -1748,13 +1584,6 @@ func (productionPreflightEnvironment) ResolveAgentSelection(
 	return selection, nil
 }
 
-// resolvePreflightSecondWriter reads the second writer identity's
-// claude_code enrollment, which adoption names <identity>/claude_code, and
-// returns the volume its current generation mounts. No lineup line reaches
-// that enrollment for resolvePreflightAgents to check: the routing policy
-// orders it. The enrollment must be bound to the enabled identity and hold
-// a current, unmarked store generation, read in one transaction. Admission
-// still runs every step for a launch.
 func resolvePreflightSecondWriter(
 	ctx context.Context, st *store.Store, identity domain.AuthIdentityID,
 ) (string, error) {
@@ -1791,17 +1620,6 @@ func resolvePreflightSecondWriter(
 	return volume, nil
 }
 
-// CheckJudgmentRoles admits every judgment role as the daemon's startup check
-// will, against the same tree commit and store. Unlike a writer role, a
-// judgment role's whole admission runs here: its prompt is code-owned or the
-// operator's file, and a call takes no operating mode or attempt budget.
-//
-// Each role's stored credential is read as the daemon will read it, with one
-// difference: no read hold. The store is open read-only, where a hold cannot
-// be recorded, and the daemon lock held below already excludes every command
-// that enrolls, adopts, or renews. The token is dropped with this check; the
-// daemon reads its own. A failed read's cause goes to standard error and the
-// manifest carries the fixed reason.
 func (productionPreflightEnvironment) CheckJudgmentRoles(
 	ctx context.Context, cfg preflightConfig, runtime daemoncompose.JudgmentRuntime,
 	authorize ward.RuntimeResourceAuthorizer, now time.Time,
@@ -1834,10 +1652,6 @@ func (productionPreflightEnvironment) CheckJudgmentRoles(
 	}, daemoncompose.JudgmentSites(inference.Budget{}), now)
 }
 
-// evaluateJudgmentRoles records each judgment role's result and fails the
-// check when one is unbound: every site of that role would return its
-// fail-safe for the whole run, and the drift auditor's would hold unattended
-// admission at startup. A role left off is the operator's choice and passes.
 func evaluateJudgmentRoles(manifest *compositionManifest, checks []inference.RoleCheck, err error) {
 	if err != nil {
 		failCheck(manifest, "judgment_roles", "the admitted-agent tree or the store it resolves against could not be read",
@@ -1873,9 +1687,6 @@ func evaluateJudgmentRoles(manifest *compositionManifest, checks []inference.Rol
 	passCheck(manifest, "judgment_roles", evidence)
 }
 
-// selectWriterLaunch resolves a writer line's selection through the adapter
-// the role's launch picks for its enrollment's client and effort, as the
-// daemon's startup check does.
 func selectWriterLaunch(tree agenttree.Tree, role domain.RoleName, agent engine.RoleAgent) (engine.RoleAgent, error) {
 	launch, err := agentbaseline.RoleLaunch(role)
 	if err != nil {
@@ -1888,13 +1699,6 @@ func selectWriterLaunch(tree agenttree.Tree, role domain.RoleName, agent engine.
 	return agent.Select(adapter)
 }
 
-// resolvePreflightAgents resolves the composition's roles. The writer roles
-// must share one credential volume, because preflight probes exactly one.
-// A writer role is resolved, not admitted: its line's selection must resolve
-// against its enrollment and catalog through the adapter its launch picks,
-// but preflight takes no prompt package, operating mode, or attempt budget,
-// so the prompt digest, expiry, and egress steps run only in the daemon's
-// startup check, which holds admission when one fails.
 func resolvePreflightAgents(
 	ctx context.Context, st *store.Store, tree agenttree.Tree, revision domain.Digest,
 	reviewAuthMode ward.CodexAuthMode, shadow bool, now time.Time,
@@ -1998,16 +1802,11 @@ func (productionPreflightEnvironment) InspectDatabase(
 			return nil
 		}
 		inspection.ShadowReviewAuthorized = true
-		// The writer mounts its admitted generation's volume, so -auth-volume
-		// is checked against the generation the lineup resolves, not against
-		// the identity's interim binding.
 		identity, err := tx.GetAuthIdentity(ctx, cfg.Agents.AuthIdentityID)
 		if err != nil || identity.Provider != domain.AuthProviderClaude || cfg.Agents.AuthVolume != cfg.AuthVolume ||
 			!identity.AuthStoreMutationLease {
 			inspection.CredentialError = errors.Join(err, errors.New("identity cannot support the leased Claude auth store"))
 		}
-		// The second writer is held to the same rule against the volume its
-		// agents' generation mounts.
 		if cfg.SecondAuthIdentityID != "" {
 			second, err := tx.GetAuthIdentity(ctx, cfg.SecondAuthIdentityID)
 			if err != nil || second.Provider != domain.AuthProviderClaude || cfg.Agents.SecondAuthVolume != cfg.SecondAuthVolume ||
@@ -2037,8 +1836,6 @@ func (productionPreflightEnvironment) InspectDatabase(
 				)
 			}
 		case ward.CodexAuthAPIKey:
-			// An API key is read from the snapshot; no identity holds a store
-			// for it to inspect.
 		case ward.CodexAuthCLIHeld:
 			inspection.ReviewCredentialError = errors.New("preflight does not inspect a CLI-held review identity")
 		}
@@ -2072,11 +1869,6 @@ func (productionPreflightEnvironment) InspectDatabase(
 	return inspection
 }
 
-// inspectPreflightShadowReviewAuthorization is the single boundary before the
-// database inspector touches credential identities, project-image provenance,
-// or re-enrollment state for an enabled shadow composition. The repository-
-// aggregate approval gate cannot replace the configured target identity check;
-// both must succeed.
 func inspectPreflightShadowReviewAuthorization(
 	ctx context.Context,
 	tx *store.ReadTx,
@@ -2149,9 +1941,6 @@ func runPreflightGit(ctx context.Context, checkout string, args ...string) ([]by
 }
 
 func runPreflightAuthorGit(ctx context.Context, checkout string, limit int, args ...string) ([]byte, error) {
-	// Match the daemon-owned git runner's isolated environment. Inherited Git
-	// overrides or refs/replace can make an exact-base observation read a
-	// different object from the one runtime later consumes.
 	env := []string{
 		"PATH=" + os.Getenv("PATH"),
 		"HOME=" + os.DevNull,
@@ -2249,10 +2038,6 @@ func (e productionPreflightEnvironment) ProbeDaemon(
 	return e.rig.ProbeDaemon(ctx, address)
 }
 
-// probeImageTools checks that each tool exists in the image and, unless
-// versionTool is empty, returns the first line versionTool prints for
-// --version. The image's stdout and stderr are read apart so a runtime or CLI
-// warning cannot stand in for the version line.
 func probeImageTools(
 	ctx context.Context, containerBin, ref string, tools []string, versionTool string,
 ) (string, error) {
@@ -2327,8 +2112,6 @@ func imageDigestFromRef(ref string) string {
 	return digest
 }
 
-// pinnedHarnessBuild names the CLI build the daemon's adapter conformance is
-// recorded against for an agent CLI, or "" for a CLI it pins none for.
 func pinnedHarnessBuild(cli string) string {
 	switch cli {
 	case "claude":
@@ -2339,20 +2122,15 @@ func pinnedHarnessBuild(cli string) string {
 	return ""
 }
 
-// reportedHarnessBuild turns an agent CLI's --version line into the harness
-// build form pinnedHarnessBuild returns. It reports false for a line in neither
-// CLI's format, so an unrecognised version never matches a pin.
 func reportedHarnessBuild(cli, line string) (string, bool) {
 	switch cli {
 	case "claude":
-		// claude --version prints "<version> (Claude Code)".
 		version, ok := strings.CutSuffix(line, " (Claude Code)")
 		if !ok || version == "" || strings.ContainsAny(version, " \t") {
 			return "", false
 		}
 		return "claude-code " + version, true
 	case "codex":
-		// codex --version prints "codex-cli <version>".
 		version, ok := strings.CutPrefix(line, "codex-cli ")
 		if !ok || version == "" || strings.ContainsAny(version, " \t") {
 			return "", false

@@ -23,24 +23,6 @@ var imageScratchTargets = []imageScratchTarget{
 	{dir: imageUpkeepScratchDir, prefix: engine.ImageUpkeepScratchPrefix},
 }
 
-// SweepImageScratch removes leftover per-pass project-image rebuild and
-// image-upkeep scratch directories left under seedRoot by a crashed daemon.
-//
-// Before removing any entry, it re-checks three conditions: the entry sits
-// inside seedRoot (every stat, list, and delete runs through one os.OpenRoot
-// on seedRoot), both the scratch root and the entry are real directories via
-// Lstat (never following symlinks), and the entry's name begins with that
-// root's per-pass scratch prefix.
-//
-// A missing seed root or scratch root is skipped without error and is not
-// created. Removed directories are logged at info, and a scratch root or
-// prefixed entry that is not a real directory is logged at warn and left
-// untouched. Inspection, listing, and removal failures do not stop the rest
-// of the sweep; they are returned joined with each entry's path for the
-// caller to log at warn. In the installed start and the deputy, the
-// seed_root check that comes later still refuses a checkout that git reports
-// dirty, exactly as it did before this change; after the composition site in
-// a flag-composed start, a leftover stays in place.
 func SweepImageScratch(seedRoot string, logger *slog.Logger) error {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)

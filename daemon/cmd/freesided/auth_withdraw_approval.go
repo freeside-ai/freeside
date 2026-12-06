@@ -18,18 +18,11 @@ type authWithdrawApprovalConfig struct {
 	AuthIdentityID string
 }
 
-// authWithdrawApprovalResult reports whether an approval was live to end.
 type authWithdrawApprovalResult struct {
 	EnrollmentID domain.ClientEnrollmentID `json:"enrollment_id"`
 	Withdrawn    bool                      `json:"withdrawn"`
 }
 
-// runAuthWithdrawApprovalCommand ends the standing approval on an
-// Antigravity enrollment (#3946), so every later Antigravity call no person
-// starts refuses until the owner signs in again with a new one. It refuses
-// a running daemon, as auth re-enroll does, so the withdrawal lands with no
-// call in flight that read the approval before it. Ending when none is live
-// is not an error; the result says which.
 func runAuthWithdrawApprovalCommand(ctx context.Context, args []string, stdout, stderr io.Writer) (err error) {
 	cfg, err := parseAuthWithdrawApprovalConfig(args, stderr)
 	if err != nil {
@@ -45,7 +38,6 @@ func runAuthWithdrawApprovalCommand(ctx context.Context, args []string, stdout, 
 		return fmt.Errorf("open store: %w", err)
 	}
 	defer func() { err = errors.Join(err, st.Close()) }()
-	// The id auth add derives, so the commands name one enrollment.
 	result := authWithdrawApprovalResult{
 		EnrollmentID: domain.ClientEnrollmentID(cfg.AuthIdentityID + "/" + string(domain.HarnessClientAntigravityCLI)),
 	}

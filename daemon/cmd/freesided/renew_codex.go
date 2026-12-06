@@ -19,7 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
-// runRenewCodexMain renews an existing subscription without enrolling it.
 func runRenewCodexMain(args []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -47,8 +46,6 @@ func runRenewCodexCommandWithRefresher(
 	return runRenewCodexCommandWithDeps(ctx, args, stdout, stderr, refresher, deps.runtime, deps.codexModelDiscovery)
 }
 
-// runRenewCodexCommandWithDeps is renew-codex with its token endpoint,
-// container runtime, and model discovery replaceable by tests.
 func runRenewCodexCommandWithDeps(
 	ctx context.Context,
 	args []string,
@@ -135,8 +132,6 @@ func runRenewCodexCommandWithDeps(
 	return nil
 }
 
-// codexOAuthEnrollments lists an identity's Codex CLI OAuth enrollments,
-// whose catalogs a renewal refreshes.
 func codexOAuthEnrollments(
 	ctx context.Context, st *store.Store, identity domain.AuthIdentityID,
 ) ([]domain.ClientEnrollmentID, error) {

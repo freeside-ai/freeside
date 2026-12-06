@@ -14,40 +14,22 @@ import (
 )
 
 const (
-	credentialIntegrityCode = "credential_integrity" //nolint:gosec // G101: a diagnostic code, not a credential
-	// credentialIntegrityItemPrefix must not start with doctorItemPrefix:
-	// converge files and clears blocking items by that prefix, and a marked
-	// credential is advisory.
+	credentialIntegrityCode       = "credential_integrity" //nolint:gosec // G101: a diagnostic code, not a credential
 	credentialIntegrityItemPrefix = "system-health-credential-integrity-"
 )
 
-// CredentialIntegrityOutcome is one enrollment's result from a live probe
-// pass. It carries ids and fixed codes only; a probe's error text stays with
-// the caller that logs it.
 type CredentialIntegrityOutcome struct {
-	EnrollmentID domain.ClientEnrollmentID
-	// NotChecked is the probe's fixed reason code for a store it could not
-	// finish observing, and empty for a store it checked.
-	NotChecked string
-	// CorruptionChecked reports that a checked store was compared with its
-	// generation's recorded digest. It is false for a store the daemon
-	// refreshes in place, whose bytes legitimately move past that digest.
-	CorruptionChecked bool
-	// CorruptionUnconfirmed reports a corruption finding a second
-	// observation did not reproduce, which recorded no mark.
+	EnrollmentID          domain.ClientEnrollmentID
+	NotChecked            string
+	CorruptionChecked     bool
 	CorruptionUnconfirmed bool
 }
 
-// credentialIntegrityItemID names the one item a marked generation gets. It
-// is a function of the generation alone, so a later pass finds the item an
-// earlier pass filed whatever its status.
 func credentialIntegrityItemID(enrollment domain.ClientEnrollmentID, ordinal int) domain.ItemID {
 	return domain.ItemID(fmt.Sprintf("%s%s-%d",
 		credentialIntegrityItemPrefix, contentaddr.Hex(contentaddr.Sum([]byte(enrollment))), ordinal))
 }
 
-// markedGeneration is an enrollment's current generation that carries at
-// least one integrity mark.
 type markedGeneration struct {
 	identity   domain.AuthIdentity
 	enrollment domain.ClientEnrollmentID
@@ -63,9 +45,6 @@ func (m markedGeneration) findingList() string {
 	return strings.Join(names, ", ")
 }
 
-// markedCurrentGenerations reads every enrollment's current generation and
-// keeps the marked ones. A mark on a superseded generation is history, not a
-// finding: re-enrollment appended past it.
 func markedCurrentGenerations(ctx context.Context, tx *store.ReadTx) ([]markedGeneration, error) {
 	identities, err := tx.ListAuthIdentities(ctx)
 	if err != nil {
@@ -104,10 +83,6 @@ func markedCurrentGenerations(ctx context.Context, tx *store.ReadTx) ([]markedGe
 	return marked, nil
 }
 
-// credentialIntegrity runs the live probe when one is wired, converges the
-// advisory items against the recorded marks, and reports the finding. The
-// finding reads the store, not the probe's return value, so a pass with no
-// probe still reports what an earlier pass recorded.
 func (d Doctor) credentialIntegrity(ctx context.Context) (DoctorFinding, error) {
 	var outcomes []CredentialIntegrityOutcome
 	probed := d.CredentialIntegrityProbe != nil
@@ -171,14 +146,6 @@ func credentialIntegrityFinding(
 	}
 }
 
-// convergeCredentialIntegrityItems keeps one advisory item per marked current
-// generation and resolves the item of a generation that is no longer
-// current. It returns the marked generations it converged against.
-//
-// The plan is computed in a read first, because a write transaction always
-// advances the client-visible revision and most passes change nothing. A
-// pass that does change something recomputes the plan inside its write, so
-// two overlapping passes cannot both file one generation's item.
 func (d Doctor) convergeCredentialIntegrityItems(ctx context.Context) ([]markedGeneration, error) {
 	var (
 		marked []markedGeneration
@@ -215,8 +182,6 @@ func (d Doctor) convergeCredentialIntegrityItems(ctx context.Context) ([]markedG
 	return marked, nil
 }
 
-// planCredentialIntegrityItems returns the marked current generations and
-// the item writes that bring the items in line with them.
 func (d Doctor) planCredentialIntegrityItems(
 	ctx context.Context, tx *store.ReadTx,
 ) ([]markedGeneration, []domain.AttentionItem, error) {
@@ -228,8 +193,6 @@ func (d Doctor) planCredentialIntegrityItems(
 	if err != nil {
 		return nil, nil, err
 	}
-	// Items are matched in every project and every status: the id names a
-	// generation, and an item the operator already handled is never refiled.
 	existing := make(map[domain.ItemID]domain.AttentionItem)
 	for _, entry := range stored {
 		item := entry.Value
@@ -276,7 +239,6 @@ func (d Doctor) planCredentialIntegrityItems(
 			}
 			puts = append(puts, item)
 		case item.Status == domain.StatusOpen && item.Reason != reason:
-			// A second finding landed on a generation already reported.
 			item.ItemVersion++
 			item.Reason = reason
 			puts = append(puts, item)
@@ -296,8 +258,6 @@ func (d Doctor) planCredentialIntegrityItems(
 	return marked, puts, nil
 }
 
-// credentialIntegrityReason names the identity by its id and masked label,
-// never by its account binding.
 func (d Doctor) credentialIntegrityReason(m markedGeneration) string {
 	identity := string(m.identity.ID)
 	if d.IdentityLabel != nil {

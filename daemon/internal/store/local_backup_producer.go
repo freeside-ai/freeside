@@ -16,20 +16,11 @@ import (
 )
 
 const (
-	// DefaultLocalCheckpointRefreshInterval renews the checkpoint halfway
-	// through its health window, leaving time for a transient production
-	// failure to recover before unattended admission closes.
-	DefaultLocalCheckpointRefreshInterval = 12 * time.Hour
-	// DefaultLocalRestoreTestRefreshInterval applies the same safety margin to
-	// the monthly restore-test window.
+	DefaultLocalCheckpointRefreshInterval  = 12 * time.Hour
 	DefaultLocalRestoreTestRefreshInterval = 15 * 24 * time.Hour
-	// DefaultLocalBackupPollInterval bounds how long a recovered producer
-	// failure can delay the next maintenance attempt.
-	DefaultLocalBackupPollInterval = time.Hour
+	DefaultLocalBackupPollInterval         = time.Hour
 )
 
-// LocalBackupProducer maintains the encrypted, digest-bound owner-only
-// checkpoint and its authenticated restore-test timestamp.
 type LocalBackupProducer struct {
 	store *Store
 	files *LocalBackupFiles
@@ -37,12 +28,6 @@ type LocalBackupProducer struct {
 	mu    sync.Mutex
 }
 
-// NewProducer builds the producer paired with this file set's health source.
-// From here until its first pass, the artifact closure reports unhealthy: this
-// file set now has a live database behind it, and nothing has scanned it yet,
-// so the checkpoint's own verdict would answer a question about the store it
-// cannot see. That keeps the refusal from depending on where in a startup
-// sequence the first pass happens to sit.
 func (f *LocalBackupFiles) NewProducer(store *Store) (*LocalBackupProducer, error) {
 	if store == nil {
 		return nil, errors.New("local backup producer: nil store")
@@ -56,9 +41,6 @@ func (f *LocalBackupFiles) NewProducer(store *Store) (*LocalBackupProducer, erro
 	}, nil
 }
 
-// Maintain refreshes evidence that is missing, incompatible with the live
-// store, or beyond its safety-margin interval. Every successful pass also
-// reasserts the absence of legacy plaintext backup files.
 func (p *LocalBackupProducer) Maintain(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -83,18 +65,8 @@ func (p *LocalBackupProducer) Maintain(ctx context.Context) error {
 	}); err != nil {
 		return fmt.Errorf("local backup producer: read live state: %w", err)
 	}
-	// The live database, not the last checkpoint, is what a checkpoint has to
-	// describe, so the verdict is refreshed every pass: it closes unattended
-	// admission while the gap holds and reopens it once the row reads again,
-	// without waiting for the current checkpoint to age out.
 	p.files.liveClosureGap.Store(live.gap != nil)
 	if live.gap != nil {
-		// Producing here would seal a manifest that omits references the
-		// checkpoint must assert, so the pass ends without one; see
-		// ErrBackupClosureIncomplete for why that is reported, not fatal.
-		// Legacy plaintext cleanup stays behind the same deletion-before-proof
-		// rule every other failed pass follows: this pass proved no
-		// checkpoint, so it must not remove the last fallback under one.
 		return fmt.Errorf("local backup producer: %w: %w",
 			ErrBackupClosureIncomplete, live.gap)
 	}
@@ -107,9 +79,6 @@ func (p *LocalBackupProducer) Maintain(ctx context.Context) error {
 		p.files.approvedRecipes,
 		p.files.payloadExtractors,
 	)
-	// A stored checkpoint this binary cannot verify is unusable, not fatal:
-	// a stale schema, a manifest that no longer matches current policy, and a
-	// closure this binary cannot recompute are replaced by production below.
 	if errors.Is(err, errCheckpointManifestMismatch) ||
 		errors.Is(err, ErrBackupClosureIncomplete) ||
 		errors.Is(err, errCheckpointSchemaStale) {
@@ -159,11 +128,6 @@ func (p *LocalBackupProducer) Maintain(ctx context.Context) error {
 	return removeLegacyLocalBackupFiles(p.files)
 }
 
-// Run maintains local backup evidence until ctx is canceled or maintenance
-// fails. A failure is terminal so the daemon reports the broken safety gate,
-// with one exception: an artifact closure this binary cannot compute is a
-// reported state, not a failed pass, and the loop keeps running so a later
-// pass recovers once the row reads again (see ErrBackupClosureIncomplete).
 func (p *LocalBackupProducer) Run(ctx context.Context) error {
 	ticker := time.NewTicker(DefaultLocalBackupPollInterval)
 	defer ticker.Stop()
@@ -236,10 +200,6 @@ func (p *LocalBackupProducer) produceCheckpoint(
 			fmt.Errorf("local backup producer: inspect new checkpoint: %w", err)
 	}
 	if snapshot.closureGap != nil {
-		// Maintain refuses the gap before reaching here from the live
-		// database; this is the seal-time guard, so no manifest can ever be
-		// computed from a scan that describes less than its snapshot holds.
-		// Recording it keeps health closed if the two scans ever disagree.
 		p.files.liveClosureGap.Store(true)
 		return nil, domain.BackupCheckpoint{}, fmt.Errorf(
 			"local backup producer: seal checkpoint: %w: %w",

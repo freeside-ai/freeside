@@ -15,8 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// seededUsageDetail is the collection attempt detail a seeded reading carries,
-// so the record says where its reading came from.
 const seededUsageDetail = "seeded by freesided auth seed-exhausted"
 
 type authSeedExhaustedConfig struct {
@@ -27,14 +25,6 @@ type authSeedExhaustedConfig struct {
 	ResetsAt time.Time
 }
 
-// runAuthSeedExhaustedCommand is an exit-run fixture (#2393): it marks one
-// pool's model-scoped window exhausted until a reset, so the router passes the
-// pool over without spending real allowance. It writes the pool's usage record
-// as a collection would: the window mapped to the route model id, an
-// exhausted reading with the reset under the collector's current generation,
-// and a succeeded attempt whose detail says it was seeded. A later collection
-// replaces the reading. Through the running daemon it runs there, like the
-// other auth verbs.
 func runAuthSeedExhaustedCommand(ctx context.Context, args []string, stdout, stderr io.Writer) (err error) {
 	cfg, err := parseAuthSeedExhaustedConfig(args, stderr)
 	if err != nil {

@@ -18,7 +18,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// CodexReenrollmentOutcome is the credential-free journal state.
 type CodexReenrollmentOutcome string
 
 const (
@@ -26,7 +25,6 @@ const (
 	CodexReenrollmentVerified CodexReenrollmentOutcome = "verified"
 )
 
-// AllCodexReenrollmentOutcomes lists every valid CodexReenrollmentOutcome.
 var AllCodexReenrollmentOutcomes = []CodexReenrollmentOutcome{
 	CodexReenrollmentFailed,
 	CodexReenrollmentVerified,
@@ -41,7 +39,6 @@ func (o CodexReenrollmentOutcome) valid() bool {
 	}
 }
 
-// CodexReenrollmentFailureClass is deliberately closed and credential-free.
 type CodexReenrollmentFailureClass string
 
 const (
@@ -50,7 +47,6 @@ const (
 	CodexReenrollmentLeaseLost                  CodexReenrollmentFailureClass = "lease_lost"
 )
 
-// AllCodexReenrollmentFailureClasses lists every valid failure class.
 var AllCodexReenrollmentFailureClasses = []CodexReenrollmentFailureClass{
 	CodexReenrollmentAuthStoreReplacementFailed,
 	CodexReenrollmentVerificationFailed,
@@ -68,7 +64,6 @@ func (c CodexReenrollmentFailureClass) valid() bool {
 	}
 }
 
-// CodexReenrollmentTerminal is the operation's single terminal outcome.
 type CodexReenrollmentTerminal struct {
 	Outcome              CodexReenrollmentOutcome       `json:"outcome"`
 	FailureClass         *CodexReenrollmentFailureClass `json:"failure_class"`
@@ -101,21 +96,14 @@ func (o CodexReenrollmentTerminal) Validate() error {
 	return nil
 }
 
-// CodexReenrollmentJournal is one immutable operation header plus at most one
-// terminal outcome. Absence of Terminal is the durable pending state.
 type CodexReenrollmentJournal struct {
-	AuthIdentityID domain.AuthIdentityID `json:"auth_identity_id"`
-	LeaseFence     int64                 `json:"lease_fence"`
-	MarkerItemID   domain.ItemID         `json:"marker_item_id"`
-	Holder         domain.InvocationID   `json:"holder"`
-	OpenedAt       time.Time             `json:"opened_at"`
-	// Initial marks an identity's first enrollment: its marker is the
-	// identity's first occurrence, opened by enrollment rather than by a
-	// revocation, so a verified outcome resolves it without the paired
-	// client's step. It lives only in the body; a row written before it
-	// existed omits it and reads as not initial.
-	Initial  bool                       `json:"initial,omitempty"`
-	Terminal *CodexReenrollmentTerminal `json:"terminal"`
+	AuthIdentityID domain.AuthIdentityID      `json:"auth_identity_id"`
+	LeaseFence     int64                      `json:"lease_fence"`
+	MarkerItemID   domain.ItemID              `json:"marker_item_id"`
+	Holder         domain.InvocationID        `json:"holder"`
+	OpenedAt       time.Time                  `json:"opened_at"`
+	Initial        bool                       `json:"initial,omitempty"`
+	Terminal       *CodexReenrollmentTerminal `json:"terminal"`
 }
 
 func (j CodexReenrollmentJournal) Validate() error {
@@ -144,8 +132,6 @@ func (j CodexReenrollmentJournal) Validate() error {
 	return nil
 }
 
-// RecoveryBinding returns verified coordinates, refusing pending and failed
-// operations so callers cannot project an unverified resolution action.
 func (j CodexReenrollmentJournal) RecoveryBinding() (domain.CodexReenrollmentRecoveryBinding, error) {
 	if err := j.Validate(); err != nil {
 		return domain.CodexReenrollmentRecoveryBinding{}, err
@@ -161,10 +147,6 @@ func (j CodexReenrollmentJournal) RecoveryBinding() (domain.CodexReenrollmentRec
 	}, nil
 }
 
-// requireFirstCodexReenrollmentMarker refuses an initial enrollment on any
-// marker but the identity's first occurrence. A revocation after a verified
-// first enrollment opens a later occurrence, so this bounds what an initial
-// journal can ever resolve.
 func requireFirstCodexReenrollmentMarker(id domain.AuthIdentityID, marker domain.ItemID) error {
 	first, err := CodexReenrollmentMarkerID(id, 1)
 	if err != nil {
@@ -183,15 +165,11 @@ var (
 	ErrCodexReenrollmentNotVerified     = errors.New("codex re-enrollment is not verified")
 )
 
-// CodexReenrollmentMarkerPrefix returns the identity-bound namespace for one
-// revoked-identity marker history.
 func CodexReenrollmentMarkerPrefix(id domain.AuthIdentityID) string {
 	digest := contentaddr.Hex(contentaddr.Sum([]byte(id)))
 	return "system-health-codex-auth-" + digest + "-"
 }
 
-// CodexReenrollmentMarkerID returns the sole canonical marker identifier for
-// one positive occurrence in an identity's history.
 func CodexReenrollmentMarkerID(
 	id domain.AuthIdentityID, occurrence int,
 ) (domain.ItemID, error) {
@@ -202,8 +180,6 @@ func CodexReenrollmentMarkerID(
 	return domain.ItemID(CodexReenrollmentMarkerPrefix(id) + strconv.Itoa(occurrence)), nil
 }
 
-// NewCodexReenrollmentMarker constructs the exact persisted marker shape used
-// by both ward admission and the re-enrollment journal trust boundary.
 func NewCodexReenrollmentMarker(
 	id domain.AuthIdentityID,
 	occurrence int,
@@ -251,8 +227,6 @@ func NewCodexReenrollmentMarker(
 	}, nil)
 }
 
-// CodexReenrollmentMarkerOccurrence authenticates an identity-bound marker and
-// returns its canonical positive occurrence, or zero for an unrelated item.
 func CodexReenrollmentMarkerOccurrence(
 	item domain.AttentionItem, id domain.AuthIdentityID,
 ) (int, error) {
@@ -280,9 +254,6 @@ func CodexReenrollmentMarkerOccurrence(
 	if item.HealthDiagnostic == nil {
 		expected.HealthDiagnostic = nil
 	}
-	// Recommendation and decision-surface identity are daemon projections.
-	// Their own reconstruction gates authenticate them before this marker
-	// shape check, so they cannot make the identity-derived constructor differ.
 	expected.Recommendation = item.Recommendation
 	expected.DecisionSurface = item.DecisionSurface
 	if !reflect.DeepEqual(expected, item) {
@@ -292,8 +263,6 @@ func CodexReenrollmentMarkerOccurrence(
 	return occurrence, nil
 }
 
-// NextCodexReenrollmentMarkerOccurrence advances a non-negative occurrence
-// without allowing integer wrap to reopen an existing namespace.
 func NextCodexReenrollmentMarkerOccurrence(latest int) (int, error) {
 	if latest < 0 || latest == math.MaxInt {
 		return 0, fmt.Errorf("codex auth re-enrollment occurrence exhausted: %w",
@@ -325,8 +294,6 @@ SET outcome = ?, failure_class = ?, auth_store_digest = ?,
 WHERE auth_identity_id = ? AND lease_fence = ? AND outcome IS NULL`
 )
 
-// BeginCodexReenrollmentJournal acquires the exact mutation lease and opens
-// the durable pending, non-initial operation in this same SQLite transaction.
 func (tx *InternalTx) BeginCodexReenrollmentJournal(
 	ctx context.Context, id domain.AuthIdentityID, markerItemID domain.ItemID, holder domain.InvocationID,
 	now, expiresAt time.Time,
@@ -334,12 +301,6 @@ func (tx *InternalTx) BeginCodexReenrollmentJournal(
 	return tx.BeginCodexReenrollmentJournalBound(ctx, id, markerItemID, holder, nil, false, now, expiresAt)
 }
 
-// BeginCodexReenrollmentJournalBound is BeginCodexReenrollmentJournal with a
-// lease generation binding: the fence it takes names the enrollment store the
-// operation mutates, so the verified result can append that enrollment's next
-// generation. A nil binding takes the unbound interim lease. initial records
-// the identity's first enrollment; the caller decides it, and Validate
-// refuses it unless the marker is the identity's first occurrence.
 func (tx *InternalTx) BeginCodexReenrollmentJournalBound(
 	ctx context.Context, id domain.AuthIdentityID, markerItemID domain.ItemID, holder domain.InvocationID,
 	binding *domain.LeaseGenerationBinding, initial bool, now, expiresAt time.Time,
@@ -403,7 +364,6 @@ func (tx *InternalTx) BeginCodexReenrollmentJournalBound(
 	return rec, lease, nil
 }
 
-// FailCodexReenrollment records one safe terminal failure class.
 func (tx *InternalTx) FailCodexReenrollment(
 	ctx context.Context, id domain.AuthIdentityID, holder domain.InvocationID,
 	fence int64, class CodexReenrollmentFailureClass, at time.Time,
@@ -414,7 +374,6 @@ func (tx *InternalTx) FailCodexReenrollment(
 	return tx.completeCodexReenrollment(ctx, id, holder, fence, terminal, at)
 }
 
-// VerifyCodexReenrollment records the verified replacement digest and expiry.
 func (tx *InternalTx) VerifyCodexReenrollment(
 	ctx context.Context, id domain.AuthIdentityID, holder domain.InvocationID,
 	fence int64, digest domain.Digest, expiresAt, verifiedAt time.Time,
@@ -493,10 +452,6 @@ func codexReenrollmentTerminalAuthorized(
 		return lease.Holder == holder && lease.Fence == fence && lease.HeldAt(at)
 	}
 
-	// A lease-lost terminal is safe because it grants no recovery authority,
-	// but it must still be a fact about this operation's exact fence. The
-	// current row proves loss only once that fence's release or expiry has
-	// happened, or once a newer generation has actually been acquired.
 	switch {
 	case lease.Fence < fence:
 		return false
@@ -511,7 +466,6 @@ func codexReenrollmentTerminalAuthorized(
 	}
 }
 
-// GetCodexReenrollmentJournal reconstructs and cross-checks one operation.
 func (tx *ReadTx) GetCodexReenrollmentJournal(
 	ctx context.Context, id domain.AuthIdentityID, fence int64,
 ) (CodexReenrollmentJournal, error) {
@@ -519,7 +473,6 @@ func (tx *ReadTx) GetCodexReenrollmentJournal(
 	return scanCodexReenrollment(row, id, fence)
 }
 
-// LatestCodexReenrollmentJournal returns the highest-fence operation.
 func (tx *ReadTx) LatestCodexReenrollmentJournal(
 	ctx context.Context, id domain.AuthIdentityID,
 ) (CodexReenrollmentJournal, bool, error) {

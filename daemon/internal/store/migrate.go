@@ -15,17 +15,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/migrations"
 )
 
-// migrationName pins the file naming rule: NNNN_description.sql, NNNN
-// contiguous from the first file's version (see daemon/migrations).
 var migrationName = regexp.MustCompile(`^([0-9]{4})_[a-z0-9_]+\.sql$`)
 
-// squashedHistoryFile lists, one "version name digest" line each, the rows a
-// database recorded for the migration files a baseline replaced.
 const squashedHistoryFile = "squashed_history.txt"
 
-// lastUnsquashedCommit is a main commit whose build still migrates a database
-// below the baseline: the commit the squash branched from. Later main commits
-// before the squash merged can too; BelowBaselineError names this one.
 const lastUnsquashedCommit = "b7bd02f71538ef66414ee1874ef378ca9dbf3a0f"
 
 const createSchemaMigrations = `
@@ -37,14 +30,6 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 ) STRICT;
 `
 
-// migrate applies every pending migration from fsys in order, one transaction
-// per file with its schema_migrations row inserted inside it, so a failing
-// migration rolls back completely and leaves the database at the prior
-// version. Re-running against an up-to-date database is a no-op. Applied
-// migrations are pinned by name and content digest: files are immutable once
-// applied, and a renamed or rewritten file is a hard error, not a silent
-// divergence between existing and fresh databases. The whole recorded history
-// is checked before any file applies, so a refused database is left as it was.
 func migrate(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 	if _, err := db.ExecContext(ctx, createSchemaMigrations); err != nil {
 		return fmt.Errorf("create schema_migrations: %w", err)
@@ -69,9 +54,6 @@ func migrate(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 	return nil
 }
 
-// requireHead checks db's recorded history against the embedded one, as
-// migrate does, and requires it at head without applying anything. It is
-// the rule OpenReadOnly and OpenExisting share.
 func requireHead(ctx context.Context, db *sql.DB) error {
 	history, err := loadMigrationHistory(migrations.FS)
 	if err != nil {
@@ -90,34 +72,14 @@ func requireHead(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-// migrationHistory is an embedded schema history. Files run contiguously
-// from baseline. When baseline is above 1, the first file is a squash of the
-// files before it, and squashed holds the rows 1 through baseline that a
-// database which applied those files recorded.
 type migrationHistory struct {
 	files    []string
 	baseline int
 	squashed []appliedMigration
 }
 
-// head is the version of the last file, zero for an empty history.
 func (h migrationHistory) head() int { return h.baseline + len(h.files) - 1 }
 
-// validate checks a database's recorded history against h and returns the
-// index in h.files of the first file still to apply. It accepts three
-// histories, and refuses every other:
-//
-//   - empty: every file applies, and the database records the baseline to
-//     head;
-//   - starting at the baseline with the baseline file's own row, as a
-//     database created from the squash records;
-//   - starting at 1 and reaching at least the baseline, with rows 1 through
-//     the baseline equal to the squashed list by name and digest, as a
-//     database created before the squash records.
-//
-// Rows above the baseline match the files by name and digest either way. A
-// history that starts at 1 and stops below the baseline is a
-// BelowBaselineError: the files that would migrate it are gone.
 func (h migrationHistory) validate(fsys fs.FS, applied []appliedMigration) (int, error) {
 	if len(applied) == 0 {
 		return 0, nil
@@ -138,7 +100,6 @@ func (h migrationHistory) validate(fsys fs.FS, applied []appliedMigration) (int,
 		if last < h.baseline {
 			return 0, &BelowBaselineError{Database: last, Baseline: h.baseline}
 		}
-		// The squashed rows stand for the baseline file itself.
 		rest = applied[h.baseline:]
 	case first != h.baseline:
 		return 0, fmt.Errorf("schema_migrations starts at version %d, want 1 or the baseline %d: migration history diverged", first, h.baseline)
@@ -159,11 +120,6 @@ func (h migrationHistory) validate(fsys fs.FS, applied []appliedMigration) (int,
 	return last - h.baseline + 1, nil
 }
 
-// BelowBaselineError refuses a database whose recorded history stops below
-// the migration baseline. The files that would migrate it were squashed into
-// the baseline, so this build can't; a build from lastUnsquashedCommit can.
-// The store returns it before writing anything. It carries versions only,
-// never a stored value.
 type BelowBaselineError struct {
 	Database, Baseline int
 }
@@ -174,7 +130,6 @@ func (e *BelowBaselineError) Error() string {
 		e.Database, e.Baseline, lastUnsquashedCommit, e.Baseline)
 }
 
-// fileDigest is the content pin recorded with each applied migration.
 func fileDigest(fsys fs.FS, name string) (string, error) {
 	body, err := fs.ReadFile(fsys, name)
 	if err != nil {
@@ -183,12 +138,6 @@ func fileDigest(fsys fs.FS, name string) (string, error) {
 	return contentaddr.Sum(body), nil
 }
 
-// loadMigrationHistory lists and validates the migration files and the
-// squashed history: every name matches the naming rule, the versions run
-// contiguously from the first file's with no gaps or duplicates, and when
-// that first version is above 1 the squashed list holds exactly one row for
-// each version from 1 through it. A history that starts at 0001 needs no
-// list.
 func loadMigrationHistory(fsys fs.FS) (migrationHistory, error) {
 	names, err := fs.Glob(fsys, "*.sql")
 	if err != nil {
@@ -217,7 +166,6 @@ func loadMigrationHistory(fsys fs.FS) (migrationHistory, error) {
 	return history, nil
 }
 
-// migrationVersion parses the version from a migration file name.
 func migrationVersion(name string) (int, error) {
 	m := migrationName.FindStringSubmatch(name)
 	if m == nil {
@@ -230,9 +178,6 @@ func migrationVersion(name string) (int, error) {
 	return version, nil
 }
 
-// squashedHistory reads the squashed list and requires it to hold versions 1
-// through baseline in order, each naming a migration file of that version
-// with a canonical digest.
 func squashedHistory(fsys fs.FS, baseline int) ([]appliedMigration, error) {
 	body, err := fs.ReadFile(fsys, squashedHistoryFile)
 	if err != nil {
@@ -263,14 +208,12 @@ func squashedHistory(fsys fs.FS, baseline int) ([]appliedMigration, error) {
 	return rows, nil
 }
 
-// appliedMigration is one recorded schema_migrations row.
 type appliedMigration struct {
 	version int
 	name    string
 	digest  string
 }
 
-// lastVersion is the highest recorded version, zero for an empty history.
 func lastVersion(applied []appliedMigration) int {
 	if len(applied) == 0 {
 		return 0
@@ -278,9 +221,6 @@ func lastVersion(applied []appliedMigration) int {
 	return applied[len(applied)-1].version
 }
 
-// appliedMigrations returns the recorded migrations ordered by version,
-// verifying the versions are contiguous from the first. Where the history
-// may start is migrationHistory.validate's rule.
 func appliedMigrations(ctx context.Context, db *sql.DB) ([]appliedMigration, error) {
 	rows, err := db.QueryContext(ctx, `SELECT version, name, digest FROM schema_migrations ORDER BY version`)
 	if err != nil {
@@ -304,10 +244,6 @@ func appliedMigrations(ctx context.Context, db *sql.DB) ([]appliedMigration, err
 	return applied, nil
 }
 
-// MigrationError is a failure applying one migration file. Its text is the
-// one migrate has always returned, so logs keep their shape; Name lets a
-// caller report which file failed without printing Err, whose text can carry
-// stored values a migration read.
 type MigrationError struct {
 	Name string
 	Err  error
@@ -319,8 +255,6 @@ func (e *MigrationError) Error() string {
 
 func (e *MigrationError) Unwrap() error { return e.Err }
 
-// applyMigration runs one migration file and records its version, the one its
-// name carries, in the same transaction. Migration files must not contain BEGIN/COMMIT.
 func applyMigration(ctx context.Context, db *sql.DB, fsys fs.FS, version int, name string) error {
 	body, err := fs.ReadFile(fsys, name)
 	if err != nil {
@@ -347,8 +281,6 @@ func applyMigration(ctx context.Context, db *sql.DB, fsys fs.FS, version int, na
 	return nil
 }
 
-// SchemaVersion reports the highest applied migration version, zero for a
-// database with no migrations applied.
 func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
 	var version int
 	err := s.db.QueryRowContext(ctx,

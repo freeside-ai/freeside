@@ -34,20 +34,12 @@ import (
 )
 
 const (
-	// prelaunchRecordName sits beside the composition manifest. Nothing reads
-	// it; it is the operator's evidence that the root was ready before spend.
-	prelaunchRecordName    = "prelaunch.json"
-	prelaunchRecordVersion = "freeside-prelaunch-v1"
-	prelaunchOwnerNote     = "freesided prelaunch"
-	// prelaunchAcquisitionName holds this command's rig token while it runs.
-	// It is not rig-acquisition.json, so a later submit or prod-authority
-	// check never reads a token this command released.
+	prelaunchRecordName      = "prelaunch.json"
+	prelaunchRecordVersion   = "freeside-prelaunch-v1"
+	prelaunchOwnerNote       = "freesided prelaunch"
 	prelaunchAcquisitionName = "prelaunch-rig-acquisition.json"
-	// prelaunchSubmissionID stands in for the identity a submission gets.
-	// Validation needs one to apply a new submission's rules; nothing is
-	// saved under it.
-	prelaunchSubmissionID = "prelaunch"
-	prelaunchFirstStart   = "start the deputy once on this root to adopt the agent tree, then review and commit " +
+	prelaunchSubmissionID    = "prelaunch"
+	prelaunchFirstStart      = "start the deputy once on this root to adopt the agent tree, then review and commit " +
 		"the patch it emits and set agent_tree.commit to that commit; see docs/production-walkthrough.md, The First Start"
 )
 
@@ -68,8 +60,6 @@ func runPrelaunchMain(args []string) {
 	}
 }
 
-// prelaunchGroup is what a check covers. The zero value "" is invalid by
-// design.
 type prelaunchGroup string
 
 const (
@@ -81,11 +71,9 @@ const (
 	prelaunchGroupRig         prelaunchGroup = "rig"
 	prelaunchGroupComposition prelaunchGroup = "composition"
 	prelaunchGroupLive        prelaunchGroup = "live"
-	prelaunchGroupWindow      prelaunchGroup = "window" // only with -until
+	prelaunchGroupWindow      prelaunchGroup = "window"
 )
 
-// AllPrelaunchGroups is the single registration point for prelaunchGroup,
-// in the order the checks run.
 var AllPrelaunchGroups = []prelaunchGroup{
 	prelaunchGroupSettings, prelaunchGroupImages, prelaunchGroupAgentTree, prelaunchGroupInputs, prelaunchGroupState,
 	prelaunchGroupWindow, prelaunchGroupRig, prelaunchGroupComposition, prelaunchGroupLive,
@@ -101,8 +89,6 @@ func (g prelaunchGroup) valid() bool {
 	}
 }
 
-// prelaunchPrerequisite is one onboarding step a launch needs, in the order
-// the operator takes them. The zero value "" is invalid by design.
 type prelaunchPrerequisite string
 
 const (
@@ -112,8 +98,6 @@ const (
 	prelaunchNeedsApprovedRecipe prelaunchPrerequisite = "approved_recipe"
 )
 
-// AllPrelaunchPrerequisites is the single registration point for
-// prelaunchPrerequisite, in onboarding order.
 var AllPrelaunchPrerequisites = []prelaunchPrerequisite{
 	prelaunchNeedsAgentTree, prelaunchNeedsTrustProfile, prelaunchNeedsProjectImage, prelaunchNeedsApprovedRecipe,
 }
@@ -127,13 +111,6 @@ func (p prelaunchPrerequisite) valid() bool {
 	}
 }
 
-// prelaunchRecord is prelaunch.json. ManifestDigest is null when the
-// composition did not run; LineupProbe is null when the probe did not run;
-// Issue is null when the target-issue read did not run. RoutingPolicy is the
-// current routing revision as `freesided routing show` prints it, null when
-// none is set or the database was not read. Until is the window's end,
-// absent without -until: omitempty keeps an unwindowed record's bytes what
-// they were before the flag, so the version stays.
 type prelaunchRecord struct {
 	Version        string                `json:"version"`
 	SettingsDigest *domain.Digest        `json:"settings_digest"`
@@ -150,16 +127,12 @@ type prelaunchRecord struct {
 	RoutingPolicy  *domain.RoutingPolicy `json:"routing_policy"`
 }
 
-// prelaunchIssue is what the target-issue read saw of the run's issue. State
-// is GitHub's, "" when the issue was unreadable.
 type prelaunchIssue struct {
 	URL      string `json:"url"`
 	Readable bool   `json:"readable"`
 	State    string `json:"state"`
 }
 
-// prelaunchCheck is one check. Evidence says what was seen, or why the
-// check did not run; Fix is what the operator runs when it failed.
 type prelaunchCheck struct {
 	Group    prelaunchGroup    `json:"group"`
 	Name     string            `json:"name"`
@@ -174,11 +147,6 @@ type prelaunchMissing struct {
 	Fix          string                `json:"fix"`
 }
 
-// prelaunchHealthItem is an open system_health item that holds unattended
-// admission. OperatorStop is the read's: whether an operator stop is in
-// force as well. ClosesOnDeputyStart says the daemon closes the item itself
-// at the next deputy start whose start-up checks pass, so a start, not a
-// client, clears it (closesOnDeputyStart).
 type prelaunchHealthItem struct {
 	ID                  domain.ItemID   `json:"id"`
 	RequestedDecision   []domain.Action `json:"requested_decision"`
@@ -186,14 +154,6 @@ type prelaunchHealthItem struct {
 	ClosesOnDeputyStart bool            `json:"closes_on_deputy_start"`
 }
 
-// closesOnDeputyStart reports whether a deputy start that passes its
-// start-up checks closes the item: the deputy's preflight card, the
-// driverless card, and a writer role's agent-selection card. It goes by
-// diagnostic code rather than the execution-configuration id prefix, which
-// also carries app_authority_in_use, rig_lease_present, and
-// execution_paused, cards a deputy start leaves open. A retired identity's
-// agent-selection card needs the operator to adopt or retire it first, so
-// only the role cause counts.
 func closesOnDeputyStart(item systemHealthItem) bool {
 	if daemoncompose.IsWriterRoleItem(item.ID) {
 		return true
@@ -233,36 +193,21 @@ func (r *prelaunchRecord) status(name string) compositionStatus {
 	return ""
 }
 
-// prelaunchHost is what the command touches outside its root. Tests replace
-// each part; production uses the deputy's own.
 type prelaunchHost struct {
-	// authorityLock takes the App authority writer lock on prod's App state
-	// directory under the lease.
-	authorityLock func(stateDir string) (*publish.AuthorityWriterLock, error)
-	rig           rigHost
-	preflight     preflightEnvironment
-	leaseRoot     string
-	now           func() time.Time
-	// build is the daemon build the record and the composition name.
-	build string
-	// preLease runs the deputy's checks before its lease.
-	preLease func(loadedDeputySettings, deputyPaths) (deputyHomes, error)
-	// prodAuthority checks prod's App authority under the held lease.
-	prodAuthority func(ctx context.Context, homes deputyHomes, settings loadedDeputySettings, tokenFile, leaseRoot string) error
-	prober        func(settings *loadedDeputySettings, stateRoot, tokenFile string) (lineupProber, error)
-	// inspectImage checks that the local container store holds a pinned
-	// reference, without the lease.
-	inspectImage func(ctx context.Context, ref string) error
-	// readIssue reads one issue of cfg.Repo through the App's issue-read grant.
-	readIssue func(ctx context.Context, cfg preflightConfig, now time.Time, number int) (prelaunchIssueObservation, error)
-	// inspectExecutor is the read-only `freesided macverify check` of the
-	// macOS executor install, for the window's macos_executor check.
+	authorityLock   func(stateDir string) (*publish.AuthorityWriterLock, error)
+	rig             rigHost
+	preflight       preflightEnvironment
+	leaseRoot       string
+	now             func() time.Time
+	build           string
+	preLease        func(loadedDeputySettings, deputyPaths) (deputyHomes, error)
+	prodAuthority   func(ctx context.Context, homes deputyHomes, settings loadedDeputySettings, tokenFile, leaseRoot string) error
+	prober          func(settings *loadedDeputySettings, stateRoot, tokenFile string) (lineupProber, error)
+	inspectImage    func(ctx context.Context, ref string) error
+	readIssue       func(ctx context.Context, cfg preflightConfig, now time.Time, number int) (prelaunchIssueObservation, error)
 	inspectExecutor func(macverify.InstallSpec) ([]macverify.Finding, error)
 }
 
-// prelaunchIssueObservation is GitHub's answer to the target-issue read. Only
-// a 200 answer carries the decoded fields; the reader has already refused a
-// 200 that names a different issue number.
 type prelaunchIssueObservation struct {
 	Status      int
 	State       string
@@ -300,8 +245,7 @@ type prelaunchConfig struct {
 	Root, TaskPath, PolicyPath, PublicationPath, WorkUnitPath string
 	TaskLines                                                 taskLineFlag
 	NoLive                                                    bool
-	// Until is the unattended window's end, in UTC; nil without -until.
-	Until *time.Time
+	Until                                                     *time.Time
 }
 
 func parsePrelaunchConfig(args []string, stderr io.Writer) (prelaunchConfig, error) {
@@ -338,14 +282,6 @@ func parsePrelaunchConfig(args []string, stderr io.Writer) (prelaunchConfig, err
 	return cfg, nil
 }
 
-// runPrelaunchCommand runs every check a deputy start and the run's submit
-// would make that spends nothing: settings, the pinned images in the local
-// container store, submit inputs, the agent tree, the state database, the
-// rig lease, prod's authority, and the launch composition, and with live on
-// the target-issue read and the lineup probe. It writes prelaunch.json beside
-// the composition manifest and prints the same bytes. The only store writes
-// are the mint audits of the tokens the composition and the target-issue read
-// mint; the composition manifest is neither written nor removed.
 func runPrelaunchCommand(
 	ctx context.Context, args []string, stdout, stderr io.Writer, host prelaunchHost,
 ) error {
@@ -387,22 +323,13 @@ func runPrelaunchCommand(
 	return fmt.Errorf("%w; see %s", errPrelaunchFailed, filepath.Join(stateRoot, prelaunchRecordName))
 }
 
-// prelaunchInputs is what the submission checks bind for the checks that
-// compare the inputs with the store and with the composition.
 type prelaunchInputs struct {
-	identity compositionIdentity
-	policy   domain.ResolvedPolicy
-	// source is the specification artifact submit would register; a task
-	// already holding it refuses the submission.
-	source domain.ArtifactID
-	// sourceIssue is the canonical issue URL the task names, or "" when the
-	// task is specification text.
+	identity    compositionIdentity
+	policy      domain.ResolvedPolicy
+	source      domain.ArtifactID
 	sourceIssue string
 }
 
-// prelaunchState is what the store reads found, for the walk. trustRead and
-// projectImageRead say the read reached them, so a failed read is never
-// reported as a missing prerequisite.
 type prelaunchState struct {
 	present          bool
 	read             bool
@@ -468,8 +395,6 @@ func evaluatePrelaunch(ctx context.Context, cfg prelaunchConfig, paths deputyPat
 	return record
 }
 
-// prelaunchImage is one pinned image a run creates containers from. Check
-// names match the composition's image checks.
 type prelaunchImage struct{ check, key, ref string }
 
 func prelaunchImages(settings loadedDeputySettings) []prelaunchImage {
@@ -480,10 +405,6 @@ func prelaunchImages(settings loadedDeputySettings) []prelaunchImage {
 	}
 }
 
-// checkPrelaunchImages checks that the local container store holds each
-// pinned image under its digest. It runs before the lease and with -no-live,
-// because auth adopt creates the first container from the exporter image
-// before the composition inspects any of them.
 func checkPrelaunchImages(ctx context.Context, record *prelaunchRecord, settings loadedDeputySettings, host prelaunchHost) {
 	for _, image := range prelaunchImages(settings) {
 		if err := host.inspectImage(ctx, image.ref); err != nil {
@@ -500,15 +421,11 @@ func skipLeaseBound(record *prelaunchRecord, why string, noLive bool) {
 	skipUnderLease(record, why, noLive)
 }
 
-// skipUnderLease records the checks that run only under a held lease as not
-// run.
 func skipUnderLease(record *prelaunchRecord, why string, noLive bool) {
 	record.skip(prelaunchGroupRig, "app_authority_lock", why)
 	skipUnderAuthorityLock(record, why, noLive)
 }
 
-// skipUnderAuthorityLock records the checks that run only under the held App
-// authority writer lock as not run.
 func skipUnderAuthorityLock(record *prelaunchRecord, why string, noLive bool) {
 	record.skip(prelaunchGroupRig, "installed_daemon", why)
 	record.skip(prelaunchGroupComposition, "composition", why)
@@ -520,11 +437,6 @@ func skipUnderAuthorityLock(record *prelaunchRecord, why string, noLive bool) {
 	record.skip(prelaunchGroupLive, "lineup_probe", why)
 }
 
-// checkPrelaunchInputs applies the refusals submit makes to a new submission
-// before it opens the store, and returns what the later checks bind, or nil
-// when the inputs fail. Validation runs as preflight's per-submission identity check does, under a
-// placeholder identity and with no database, so no saved journal can exempt
-// the inputs from a rule.
 func checkPrelaunchInputs(
 	ctx context.Context, record *prelaunchRecord, cfg prelaunchConfig, settings loadedDeputySettings,
 ) *prelaunchInputs {
@@ -557,8 +469,6 @@ func checkPrelaunchInputs(
 	return &prelaunchInputs{identity: identity, policy: policy, source: source.ID, sourceIssue: sourceIssue}
 }
 
-// prelaunchSourceArtifact is the specification artifact submit registers for
-// the task file, and the issue the task names, as submit reads it.
 func prelaunchSourceArtifact(taskPath string, digest domain.Digest) (domain.Artifact, string, error) {
 	task, err := readSubmissionFile(taskPath)
 	if err != nil {
@@ -572,9 +482,6 @@ func prelaunchSourceArtifact(taskPath string, digest domain.Digest) (domain.Arti
 	return artifact, engine.TaskSourceIssue(task.body), err
 }
 
-// checkSubmittedPolicy is the rest of what submit checks of the policy before
-// it saves anything: the launch sizes and the specification policy. It
-// returns the policy as submit resolves it.
 func checkSubmittedPolicy(policyPath string, runID domain.RunID) (domain.ResolvedPolicy, error) {
 	policyFile, err := readSubmissionFile(policyPath)
 	if err != nil {
@@ -601,11 +508,6 @@ func checkSubmittedPolicy(policyPath string, runID domain.RunID) (domain.Resolve
 	return policy, nil
 }
 
-// checkPrelaunchAgentTree reads the agent tree at agent_tree.commit, and when
-// an earlier deputy start left its tree patch on the root, compares the two
-// as the deputy's start does. missing reports a tree the commit doesn't hold
-// or that differs from the patch, the walk's first step; a local file error
-// fails the check without naming the tree missing.
 func checkPrelaunchAgentTree(
 	ctx context.Context, record *prelaunchRecord, settings loadedDeputySettings, paths deputyPaths,
 ) (agenttree.Tree, bool, error) {
@@ -655,20 +557,12 @@ func checkPrelaunchAgentTree(
 	return tree, false, nil
 }
 
-// prelaunchTaskLines is what the task-line check reads beside the store: the
-// lines and the agent tree, with the tree's load error.
 type prelaunchTaskLines struct {
 	lines   []domain.TaskLineChoice
 	tree    agenttree.Tree
 	treeErr error
 }
 
-// checkPrelaunchTaskLines checks that each task line's selection resolves
-// as admission resolves it (engine.CheckTaskLineSelection) against the
-// root's store, st, which is nil on a fresh root. A line on an enrollment
-// the store does not hold yet must be one the lineup names: the deputy's
-// start adopts the tree before it admits anything, which enrolls every
-// enrollment the lineup names, and admission resolves the line then.
 func checkPrelaunchTaskLines(ctx context.Context, record *prelaunchRecord, st *store.Store, in prelaunchTaskLines) {
 	const name = "task_lines"
 	switch {
@@ -706,9 +600,6 @@ func checkPrelaunchTaskLines(ctx context.Context, record *prelaunchRecord, st *s
 	record.pass(prelaunchGroupInputs, name, fmt.Sprintf("each of %d task lines resolves or is on an enrollment the lineup names", len(in.lines)))
 }
 
-// checkPrelaunchState reads the root's database read-only, never migrating
-// it, under the daemon lock so no daemon writes it meanwhile. With a
-// window, the window checks read the same read-only open.
 func checkPrelaunchState(
 	ctx context.Context, record *prelaunchRecord, settings loadedDeputySettings, paths deputyPaths,
 	inputs *prelaunchInputs, taskLines prelaunchTaskLines, window *prelaunchWindow,
@@ -722,8 +613,6 @@ func checkPrelaunchState(
 		}
 		record.skip(prelaunchGroupInputs, "duplicate_source", why)
 	}
-	// A root whose database does not open checks no task line: the
-	// enrollments its lines name cannot be read.
 	skipRest := func(why string) {
 		if len(taskLines.lines) != 0 && taskLines.treeErr == nil {
 			record.skip(prelaunchGroupInputs, "task_lines", "the database must open first")
@@ -735,8 +624,6 @@ func checkPrelaunchState(
 	}
 	if _, err := os.Stat(paths.DB); errors.Is(err, fs.ErrNotExist) {
 		record.skip(prelaunchGroupState, "state_database", "fresh root; the deputy's first start creates the database")
-		// A fresh root holds no enrollment: each line is checked against
-		// the lineup the deputy's start adopts.
 		checkPrelaunchTaskLines(ctx, record, nil, taskLines)
 		skipState("fresh root; no task holds the source")
 		skipWindow(record, window, "fresh root; the deputy's first start creates the database")
@@ -750,7 +637,7 @@ func checkPrelaunchState(
 		skipRest("the database must open first")
 		return state
 	}
-	defer func() { _ = lock.Close() }() // Only reads ran under it.
+	defer func() { _ = lock.Close() }()
 	st, err := store.OpenReadOnly(ctx, paths.DB, store.Options{
 		ApprovedRecipes: settings.storeRecipes(),
 	})
@@ -767,7 +654,7 @@ func checkPrelaunchState(
 		skipRest("the database must open first")
 		return state
 	}
-	defer func() { _ = st.Close() }() // Read-only: nothing to flush.
+	defer func() { _ = st.Close() }()
 	record.pass(prelaunchGroupState, "state_database", "opened read-only at this build's schema")
 	state.read = true
 	checkPrelaunchTaskLines(ctx, record, st, taskLines)
@@ -781,8 +668,6 @@ func checkPrelaunchState(
 	return state
 }
 
-// checkPrelaunchDuplicateSource makes submit's refusal of new work whose
-// source an unfinished task in the project already holds.
 func checkPrelaunchDuplicateSource(
 	ctx context.Context, record *prelaunchRecord, st *store.Store, project domain.ProjectID, inputs *prelaunchInputs,
 ) {
@@ -830,8 +715,6 @@ func checkPrelaunchHealth(ctx context.Context, record *prelaunchRecord, st *stor
 	fix := "resolve it in a paired client at the pairing checkpoint"
 	if len(record.HealthItems) != 0 && health.OperatorStop == nil &&
 		!slices.ContainsFunc(record.HealthItems, func(item prelaunchHealthItem) bool { return !item.ClosesOnDeputyStart }) {
-		// Prelaunch reads the database read-only, so it can't close these
-		// itself; a start reruns the checks that do.
 		fix = "these items close on the next deputy start whose start-up checks pass: start `freesided deputy -root` " +
 			"once on this root (exit-root does this), then rerun prelaunch"
 	}
@@ -857,12 +740,6 @@ func checkPrelaunchHealth(ctx context.Context, record *prelaunchRecord, st *stor
 	}
 }
 
-// checkPrelaunchRouting records the routing revision the router would read
-// at the real task's first admission. It reports and never judges: prelaunch
-// holds no exit contract to compare the orders with, and most runs don't
-// route, so a set revision and none both pass. On a fresh root the policy
-// can't be set yet, because `routing set` refuses an enrollment the store
-// lacks and the deputy's start adopts them; the run sets it after that start.
 func checkPrelaunchRouting(ctx context.Context, record *prelaunchRecord, st *store.Store) {
 	const name = "routing_policy"
 	var policy *domain.RoutingPolicy
@@ -883,11 +760,6 @@ func checkPrelaunchRouting(ctx context.Context, record *prelaunchRecord, st *sto
 	record.pass(prelaunchGroupState, name, routingPolicyEvidence(*policy))
 }
 
-// routingPolicyEvidence names a revision's orders, for example
-// "revision 2: implementer=a,b; drain-first account p". A role in the
-// stored agents form orders nothing since the tree dropped agents, so the
-// router uses the lineup for it; the evidence says so rather than reading
-// as routed.
 func routingPolicyEvidence(policy domain.RoutingPolicy) string {
 	roles := make([]string, 0, len(policy.Roles))
 	for _, role := range policy.Roles {
@@ -909,9 +781,6 @@ func routingPolicyEvidence(policy domain.RoutingPolicy) string {
 	return evidence
 }
 
-// checkPrelaunchIdentities compares the recorded identities with the
-// settings, and reads what the walk needs: the repository's trust profile
-// and the agent image's provenance.
 func checkPrelaunchIdentities(
 	ctx context.Context, record *prelaunchRecord, st *store.Store, settings loadedDeputySettings, state *prelaunchState,
 ) {
@@ -969,10 +838,6 @@ func checkPrelaunchIdentities(
 	}
 }
 
-// runPrelaunchUnderLease takes the rig lease as the deputy does, runs the
-// checks bound to it, and releases it cleanly. It never recovers a stale
-// lease. The App token the composition mints is minted here, so a deputy,
-// the App authority's one writer during a run, can't start meanwhile.
 func runPrelaunchUnderLease(
 	ctx context.Context, record *prelaunchRecord, cfg prelaunchConfig, settings loadedDeputySettings,
 	paths deputyPaths, homes deputyHomes, inputs *prelaunchInputs, state prelaunchState, host prelaunchHost, now time.Time,
@@ -995,7 +860,6 @@ func runPrelaunchUnderLease(
 			if check.Group != prelaunchGroupRig || check.Name != "rig_lease" {
 				continue
 			}
-			// Keep a token-write failure's evidence beside the release's.
 			evidence := "the lease could not be released cleanly: " + releaseErr.Error()
 			if check.Status == compositionFailed {
 				evidence = check.Evidence + "; " + evidence
@@ -1012,8 +876,6 @@ func runPrelaunchUnderLease(
 		return nil
 	}
 	record.pass(prelaunchGroupRig, "rig_lease", "acquired and idle; released when the checks end")
-	// The App authority writer lock, taken under the lease as a deputy takes
-	// it, and closed before the deferred release frees the lease.
 	authority, err := host.authorityLock(settings.Prod.AppStateDir)
 	if err != nil {
 		record.fail(prelaunchGroupRig, "app_authority_lock", err.Error(),
@@ -1060,8 +922,6 @@ func acquirePrelaunchLease(
 	return lease, nil
 }
 
-// prelaunchLeaseFix names the way past a lease that could not be taken. A
-// stale lease is recovered by its own root's deputy, or by rig recover.
 func prelaunchLeaseFix(err error, paths deputyPaths) string {
 	var stale *daemonlock.RigStaleError
 	var conflict *daemonlock.RigConflictError
@@ -1077,9 +937,6 @@ func prelaunchLeaseFix(err error, paths deputyPaths) string {
 	return "free the listener, seed root, and database the settings name"
 }
 
-// releasePrelaunchLease deletes what the checks bound into the rig, proves
-// the rig clear, and releases the lease. A failed proof abandons it, so the
-// next deputy start recovers what was left.
 func releasePrelaunchLease(ctx context.Context, rig rigHost, paths deputyPaths, lease *daemonlock.RigLease) error {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deputyReleaseTimeout)
 	defer cancel()
@@ -1089,9 +946,6 @@ func releasePrelaunchLease(ctx context.Context, rig rigHost, paths deputyPaths, 
 	return lease.Close()
 }
 
-// composePrelaunchManifest runs the deputy's launch composition in memory
-// and copies its checks verbatim. The manifest is not written: a manifest
-// beside the database binds submissions, and only a deputy start writes one.
 func composePrelaunchManifest(
 	ctx context.Context, record *prelaunchRecord, settings loadedDeputySettings, paths deputyPaths,
 	lease *daemonlock.RigLease, authority *publish.AuthorityWriterLock, tokenFile string, host prelaunchHost, now time.Time,
@@ -1117,10 +971,6 @@ func composePrelaunchManifest(
 	return &manifest
 }
 
-// checkPrelaunchLaunchBinding makes the comparison submit makes between the
-// inputs and the deputy's launch manifest: the project, the publication's
-// commit author against the App bot the composition resolved, and the
-// policy's paths against the run's allowlist.
 func checkPrelaunchLaunchBinding(
 	record *prelaunchRecord, manifest *compositionManifest, inputs *prelaunchInputs, project domain.ProjectID,
 ) {
@@ -1146,12 +996,6 @@ func checkPrelaunchLaunchBinding(
 	record.pass(prelaunchGroupInputs, name, "the inputs bind the launch manifest as submit requires")
 }
 
-// checkPrelaunchTargetIssue reads the run's target issue through the App's
-// issue-read grant, so an issue the App can't read, or one already closed,
-// fails before spend rather than in the run. It reads only an issue of the
-// managed repository: the specifier reads any other without the App's grant.
-// It runs under the lease, as the composition's mint does, so the App
-// authority's one writer can't start meanwhile.
 func checkPrelaunchTargetIssue(
 	ctx context.Context, record *prelaunchRecord, settings loadedDeputySettings, paths deputyPaths,
 	lease *daemonlock.RigLease, authority *publish.AuthorityWriterLock, inputs *prelaunchInputs, state prelaunchState, manifest *compositionManifest,
@@ -1190,9 +1034,6 @@ func checkPrelaunchTargetIssue(
 	}
 	cfg := deputyPreflightConfig(settings, paths, lease, authority)
 	cfg.DBPath = lease.Manifest().Resources.DatabasePath
-	// The mint's App JWT is valid for minutes from the clock it is signed
-	// with, so the read takes the clock now, not the time the checks began:
-	// a slow composition must not leave it signing an expired JWT.
 	observed, err := host.readIssue(ctx, cfg, host.now(), number)
 	issue := &prelaunchIssue{URL: inputs.sourceIssue}
 	record.Issue = issue
@@ -1204,10 +1045,6 @@ func checkPrelaunchTargetIssue(
 	switch observed.Status {
 	case http.StatusOK:
 	case http.StatusNotFound:
-		// The mint has already shown the App can read this repository's
-		// issues. GitHub limits an App holding issues but not pull_requests
-		// permission to issues, so a pull request's number reads as not
-		// found through this grant rather than as a 200 with its marker.
 		record.fail(prelaunchGroupLive, name, fmt.Sprintf(
 			"GitHub answered 404 for #%d of %s through the App's issues:read grant: there is no such issue, or it is a pull request, which that grant doesn't see",
 			number, repo),
@@ -1224,8 +1061,6 @@ func checkPrelaunchTargetIssue(
 	}
 	issue.Readable, issue.State = true, observed.State
 	switch {
-	// Kept although the issues-only grant should hide pull requests: a 200
-	// that does carry the marker must still fail.
 	case observed.PullRequest:
 		record.fail(prelaunchGroupLive, name, fmt.Sprintf("#%d of %s is a pull request, not an issue", number, repo),
 			"choose an open issue")
@@ -1240,31 +1075,19 @@ func checkPrelaunchTargetIssue(
 	}
 }
 
-// splitIssueURL returns the owner/name and number text of a canonical issue
-// URL, the shape engine.TaskSourceIssue guarantees: the regular expression
-// behind it admits exactly https://github.com/<owner>/<name>/issues/<n>.
 func splitIssueURL(issueURL string) (repo, number string) {
 	parts := strings.Split(strings.TrimPrefix(issueURL, "https://github.com/"), "/")
 	return parts[0] + "/" + parts[1], parts[3]
 }
 
-// readPrelaunchIssue is the production target-issue read.
 func readPrelaunchIssue(
 	ctx context.Context, cfg preflightConfig, now time.Time, number int,
 ) (prelaunchIssueObservation, error) {
 	return readManagedIssue(ctx, cfg, now, number, &http.Client{Timeout: 30 * time.Second}, daemoncompose.DefaultGitHubAPIBase)
 }
 
-// prelaunchIssueResponseLimit bounds the issue answer. GitHub caps an issue
-// body at 65536 characters, so a larger answer is not an issue.
 const prelaunchIssueResponseLimit = 1 << 20
 
-// readManagedIssue mints an issue-read token from prod's durable installation
-// authority, with no janitor, and reads issue number of cfg.Repo by repository
-// ID. The daemon lock is held only for the mint and its audit row, so a slow
-// GitHub answer never holds the database. The token goes only into the
-// request's Authorization header. Redirects are not followed, so the bearer
-// never leaves the API host it was minted for.
 func readManagedIssue(
 	ctx context.Context, cfg preflightConfig, now time.Time, number int, client *http.Client, apiBase string,
 ) (prelaunchIssueObservation, error) {
@@ -1303,8 +1126,6 @@ func readManagedIssue(
 	); err != nil {
 		return prelaunchIssueObservation{}, fmt.Errorf("decode the issue: %w", err)
 	}
-	// Returned-object boundary: an answer about some other issue must not
-	// decide this one's check.
 	if decoded.Number != number {
 		return prelaunchIssueObservation{}, fmt.Errorf("GitHub answered with issue #%d for #%d", decoded.Number, number)
 	}
@@ -1313,8 +1134,6 @@ func readManagedIssue(
 	}, nil
 }
 
-// mintPrelaunchIssueToken mints the issue-read token under the daemon lock and
-// releases the lock and store before returning.
 func mintPrelaunchIssueToken(
 	ctx context.Context, cfg preflightConfig, now time.Time, client *http.Client, apiBase string,
 ) (publish.InstallationToken, error) {
@@ -1344,9 +1163,6 @@ func mintPrelaunchIssueToken(
 		Token(ctx, cfg.Repo)
 }
 
-// probePrelaunchLineup runs the lineup probe under the held lease and writes
-// lineup-probe.json as probe-lineup does. Its result is evidence beside the
-// manifest, never an input to it.
 func probePrelaunchLineup(
 	ctx context.Context, record *prelaunchRecord, settings loadedDeputySettings, paths deputyPaths,
 	tokenFile string, host prelaunchHost, now time.Time,
@@ -1375,9 +1191,6 @@ func probePrelaunchLineup(
 	record.pass(prelaunchGroupLive, "lineup_probe", fmt.Sprintf("all %d lineup calls answered", len(probe.Calls)))
 }
 
-// firstPrelaunchMissing names the first onboarding step the root lacks, in
-// onboarding order. Each later step is checked only once the earlier ones
-// are present; the composition verifies every present one.
 func firstPrelaunchMissing(
 	record prelaunchRecord, missingTree bool, settings loadedDeputySettings, paths deputyPaths, state prelaunchState,
 	manifest *compositionManifest,
@@ -1389,7 +1202,6 @@ func firstPrelaunchMissing(
 	case missingTree:
 		return treeMissing("agent_tree.commit holds no agent tree for these settings; see the agent_tree check")
 	case record.status("agent_tree") == compositionFailed:
-		// A local file error: whether the tree is present is unknown.
 		return nil
 	case !state.present:
 		return treeMissing("the root has no database, so no agent tree has been adopted on it")

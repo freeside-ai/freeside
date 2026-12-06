@@ -17,10 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// authPrepareDeps is what auth prepare touches outside its flags: adoption's
-// volume observer and clock, and the local image-store check. Tests replace
-// them; production uses the deputy's, which run the container CLI found on
-// PATH, as adoption does.
 type authPrepareDeps struct {
 	adopt        authAdoptDeps
 	inspectImage func(ctx context.Context, ref string) error
@@ -32,15 +28,6 @@ func productionAuthPrepareDeps() authPrepareDeps {
 	}}
 }
 
-// authPrepareResult is auth prepare's one line of stdout. It names paths and
-// identity ids only, never a credential or a volume's content.
-// RecordedIdentities are the identities the deputy records over existing
-// credentials: the writers and a Codex reviewer. A Claude reviewer on its
-// own identity is enrolled by adoption, as under the deputy, and is not
-// listed.
-// ReviewConfigurationDigest is set exactly when AgentTreeMatches is: the
-// digest reads the lineup at agent_tree.commit, which binds nothing until it
-// holds the tree adoption emitted.
 type authPrepareResult struct {
 	RecordedIdentities        []domain.AuthIdentityID `json:"recorded_identities"`
 	AgentTreeMatches          bool                    `json:"agent_tree_matches"`
@@ -50,23 +37,6 @@ type authPrepareResult struct {
 	ReviewConfigurationDigest domain.Digest           `json:"review_configuration_digest,omitempty"`
 }
 
-// runAuthPrepareCommand does for a stopped prod what a deputy start does
-// before its preflight (#3711): from a deputy settings file it records the
-// writer and reviewer identities over the credential volume and Codex store
-// that already exist, adopts the agent tree, and, when the tree at
-// agent_tree.commit is the one adoption emitted, prints the review
-// configuration digest prod's start requires for those settings.
-//
-// It re-checks, and never rewrites: each recorded identity's fixed bindings
-// against the settings (recordDeputyIdentities, which also refuses an
-// enabled Claude identity the settings don't name and a missing Codex
-// store), and the emitted tree against agent_tree.commit. It creates no
-// volume and reads no credential; adoption observes each volume through
-// the exporter image as auth adopt does. It holds the database daemon lock
-// while it records and while it reads the digest, so it refuses a database
-// a daemon holds. Adoption between them opens the store as auth adopt does,
-// through a daemon that started meanwhile if one did; the digest step then
-// refuses the held database, so such a run prints no digest.
 func runAuthPrepareCommand(
 	ctx context.Context, args []string, stdout, stderr io.Writer, deps authPrepareDeps,
 ) error {
@@ -88,7 +58,6 @@ func runAuthPrepareCommand(
 	case !filepath.IsAbs(*outDir):
 		return errors.New("-out must be an absolute path")
 	}
-	// A typo must not create a second database beside prod's.
 	if _, err := os.Stat(*dbPath); err != nil {
 		return fmt.Errorf("-db: %w", err)
 	}
@@ -99,9 +68,6 @@ func runAuthPrepareCommand(
 	if err := os.MkdirAll(*outDir, 0o700); err != nil {
 		return err
 	}
-	// The tree comparison deletes and recreates its scratch repository, so
-	// it gets a directory this run creates and removes, never a fixed name
-	// in a directory the operator chose.
 	scratchRoot, err := os.MkdirTemp(*outDir, "agent-tree-scratch-")
 	if err != nil {
 		return err
@@ -154,8 +120,6 @@ func runAuthPrepareCommand(
 	return nil
 }
 
-// withStoppedDaemonStore runs fn on the store while holding the database
-// daemon lock, and releases both.
 func withStoppedDaemonStore(
 	ctx context.Context, dbPath string, settings loadedDeputySettings, fn func(*store.Store) error,
 ) error {
@@ -166,10 +130,6 @@ func withStoppedDaemonStore(
 	return errors.Join(withDeputyStore(ctx, dbPath, settings, fn), lock.Close())
 }
 
-// prodReviewConfigurationDigest is the digest prod's start re-gates against
-// the trust profile (requireApprovedReviewConfiguration): it reads the
-// lineup at cfg's agent tree commit and resolves the review identities,
-// models, and efforts from it, in composeClaudeDriver's order.
 func prodReviewConfigurationDigest(
 	ctx context.Context, st *store.Store, cfg daemoncompose.ClaudeDriverConfig, now time.Time,
 ) (domain.Digest, error) {
