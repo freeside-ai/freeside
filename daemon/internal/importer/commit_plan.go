@@ -134,8 +134,6 @@ func scanCommitPlanStrings(raw []byte) []Finding {
 					match.Detail = fmt.Sprintf("decoded commit-plan JSON string %d", stringOrdinal)
 					firstFinding = &match
 				}
-			} else {
-				_ = scanText(export.CommitPlanFilename, []byte(s))
 			}
 		}
 	}
