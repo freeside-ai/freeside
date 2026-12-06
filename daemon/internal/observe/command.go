@@ -12,20 +12,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/observe/observedb"
 )
 
-// The `freesided follow` verb lives here rather than in the command package
-// so its containment boundary is a real one. A file in package main can call
-// every unexported helper its siblings define without importing anything, so
-// no assertion over that file proves what it can reach; a package can only
-// reach what it imports, and containment_test.go holds this package's imports
-// to a closed list that names no filesystem, process, or network capability.
-
-// ErrUsage marks an invocation mistake (an unknown flag, a missing or
-// malformed required value, a stray positional argument) as distinct from a
-// failure to observe, so the command can exit 2 for the first and 1 for the
-// second.
 var ErrUsage = errors.New("invalid invocation")
 
-// Source is the bounded observation surface supplied by the command shim.
 type Source interface {
 	ObserveRun(context.Context, domain.RunID) (domain.RunObservation, error)
 	ObserveConclusion(context.Context, domain.RunID) (domain.RunObservation, domain.RunConclusion, error)
@@ -35,15 +23,6 @@ type Source interface {
 
 type Opener func(context.Context, string, ...domain.Digest) (Source, error)
 
-// Run parses the follow verb's flags, opens the selected observation source, and follows
-// the selected run to a final outcome, an interrupt, (with -once) a single
-// snapshot, or (with -until) a checkpoint or a timeout. Observing a run whose own outcome is blocked or failed succeeds:
-// the command reports what the daemon saw, and the printed outcome line
-// carries the run's verdict.
-//
-// -approved-recipe is accepted only with -snapshot or -until, the two modes
-// that read an item's evidence: a plain follow and -once read only the
-// run's conclusion, which names no recipe, so they never need one.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer, open Opener) (err error) {
 	flags := flag.NewFlagSet("freesided follow", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -93,8 +72,6 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, open Open
 		}
 		until = parsed
 	}
-	// Source is the only database access this package has: no write,
-	// checkpoint, restore, or backup-file capability reaches the follow path.
 	var approvedRecipes []domain.Digest
 	if *approvedRecipe != "" {
 		approvedRecipes = append(approvedRecipes, domain.Digest(*approvedRecipe))
@@ -174,10 +151,6 @@ func writeSnapshot(out io.Writer, current observedb.Snapshot) error {
 	return nil
 }
 
-// ExitCode maps a Run result onto the command's exit contract: 0 observed
-// (including an interrupted follow, and including a run whose own outcome is
-// blocked or failed) or an -until condition met, 1 could not observe or an
-// -until wait that timed out or was interrupted, 2 invocation mistake.
 func ExitCode(err error) int {
 	switch {
 	case err == nil:

@@ -8,10 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// PutNewDuplicateSearch records that a follow-up filing's source was searched
-// and no open issue tracks it: an empty candidate set answering "new". The
-// filing gate refuses to admit or approve a filing without one, so a test
-// that allocates a filing writes it first, after the adjudication.
 func PutNewDuplicateSearch(
 	ctx context.Context,
 	tx *store.WriteTx,

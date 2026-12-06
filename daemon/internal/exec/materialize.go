@@ -12,48 +12,27 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// InputSource is the read seam over the daemon's content-addressed artifact
-// store. Open resolves by digest only; paths and current workspace state never
-// enter the materialization contract.
 type InputSource interface {
 	OpenContext(context.Context, domain.Digest) (io.ReadCloser, error)
 }
 
-// MaterializerOptions bounds one prompt-role input and the prompt-role
-// bundle. Attachments count against neither: each is bounded by the size the
-// snapshot records for it, and the whole list by the snapshot's validated
-// attachment budget. Callers must choose limits deliberately for their
-// execution class.
 type MaterializerOptions struct {
 	MaxInputBytes int64
 	MaxTotalBytes int64
 }
 
 const (
-	// ProductionMaxInputBytes and ProductionMaxTotalInputBytes are the one
-	// process-wide materialization ceiling used by the production driver and
-	// by specification's pre-commit delivery check.
 	ProductionMaxInputBytes      = int64(4 << 20)
 	ProductionMaxTotalInputBytes = int64(32 << 20)
 )
 
-// Materializer resolves and verifies an admitted input snapshot before a real
-// driver starts its process.
 type Materializer struct {
 	source InputSource
 	opts   MaterializerOptions
 }
 
-// StageInputLoader resolves and verifies the immutable inputs for one start.
 type StageInputLoader func(context.Context) (StageInputs, error)
 
-// MaterializedStageDriver is the process-facing half of a real driver.
-// StartWithInputs owns duplicate arbitration and must serialize concurrent
-// calls for the same id. It returns ErrDuplicateStart without calling load
-// when an intent is already committed. When no intent exists, it calls load
-// exactly once for the winning caller and commits no intent if load fails.
-// A contender waiting on a failed load may then become the winner; a contender
-// waiting on a committed start returns ErrDuplicateStart without calling load.
 type MaterializedStageDriver interface {
 	StartWithInputs(
 		context.Context, domain.InvocationID, StartSpec, StageInputLoader,
@@ -64,9 +43,6 @@ type MaterializedStageDriver interface {
 	Collect(context.Context, domain.InvocationID) (StageResult, error)
 }
 
-// MaterializingStageDriver adapts a process-facing driver to StageDriver. It
-// is the one production start seam: digest verification completes before the
-// process-facing driver can commit an invocation intent.
 type MaterializingStageDriver struct {
 	materializer *Materializer
 	driver       MaterializedStageDriver
@@ -74,8 +50,6 @@ type MaterializingStageDriver struct {
 
 var _ StageDriver = (*MaterializingStageDriver)(nil)
 
-// NewMaterializer constructs a production materializer. Zero or negative
-// limits are rejected rather than interpreted as unlimited.
 func NewMaterializer(source InputSource, opts MaterializerOptions) (*Materializer, error) {
 	switch {
 	case source == nil:
@@ -90,7 +64,6 @@ func NewMaterializer(source InputSource, opts MaterializerOptions) (*Materialize
 	return &Materializer{source: source, opts: opts}, nil
 }
 
-// NewMaterializingStageDriver builds the production StageDriver adapter.
 func NewMaterializingStageDriver(
 	materializer *Materializer, driver MaterializedStageDriver,
 ) (*MaterializingStageDriver, error) {
@@ -147,25 +120,17 @@ func (d *MaterializingStageDriver) Collect(
 	return d.driver.Collect(ctx, id)
 }
 
-// MaterializedContent is one verified immutable input. Its bytes stay private;
-// Bytes returns a detached copy so a driver cannot rewrite the bundle another
-// consumer or replay observes.
 type MaterializedContent struct {
 	digest domain.Digest
 	body   []byte
 }
 
-// Digest returns the admitted content address verified for this body.
 func (c MaterializedContent) Digest() domain.Digest { return c.digest }
 
-// Bytes returns a detached copy of the verified content.
 func (c MaterializedContent) Bytes() []byte { return slices.Clone(c.body) }
 
-// Reader returns a new reader over the verified immutable content.
 func (c MaterializedContent) Reader() io.Reader { return bytes.NewReader(c.body) }
 
-// StageInputs is the fully materialized input bundle a real driver consumes.
-// Accessors return values or detached slices; no mutable content is exposed.
 type StageInputs struct {
 	digest             domain.Digest
 	specification      MaterializedContent
@@ -178,47 +143,34 @@ type StageInputs struct {
 	attachments        []MaterializedAttachment
 }
 
-// MaterializedAttachment is one verified attachment with the name and media
-// type the snapshot admitted for it.
 type MaterializedAttachment struct {
 	name      domain.TaskAttachmentName
 	mediaType domain.TaskAttachmentMediaType
 	content   MaterializedContent
 }
 
-// Name returns the relative-path name the agent is shown.
 func (a MaterializedAttachment) Name() domain.TaskAttachmentName { return a.name }
 
-// MediaType returns the daemon's media type for the attachment.
 func (a MaterializedAttachment) MediaType() domain.TaskAttachmentMediaType {
 	return a.mediaType
 }
 
-// SizeBytes returns the verified body length, which equals the admitted size.
 func (a MaterializedAttachment) SizeBytes() int64 { return int64(len(a.content.body)) }
 
-// Content returns the verified attachment bytes.
 func (a MaterializedAttachment) Content() MaterializedContent { return a.content }
 
-// MaterializedVendorInstructions is the verified vendor-native instruction
-// input for one admitted execution. A nil content value is the explicit
-// snapshot of a missing host file, not a lookup to perform later.
 type MaterializedVendorInstructions struct {
 	vendor   domain.AgentVendor
 	delivery domain.VendorInstructionDelivery
 	content  *MaterializedContent
 }
 
-// Vendor identifies the native instruction mechanism this input targets.
 func (i MaterializedVendorInstructions) Vendor() domain.AgentVendor { return i.vendor }
 
-// Delivery identifies the conformed native binding for the instruction file.
 func (i MaterializedVendorInstructions) Delivery() domain.VendorInstructionDelivery {
 	return i.delivery
 }
 
-// Content returns the verified instruction bytes, or false for admitted
-// absence.
 func (i MaterializedVendorInstructions) Content() (MaterializedContent, bool) {
 	if i.content == nil {
 		return MaterializedContent{}, false
@@ -226,21 +178,14 @@ func (i MaterializedVendorInstructions) Content() (MaterializedContent, bool) {
 	return *i.content, true
 }
 
-// Digest returns the admitted identity of the complete role-to-content map.
 func (s StageInputs) Digest() domain.Digest { return s.digest }
 
-// Specification returns the verified approved specification.
 func (s StageInputs) Specification() MaterializedContent { return s.specification }
 
-// PromptPackage returns the verified control-plane prompt package.
 func (s StageInputs) PromptPackage() MaterializedContent { return s.promptPackage }
 
-// Policy returns the verified resolved policy snapshot.
 func (s StageInputs) Policy() MaterializedContent { return s.policy }
 
-// VendorInstructions returns the admitted vendor-instruction role. False
-// means a historical pre-v2 snapshot that carried no such role; an admitted
-// missing host file returns a value whose Content reports false.
 func (s StageInputs) VendorInstructions() (MaterializedVendorInstructions, bool) {
 	if s.vendorInstructions == nil {
 		return MaterializedVendorInstructions{}, false
@@ -248,8 +193,6 @@ func (s StageInputs) VendorInstructions() (MaterializedVendorInstructions, bool)
 	return *s.vendorInstructions, true
 }
 
-// ConversationPrefix returns the verified immutable conversation prefix when
-// the invocation was conversation-bound.
 func (s StageInputs) ConversationPrefix() (MaterializedContent, bool) {
 	if s.conversation == nil {
 		return MaterializedContent{}, false
@@ -257,26 +200,18 @@ func (s StageInputs) ConversationPrefix() (MaterializedContent, bool) {
 	return *s.conversation, true
 }
 
-// PriorArtifacts returns the verified prior artifacts in admitted order.
 func (s StageInputs) PriorArtifacts() []MaterializedContent {
 	return slices.Clone(s.priorArtifacts)
 }
 
-// ImageInputs returns the verified image inputs in admitted order.
 func (s StageInputs) ImageInputs() []MaterializedContent {
 	return slices.Clone(s.imageInputs)
 }
 
-// Attachments returns the verified attachments in admitted order.
 func (s StageInputs) Attachments() []MaterializedAttachment {
 	return slices.Clone(s.attachments)
 }
 
-// Materialize resolves exactly the snapshot admitted in spec. Every body is
-// hashed while read and compared with its frozen digest. Missing content,
-// corruption, cancellation, or size overflow returns before any StageInputs
-// value is exposed. Prompt-role inputs share the MaterializerOptions limits;
-// each attachment must be exactly its admitted size.
 func (m *Materializer) Materialize(ctx context.Context, spec StartSpec) (StageInputs, error) {
 	if spec.StageInputs == nil {
 		return StageInputs{}, ErrStageInputsMissing
@@ -372,8 +307,6 @@ func (m *Materializer) Materialize(ctx context.Context, spec StartSpec) (StageIn
 	}, nil
 }
 
-// loadAttachments reads each attachment up to its admitted size, outside the
-// prompt-role budget. Errors name the index, never the attachment's name.
 func (m *Materializer) loadAttachments(
 	ctx context.Context, list []domain.StageInputAttachment,
 ) ([]MaterializedAttachment, error) {
@@ -387,8 +320,6 @@ func (m *Materializer) loadAttachments(
 		if err != nil {
 			return nil, err
 		}
-		// A body that matches its digest but is shorter than recorded means
-		// the admitted record is wrong about the content it names.
 		if got := int64(len(content.body)); got != a.SizeBytes {
 			return nil, fmt.Errorf("materialize %s %s: body is %d bytes, admitted %d: %w",
 				role, a.Digest, got, a.SizeBytes, ErrInputDigestMismatch)

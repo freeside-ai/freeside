@@ -21,14 +21,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/pathfold"
 )
 
-// DefaultBaseRef is the ref publish.Transport sets in every seeded checkout so
-// the check still finds the base commit after the writer makes local commits.
 const DefaultBaseRef = "refs/freeside/import-base"
 
-// ReportVersion identifies the JSON output schema emitted by validate.
 const ReportVersion = "freeside.commit-plan-check/v1"
 
-// Report is the single JSON object printed to stdout by validate on exit 0 or 1.
 type Report struct {
 	Version  string                 `json:"version"`
 	OK       bool                   `json:"ok"`
@@ -36,15 +32,6 @@ type Report struct {
 	Problems []importer.PlanProblem `json:"problems"`
 }
 
-// Run executes the commit-plan CLI with args (excluding argv[0]), writing one
-// JSON Report to stdout on exit 0 (plan would be honored) or 1 (plan would not
-// be honored), and one error line to stderr with nothing on stdout on exit 2
-// (usage or environment error preventing the check from running).
-//
-// Run cancels on os.Interrupt and syscall.SIGTERM so deferred cleanup removes
-// the temporary workspace export and git children exit before the process
-// terminates, and restores default signal handling on the first signal so a
-// second signal exits immediately.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -184,9 +171,6 @@ func resolveRepoAndBase(ctx context.Context, workDir, baseRef, scratch string) (
 	return repoRoot, baseSHA, nil
 }
 
-// contextFS wraps a filesystem so export.Export aborts promptly when ctx is
-// canceled, allowing runInDirWithExportFS's deferred removal of the exported
-// workspace copy to run before exit.
 type contextFS struct {
 	ctx  context.Context
 	base fs.FS

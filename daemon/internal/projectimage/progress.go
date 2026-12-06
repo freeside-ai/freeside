@@ -15,42 +15,25 @@ import (
 )
 
 const (
-	// maxStepLogBytes caps one step's log file. Past it the file gets a
-	// closing line and the step's output goes only to the tail and the
-	// failing-test excerpt.
-	maxStepLogBytes = 256 << 20
-	// timingFileName is the per-build timing record a later build reads for
-	// its heartbeat estimates.
-	timingFileName = "steps.json"
-	// maxTimingFileBytes bounds the timing record a build reads back.
+	maxStepLogBytes    = 256 << 20
+	timingFileName     = "steps.json"
 	maxTimingFileBytes = 1 << 20
-	// buildDirStamp names a build's log directory by its start time, so the
-	// newest earlier build sorts last. Fixed width keeps the sort exact.
-	buildDirStamp = "20060102T150405.000000000Z"
+	buildDirStamp      = "20060102T150405.000000000Z"
 )
 
 var stepSlugRun = regexp.MustCompile(`[^a-z0-9]+`)
 
-// buildProgress narrates one build: a line in the builder's log as each step
-// starts, an optional heartbeat while it runs, and, when full logs are on, a
-// file of each command step's whole output and a timing record of every step.
-// Nothing it does can change a build's verdict: a log write that fails is
-// recorded and reported, never returned to the command writing the output.
 type buildProgress struct {
 	log       io.Writer
 	heartbeat time.Duration
-	// dir is this build's log directory; empty when full logs are off.
-	dir string
-	// previous maps each step of the newest earlier recorded build of the
-	// same image to its timing; nil when no earlier build is on record.
-	previous map[string]stepTiming
+	dir       string
+	previous  map[string]stepTiming
 
-	mu      sync.Mutex // guards writes to log, steps, and current
+	mu      sync.Mutex
 	steps   []stepTiming
 	current *buildStep
 }
 
-// stepTiming is one step's entry in a build's timing record.
 type stepTiming struct {
 	Name       string `json:"name"`
 	DurationMS int64  `json:"duration_ms"`
@@ -61,11 +44,6 @@ type timingRecord struct {
 	Steps []stepTiming `json:"steps"`
 }
 
-// startProgress creates the build's log directory under logDir, when set,
-// and reads the newest earlier timing record of the same image. Failing to
-// create the directory fails the build before any step runs; a missing or
-// unreadable earlier record only drops the heartbeat's estimate. imageName
-// has passed imageNamePattern, so it is a safe path element.
 func startProgress(log io.Writer, logDir string, heartbeat time.Duration, imageName string) (*buildProgress, error) {
 	progress := &buildProgress{log: log, heartbeat: heartbeat}
 	if logDir == "" {
@@ -93,8 +71,6 @@ func startProgress(log io.Writer, logDir string, heartbeat time.Duration, imageN
 	return progress, nil
 }
 
-// readPreviousTiming returns the steps of the newest build directory before
-// current that holds a timing record, or nil when none does.
 func readPreviousTiming(imageDir, current string) (map[string]stepTiming, error) {
 	entries, err := os.ReadDir(imageDir)
 	if err != nil {
@@ -107,7 +83,7 @@ func readPreviousTiming(imageDir, current string) (map[string]stepTiming, error)
 		path := filepath.Join(imageDir, entry.Name(), timingFileName)
 		file, err := os.Open(path) //nolint:gosec // G304: a fixed name under the builder's own log directory
 		if errors.Is(err, os.ErrNotExist) {
-			continue // a build that ended without a record, such as a killed one
+			continue
 		}
 		if err != nil {
 			return nil, err
@@ -133,14 +109,10 @@ func readPreviousTiming(imageDir, current string) (map[string]stepTiming, error)
 	return nil, nil
 }
 
-// begin starts a step with no output of its own.
 func (p *buildProgress) begin(name, detail string) *buildStep {
 	return p.start(name, detail, false)
 }
 
-// beginCommand starts a step that runs one command. Its writer, given to the
-// command as its Output, keeps the failing Go tests and, when full logs are
-// on, the whole output in the step's log file.
 func (p *buildProgress) beginCommand(name, detail string) *buildStep {
 	return p.start(name, detail, true)
 }
@@ -174,8 +146,6 @@ func (p *buildProgress) start(name, detail string, command bool) *buildStep {
 	return step
 }
 
-// finish ends a step left open and writes the build's timing record. It runs
-// once, after every step, whether the build passed or failed.
 func (p *buildProgress) finish() {
 	p.mu.Lock()
 	current := p.current
@@ -206,7 +176,6 @@ func (p *buildProgress) logf(format string, args ...any) {
 	_, _ = fmt.Fprintf(p.log, "project-image: "+format+"\n", args...)
 }
 
-// estimate describes how long the step took in the last recorded build.
 func (p *buildProgress) estimate(name string) string {
 	if p.previous == nil {
 		return "no earlier build on record"
@@ -227,16 +196,14 @@ const (
 	outcomeFailed = "failed"
 )
 
-// buildStep is one running step. Every begun step is ended exactly once.
 type buildStep struct {
 	progress *buildProgress
 	name     string
 	started  time.Time
-	// output is the command's writer; nil for a step with no command.
-	output *stepWriter
-	stop   chan struct{}
-	done   chan struct{}
-	ended  bool
+	output   *stepWriter
+	stop     chan struct{}
+	done     chan struct{}
+	ended    bool
 }
 
 func (s *buildStep) beat(interval time.Duration) {
@@ -254,9 +221,6 @@ func (s *buildStep) beat(interval time.Duration) {
 	}
 }
 
-// end stops the step's heartbeat, closes its log file, and records its
-// timing. A nil err records it as passed. A step's outcome is what the step
-// observed; it never feeds back into the build's verdict.
 func (s *buildStep) end(err error) {
 	if s.ended {
 		return
@@ -284,7 +248,6 @@ func (s *buildStep) end(err error) {
 	}
 }
 
-// writer is the io.Writer a command step hands its command.
 func (s *buildStep) writer() io.Writer {
 	if s.output == nil {
 		return nil
@@ -292,8 +255,6 @@ func (s *buildStep) writer() io.Writer {
 	return s.output
 }
 
-// logNote names where the step's whole output is, for an error from the
-// step; "" when full logs are off or the step ran no command.
 func (s *buildStep) logNote() string {
 	if s.output == nil || s.output.file == nil {
 		return ""
@@ -310,7 +271,6 @@ func (s *buildStep) logNote() string {
 	return "full output: " + file.path
 }
 
-// noteSuffix is logNote as a parenthesized suffix for an error's action.
 func (s *buildStep) noteSuffix() string {
 	if note := s.logNote(); note != "" {
 		return " (" + note + ")"
@@ -318,10 +278,6 @@ func (s *buildStep) noteSuffix() string {
 	return ""
 }
 
-// proofOutput describes a failed proof command's output: the failing Go
-// tests from its whole stream, when there are any, then its bounded tail,
-// then where its whole output is. The tail alone often starts past the
-// failing test (#3442).
 func (s *buildStep) proofOutput(output []byte) string {
 	described := boundedOutput(output)
 	if summary := s.output.failingTests(); summary != "" {
@@ -333,8 +289,6 @@ func (s *buildStep) proofOutput(output []byte) string {
 	return described
 }
 
-// stepWriter receives a command's whole output. It always reports full
-// consumption and no error (see commandSpec.Output).
 type stepWriter struct {
 	mu    sync.Mutex
 	tests failingTests
@@ -351,8 +305,6 @@ func (w *stepWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// failingTests summarizes the failing Go tests seen so far. It takes the
-// lock because a runtime past its wait delay may still be writing.
 func (w *stepWriter) failingTests() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -367,8 +319,6 @@ func (w *stepWriter) close() {
 	}
 }
 
-// stepLog is one step's log file. It records its first failure instead of
-// returning it, and stops writing after that failure or past its limit.
 type stepLog struct {
 	file    *os.File
 	path    string
@@ -378,8 +328,6 @@ type stepLog struct {
 	err     error
 }
 
-// openStepLog creates the step's file; on failure the returned log has no
-// path and holds the error, so the step runs without a full log.
 func openStepLog(dir string, index int, name string) *stepLog {
 	path := filepath.Join(dir, fmt.Sprintf("%02d-%s.log", index, stepSlug(name)))
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: the builder's own log directory plus a slug of a fixed step name

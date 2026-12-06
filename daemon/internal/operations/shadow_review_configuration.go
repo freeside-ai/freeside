@@ -10,10 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// ShadowReviewConfigurationApprovalRequest identifies one exact proposal.
-// ApprovalDigest is empty for the review pass and must exactly match the
-// returned digest for the applying pass. RepositoryID is never caller input:
-// each pass resolves it from the current trust profile.
 type ShadowReviewConfigurationApprovalRequest struct {
 	Repository          string
 	Source              domain.ShadowReviewSource
@@ -21,23 +17,17 @@ type ShadowReviewConfigurationApprovalRequest struct {
 	ApprovalDigest      domain.Digest
 }
 
-// ShadowReviewConfigurationApprovalResult is the complete owner review on
-// both passes. Status is review_required until the exact proposal is active.
 type ShadowReviewConfigurationApprovalResult struct {
 	Status         string                                   `json:"status"`
 	ApprovalDigest domain.Digest                            `json:"approval_digest"`
 	Approval       domain.ShadowReviewConfigurationApproval `json:"approval"`
 }
 
-// ShadowReviewConfigurationApprover owns the two-pass operator transaction.
 type ShadowReviewConfigurationApprover struct {
 	Store *store.Store
 	Now   func() time.Time
 }
 
-// Run returns the current profile-bound proposal on the first pass. On the
-// applying pass it re-resolves that profile inside the write transaction,
-// rejects proposal drift, and only then records and activates the authority.
 func (a ShadowReviewConfigurationApprover) Run(
 	ctx context.Context,
 	req ShadowReviewConfigurationApprovalRequest,

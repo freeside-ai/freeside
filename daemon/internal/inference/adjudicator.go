@@ -13,13 +13,8 @@ import (
 
 const AdjudicatorSiteID = "finding_adjudicator"
 
-// ErrAdjudicationNotAvailable is the typed fail-safe result for a missing,
-// malformed, below-budget, or otherwise unavailable adjudicator response.
-// The engine treats it like every other not-accepted batch and parks.
 var ErrAdjudicationNotAvailable = errors.New("finding adjudication unavailable")
 
-// AdjudicationFinding is the complete per-finding fact set the engine permits
-// the finding-adjudicator site to observe.
 type AdjudicationFinding struct {
 	Finding            domain.Finding               `json:"finding"`
 	Classification     *domain.Classification       `json:"classification"`
@@ -27,12 +22,6 @@ type AdjudicationFinding struct {
 	Compatibility      domain.WorkUnitCompatibility `json:"compatibility"`
 }
 
-// ExternalAdjudicationFinding is one admitted external reviewer's finding as
-// the adjudicator may observe it. The reviewer's words are a claim from outside
-// Freeside, so they never travel as a domain.Finding in Findings: the engine
-// cuts them to a fixed length, quotes them, and sends them here beside a notice
-// that says what they are. Location is daemon-derived, never the reviewer's
-// text, and null when the comment names no line.
 type ExternalAdjudicationFinding struct {
 	FindingID          domain.FindingID             `json:"finding_id"`
 	ReviewerLogin      string                       `json:"reviewer_login"`
@@ -45,18 +34,12 @@ type ExternalAdjudicationFinding struct {
 	Compatibility      domain.WorkUnitCompatibility `json:"compatibility"`
 }
 
-// AdjudicationDissent is the typed structured re-entry signal. Conversational
-// text is not representable here and therefore grants no routing authority.
 type AdjudicationDissent struct {
 	Kind       string             `json:"kind"`
 	FindingIDs []domain.FindingID `json:"finding_ids"`
 	Evidence   string             `json:"evidence"`
 }
 
-// AdjudicationFeedback is the exact immutable Discuss prefix that requests a
-// successor proposal. ConversationPrefix is the canonical domain encoding, not
-// live conversation state, and PrefixDigest lets the durable successor re-bind
-// the same bytes at persistence.
 type AdjudicationFeedback struct {
 	InvocationID       domain.InvocationID      `json:"invocation_id"`
 	ConversationID     domain.ConversationID    `json:"conversation_id"`
@@ -66,16 +49,11 @@ type AdjudicationFeedback struct {
 	Attachments        []AdjudicationAttachment `json:"attachments"`
 }
 
-// AdjudicationAttachment is a bounded, digest-verified text attachment from
-// the immutable Discuss prefix. Opaque binary attachments fail closed because
-// the direct inference driver has no artifact tools or multimodal channel.
 type AdjudicationAttachment struct {
 	Digest  domain.Digest `json:"digest"`
 	Content string        `json:"content"`
 }
 
-// FindingAdjudicationInput is the allowlisted input to one batch proposal.
-// It intentionally carries no implementer reasoning history.
 type FindingAdjudicationInput struct {
 	RunID                     domain.RunID
 	Round                     int
@@ -86,17 +64,12 @@ type FindingAdjudicationInput struct {
 	ResolvedPolicyDigest      domain.Digest
 	DeclaredPaths             []string
 	Findings                  []AdjudicationFinding
-	// ExternalFindings are the admitted external findings the batch also
-	// judges. They are sent as external_findings (null when there are none).
-	ExternalFindings  []ExternalAdjudicationFinding
-	PriorDispositions []domain.ReviewDispositionRecord
-	PriorEntries      []domain.FindingAdjudicationEntry
-	Dissent           *AdjudicationDissent
-	Feedback          *AdjudicationFeedback
-	// DiffMetrics is the round's diff shape (plan §7 Review Drift), nil when
-	// nothing was recorded for the round. It is an engine fact read from the
-	// store, never model output, and is sent as diff_metrics (null for a gap).
-	DiffMetrics *domain.ReviewRoundDiffMetrics
+	ExternalFindings          []ExternalAdjudicationFinding
+	PriorDispositions         []domain.ReviewDispositionRecord
+	PriorEntries              []domain.FindingAdjudicationEntry
+	Dissent                   *AdjudicationDissent
+	Feedback                  *AdjudicationFeedback
+	DiffMetrics               *domain.ReviewRoundDiffMetrics
 }
 
 type adjudicatorOutput struct {
@@ -185,8 +158,6 @@ func (o adjudicatorOutput) validateEntries() error {
 	return nil
 }
 
-// compatibilities maps every finding the batch offers, Freeside's own and
-// external alike, to the compatibility the engine derived for it.
 func (i FindingAdjudicationInput) compatibilities() (map[domain.FindingID]domain.WorkUnitCompatibility, error) {
 	inputs := make(map[domain.FindingID]domain.WorkUnitCompatibility,
 		len(i.Findings)+len(i.ExternalFindings))
@@ -201,9 +172,6 @@ func (i FindingAdjudicationInput) compatibilities() (map[domain.FindingID]domain
 		return nil
 	}
 	for _, finding := range i.Findings {
-		// The engine routes an external finding to ExternalFindings. Refusing
-		// one here keeps a caller's mistake from sending a reviewer's raw words
-		// where the adjudicator reads Freeside's own findings.
 		if finding.Finding.External != nil {
 			return nil, errors.New("adjudicator input carries an external finding outside external_findings")
 		}
@@ -262,12 +230,8 @@ func (o adjudicatorOutput) domainEntries(
 	return entries, nil
 }
 
-// AdjudicatorSite declares the second ceiling-bounded annotation site.
 func AdjudicatorSite(budget Budget) Site {
 	classifier := ClassifierSite(Budget{}).Annotation
-	// The instruction carries the lattice the validator enforces, so the two
-	// cannot drift and the site-contract digest moves when a row does. A
-	// slice of string and bool fields always marshals.
 	lattice, _ := json.Marshal(adjudicatorRows())
 	return Site{
 		ID: AdjudicatorSiteID, Authority: AuthorityAnnotate,
@@ -283,14 +247,11 @@ func AdjudicatorSite(budget Budget) Site {
 			{Name: "resolved_policy_digest", Sensitivity: SensitivityOperational},
 			{Name: "declared_paths", Sensitivity: SensitivityRepository},
 			{Name: "findings", Sensitivity: SensitivityRepository},
-			// A reviewer's words from outside Freeside, quoted and cut by the
-			// engine; never merged into findings.
 			{Name: "external_findings", Sensitivity: SensitivityRepository},
 			{Name: "prior_disposition_history", Sensitivity: SensitivityRepository},
 			{Name: "prior_adjudication", Sensitivity: SensitivityRepository},
 			{Name: "dissent", Sensitivity: SensitivityRepository},
 			{Name: "conversation_feedback", Sensitivity: SensitivityRepository},
-			// Counts and commit ids only; no repository text.
 			{Name: "diff_metrics", Sensitivity: SensitivityOperational},
 		},
 		FailSafe: `{"entries":[]}`, Retention: 30 * 24 * time.Hour, Timeout: 120 * time.Second,
@@ -367,13 +328,9 @@ func adjudicatorRows() []AdjudicationRow {
 	}
 }
 
-// AdjudicateFindings obtains one producer-labeled proposal per residue
-// finding. A fallback is exposed as a typed not-available error rather than a
-// valid empty batch, so callers cannot confuse fail-safe bytes with judgment.
 func (c *Client) AdjudicateFindings(
 	ctx context.Context, project, root string, input FindingAdjudicationInput,
 ) ([]domain.FindingAdjudicationEntry, error) {
-	// Checked before anything is sent: a refused batch reaches no model.
 	if _, err := input.compatibilities(); err != nil {
 		return nil, &AdjudicationUnavailable{Cause: AdjudicationInputRefused, Err: err}
 	}

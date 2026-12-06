@@ -19,29 +19,12 @@ const (
 	nodeLauncherPath           = "/usr/local/bin/node"
 	npmLauncherPath            = "/usr/local/bin/npm"
 	npxLauncherPath            = "/usr/local/bin/npx"
-	// The dependency seed the Containerfile bakes and prepareScript compares
-	// each fresh workspace against.
-	seedPackageJSONPath = "/opt/freeside/project-seed/package.json"
-	seedPackageLockPath = "/opt/freeside/project-seed/package-lock.json"
+	seedPackageJSONPath        = "/opt/freeside/project-seed/package.json"
+	seedPackageLockPath        = "/opt/freeside/project-seed/package-lock.json"
 
-	// v2 added the Go toolchain sources to the digested set; v3 added the
-	// vacuum, shellcheck, Python, and procps pins a Go image bakes (#2376);
-	// v4 added the Swift toolchain sources (#2183); v5 added the Go and
-	// Swift helper and Containerfile (#2881).
 	preparationDigestVersion = "freeside.project-image-preparation/v5"
 )
 
-// nodeToolchainLauncher is installed at node, npm, and npx and dispatches on
-// the name it was run as. It extracts the verified Node archive once per
-// process tree into a private directory, and every descendant reuses that
-// tree through FREESIDE_PROJECT_NODE_ROOT. It owns the npm configuration of a
-// project room: the room passes only HOME and LC_ALL, and the image may set no
-// ENV, so without these exports a later npm would use an empty cache under
-// HOME and the public registry. NPM_CONFIG_GLOBALCONFIG names the baked npmrc
-// (the baked cache, prefer-offline), and NPM_CONFIG_USERCONFIG=/dev/null keeps
-// a file under HOME from overriding it. A writer's npm ci then reinstalls from
-// the baked cache with no network instead of deleting node_modules and failing
-// at the registry (#3179).
 const nodeToolchainLauncher = `#!/usr/bin/busybox sh
 set -eu
 owned_toolchain=false
@@ -105,28 +88,10 @@ export NPM_CONFIG_USERCONFIG=/dev/null
 exec npm ci --ignore-scripts
 `
 
-// PreparationDigest addresses this binary's fixed toolchain and preparation
-// implementation for every toolchain it builds: each preparation helper,
-// launcher, and Containerfile template (which carry the toolchain base image
-// and the npm configuration), and each pinned toolchain version and archive
-// hash. One digest covers every toolchain, so an edit to any path retires
-// cross-commit reuse of every image built before it. A project image records the
-// value it was built with, and reuse at another commit requires the running
-// binary's to equal it: these sources decide what an image's environment is as
-// much as the project's manifests do.
-//
-// It is deliberately coarse. Any edit to those sources, a comment included,
-// changes it, so an image built by a different builder is never assumed
-// equivalent.
 func PreparationDigest() domain.Digest {
 	return preparationDigest(preparationSources())
 }
 
-// preparationSources lists, in digest order, every builder source
-// PreparationDigest addresses. The Go, Swift, and Go and Swift preparation
-// helpers and Containerfiles enter as templates rendered without a module or package
-// directory or a request: the directory is recorded in the image's
-// environment on its own.
 func preparationSources() []string {
 	return []string{
 		preparationDigestVersion,
@@ -167,7 +132,6 @@ func preparationSources() []string {
 }
 
 func preparationDigest(parts []string) domain.Digest {
-	// Length-prefixed parts, so no two source sets share a preimage.
 	hash := sha256.New()
 	for _, part := range parts {
 		hash.Write([]byte(strconv.Itoa(len(part)) + ":" + part))
@@ -175,16 +139,12 @@ func preparationDigest(parts []string) domain.Digest {
 	return domain.Digest(contentaddr.Format(hash.Sum(nil)))
 }
 
-// projectLabels are the provenance label lines every project image carries
-// after its toolchain's, ending the LABEL instruction.
 const projectLabels = `	ai.freeside.project.repository="${PROJECT_REPOSITORY}" \
 	ai.freeside.project.repository-id="${PROJECT_REPOSITORY_ID}" \
 	ai.freeside.project.commit="${PROJECT_COMMIT}" \
 	ai.freeside.project.recipe-digest="${PROJECT_RECIPE_DIGEST}"
 `
 
-// renderContainerfile renders the generated Containerfile for the layout's
-// toolchain.
 func renderContainerfile(
 	layout domain.ProjectImageInputLayout, request Request, recipeDigest domain.Digest,
 ) string {
@@ -202,9 +162,6 @@ func renderContainerfile(
 }
 
 func renderNPMContainerfile(request Request, recipeDigest domain.Digest) string {
-	// Every interpolated value has already passed validateRequest's restricted
-	// grammar. The dependency manifests and exact recipe bytes enter through
-	// COPY, never through instruction text.
 	return fmt.Sprintf(`# Generated runtime artifact for %s at %s.
 # It deliberately contributes no ENV, WORKDIR, ENTRYPOINT, CMD, USER, or
 # VOLUME: project images pass the same ward realized-shape gate as agent bases.

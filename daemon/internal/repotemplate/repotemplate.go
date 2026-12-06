@@ -11,8 +11,6 @@ import (
 	"testing"
 )
 
-// FilesKey returns a deterministic key for file names and contents, preserving
-// arbitrary bytes. JSON string encoding alone replaces invalid UTF-8 bytes.
 func FilesKey(files map[string]string) string {
 	encoded := make(map[string][]byte, len(files))
 	for path, content := range files {
@@ -22,8 +20,6 @@ func FilesKey(files map[string]string) string {
 	return string(key)
 }
 
-// Cache builds each keyed directory tree once per test binary and gives every
-// caller its own copy. Its zero value is ready to use. Metadata must be immutable.
 type Cache[M any] struct {
 	mu      sync.Mutex
 	entries map[string]*template[M]
@@ -43,11 +39,6 @@ type entry struct {
 	link string
 }
 
-// Copy returns a fresh t.TempDir containing the keyed fixture and its metadata.
-// Build must finish all writes before returning; Git builders must disable
-// automatic maintenance. Leave no absolute paths in the tree, including git
-// alternates or worktree links. A plain git init fixture is suitable; a local
-// clone or git worktree is not. Failed builds are not cached.
 func (c *Cache[M]) Copy(t testing.TB, key string, build func() (string, M)) (string, M) {
 	t.Helper()
 	tree, meta := c.load(t, key, build)
@@ -71,7 +62,7 @@ func (c *Cache[M]) load(t testing.TB, key string, build func() (string, M)) ([]e
 	}
 	c.mu.Unlock()
 	stored.mu.Lock()
-	defer stored.mu.Unlock() // t.Fatal exits the goroutine, so it must release the key.
+	defer stored.mu.Unlock()
 	if !stored.built {
 		dir, meta := build()
 		tree, err := snapshot(dir)
@@ -134,8 +125,6 @@ func restore(dir string, tree []entry) error {
 			return err
 		}
 	}
-	// Apply permissions after writing children, including read-only directories.
-	// Chmod explicitly restores bits that the process umask may have removed.
 	for i := len(tree) - 1; i >= 0; i-- {
 		file := tree[i]
 		if file.mode&fs.ModeSymlink == 0 {

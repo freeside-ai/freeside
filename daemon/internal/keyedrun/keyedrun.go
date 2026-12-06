@@ -5,19 +5,12 @@ import (
 	"sync"
 )
 
-// Group tracks the runs it started. Its zero value is ready to use. A key
-// whose previous run has not returned is skipped, not queued: the caller's
-// next pass picks its work up again, so a stalled key never accumulates
-// waiting runs.
 type Group[K comparable] struct {
 	mu      sync.Mutex
 	running map[K]bool
 	runs    sync.WaitGroup
 }
 
-// Go starts fn for key in its own goroutine and returns a channel closed when
-// fn returns, or returns nil and starts nothing when key's previous run has
-// not returned.
 func (g *Group[K]) Go(key K, fn func()) <-chan struct{} {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -41,20 +34,14 @@ func (g *Group[K]) Go(key K, fn func()) <-chan struct{} {
 	return done
 }
 
-// Running reports whether key's run is in progress.
 func (g *Group[K]) Running(key K) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.running[key]
 }
 
-// Wait blocks until every run Go started has returned. Shutdown calls it so
-// no run outlives its owner.
 func (g *Group[K]) Wait() { g.runs.Wait() }
 
-// waitAll blocks until every channel Go returned has closed; nil channels,
-// for skipped keys, are ignored. A pass uses it to wait for its own runs and
-// no others.
 func waitAll(done []<-chan struct{}) {
 	for _, ch := range done {
 		if ch != nil {
@@ -63,15 +50,11 @@ func waitAll(done []<-chan struct{}) {
 	}
 }
 
-// Part is one key's share of a pass's items.
 type Part[K comparable, V any] struct {
 	Key   K
 	Items []V
 }
 
-// Partition groups items by key, each key's items in their given order, and
-// returns the parts in the order each key first appears, so a pass starts
-// its keys in the order it read them.
 func Partition[K comparable, V any](items []V, key func(V) K) []Part[K, V] {
 	var parts []Part[K, V]
 	index := map[K]int{}
@@ -88,9 +71,6 @@ func Partition[K comparable, V any](items []V, key func(V) K) []Part[K, V] {
 	return parts
 }
 
-// Run starts fn on each part's items under its key in g, skipping a key whose
-// previous run has not returned, waits for the runs it started, and joins
-// their errors.
 func Run[K comparable, V any](g *Group[K], parts []Part[K, V], fn func([]V) error) error {
 	var (
 		mu   sync.Mutex

@@ -8,14 +8,8 @@ import (
 	"testing"
 )
 
-// update, set by `go test -update`, rewrites golden files from the
-// values passed to Assert instead of comparing against them.
 var update = flag.Bool("update", false, "rewrite golden files under testdata/ from test output")
 
-// Assert compares got against the golden file testdata/<name>.golden,
-// failing the test on any difference. With -update it writes the golden
-// file and skips the comparison. name is used verbatim as the file
-// stem, so it must be a stable, filesystem-safe case identifier.
 func Assert(t *testing.T, name string, got []byte) {
 	t.Helper()
 
@@ -25,15 +19,12 @@ func Assert(t *testing.T, name string, got []byte) {
 		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 			t.Fatalf("golden: create testdata dir: %v", err)
 		}
-		// 0o600: golden fixtures are non-sensitive committed test data.
 		if err := os.WriteFile(path, got, 0o600); err != nil {
 			t.Fatalf("golden: write %s: %v", path, err)
 		}
 		return
 	}
 
-	// G304: path derives from a caller-controlled fixture name in test
-	// code, never from external input.
 	want, err := os.ReadFile(path) //nolint:gosec // test-only path from a caller-controlled fixture name
 	if err != nil {
 		t.Fatalf("golden: read %s (run `go test -update` to create it): %v", path, err)

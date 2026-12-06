@@ -35,8 +35,6 @@ var reviewCases = map[string]struct{}{
 	ReviewCaseRequestAuthority: {},
 }
 
-// RunReviewSourceContract runs the reusable ReviewSource contract against one
-// implementation factory.
 func RunReviewSourceContract(t *testing.T, factory ReviewSourceFactory) {
 	t.Helper()
 	if factory.New == nil {

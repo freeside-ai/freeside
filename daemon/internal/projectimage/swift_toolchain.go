@@ -15,13 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// The Swift toolchain path (#2183). The builder pins one Swift release, the
-// Debian 12 aarch64 archive from download.swift.org, which runs on the trixie
-// agent base once the shared libraries it links are installed. Those come
-// from a fixed snapshot.debian.org timestamp, so the installed package set
-// never moves; the timestamp must not predate the agent base's own build, or
-// an exact-version dependency such as libc6-dev on libc6 would ask apt for a
-// downgrade it refuses.
 const (
 	swiftToolchainVersion       = "6.3.1"
 	swiftToolchainArchiveSHA256 = "41daa682341df209ca7dfe8cc137c6bd1f4bcde47f9ff6d5c66fd83acf6b5dcd"
@@ -33,36 +26,15 @@ const (
 	seedPackageResolvedPath = "/opt/freeside/project-seed/Package.resolved"
 )
 
-// swiftAptPackages is the swift.org Debian 12 dependency list in trixie's
-// names, less what the agent base already carries (git) and what serves only
-// lldb (libpython3-dev, whose 3.11 soname trixie lacks), plus the C library
-// headers and zlib gcc only recommends, and the project's declared system
-// libraries: libsqlite3-dev, which the Freeside app needs.
 var swiftAptPackages = []string{
 	"binutils-gold", "gcc", "libc6-dev", "libcurl4-openssl-dev", "libedit-dev",
 	"libicu-dev", "libncurses-dev", "libsqlite3-dev", "libstdc++-14-dev",
 	"libxml2-dev", "pkg-config", "tzdata", "uuid-dev", "zlib1g-dev",
 }
 
-// swiftOfflineRefusal is git's answer when a dependency fetch reaches for the
-// network: with the mirrors masked, the launcher's insteadOf configuration is
-// gone with them, and git tries the dependency's own URL.
 var swiftOfflineRefusal = regexp.MustCompile(
 	`(Could not resolve host|unable to access|Failed to connect|Could not read from remote repository)`)
 
-// swiftToolchainLauncher is installed at swiftLauncherPath. It extracts the
-// verified archive once per room into a fixed /tmp tree, as the Go launcher
-// does for its tool families: the extracted toolchain is several gigabytes
-// and takes tens of seconds to unpack, so a per-process-tree extraction
-// would repeat that for every swift a recipe runs. Concurrent first calls
-// each extract into a staging directory and rename it into place; the
-// rename fails onto a populated tree, and the loser discards its copy.
-//
-// It owns the Swift environment of a project room, which passes only HOME and
-// LC_ALL: GIT_CONFIG_GLOBAL points every git SwiftPM runs, submodule clones
-// included, at the mirror redirection the image baked. The configuration
-// lives inside the mirrors directory, so masking the mirrors masks the
-// redirection too and git reaches for the network.
 const swiftToolchainLauncher = `#!/usr/bin/busybox sh
 set -eu
 if [ "${0##*/}" != swift ]; then
@@ -85,24 +57,10 @@ export GIT_CONFIG_GLOBAL=/opt/freeside/swiftpm-mirrors/gitconfig
 exec "$toolchain/usr/bin/swift" "$@"
 `
 
-// swiftPrepareScript renders the Swift preparation helper for one package
-// directory. It holds every fresh workspace to the manifests the image
-// baked; refuses the inputs no image serves, including a version-specific
-// manifest (Package@swift-6.swift and the like), which SwiftPM would load in
-// place of the bound Package.swift, and a path dependency declared by the
-// manifest SwiftPM evaluates here; then resolves the pinned closure from the
-// baked mirrors and refuses a resolve that rewrote Package.resolved, which
-// would mean the workspace resolved to something the mirrors were not built
-// from. packageDir has
-// passed domain.ValidProjectSwiftPackageDir, whose grammar admits no quote or
-// shell metacharacter, so single quotes carry it and the paths built from
-// it verbatim.
 func swiftPrepareScript(packageDir string) string {
 	return "#!/usr/bin/busybox sh\nset -eu\n" + swiftPrepareBody(packageDir)
 }
 
-// swiftPrepareBody is the Swift helper without its interpreter line, which
-// the Go and Swift helper runs after the Go module download.
 func swiftPrepareBody(packageDir string) string {
 	unsupported := swiftUnsupportedEntries(packageDir)
 	for index, entry := range unsupported {
@@ -135,12 +93,6 @@ fi
 `
 }
 
-// swiftMaskedProbe is the cache-masked negative probe for a Swift image: the
-// resolve the preparation helper runs, with the mirrors masked. It bypasses
-// SwiftPM's shared dependency cache, which a room's fresh HOME holds empty
-// anyway: through the cache, SwiftPM 6.3.1 reports only a failed read of the
-// cache directory and drops git's own refusal to reach the host, the one
-// signal swiftOfflineRefusal accepts.
 func swiftMaskedProbe(packageDir string) []string {
 	return []string{
 		"swift", "package", "resolve", "--package-path", cmp.Or(packageDir, "."),
@@ -148,10 +100,6 @@ func swiftMaskedProbe(packageDir string) []string {
 	}
 }
 
-// swiftSnapshotSources renders the apt sources list both stages install
-// from: trixie, its updates, and its security archive, each at the pinned
-// snapshot. Plain http is what the pinned Debian bases already use through
-// the build proxy; apt still verifies every index against the archive keys.
 func swiftSnapshotSources() string {
 	return strings.Join([]string{
 		"deb http://snapshot.debian.org/archive/debian/" + swiftAptSnapshot + "/ trixie main",
@@ -160,11 +108,6 @@ func swiftSnapshotSources() string {
 	}, "' '")
 }
 
-// swiftAptInstall renders one RUN body that installs packages from the
-// pinned snapshot alone. A private sources list and an empty parts directory
-// replace whatever sources the stage's base names, and the lists are removed
-// afterwards so the image keeps no index. A snapshot's Release files are past
-// their Valid-Until by design.
 func swiftAptInstall(packages string) string {
 	return `set -eux; \
 	apt_dir=$(mktemp -d /tmp/freeside-swift-apt.XXXXXX); \
@@ -178,9 +121,6 @@ func swiftAptInstall(packages string) string {
 }
 
 func renderSwiftContainerfile(request Request, recipeDigest domain.Digest) string {
-	// Every interpolated value is a builder constant or has passed
-	// validateRequest's restricted grammar. The package manifests and exact
-	// recipe bytes enter through COPY, never through instruction text.
 	return fmt.Sprintf(`# Generated runtime artifact for %s at %s.
 # It deliberately contributes no ENV, WORKDIR, ENTRYPOINT, CMD, USER, or
 # VOLUME: project images pass the same ward realized-shape gate as agent bases.
@@ -208,11 +148,6 @@ LABEL org.opencontainers.image.title="freeside-project-image" \
 		"# Bound recipe digest: " + string(recipeDigest) + "\n"
 }
 
-// The fragments below are the Swift path's Containerfile text, shared by the
-// Swift and the Go and Swift renderers so the two cannot drift.
-
-// swiftToolchainArgs declares the Swift path's pins as global build
-// arguments.
 func swiftToolchainArgs() string {
 	return fmt.Sprintf(`ARG PROJECT_SWIFT_VERSION=%s
 ARG PROJECT_SWIFT_SHA256=%s
@@ -221,8 +156,6 @@ ARG PROJECT_SWIFT_APT_PACKAGES="%s"
 `, swiftToolchainVersion, swiftToolchainArchiveSHA256, swiftAptSnapshot, strings.Join(swiftAptPackages, " "))
 }
 
-// swiftToolchainStage is the stage, named stage, that downloads and
-// verifies the Swift archive.
 func swiftToolchainStage(stage string) string {
 	return `# Verification toolchains belong to the project image, not the provider base.
 # This stage downloads and verifies the exact Swift archive independently. The
@@ -245,9 +178,6 @@ RUN set -eux; \
 `
 }
 
-// swiftRuntimeStage is the project-swift-runtime stage: the approved base
-// with the archive toolchainStage verified, the libraries it links, and the
-// launcher the build context holds as launcher.
 func swiftRuntimeStage(toolchainStage, launcher string) string {
 	return `# The Swift runtime both later stages start from.
 FROM ${BASE_IMAGE} AS project-swift-runtime
@@ -273,8 +203,6 @@ RUN set -eux; \
 `
 }
 
-// swiftDiscoveryStage is the stage that lists every repository the pinned
-// closure clones.
 func swiftDiscoveryStage() string {
 	return `# Discovery evaluates Package.swift and every dependency's manifest, as any
 # resolve does, and resolves the closure Package.resolved pins through the
@@ -291,16 +219,12 @@ RUN ["/usr/bin/busybox", "sh", "` + swiftMirrorDiscoveryPath + `"]
 `
 }
 
-// swiftFinalArgs brings the Swift path's build arguments into the final
-// stage.
 const swiftFinalArgs = `ARG PROJECT_SWIFT_VERSION
 ARG PROJECT_SWIFT_SHA256
 ARG PROJECT_SWIFT_APT_SNAPSHOT
 ARG PROJECT_SWIFT_APT_PACKAGES
 `
 
-// swiftMirrorsBake clones the shipped mirrors from the discovery stage's URL
-// list.
 func swiftMirrorsBake() string {
 	return `# The shipped mirrors are cloned again here, from the URL list, by a script
 # that validates it and runs no project or dependency code. The list is read
@@ -316,24 +240,17 @@ RUN --mount=type=bind,from=project-swift-discovery,source=` + swiftMirrorURLsPat
 `
 }
 
-// swiftSeedCopy bakes the package manifests as the dependency seed.
 const swiftSeedCopy = "COPY Package.swift Package.resolved /opt/freeside/project-seed/\n"
 
-// swiftLabels are the Swift path's provenance label lines, each continued.
 const swiftLabels = `	ai.freeside.project.toolchain.swift.version="${PROJECT_SWIFT_VERSION}" \
 	ai.freeside.project.toolchain.swift.archive-sha256="${PROJECT_SWIFT_SHA256}" \
 	ai.freeside.project.toolchain.swift.apt-snapshot="${PROJECT_SWIFT_APT_SNAPSHOT}" \
 	ai.freeside.project.toolchain.swift.apt-packages="${PROJECT_SWIFT_APT_PACKAGES}" \
 `
 
-// stageSwiftInputs refuses a Swift package no project image supports and
-// copies its Package.swift and Package.resolved into the build context.
-// packageDir has passed domain.ValidProjectSwiftPackageDir.
 func stageSwiftInputs(contextDir, sourceDir, packageDir string) error {
 	pkg := sourceDir
 	if packageDir != "" {
-		// Each segment must be a real directory: a symlinked segment would
-		// let the bound manifests live outside the path the record names.
 		for _, segment := range strings.Split(packageDir, "/") {
 			pkg = filepath.Join(pkg, segment)
 			info, err := os.Lstat(pkg)
@@ -376,9 +293,6 @@ func stageSwiftInputs(contextDir, sourceDir, packageDir string) error {
 	if err := checkSwiftPackageResolved(resolved); err != nil {
 		return fmt.Errorf("%s: %w", path.Join(packageDir, "Package.resolved"), err)
 	}
-	// Executable by design: the build runs these fixed, builder-owned
-	// scripts, the discovery in a stage the image does not ship and the bake
-	// in both.
 	for name, script := range map[string]string{
 		"discover-swift-mirrors": swiftMirrorDiscovery, "bake-swift-mirrors": swiftMirrorBake,
 	} {
@@ -389,13 +303,6 @@ func stageSwiftInputs(contextDir, sourceDir, packageDir string) error {
 	return nil
 }
 
-// swiftUnsupportedEntries lists, as repository-relative paths, the entries
-// whose presence in any shape makes a Swift package unsupported: a SwiftPM
-// mirrors file, which would redirect dependency fetches past the mirrors the
-// record binds, and the legacy .swiftpm/config, which SwiftPM moves into
-// that place when a command starts. A version-specific manifest is refused
-// too, but its name is a pattern, not a fixed path; see
-// isSwiftVersionSpecificManifest.
 func swiftUnsupportedEntries(packageDir string) []string {
 	return []string{
 		path.Join(packageDir, ".swiftpm/configuration/mirrors.json"),
@@ -403,26 +310,14 @@ func swiftUnsupportedEntries(packageDir string) []string {
 	}
 }
 
-// isSwiftVersionSpecificManifest reports whether name, an entry of the
-// package directory, is one SwiftPM may load in place of Package.swift
-// (Package@swift-6.swift, Package@swift-5.9.swift). Any such name is
-// refused, however its version is spelled: the record binds Package.swift.
-// The build and the preparation helper refuse it; admission and the rebuild
-// gate read fixed paths only, so a candidate that adds one fails in the
-// room's preparation.
 func isSwiftVersionSpecificManifest(name string) bool {
 	return strings.HasPrefix(name, "Package@swift")
 }
 
-// swiftUnsupportedResolvedInput names the unsupported input a
-// Package.resolved checkSwiftPackageResolved refuses reports.
 func swiftUnsupportedResolvedInput(packageDir string) string {
 	return path.Join(packageDir, "Package.resolved") + " with an unsupported pin"
 }
 
-// swiftPackageResolved is the part of a version 2 or 3 Package.resolved the
-// builder reads. Version 1 nests its pins under "object" and so decodes with
-// none, which the version check refuses first.
 type swiftPackageResolved struct {
 	Version int        `json:"version"`
 	Pins    []swiftPin `json:"pins"`
@@ -440,12 +335,6 @@ type swiftPin struct {
 
 var gitRevisionPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-// checkSwiftPackageResolved refuses a Package.resolved whose closure the
-// baked mirrors cannot serve or the record would not bind: a version other
-// than 2 or 3; a pin that is not remote source control (a registry or local
-// pin); a location that is not an https URL, the only transport the build
-// clones over; a pin without an exact revision; and a pin that follows a
-// branch, which a later resolve may move.
 func checkSwiftPackageResolved(resolved []byte) error {
 	var file swiftPackageResolved
 	if err := strictjson.DecodeAllowingUnknownFields(

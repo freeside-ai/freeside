@@ -20,8 +20,6 @@ const (
 	branchDigestHexLen    = 16
 )
 
-// SuccessorTarget names the exact predecessor resource an authenticated
-// successor may update. It never authorizes ordinary branch creation.
 type SuccessorTarget struct {
 	ItemID   domain.ItemID `json:"item_id"`
 	Identity domain.Digest `json:"identity"`
@@ -39,7 +37,6 @@ func (s SuccessorTarget) Validate(baseRef string) error {
 	return nil
 }
 
-// Intent is the durable publication effect recorded before dispatch.
 type Intent struct {
 	FormatVersion            int                 `json:"format_version"`
 	Identity                 domain.Digest       `json:"identity"`
@@ -56,8 +53,6 @@ type Intent struct {
 }
 
 func (i Intent) Validate() error {
-	// Formats 1 and 2 named no branch and predate declared branches; no
-	// writer has produced either since 2026-09-07 (#3323).
 	if i.FormatVersion != IntentFormatCurrent && i.FormatVersion != IntentFormatSuccessor {
 		return fmt.Errorf("intent: unsupported format version %d", i.FormatVersion)
 	}
@@ -130,7 +125,6 @@ func IntentKey(invocationID domain.InvocationID, kind string) (string, error) {
 	return "publish/" + string(invocationID) + "/" + kind, nil
 }
 
-// Outcome is the durable converged publication result.
 type Outcome struct {
 	Identity         domain.Digest    `json:"identity"`
 	Repo             string           `json:"repo"`
@@ -205,7 +199,6 @@ func BranchName(identity domain.Digest) string {
 	return branchPrefix + hexPart[:branchDigestHexLen]
 }
 
-// ExpectedBranch returns the branch bound by a validated durable intent.
 func ExpectedBranch(intent Intent) string {
 	return intent.Branch
 }
@@ -217,8 +210,6 @@ func validateResolvedBranch(identity domain.Digest, branch, baseRef string) erro
 	return ValidateDeclaredBranch(branch, baseRef)
 }
 
-// ValidateDeclaredBranch applies operator-input policy in addition to the
-// shared transport grammar. An empty baseRef omits only the base comparison.
 func ValidateDeclaredBranch(branch, baseRef string) error {
 	if !ValidBranchName(branch) || strings.HasPrefix(branch, "refs/") ||
 		strings.HasPrefix(branch, "freeside/") || branch == baseRef {
@@ -227,8 +218,6 @@ func ValidateDeclaredBranch(branch, baseRef string) error {
 	return nil
 }
 
-// ValidBranchName is the transport's bounded git refname grammar. Component
-// checks also reject names such as release/.candidate and release/a.lock.
 func ValidBranchName(name string) bool {
 	if name == "" || len(name) > 255 {
 		return false

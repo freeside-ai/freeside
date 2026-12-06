@@ -10,14 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Hold counts (issue #3239) tally each hold reason's holds, runs, and time
-// held per window. Holds are recorded only from when their history began, so
-// each window carries a coverage value, and a window with none prints null
-// figures rather than zeros that would read as "no holds".
-
-// HoldSpan is one hold: a cleared one from the hold history, or a run's
-// current hold. End is nil while the hold is open. Reason is the stored
-// string, so a reason this build doesn't know is still counted.
 type HoldSpan struct {
 	Reason string
 	RunID  domain.RunID
@@ -25,22 +17,14 @@ type HoldSpan struct {
 	End    *time.Time
 }
 
-// Coverage says how much of a window the hold history covers.
 type Coverage string
 
-// Coverage values.
 const (
-	// CoverageFull is a window that starts at or after the history began.
-	CoverageFull Coverage = "full"
-	// CoveragePartial is a window that straddles the history's start. Its
-	// figures count only recorded holds, so they are a lower bound.
+	CoverageFull    Coverage = "full"
 	CoveragePartial Coverage = "partial"
-	// CoverageNone is a window that ends at or before the history began. Its
-	// figures are null.
-	CoverageNone Coverage = "none"
+	CoverageNone    Coverage = "none"
 )
 
-// AllCoverages lists every coverage value.
 var AllCoverages = []Coverage{CoverageFull, CoveragePartial, CoverageNone}
 
 func (c Coverage) valid() bool {
@@ -52,7 +36,6 @@ func (c Coverage) valid() bool {
 	}
 }
 
-// CoverageOf is w's coverage by a history recorded since recordedSince.
 func CoverageOf(w Window, recordedSince time.Time) Coverage {
 	switch {
 	case !w.Start.Before(recordedSince):
@@ -64,8 +47,6 @@ func CoverageOf(w Window, recordedSince time.Time) Coverage {
 	}
 }
 
-// HoldCount is one hold reason's figures in the period and the previous
-// period. A window's three figures are nil exactly when its coverage is none.
 type HoldCount struct {
 	Reason              string `json:"reason"`
 	Known               bool   `json:"known"`
@@ -77,8 +58,6 @@ type HoldCount struct {
 	PreviousHeldSeconds *int64 `json:"previous_held_seconds"`
 }
 
-// Holds is the report's hold section. RecordedSince is when the hold history
-// began; a hold that ended before it left no record.
 type Holds struct {
 	RecordedSince          time.Time   `json:"recorded_since"`
 	PeriodCoverage         Coverage    `json:"period_coverage"`
@@ -86,15 +65,12 @@ type Holds struct {
 	Reasons                []HoldCount `json:"reasons"`
 }
 
-// holdTally accumulates one reason's figures in one window.
 type holdTally struct {
 	holds int
 	runs  map[domain.RunID]bool
 	held  time.Duration
 }
 
-// figures renders the tally, or nils when the window isn't covered. Held
-// time is summed as a duration and truncated to whole seconds once.
 func (t *holdTally) figures(covered bool) (holds, runs *int, held *int64) {
 	if !covered {
 		return nil, nil, nil
@@ -107,13 +83,6 @@ func (t *holdTally) figures(covered bool) (holds, runs *int, held *int64) {
 	return &h, &r, &s
 }
 
-// ComputeHolds tallies each hold reason over period and the period before it.
-// A hold counts in every window it overlaps, and only its time inside the
-// window adds to that window's held time, so a hold across the boundary
-// counts in both and splits its time. An open hold runs to now. A hold
-// counts in a window when it starts inside it, or starts before it and ends
-// after its start. A window whose coverage is none counts nothing. Reasons
-// are listed when they have a hold in a counted window, sorted by reason.
 func ComputeHolds(spans []HoldSpan, period Window, recordedSince, now time.Time) Holds {
 	windows := [2]Window{period, period.Previous()}
 	var covered [2]bool
@@ -163,15 +132,10 @@ func ComputeHolds(spans []HoldSpan, period Window, recordedSince, now time.Time)
 	}
 }
 
-// overlaps reports whether the hold [start, end] counts in w. A hold that
-// starts inside w counts even when it lasted no time, so an instant hold is
-// never dropped at a window boundary.
 func overlaps(start, end time.Time, w Window) bool {
 	return w.contains(start) || (start.Before(w.Start) && end.After(w.Start))
 }
 
-// clippedLength is the length of [start, end] inside w, never negative: an
-// open hold first observed after now has no time yet.
 func clippedLength(start, end time.Time, w Window) time.Duration {
 	from, to := start, end
 	if from.Before(w.Start) {
@@ -186,11 +150,6 @@ func clippedLength(start, end time.Time, w Window) time.Duration {
 	return to.Sub(from)
 }
 
-// validate checks the hold section against the report's windows: coverage
-// matches recorded_since, a window's figures are null exactly when its
-// coverage is none, runs never exceed holds, held time isn't negative, a
-// window with no holds has no runs or time, and each listed reason is unique,
-// sorted, non-empty, and has a hold in at least one window.
 func (h Holds) validate(period, previous Window) error {
 	switch {
 	case h.RecordedSince.IsZero():

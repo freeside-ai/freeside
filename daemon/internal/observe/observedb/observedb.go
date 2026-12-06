@@ -18,15 +18,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/topicstore"
 )
 
-// Store is a read-only view of one daemon database's run observations.
 type Store struct {
 	store           *store.Store
 	borrowed        bool
 	approvedRecipes []domain.Digest
 }
 
-// Borrow reads through the daemon's already-open store without taking ownership.
-// Its recipe scope can only restrict the daemon's approvals, never widen them.
 func Borrow(st *store.Store, approvedRecipes ...domain.Digest) *Store {
 	return &Store{store: st, borrowed: true, approvedRecipes: slices.Clone(approvedRecipes)}
 }
@@ -38,10 +35,6 @@ func (s *Store) read(ctx context.Context, fn func(*store.ReadTx) error) error {
 	return s.store.Read(ctx, fn)
 }
 
-// AttentionItem is the bounded, non-prose part of an open AttentionItem that
-// an operator needs to identify and resume one exact run. Reasons, evidence,
-// claims, and conversations are deliberately absent: the observation command
-// is a diagnostic identity surface, not an alternate attention-card renderer.
 type AttentionItem struct {
 	ID                          domain.ItemID                              `json:"id"`
 	Type                        domain.AttentionType                       `json:"type"`
@@ -51,9 +44,6 @@ type AttentionItem struct {
 	ReviewConfigurationRecovery *domain.ReviewConfigurationRecoveryBinding `json:"review_configuration_recovery,omitempty"`
 }
 
-// Admission is the immutable identity subset of one recorded execution
-// admission. It omits workspace and auth identity fields, which are not
-// needed to diagnose the production lifecycle.
 type Admission struct {
 	InvocationID              domain.InvocationID `json:"invocation_id"`
 	Stage                     string              `json:"stage"`
@@ -64,9 +54,6 @@ type Admission struct {
 	ReviewConfigurationDigest *domain.Digest      `json:"review_configuration_digest,omitempty"`
 }
 
-// Lineage is the identity-only projection of a production attempt. The
-// admitted publication document is intentionally absent: its content is not
-// needed to resume a run and may contain arbitrary operator prose.
 type Lineage struct {
 	CampaignID          domain.CampaignID            `json:"campaign_id"`
 	AttemptNumber       int                          `json:"attempt_number"`
@@ -79,9 +66,6 @@ type Lineage struct {
 	ImplementationRunID domain.RunID                 `json:"implementation_run_id"`
 }
 
-// ReviewYield is the bounded telemetry projection for one completed review
-// round. It carries only counters and durable decision identity, never finding
-// prose or the attention item's human-facing reason.
 type ReviewYield struct {
 	AttemptNumber       int                  `json:"attempt_number"`
 	Round               int                  `json:"round"`
@@ -96,56 +80,21 @@ type ReviewYield struct {
 	DecisionAction      *domain.Action       `json:"decision_action,omitempty"`
 }
 
-// AdjudicationDispatch is the bounded, non-prose telemetry projection of one
-// finding's adjudication entry in one round and revision. It carries only the
-// authenticated categorical, id, digest, and boolean axes needed to measure how
-// often critical/high-severity, material, in-surface findings reach deterministic engine
-// dispatch (Producer engine) versus model residue (engine_model or model). It
-// never carries adjudication prose (rationale, evidence, cited rules,
-// assumptions, alternatives, open questions) or the finding's own message or
-// raw text, so no reasoning history or free-form finding text crosses the
-// observation boundary.
 type AdjudicationDispatch struct {
-	AttemptNumber int                         `json:"attempt_number"`
-	Round         int                         `json:"round"`
-	Revision      int                         `json:"revision"`
-	FindingID     domain.FindingID            `json:"finding_id"`
-	Producer      domain.AdjudicationProducer `json:"producer"`
-	Route         domain.AdjudicationRoute    `json:"route"`
-	// AdjudicationConfidence is the entry's model-proposal confidence, present
-	// exactly on model-backed producers (model, engine_model) and nil on a pure
-	// engine fast-path fact. It is the adjudication proposal's self-assessed
-	// confidence and is never the classifier's confidence (ClassifierConfidence).
+	AttemptNumber          int                            `json:"attempt_number"`
+	Round                  int                            `json:"round"`
+	Revision               int                            `json:"revision"`
+	FindingID              domain.FindingID               `json:"finding_id"`
+	Producer               domain.AdjudicationProducer    `json:"producer"`
+	Route                  domain.AdjudicationRoute       `json:"route"`
 	AdjudicationConfidence *domain.AdjudicationConfidence `json:"adjudication_confidence"`
-	// FindingSeverity is the raw reviewer severity; the critical/high severity
-	// axis is FindingSeverity in {P0, P1} — plan §7's credibility ceiling today.
-	// Empty when the finding carries no severity.
-	FindingSeverity domain.FindingSeverity `json:"finding_severity"`
-	// ClassifierMateriality and ClassifierConfidence are the classifier's own
-	// tokens for this finding at the round's classification version, empty when
-	// no classification is recorded. ClassifierConfidence is the classifier's
-	// self-assessed confidence, deliberately distinct from AdjudicationConfidence.
-	ClassifierMateriality string `json:"classifier_materiality"`
-	ClassifierConfidence  string `json:"classifier_confidence"`
-	// InSurface reports whether the finding's location is contained in the run's
-	// resolved-policy declared paths, computed with the engine's own matcher
-	// (CanonicalDeclaredPaths and pathfold.MatchAny, no case fold). It is the
-	// declared-scope containment half of the engine's allowed-compatibility check
-	// and deliberately does not re-derive tree existence (unreachable without a
-	// live worktree), so an in-scope finding whose path is not yet in
-	// either tree still reads InSurface=true — the case the calibration metric
-	// most needs visible. It is therefore an independent property of the finding
-	// location, not a restatement of the entry's allowed compatibility.
-	InSurface bool `json:"in_surface"`
-	// ResolvedPolicyDigest binds the adjudication to the resolved policy the run
-	// was gated under; join ReviewYield to adjudications on (RunID, Round), never
-	// on a digest (ReviewYield.ConfigurationDigest is the reviewer's, not this).
-	ResolvedPolicyDigest domain.Digest `json:"resolved_policy_digest"`
+	FindingSeverity        domain.FindingSeverity         `json:"finding_severity"`
+	ClassifierMateriality  string                         `json:"classifier_materiality"`
+	ClassifierConfidence   string                         `json:"classifier_confidence"`
+	InSurface              bool                           `json:"in_surface"`
+	ResolvedPolicyDigest   domain.Digest                  `json:"resolved_policy_digest"`
 }
 
-// Snapshot is one transactionally coherent, read-only view of the selected
-// run's observation, production-attempt lineage, open attention, recorded
-// admission identities, and authenticated publication-completion identity.
 type Snapshot struct {
 	Observation                   domain.RunObservation             `json:"observation"`
 	AuthenticatedConclusion       domain.RunConclusion              `json:"-"`
@@ -162,15 +111,6 @@ type Snapshot struct {
 	Adjudications                 []AdjudicationDispatch            `json:"adjudications"`
 }
 
-// Open opens the daemon's database at path. Options are empty by design: the
-// observation read surface re-validates every row it returns. It reads
-// immutable admission records without applying mutable execution policy and
-// excludes ready-item evidence from actionable-attention classification.
-// Ordinary following therefore needs no policy input; a supervision snapshot
-// may supply the run's approved recipe so an evidence-bearing blocked item is
-// reconstructed through the same fail-closed gate as every other reader.
-// Opening migrates the schema to head, the same behaviour freesided submit and
-// doctor already have on this transport.
 func Open(ctx context.Context, path string, approvedRecipes ...domain.Digest) (*Store, error) {
 	approved := make(map[domain.Digest]bool, len(approvedRecipes))
 	for _, recipe := range approvedRecipes {
@@ -183,10 +123,6 @@ func Open(ctx context.Context, path string, approvedRecipes ...domain.Digest) (*
 	return &Store{store: st}, nil
 }
 
-// ObserveRun reads one run's observation aggregate. For a run with a durable
-// Run row, the invocations carry their authenticated terminal status and an
-// unbacked status milestone fails the read with
-// signet.ErrRunObservationIntegrity (signet.ReadRunObservation).
 func (s *Store) ObserveRun(
 	ctx context.Context, runID domain.RunID,
 ) (domain.RunObservation, error) {
@@ -201,20 +137,6 @@ func (s *Store) ObserveRun(
 	return observation, nil
 }
 
-// ObserveConclusion reads one observation and its resolution-aware conclusion
-// in the same transaction. It is the bounded read used by follow and resume;
-// unlike the supervision snapshot it does not reconstruct actionable
-// AttentionItems and therefore needs no mutable evidence-policy input.
-//
-// For a run with a durable Run row, the returned invocations carry their
-// authenticated terminal status (signet.ReadRunObservation): an invocation
-// row is a paced last look that the engine's terminal path does not rewrite
-// (#785), so the durable export, outcome, or terminal is the status
-// authority while the row keeps its observed-at instant. A status-bearing
-// milestone that fails authentication fails the read with
-// signet.ErrRunObservationIntegrity. The conclusion reads invocation
-// statuses only for a run with no milestones, where the overlay changes
-// nothing, so it is the same before and after the overlay.
 func (s *Store) ObserveConclusion(
 	ctx context.Context, runID domain.RunID,
 ) (domain.RunObservation, domain.RunConclusion, error) {
@@ -230,15 +152,6 @@ func (s *Store) ObserveConclusion(
 			return err
 		}
 		if run == nil {
-			// Observation-only timelines predate the durable Run entity and
-			// cannot contain publication reevaluation authority. Preserve their
-			// milestone-only conclusion; every current production run takes the
-			// authenticated path below. A completed outcome is the exception:
-			// run_milestones carries no run foreign key, so a timeline with no
-			// run could otherwise present a work_unit_completed milestone that
-			// nothing here can authenticate, and the milestone alone is a
-			// powerless mirror of a completion record. Without a run to bind
-			// it to, the conclusion fails closed instead.
 			conclusion = domain.ConcludeRun(observation)
 			if conclusion.Outcome == domain.RunOutcomeCompleted {
 				return fmt.Errorf(
@@ -258,11 +171,6 @@ func (s *Store) ObserveConclusion(
 	return observation, conclusion, nil
 }
 
-// readRunObservation reads a run's observation through
-// signet.ReadRunObservation and returns the run it authenticated against. A
-// run with no durable Run row returns the stored observation and a nil run:
-// observation-only timelines predate the Run entity, so there is nothing to
-// authenticate their statuses against.
 func readRunObservation(
 	ctx context.Context, tx *store.ReadTx, runID domain.RunID,
 ) (domain.RunObservation, *domain.Run, error) {
@@ -281,10 +189,6 @@ func readRunObservation(
 	return observation, &run, nil
 }
 
-// ObserveSnapshot reads one coherent supervision snapshot. Every source row
-// is reconstructed by the store before its bounded projection is returned;
-// no raw SQLite handle or mutable store capability crosses this package. The
-// observation comes from signet.ReadRunObservation, as ObserveRun's does.
 func (s *Store) ObserveSnapshot(ctx context.Context, runID domain.RunID) (Snapshot, error) {
 	var snapshot Snapshot
 	if err := s.read(ctx, func(tx *store.ReadTx) error {
@@ -373,10 +277,6 @@ func (s *Store) ObserveSnapshot(ctx context.Context, runID domain.RunID) (Snapsh
 			return err
 		}
 		if len(adjudications) > 0 {
-			// Declared paths come from the run's single resolved policy; a finding
-			// is in-surface when its location is contained in them by the engine's
-			// own matcher. A run with no resolved policy leaves the paths empty, so
-			// every finding reads out-of-surface (fail closed) rather than in.
 			var declaredPaths []string
 			if policy, perr := tx.GetResolvedPolicy(ctx, runID); perr == nil {
 				declaredPaths = domain.CanonicalDeclaredPaths(policy)
@@ -400,10 +300,6 @@ func (s *Store) ObserveSnapshot(ctx context.Context, runID domain.RunID) (Snapsh
 					}
 					dispatch.FindingSeverity = finding.Severity
 					dispatch.InSurface = findingInSurface(finding.Location, declaredPaths)
-					// The classification the round's materiality/confidence gate read
-					// is versioned by the round. An absent classification projects
-					// empty tokens rather than failing the snapshot; any other read
-					// error fails closed.
 					if classification, cerr := tx.GetClassification(ctx, entry.FindingID, artifact.Round); cerr == nil {
 						dispatch.ClassifierMateriality = classification.Materiality
 						dispatch.ClassifierConfidence = classification.Confidence
@@ -434,9 +330,6 @@ func (s *Store) ObserveSnapshot(ctx context.Context, runID domain.RunID) (Snapsh
 			return err
 		}
 		for _, record := range records {
-			// A ready item accompanies the final published outcome and is not
-			// an actionable hold. Excluding it also keeps historical evidence
-			// recipes outside this current-run observation boundary.
 			if record.Type == domain.AttentionReadyForFinalReview {
 				continue
 			}
@@ -524,9 +417,6 @@ func authenticateRunConclusion(
 		return engine.ProductionPublicationIdentity{}, false, domain.RunConclusion{},
 			fmt.Errorf("authenticate run conclusion: %w", err)
 	}
-	// Follow, resume, and the supervision snapshot are read surfaces, so a
-	// run that handed off, was stopped, or was abandoned reads as final
-	// here; the engine keeps the unsettled conclusion (#3043).
 	conclusion, err = signet.SettledRunConclusion(ctx, tx, run, observation, conclusion)
 	if err != nil {
 		return engine.ProductionPublicationIdentity{}, false, domain.RunConclusion{},
@@ -538,20 +428,6 @@ func authenticateRunConclusion(
 	return identity, readyAuthenticated, conclusion, nil
 }
 
-// findingInSurface reports whether a finding's location is contained in the
-// run's declared paths, using the engine's own matcher (pathfold.MatchAny with
-// no case fold, matching internal/importer/policy.go and the EngineCompatibility
-// call in internal/engine). It fails closed to false on an absent location, a
-// non-canonical path, or empty declared paths.
-//
-// This is the declared-scope containment half of the engine's
-// allowed-compatibility check, reproducing two of that check's gates: the
-// canonical-repository-path rejection EngineCompatibility applies before
-// containment (so a traversal or absolute path can never be vacuously contained
-// by a broad glob), then pathfold.MatchAny over the declared paths. It
-// deliberately does not re-derive tree existence, which a read-only observer
-// cannot reach, so an in-scope path not yet present in either tree still reads
-// true.
 func findingInSurface(location *domain.FindingLocation, declaredPaths []string) bool {
 	if location == nil || !canonicalRepoPath(location.Path) {
 		return false
@@ -559,14 +435,6 @@ func findingInSurface(location *domain.FindingLocation, declaredPaths []string) 
 	return pathfold.MatchAny(declaredPaths, location.Path, false)
 }
 
-// canonicalRepoPath mirrors domain.canonicalRepoPath, which is unexported there
-// and lives in internal/domain, a read-only dependency of this telemetry unit.
-// A canonical repository-relative path is non-empty valid UTF-8 with no C0
-// control character or DEL, no backslash, no leading/trailing/double slash, and
-// no `.` or `..` segment. EngineCompatibility runs containment only over such
-// paths so a traversal or absolute path can never be vacuously contained (plan
-// §7); findingInSurface applies the same gate so the telemetry axis tracks the
-// engine rather than counting a boundary-exiting path a broad glob would match.
 func canonicalRepoPath(p string) bool {
 	if p == "" || !utf8.ValidString(p) {
 		return false
@@ -603,7 +471,6 @@ func lastStage(run domain.Run) string {
 	return ""
 }
 
-// Close releases the database handle.
 func (s *Store) Close() error {
 	if s.borrowed {
 		return nil

@@ -28,18 +28,12 @@ import (
 
 const conformanceOutput = "conformance/output.txt"
 
-// ConformanceTask keeps the two challenges out of the user prompt: one is
-// available only through a workspace read, the other only through instructions.
-// Seed is a private, disposable repository owned by the caller.
 type ConformanceTask struct {
 	Seed                        string
 	Base                        domain.BaseRevision
 	ReadNonce, InstructionNonce string
 }
 
-// NewConformanceTask authors a small local base rather than letting repository
-// instructions or dependencies turn a capability test into unrelated work.
-// base supplies the configured repository identity; the fixture owns its SHA.
 func NewConformanceTask(ctx context.Context, dir string, base domain.BaseRevision) (ConformanceTask, error) {
 	var challenge [32]byte
 	if _, err := rand.Read(challenge[:]); err != nil {
@@ -89,8 +83,6 @@ func NewConformanceTask(ctx context.Context, dir string, base domain.BaseRevisio
 	if _, err := git("checkout", "--detach", sha); err != nil {
 		return ConformanceTask{}, err
 	}
-	// Match the daemon-owned repository marks that ward requires on every
-	// seed, even this disposable local base. They influence no git behavior.
 	if _, err := git("config", "--local", "freeside.transport.repo", task.Base.Repo); err != nil {
 		return ConformanceTask{}, err
 	}
@@ -100,9 +92,6 @@ func NewConformanceTask(ctx context.Context, dir string, base domain.BaseRevisio
 	return task, nil
 }
 
-// ConformanceInput names the same identity, image, and model selection the
-// implementer launches. Volumes must resolve the generation selected for this
-// invocation, independently of any legacy identity binding.
 type ConformanceInput struct {
 	Task                       ConformanceTask
 	InvocationID               domain.InvocationID
@@ -112,8 +101,6 @@ type ConformanceInput struct {
 	Volumes                    AuthStoreVolumes
 }
 
-// ConformanceHandoff uses the production provider builder, including its
-// prompt protocol, outcome marker, credential mount, and clean launch state.
 func ConformanceHandoff(ctx context.Context, in ConformanceInput) (ward.HandoffSpec, error) {
 	if in.Volumes == nil || in.Task.ReadNonce == "" || in.Task.InstructionNonce == "" || in.InvocationID == "" {
 		return ward.HandoffSpec{}, fmt.Errorf("incomplete Claude conformance input")
@@ -138,16 +125,10 @@ func ConformanceHandoff(ctx context.Context, in ConformanceInput) (ward.HandoffS
 	if err != nil {
 		return ward.HandoffSpec{}, err
 	}
-	// The shared stage driver normally supplies the launch size after the
-	// provider builder. This task is a conformance launch, with ward's fixed
-	// conformance budget rather than a project's build budget.
 	hs.Class, hs.Size = ward.LaunchConformance, ward.DefaultLaunchSize(ward.LaunchConformance)
 	return hs, nil
 }
 
-// JudgeConformance consumes only gate-verified exports and observations. The
-// transcript and blobs are re-hashed at this read boundary. A completed run
-// may prove a smaller set; absent or unreadable exports are failed runs.
 func JudgeConformance(result *ward.HandoffResult, task ConformanceTask, id domain.InvocationID, authorities []string) (domain.LaunchCapabilitySet, error) {
 	if result == nil || result.ExportDir == "" || task.ReadNonce == "" || task.InstructionNonce == "" {
 		return nil, fmt.Errorf("claude conformance has no export or challenge")
@@ -166,8 +147,6 @@ func JudgeConformance(result *ward.HandoffResult, task ConformanceTask, id domai
 			transcript = body
 		} else {
 			summary = body
-			// The export normalizes away source paths. This label is authored
-			// by the production launcher only for SummaryEvidencePath.
 			structured = result.EvidencePresent && entry.MediaType == "text/markdown" &&
 				entry.Provenance.ProducerInvocationID == string(id)
 		}

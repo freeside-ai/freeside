@@ -11,13 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// The text formats. Each is line-oriented with fields separated by spaces,
-// so a change reads as a one-line diff. Every file ends with a newline and
-// carries no comments: a comment would be operator text the daemon reads
-// past, and the tree has review for that.
-
-// lines splits a text file into its lines. The file must end with a newline
-// and hold no blank line.
 func lines(path string, body []byte) ([][]string, error) {
 	if len(body) == 0 {
 		return nil, nil
@@ -36,10 +29,6 @@ func lines(path string, body []byte) ([][]string, error) {
 	return out, nil
 }
 
-// parseModelList reads a route's models/<route> file: one "<verb> <model-id>"
-// line for each model, every line the same verb, allow or deny. The file
-// holds at least one line; the rest of the list's rules are
-// domain.RouteModelList's.
 func parseModelList(path string, body []byte) (domain.RouteModelList, error) {
 	rows, err := lines(path, body)
 	if err != nil {
@@ -77,11 +66,6 @@ func renderModelList(list domain.RouteModelList) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// parseLineup reads the lineup file: one "<key> <selection>" line for each
-// role, where the key is the role name (or "<role>.shadow.<name>", or
-// "specifier.escalated.<enrollment-id>") and the
-// selection is the lineup contract's value. Which keys are legal is
-// domain.ResolveLineup's rule, applied once the tree is whole.
 func parseLineup(body []byte) ([]LineupLine, error) {
 	rows, err := lines(lineupPath, body)
 	if err != nil {
@@ -115,16 +99,12 @@ func renderLineup(lineup []LineupLine) []byte {
 	return out.Bytes()
 }
 
-// lockEntry is one agents.lock line: "<kind> <name> <digest>", where the
-// kind is adapter or route.
 type lockEntry struct {
 	Kind   string
 	Name   string
 	Digest domain.Digest
 }
 
-// Lock entry kinds. removedLockKinds are the kinds #2599 removed with the
-// agent and offer documents; a line of one is refused with the fix.
 const (
 	lockKindAdapter = "adapter"
 	lockKindRoute   = "route"
@@ -132,8 +112,6 @@ const (
 
 var removedLockKinds = []string{"agent", "offer"}
 
-// lockEntries is the name-to-digest map the tree's content resolves to,
-// sorted by kind and then name.
 func (t Tree) lockEntries() []lockEntry {
 	var entries []lockEntry
 	for _, adapter := range t.Adapters {

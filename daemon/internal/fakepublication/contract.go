@@ -7,9 +7,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// taskKind is the retired lane's outbox kind. No code reads or writes that
-// kind any more, but every item ID hashes it, so changing it would orphan
-// every stored ready and blocked item.
 const taskKind = "engine.fake_publication"
 
 func ReadyItemID(runID domain.RunID) domain.ItemID { return terminalItemID("ready", runID) }

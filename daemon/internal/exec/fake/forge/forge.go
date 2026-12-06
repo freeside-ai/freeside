@@ -16,35 +16,23 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// Config fixes what one Forge serves: the one repository, the one work-unit
-// issue publication reads, and the bearer token every request must carry.
 type Config struct {
-	// Repo is the owner/name repository. Head listings strip "owner:".
-	Repo  string
-	Token string
-	Issue Issue
-	// Report receives every request the double does not expect: a wrong
-	// token, which is also answered 401, an undecodable body, an unknown
-	// route. Tests pass t.Errorf.
+	Repo   string
+	Token  string
+	Issue  Issue
 	Report func(format string, args ...any)
 }
 
-// Issue is the work-unit issue GET /repos/{repo}/issues/{number} returns.
 type Issue struct {
 	Number int
 	Title  string
 	Body   string
 }
 
-// TokenSource mints the installation token the Forge accepts, valid for an
-// hour from Now.
 type TokenSource struct {
 	Secret string
 	Repo   string
 	Now    func() time.Time
-	// Before, when set, is called ahead of each mint, which is a GitHub call
-	// in production. It takes no context, so a test that blocks in it isn't
-	// released by the caller's deadline.
 	Before func(call string)
 }
 
@@ -57,12 +45,8 @@ func (s TokenSource) Token(context.Context, string) (publish.InstallationToken, 
 	}, nil
 }
 
-// Auditor returns one fixed workflow audit for every repository and commit,
-// reporting the ref it was asked for as the GitHub auditor does, since the
-// handoff refuses an audit of another ref.
 type Auditor struct {
 	Result domain.WorkflowAudit
-	// Before is TokenSource.Before, ahead of each audit.
 	Before func(call string)
 }
 
@@ -75,7 +59,6 @@ func (a Auditor) Audit(_ context.Context, _, baseRef string) (domain.WorkflowAud
 	return audit, nil
 }
 
-// PR is one pull request the Forge holds.
 type PR struct {
 	Number  int
 	State   string
@@ -84,15 +67,9 @@ type PR struct {
 	HeadRef string
 	HeadSHA string
 	BaseRef string
-	// Draft is emitted in the PR response; GitHub always sends the field and
-	// the forge fails closed on its absence. It stays false unless the
-	// publisher holds a human-gate closure (plan §5.15), which opens the PR as a
-	// draft and toggles it through the GraphQL mutations below.
-	Draft bool
+	Draft   bool
 }
 
-// Forge serves the publisher's REST and GraphQL calls from memory. Every
-// exported field is guarded by Mu.
 type Forge struct {
 	config Config
 
@@ -107,16 +84,11 @@ type Forge struct {
 	FailRepoRead         bool
 	FailIssueRead        bool
 	IssueReads           int
-	// IssueTitle, when set, replaces Config.Issue.Title in issue reads.
-	IssueTitle *string
-	// lagListings serves the next lagListings head-branch pull listings as
-	// GitHub's view lagging a successor push (#1544): an empty list when
-	// lagHeadSHA is empty, otherwise every listed PR at lagHeadSHA.
-	lagListings int
-	lagHeadSHA  string
+	IssueTitle           *string
+	lagListings          int
+	lagHeadSHA           string
 }
 
-// New returns an empty public repository whose first pull request is #101.
 func New(config Config) *Forge {
 	return &Forge{
 		config: config, Refs: map[string]string{}, nextPR: 101, WriteCounts: map[string]int{},
@@ -124,7 +96,6 @@ func New(config Config) *Forge {
 	}
 }
 
-// Repo is the owner/name repository the Forge serves.
 func (f *Forge) Repo() string { return f.config.Repo }
 
 func (f *Forge) report(format string, args ...any) {
@@ -133,9 +104,6 @@ func (f *Forge) report(format string, args ...any) {
 	}
 }
 
-// decodeForgeRequest decodes one request body. It allows unknown fields
-// because the double models only the fields it answers on, not every field
-// the publisher sends.
 func decodeForgeRequest(r *http.Request, dst any) error {
 	return strictjson.DecodeReaderAllowingUnknownFields(r.Body, dst, strictjson.TolerateInvalidUTF8, 1<<20)
 }
@@ -157,8 +125,6 @@ func (f *Forge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	root := "/repos/" + f.config.Repo
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == root:
-		// GET /repos/{owner}/{repo}: recipe v2 reads the target repository's
-		// visibility here to derive and re-check the artifact's sensitivity class.
 		if f.FailRepoRead {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
@@ -304,9 +270,6 @@ func (f *Forge) publicationIssueTitle() string {
 	return f.config.Issue.Title
 }
 
-// handleDraftMutation serves the publisher's GraphQL
-// markPullRequestReadyForReview / convertPullRequestToDraft call against the PR
-// its node id names, answering in the shape the publisher verifies.
 func (f *Forge) handleDraftMutation(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Query     string `json:"query"`
@@ -339,14 +302,10 @@ func (f *Forge) handleDraftMutation(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotFound)
 }
 
-// prNodeID names the repository too, since two repositories' pull requests
-// share numbers.
 func (f *Forge) prNodeID(number int) string {
 	return "PR_node_" + f.config.Repo + "_" + strconv.Itoa(number)
 }
 
-// LagPRListings makes the next n head-branch pull listings lag the branch:
-// empty when head is "", otherwise showing every PR at head.
 func (f *Forge) LagPRListings(n int, head string) {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
@@ -377,8 +336,6 @@ func (f *Forge) prJSON(pr PR) map[string]any {
 	}
 }
 
-// SetRef records branch at sha unless the branch already exists, and
-// reports whether an existing branch names a different commit.
 func (f *Forge) SetRef(branch, sha string) bool {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
@@ -413,8 +370,6 @@ func (f *Forge) PullRequests() []PR {
 	return append([]PR(nil), f.PRs...)
 }
 
-// FailAfterNextPRCreate makes the next pull request creation take effect and
-// then answer 500, the way a lost response looks to the publisher.
 func (f *Forge) FailAfterNextPRCreate() {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()

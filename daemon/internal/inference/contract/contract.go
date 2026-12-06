@@ -10,39 +10,19 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 )
 
-// Script is the behavior a driver is built to perform on every call. With
-// neither flag set, the call returns Response.
 type Script struct {
 	Response inference.Response
-	// Fail makes the call fail.
-	Fail bool
-	// Block holds the call in flight until its context is canceled.
-	Block bool
+	Fail     bool
+	Block    bool
 }
 
-// Factory lets an implementation expose its scripting and observation seams
-// while the runner owns the behavioral assertions. New takes the script
-// because a driver may fix its behavior when it is built, as the Claude
-// driver pins its CLI binary.
 type Factory struct {
-	// New returns a driver scripted with script. When script.Block is set,
-	// started closes once a call is in flight; otherwise it may be nil.
-	New func(t *testing.T, script Script) (driver inference.Driver, started <-chan struct{})
-	// Requests returns the requests the driver delivered, as far as the
-	// implementation can observe them: at least each one's Fields and Model.
+	New      func(t *testing.T, script Script) (driver inference.Driver, started <-chan struct{})
 	Requests func(*testing.T, inference.Driver) []inference.Request
 }
 
-// cancelWatchdog bounds how long a canceled call may take to return before
-// the suite reports it hung, instead of waiting out the test binary's timeout.
 const cancelWatchdog = 30 * time.Second
 
-// Run checks what the Driver interface promises: a successful call returns
-// the answer and delivers the request once, a failed call returns an error
-// and no response, and a canceled call returns an error. It checks no error's
-// identity, which is not part of the contract (inference.Driver). The request
-// uses the classifier site, so a driver that validates site, fields, model,
-// and output accepts it.
 func Run(t *testing.T, factory Factory) {
 	t.Helper()
 	site := inference.ClassifierSite(inference.Budget{})
@@ -109,7 +89,6 @@ func Run(t *testing.T, factory Factory) {
 	})
 }
 
-// complete runs one call in the background and delivers its error.
 func complete(ctx context.Context, driver inference.Driver, request inference.Request, secret inference.Secret) <-chan error {
 	done := make(chan error, 1)
 	go func() {
@@ -119,8 +98,6 @@ func complete(ctx context.Context, driver inference.Driver, request inference.Re
 	return done
 }
 
-// requireCanceledError fails unless a canceled call returns an error within
-// cancelWatchdog.
 func requireCanceledError(t *testing.T, done <-chan error) {
 	t.Helper()
 	select {

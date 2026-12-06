@@ -1,6 +1,5 @@
 package inference
 
-// AdjudicationRefusal identifies where the adjudicator refused a batch.
 type AdjudicationRefusal string
 
 const (
@@ -22,9 +21,6 @@ func (r AdjudicationRefusal) valid() bool {
 	}
 }
 
-// AdjudicationUnavailable preserves the fail-safe sentinel and fixed cause.
-// The underlying validation error remains available to errors.Is/As, but is
-// never included in Error because it can contain untrusted output.
 type AdjudicationUnavailable struct {
 	Cause    AdjudicationRefusal
 	Fallback FallbackReason

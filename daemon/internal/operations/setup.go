@@ -10,7 +10,6 @@ import (
 	"strings"
 )
 
-// Layout is the single-directory Phase 1A installation layout.
 type Layout struct {
 	ConfigDir      string `json:"config_dir"`
 	DBPath         string `json:"db_path"`
@@ -20,7 +19,6 @@ type Layout struct {
 	AuthorityPath  string `json:"authority_path"`
 }
 
-// DefaultConfigDir returns the one-directory Phase 1A default.
 func DefaultConfigDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -29,10 +27,6 @@ func DefaultConfigDir() (string, error) {
 	return filepath.Join(home, ".freeside"), nil
 }
 
-// Setup creates the owner-private state required before the first daemon run.
-// Installation of the static binary and supervisor definition remains a
-// one-time, narrow privileged packaging step; the stateful daemon paths are
-// always owned by the invoking non-root operator.
 func Setup(ctx context.Context, configDir string) (Layout, error) {
 	if configDir == "" {
 		var err error
@@ -96,9 +90,6 @@ func ensurePrivateDir(path string) error {
 			return fmt.Errorf("inspect or create setup directory %s: %w", candidate, err)
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			// macOS exposes root-owned compatibility links such as /var ->
-			// /private/var. Resolve that one platform prefix, then reject every
-			// symlink in the caller-controlled remainder.
 			if index == 0 && index < len(components)-1 {
 				resolved, err := filepath.EvalSymlinks(candidate)
 				if err != nil {

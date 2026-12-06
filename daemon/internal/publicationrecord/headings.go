@@ -19,11 +19,6 @@ var (
 	headingUnderline = regexp.MustCompile(`^(?:=+|-+)[\t ]*$`)
 )
 
-// ContainsVerificationHeading reserves the visible Verification title for both
-// publication validators. It conservatively normalizes heading candidates,
-// including ambiguous inline markup, rather than implementing a Markdown
-// renderer. Distinct visible titles remain allowed; source bytes never change.
-// Callers bound the body size before calling this function.
 func ContainsVerificationHeading(body string) bool {
 	body = headingComments.ReplaceAllString(body, "")
 	for _, match := range headingHTML.FindAllStringSubmatch(body, -1) {
@@ -59,8 +54,6 @@ func verificationTitle(title string) bool {
 	title = headingTags.ReplaceAllString(title, "")
 	var visible strings.Builder
 	for i := 0; i < len(title); i++ {
-		// Inline links and reference links keep their labels, not destinations.
-		// Balanced destinations include URLs containing parentheses.
 		if title[i] == ']' && i+1 < len(title) && (title[i+1] == '(' || title[i+1] == '[') {
 			open := title[i+1]
 			close := byte(')')
@@ -100,15 +93,11 @@ func verificationTitle(title string) bool {
 		}
 		switch title[i] {
 		case '*', '_', '~', '`', '[', ']', '\\':
-			// Treat formatting and escapes conservatively even when unbalanced.
 		default:
 			visible.WriteByte(title[i])
 		}
 	}
-	// Entities are visible text, not delimiters in HTML attributes or link titles.
 	decoded := html.UnescapeString(visible.String())
-	// Invisible format characters and variation selectors cannot distinguish an
-	// operator heading from the reserved title. Visible characters remain exact.
 	decoded = strings.Map(func(r rune) rune {
 		if unicode.In(r, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) {
 			return -1

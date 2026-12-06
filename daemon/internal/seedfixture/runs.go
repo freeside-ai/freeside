@@ -13,23 +13,14 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// base anchors every fixture instant, so seeded state and screenshots are
-// stable. Task creation instants and task IDs are the exception: the store
-// mints both itself.
 var base = time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 
-// project pairs a project with the one repository it is registered against.
-// Every admission and base revision in the project names this repository:
-// recording an admission binds the project to its repository and refuses a
-// different repository ID (#1535).
 type project struct {
 	id           domain.ProjectID
 	repo         string
 	repositoryID int64
 }
 
-// The repositories are deliberately not real, so no seeded PR link or
-// reference resolves to someone's repository.
 var (
 	freesideProject = project{id: "freeside", repo: "example/freeside", repositoryID: 1001}
 	orioleProject   = project{id: "oriole", repo: "example/oriole", repositoryID: 1002}
@@ -41,9 +32,6 @@ const (
 	baseRef = "refs/heads/main"
 )
 
-// Run identities mirror app/Sources/FreesideAPI/RunFixtures.swift where the
-// store lets them. A campaign's specification run and retry run IDs are
-// derived from its first implementation run, so those two are not literal.
 const (
 	awaitingImplementationRunID domain.RunID = "run-freeside-specification"
 	retryParentRunID            domain.RunID = "run-freeside-656"
@@ -81,10 +69,6 @@ func registerProjects(s seeder, projects ...project) error {
 	})
 }
 
-// stageID and invocationID are the production lane's derivation, so each
-// fixture dispatch intent sits at the key the engine reads and decodes as a
-// production marker. The seeded stages keep their display names, so a
-// driver could not run them; -seed-fixture requires the driver disabled.
 func stageID(runID domain.RunID) domain.StageID {
 	stage, _ := engine.ProductionLaneIDs(runID)
 	return stage
@@ -95,8 +79,6 @@ func invocationID(runID domain.RunID) domain.InvocationID {
 	return invocation
 }
 
-// fixturePublication is the publication metadata every seeded production
-// intent carries; the engine refuses an intent without it.
 var fixturePublication = engine.ProductionPublication{
 	Title: "Seeded fixture change",
 	Body:  "A representative change seeded for development.",
@@ -113,12 +95,8 @@ func publicationInvocationID(runID domain.RunID) domain.InvocationID {
 	return domain.InvocationID("publish-production-" + string(runID))
 }
 
-// digest content-addresses a label, giving every fixture digest the valid
-// sha256 shape the stricter records (review, adjudication) require.
 func digest(label string) domain.Digest { return domain.Digest(contentaddr.Sum([]byte(label))) }
 
-// singleStageRun is a run with one stage holding one attempt, the shape every
-// non-specification fixture run takes.
 func singleStageRun(p project, runID domain.RunID, stage string, policyDigest domain.Digest) domain.Run {
 	invocation := invocationID(runID)
 	return domain.Run{
@@ -132,10 +110,6 @@ func singleStageRun(p project, runID domain.RunID, stage string, policyDigest do
 	}
 }
 
-// submit records the production dispatch intent and the run_submitted
-// milestone it authorizes. The intent is marked dispatched at once, as the
-// specification and publication intents are: a pending intent would be
-// executed by the first engine a later driver start opens on this store.
 func (s seeder) submit(tx *store.WriteTx, run domain.Run, at time.Time) error {
 	attempt := run.Stages[0].Attempts[len(run.Stages[0].Attempts)-1]
 	payload, err := engine.ProductionInvocationRequestPayload(run.ID, fixturePublication)
@@ -154,8 +128,6 @@ func (s seeder) submit(tx *store.WriteTx, run domain.Run, at time.Time) error {
 	})
 }
 
-// admit records an attended_dev admission for the run's last attempt, which
-// also appends its invocation_admitted milestone.
 func (s seeder) admit(tx *store.WriteTx, p project, run domain.Run, at time.Time) (domain.ExecutionAdmission, error) {
 	stage := run.Stages[len(run.Stages)-1]
 	attempt := stage.Attempts[len(stage.Attempts)-1]
@@ -191,8 +163,6 @@ func (s seeder) export(tx *store.WriteTx, admission domain.ExecutionAdmission, a
 	return tx.RecordExecutionExportRecord(s.ctx, export)
 }
 
-// fail records a failed execution outcome, its terminal milestone, and the
-// matching concluded observation.
 func (s seeder) fail(tx *store.WriteTx, admission domain.ExecutionAdmission, summary string, at time.Time) error {
 	if err := tx.RecordExecutionOutcome(s.ctx, domain.ExecutionOutcome{
 		InvocationID: admission.InvocationID, AdmissionID: admission.ID,
@@ -214,7 +184,6 @@ func (s seeder) fail(tx *store.WriteTx, admission domain.ExecutionAdmission, sum
 	})
 }
 
-// name gives the run's task a display name and records its first start.
 func (s seeder) name(tx *store.WriteTx, runID domain.RunID, name domain.DisplayName, startedAt time.Time) error {
 	run, err := tx.GetRun(s.ctx, runID)
 	if err != nil {
@@ -226,10 +195,6 @@ func (s seeder) name(tx *store.WriteTx, runID domain.RunID, name domain.DisplayN
 	return tx.SetTaskName(s.ctx, run.TaskID, name)
 }
 
-// specificationCampaign records a campaign's first attempt through its
-// specification run's completed terminal and the open spec_approval item, the
-// state an approval gate leaves a campaign in. It returns the campaign, the
-// specification run, and the approval item.
 func (s seeder) specificationCampaign(
 	p project, implementationRunID domain.RunID, at time.Time,
 ) (domain.CampaignID, domain.Run, domain.AttentionItem, error) {
@@ -369,9 +334,6 @@ func (s seeder) specificationCampaign(
 	return campaign, specificationRun, approval, nil
 }
 
-// resolve concludes an open item with the given action the way a device
-// decision does: the recorded command, then the item resolved at its next
-// version with the decision instant.
 func (s seeder) resolve(tx *store.WriteTx, item domain.AttentionItem, action domain.Action, at time.Time) error {
 	command, err := domain.NewCommand(domain.CommandInput{
 		CommandID: string(action) + "-" + string(item.ID), DeviceID: "device-seed-fixture", ItemID: item.ID,
@@ -384,8 +346,6 @@ func (s seeder) resolve(tx *store.WriteTx, item domain.AttentionItem, action dom
 	if err := tx.PutCommand(s.ctx, command); err != nil {
 		return err
 	}
-	// The fixture pairs no device, so the conclusion names the command's
-	// device by a fixed label rather than a stored display name.
 	item, err = item.ConcludeByCommand(domain.StatusResolved, at, domain.ConclusionDecision{
 		CommandID: command.CommandID, Action: action, DeviceID: command.DeviceID,
 		DeviceDisplayName: "Seed fixture",
@@ -397,9 +357,6 @@ func (s seeder) resolve(tx *store.WriteTx, item domain.AttentionItem, action dom
 	return tx.PutAttentionItem(s.ctx, item)
 }
 
-// approveSpecification resolves the campaign's spec_approval item and
-// approves attempt 1 with the specification digest, the writes the engine
-// commits when a specification is approved.
 func (s seeder) approveSpecification(
 	tx *store.WriteTx, campaign domain.CampaignID, approval domain.AttentionItem,
 	specDigest domain.Digest, at time.Time,
@@ -411,7 +368,6 @@ func (s seeder) approveSpecification(
 	return err
 }
 
-// seedAwaitingApproval is a campaign stopped at its specification gate.
 func seedAwaitingApproval(s seeder) error {
 	at := base
 	_, specificationRun, _, err := s.specificationCampaign(freesideProject, awaitingImplementationRunID, at)
@@ -425,8 +381,6 @@ func seedAwaitingApproval(s seeder) error {
 	})
 }
 
-// seedRetryCampaign is an implementation campaign whose first attempt failed
-// and whose second attempt is running, held on verification findings.
 func seedRetryCampaign(s seeder) (failed, active domain.Run, err error) {
 	at := base.Add(time.Hour)
 	p := freesideProject
@@ -446,8 +400,6 @@ func seedRetryCampaign(s seeder) (failed, active domain.Run, err error) {
 	active.CampaignID, active.AttemptNumber = campaign, 2
 	active.AttemptReason, active.ParentRunID = "Retry after repairing the acceptance rig", failed.ID
 	err = s.write(func(tx *store.WriteTx) error {
-		// The specification invocation's admission and export are what an
-		// interpretation_failure item on it is authenticated against.
 		specificationAdmission, err := s.admit(tx, p, specificationRun, at.Add(5*time.Minute))
 		if err != nil {
 			return err
@@ -501,7 +453,6 @@ func seedRetryCampaign(s seeder) (failed, active domain.Run, err error) {
 		}); err != nil {
 			return err
 		}
-		// A milestone clears the run's hold, so the hold is recorded last.
 		return tx.RecordRunHold(s.ctx, domain.RunHoldObservation{
 			RunID: active.ID, InvocationID: &admission.InvocationID, Reason: domain.HoldVerificationFindings,
 			FirstObservedAt: at.Add(70 * time.Minute), LastObservedAt: at.Add(80 * time.Minute),
@@ -513,9 +464,6 @@ func seedRetryCampaign(s seeder) (failed, active domain.Run, err error) {
 	return failed, active, nil
 }
 
-// publishedRun is the state a run reaches once publication converges: its
-// admission and export, the open ready item and its PR binding, the
-// publication_ready milestone, and the work unit's declaration and PR binding.
 type publishedRun struct {
 	run         domain.Run
 	declaration domain.WorkUnitDeclaration
@@ -640,9 +588,6 @@ func (s seeder) publish(
 	return publishedRun{run: run, declaration: declaration, binding: binding}, nil
 }
 
-// seedCompletedRun publishes a run, resolves its ready item as the operator's
-// open_pr decision, and records its merged PR closing the bound issue, the
-// evaluated completion, and the task's completion fact.
 func seedCompletedRun(s seeder) (publishedRun, error) {
 	at := base.Add(-48 * time.Hour)
 	p := freesideProject
@@ -699,8 +644,6 @@ func seedCompletedRun(s seeder) (publishedRun, error) {
 	return published, nil
 }
 
-// seedFailedVerification is a verification run in the second project whose
-// only attempt failed.
 func seedFailedVerification(s seeder) (domain.Run, error) {
 	at := base.Add(-6 * time.Hour)
 	p := orioleProject

@@ -9,8 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publicationrecord"
 )
 
-// Publisher section markers and byte budgets are shared by candidate screening
-// and the publisher's renderers. Their values preserve the existing formats.
 const (
 	MarkerPrefix            = "<!-- freeside:publication-identity="
 	MarkerSuffix            = " -->"
@@ -36,8 +34,6 @@ const (
 	MaxRenderedScopeDecisionBytes      = 12 << 10
 )
 
-// ValidateCandidateBody rejects publisher-owned sections and preserves room
-// for the publisher to append its own evidence and control sections.
 func ValidateCandidateBody(body string) error {
 	if len(body) > MaxPullRequestBodyBytes {
 		return fmt.Errorf("candidate body exceeds %d bytes", MaxPullRequestBodyBytes)
@@ -75,17 +71,10 @@ func containsVerificationMarker(body string) bool {
 	return strings.Contains(strings.ToLower(body), VerificationMarkerName) || publicationrecord.ContainsVerificationHeading(body)
 }
 
-// ContainsSourceReferenceMarker recognizes the reserved marker or exact heading.
-// SourceReferenceHeading is reserved, not rendered: the publisher stopped
-// writing it in #1553, but the screen still refuses it in authored prose,
-// because an author section with that heading would sit directly under the
-// unheaded publisher lead and read as the publisher's close reference.
 func ContainsSourceReferenceMarker(body string) bool {
 	if strings.Contains(strings.ToLower(body), SourceReferenceMarkerName) {
 		return true
 	}
-	// Match the section heading as a whole line, not the v1 prose line
-	// "Source issue: <url>", which a v1 record keeps in its body.
 	heading := strings.ToLower(SourceReferenceHeading)
 	for line := range strings.Lines(body) {
 		if strings.ToLower(strings.TrimSpace(line)) == heading {

@@ -153,17 +153,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// reuseProbe reads the two facts reuse needs from outside the database: the
-// commit's image inputs under an image's layout, and the digest the local
-// container store holds for a reference.
 type reuseProbe struct {
 	baseInputs  func(context.Context, domain.ProjectImageInputLayout) (domain.ProjectImageBaseInputs, error)
 	localDigest func(context.Context, string) (string, error)
 }
 
-// admissibleImage returns the newest of images (in recorded order, oldest
-// first) that serves request, or nil when none does. It logs one line per
-// refused candidate, naming the image and the reason.
 func admissibleImage(
 	ctx context.Context, images []domain.ProjectImage, request projectimage.Request,
 	probe reuseProbe, log io.Writer,
@@ -179,10 +173,6 @@ func admissibleImage(
 	return nil
 }
 
-// reuseRefusal says why image does not serve request, or nil when it does.
-// The checks follow onboarding's servingImage, which reuses an admitted
-// image on the same terms, and add the local store check because a rehearsal
-// runs the image from this host's container store.
 func reuseRefusal(
 	ctx context.Context, image domain.ProjectImage, request projectimage.Request, probe reuseProbe,
 ) error {
@@ -204,9 +194,6 @@ func reuseRefusal(
 		return fmt.Errorf("bakes Go module directory %q and Swift package directory %q; the request declares %q and %q",
 			layout.GoModuleDir, layout.SwiftPackageDir, request.GoModuleDir, request.SwiftPackageDir)
 	}
-	// AdmissibleAt accepts any image at its own build commit, and a retry at
-	// the same commit is the common case, so this binary's sources are
-	// checked here too.
 	if image.Environment == nil || image.Environment.PreparationDigest != projectimage.PreparationDigest() {
 		return fmt.Errorf("not built with this binary's toolchain and preparation sources")
 	}

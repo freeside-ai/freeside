@@ -38,8 +38,6 @@ func run(stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// readPaths splits NUL-separated paths, ignoring the terminator after the
-// last one.
 func readPaths(r io.Reader) ([]string, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
@@ -59,9 +57,6 @@ type match struct {
 	ruleID string
 }
 
-// scan matches the whole content, as the export scan does, so a rule whose
-// pattern can span a newline (the GCP key id's \s*) still matches. Each match
-// reports the line it starts on, which is what a fix needs.
 func scan(content []byte, rules []credentialpattern.Rule) []match {
 	var found []match
 	for _, rule := range rules {

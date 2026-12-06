@@ -9,9 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/observe/causecount"
 )
 
-// Item is one stored attention item. An empty TaskID means the item names no
-// task. Type and Class are the stored strings, so a value this build doesn't
-// know is still counted.
 type Item struct {
 	ItemID    domain.ItemID
 	TaskID    domain.TaskID
@@ -20,8 +17,6 @@ type Item struct {
 	CreatedAt time.Time
 }
 
-// ClassCount tallies the before-ready items of one interruption class: how
-// many items, and how many distinct counted tasks raised at least one.
 type ClassCount struct {
 	Class string `json:"interruption_class"`
 	Known bool   `json:"known"`
@@ -29,8 +24,6 @@ type ClassCount struct {
 	Tasks int    `json:"tasks"`
 }
 
-// TypeCount tallies the before-ready items of one (type, class) pair. Known is
-// false for a type this build doesn't know.
 type TypeCount struct {
 	Type  string `json:"type"`
 	Class string `json:"interruption_class"`
@@ -39,7 +32,6 @@ type TypeCount struct {
 	Tasks int    `json:"tasks"`
 }
 
-// ItemRef is one item a task raised before it reached ready.
 type ItemRef struct {
 	ItemID    domain.ItemID `json:"item_id"`
 	Type      string        `json:"type"`
@@ -47,8 +39,6 @@ type ItemRef struct {
 	CreatedAt time.Time     `json:"created_at"`
 }
 
-// Task is one task that reached ready in the period: its first ready item,
-// when it was created, and the items the task raised before it.
 type Task struct {
 	TaskID      domain.TaskID `json:"task_id"`
 	ReadyItemID domain.ItemID `json:"ready_item_id"`
@@ -56,8 +46,6 @@ type Task struct {
 	Items       []ItemRef     `json:"items"`
 }
 
-// TaskLessCount tallies the items with no task created in the period, by
-// (type, class). They belong to no task, so they never change the share.
 type TaskLessCount struct {
 	Type  string `json:"type"`
 	Class string `json:"interruption_class"`
@@ -65,9 +53,6 @@ type TaskLessCount struct {
 	Items int    `json:"items"`
 }
 
-// Report is the printed shape of `freesided ready-share`. ProjectID is nil
-// when every project counts; ShareWithoutItems is nil when no task reached
-// ready in the period.
 type Report struct {
 	ProjectID              *domain.ProjectID    `json:"project_id"`
 	Period                 causecount.Window    `json:"period"`
@@ -81,22 +66,6 @@ type Report struct {
 	Skipped                []causecount.Skipped `json:"skipped"`
 }
 
-// Compute counts the tasks whose first ready_for_final_review item was
-// created in period, and the items each raised strictly before that item. It
-// leaves ProjectID and Skipped for the caller, which knows them.
-//
-//   - A task's ready time is the earliest created_at among its ready items,
-//     ties broken by item ID; a later ready item, from another cycle, never
-//     moves it.
-//   - A before-ready item is any other item of the task created strictly
-//     before the ready time. The ready item, and everything at or after it,
-//     is excluded.
-//   - A task-less item counts in TaskLess when it was created in period.
-//
-// ByClass lists every domain.InterruptionClass, in its declared order, then
-// any unknown stored class by name. ByType ranks by tasks, then items, then
-// type and class. Tasks are ordered by ready time, then task ID, and each
-// task's items by creation time, then item ID.
 func Compute(items []Item, period causecount.Window) Report {
 	byTask := map[domain.TaskID][]Item{}
 	taskLess := map[typeClass]int{}
@@ -151,7 +120,6 @@ func Compute(items []Item, period causecount.Window) Report {
 
 type typeClass struct{ itemType, class string }
 
-// tally counts items and the distinct tasks that raised them.
 type tally struct {
 	items int
 	tasks map[domain.TaskID]bool
@@ -164,8 +132,6 @@ func (t *tally) add(task domain.TaskID) {
 
 func newTally() *tally { return &tally{tasks: map[domain.TaskID]bool{}} }
 
-// firstReady is the task's earliest ready_for_final_review item, ties broken
-// by item ID so the choice doesn't depend on read order.
 func firstReady(items []Item) (Item, bool) {
 	var first Item
 	found := false
@@ -255,7 +221,6 @@ func knownClass(c string) bool {
 	return slices.Contains(domain.AllInterruptionClasses, domain.InterruptionClass(c))
 }
 
-// classRank orders the known classes as declared and every unknown one after.
 func classRank(c string) int {
 	if i := slices.Index(domain.AllInterruptionClasses, domain.InterruptionClass(c)); i >= 0 {
 		return i

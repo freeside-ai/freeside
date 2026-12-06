@@ -14,14 +14,12 @@ import (
 
 const doctorItemPrefix = "system-health-doctor-"
 
-// DoctorFinding is one independently evaluated operational invariant.
 type DoctorFinding struct {
 	Code    string `json:"code"`
 	Healthy bool   `json:"healthy"`
 	Detail  string `json:"detail"`
 }
 
-// DoctorReport is the one-shot and scheduled diagnostic result.
 type DoctorReport struct {
 	Healthy        bool                 `json:"healthy"`
 	OperatingMode  domain.OperatingMode `json:"operating_mode"`
@@ -29,48 +27,21 @@ type DoctorReport struct {
 	Findings       []DoctorFinding      `json:"findings"`
 }
 
-// Doctor evaluates existing durable conformance and live backup primitives,
-// then converges their system_health items.
 type Doctor struct {
-	Store     *store.Store
-	Attention *signet.Service
-	// BackupHealthSource optionally narrows a one-shot caller's checkpoint
-	// policy. The store validates its result against a coherent live snapshot;
-	// nil uses the store's ordinary source.
-	BackupHealthSource store.BackupHealthSource
-	ProjectID          domain.ProjectID
-	Backend            domain.RunnerBackendClass
-	// ConfigurationDigests are the backend configurations whose conformance
-	// the doctor judges: for the ward backend, which holds a proof per
-	// writer image (#3211), the configuration of every image it tracks.
-	// conformance and workspace_handoff are healthy when at least one's
-	// newest row is a covering pass.
-	ConfigurationDigests []domain.Digest
-	// ReviewConfigurationDigest is the effective Freeside-invoked reviewer
-	// configuration. It is required only in unattended mode, where activated
-	// trust profiles bind it.
+	Store                     *store.Store
+	Attention                 *signet.Service
+	BackupHealthSource        store.BackupHealthSource
+	ProjectID                 domain.ProjectID
+	Backend                   domain.RunnerBackendClass
+	ConfigurationDigests      []domain.Digest
 	ReviewConfigurationDigest domain.Digest
 	Mode                      domain.OperatingMode
 	Now                       func() time.Time
-	// CredentialIntegrityProbe optionally runs the live credential-integrity
-	// probe before the credential_integrity finding is read. Nil reports the
-	// marks earlier passes recorded and observes no store.
-	CredentialIntegrityProbe func(context.Context) ([]CredentialIntegrityOutcome, error)
-	// IdentityLabel optionally renders an identity's masked label for a
-	// credential-integrity item. Nil names the identity by its id alone.
-	IdentityLabel func(domain.AuthIdentity) string
-	// CordonConfigurationDigest optionally names the configuration of the
-	// cordon the daemon runs on its own host, which adds that host's
-	// cordoned_conformance finding and requires its pass to be for this
-	// configuration. Empty when the daemon runs no cordon; every other
-	// execution host is reported either way.
+	CredentialIntegrityProbe  func(context.Context) ([]CredentialIntegrityOutcome, error)
+	IdentityLabel             func(domain.AuthIdentity) string
 	CordonConfigurationDigest domain.Digest
 }
 
-// ConvergeReviewConfiguration re-evaluates only the activated-profile
-// reviewer configuration finding. The unattended engine calls this narrow
-// pass before dispatch so a repaired profile clears its stale blocker without
-// waiting for the next full scheduled doctor run.
 func (d Doctor) ConvergeReviewConfiguration(ctx context.Context) error {
 	if d.Store == nil || d.Attention == nil || d.ProjectID == "" {
 		return fmt.Errorf("doctor review configuration: nil or invalid dependency")
@@ -98,14 +69,8 @@ func (d Doctor) ConvergeReviewConfiguration(ctx context.Context) error {
 	return nil
 }
 
-// imageUpkeepHostFaultCode names the finding image upkeep converges.
 const imageUpkeepHostFaultCode = "image_upkeep_host_fault"
 
-// ConvergeImageUpkeep converges the image-upkeep host-fault finding (plan
-// §5.7, Project-image upkeep): fault says what kept the builder from
-// reaching a verdict, and empty clears the item. The item is advisory, since
-// a blocking one would hold every unattended run, including runs whose
-// image still serves their base.
 func (d Doctor) ConvergeImageUpkeep(ctx context.Context, fault string) error {
 	if d.Store == nil || d.Attention == nil || d.ProjectID == "" {
 		return fmt.Errorf("doctor image upkeep: nil or invalid dependency")
@@ -117,12 +82,6 @@ func (d Doctor) ConvergeImageUpkeep(ctx context.Context, fault string) error {
 	return nil
 }
 
-// ConcludeImageUpkeepExcept concludes every open image-upkeep host-fault
-// card filed under a project outside keep. Each repository's upkeep files its
-// card under a project on that repository (#3210), and only that upkeep
-// converges it, so a card filed under a project the daemon no longer serves,
-// or under the scheduler's system project by a daemon from before the cards
-// moved, would otherwise stay open with nothing to conclude it.
 func (d Doctor) ConcludeImageUpkeepExcept(ctx context.Context, keep []domain.ProjectID) error {
 	if d.Attention == nil {
 		return fmt.Errorf("doctor image upkeep: nil dependency")
@@ -151,17 +110,8 @@ func (d Doctor) ConcludeImageUpkeepExcept(ctx context.Context, keep []domain.Pro
 	return nil
 }
 
-// ProjectNotReadyCode names the finding a project's readiness converges.
 const ProjectNotReadyCode = "project_not_ready"
 
-// ConvergeProjectReadiness converges one project's readiness card: one
-// Advisory system_health item, filed under the project itself rather than
-// d.ProjectID, while any check has not passed, naming the project and each
-// such check; concluded once every check passes. The item is advisory
-// because the hold is the readiness gate's, per project and per launch: a
-// Blocking item would let the operating gate
-// (store.RequireUnattendedOperationOpen) hold every project's admissions
-// behind one project that is not ready (#3212).
 func (d Doctor) ConvergeProjectReadiness(ctx context.Context, readiness domain.ProjectReadiness) error {
 	if d.Store == nil || d.Attention == nil {
 		return fmt.Errorf("doctor project readiness: nil dependency")
@@ -179,14 +129,6 @@ func (d Doctor) ConvergeProjectReadiness(ctx context.Context, readiness domain.P
 	return nil
 }
 
-// ConcludeProjectReadinessExcept concludes every open project readiness
-// card filed under a project not in keep, or every one when keep is empty.
-// A card is converged only by the daemon that evaluates its project, so a
-// daemon that no longer evaluates that project (its settings now name
-// another, or a composition that keeps no readiness record) would otherwise
-// leave it open forever, reporting a project not ready that nothing checks.
-// keep is every project this daemon evaluates, so a start owns every
-// readiness card.
 func (d Doctor) ConcludeProjectReadinessExcept(ctx context.Context, keep []domain.ProjectID) error {
 	if d.Attention == nil {
 		return fmt.Errorf("doctor project readiness: nil dependency")
@@ -215,8 +157,6 @@ func (d Doctor) ConcludeProjectReadinessExcept(ctx context.Context, keep []domai
 	return nil
 }
 
-// projectReadinessDetail names the project and each check that did not
-// pass, with its status and why.
 func projectReadinessDetail(readiness domain.ProjectReadiness) string {
 	failed := readiness.NotPassed()
 	if len(failed) == 0 {
@@ -229,7 +169,6 @@ func projectReadinessDetail(readiness domain.ProjectReadiness) string {
 	return fmt.Sprintf("project %s is not ready: %s", readiness.ProjectID, strings.Join(parts, "; "))
 }
 
-// now is the doctor's clock: Now when injected, else the wall clock, in UTC.
 func (d Doctor) now() time.Time {
 	if d.Now != nil {
 		return d.Now().UTC()
@@ -262,9 +201,6 @@ func (d Doctor) resolveReviewConfigurationItemsAcrossProjects(ctx context.Contex
 	return nil
 }
 
-// Run checks conformance/workspace handoff, every backup-health dimension,
-// and stored-credential integrity.
-// Operational source failures are errors, not clean findings.
 func (d Doctor) Run(ctx context.Context) (DoctorReport, error) {
 	if d.Store == nil || d.Attention == nil || d.ProjectID == "" ||
 		d.Backend == "" || slices.Contains(d.ConfigurationDigests, "") {
@@ -318,10 +254,6 @@ func (d Doctor) Run(ctx context.Context) (DoctorReport, error) {
 	if err := d.converge(ctx, findings, domain.HealthPostureBlocking); err != nil {
 		return DoctorReport{}, err
 	}
-	// The credential-integrity finding stays out of converge, which files a
-	// blocking item for every unhealthy code: a marked credential is
-	// advisory, and its items converge per marked generation. It runs after
-	// converge so a probe failure cannot hold back the findings above.
 	integrity, err := d.credentialIntegrity(ctx)
 	if err != nil {
 		return DoctorReport{}, err
@@ -395,14 +327,6 @@ func (d Doctor) reviewConfigurationFinding(ctx context.Context) (DoctorFinding, 
 	}, nil
 }
 
-// conformanceFindings judges each of d.ConfigurationDigests by its newest
-// conformance row. Each finding is healthy when at least one configuration
-// passes it, and its detail names every configuration with its own verdict.
-// Converge files an unhealthy finding as a blocking item that holds every
-// unattended attempt, so one configuration's failed or running pass must
-// not make it unhealthy: the store gate already holds that configuration's
-// attempts, and only a backend with no passing configuration has nothing
-// left to admit.
 func (d Doctor) conformanceFindings(
 	ctx context.Context, requiredCapabilities []domain.RunnerCapability,
 ) (conformance, handoff DoctorFinding, err error) {
@@ -442,17 +366,6 @@ func (d Doctor) conformanceFindings(
 	return conformance, handoff, nil
 }
 
-// cordonedConformanceFindings reports one cordoned_conformance finding per
-// execution host (§5.7, Conformance per host), in id order: the host's
-// newest cordoned record, its proof generation, configuration digest, and
-// time, and the host's conditions. A host is healthy when that record is a
-// pass and the host isn't in ExecutionHostProofNotCurrent. The daemon's
-// host must also hold its pass for CordonConfigurationDigest, the
-// configuration it runs now, and is left out when that is empty. The
-// findings stay out of converge, whose blocking item holds every unattended
-// attempt: a host that failed its pass holds only the cordoned class there,
-// which admission refuses by that host's record, so the ward's writers keep
-// running.
 func (d Doctor) cordonedConformanceFindings(ctx context.Context) ([]DoctorFinding, error) {
 	type hostRecord struct {
 		host   domain.ExecutionHost
@@ -568,8 +481,6 @@ func backupFinding(code string, status domain.BackupHealthStatus) DoctorFinding 
 	}
 }
 
-// converge files an item with posture for each unhealthy finding and clears
-// the items of each healthy one.
 func (d Doctor) converge(ctx context.Context, findings []DoctorFinding, posture domain.HealthPosture) error {
 	snapshots, err := d.Attention.ListAttentionItems(ctx)
 	if err != nil {
@@ -622,9 +533,6 @@ func (d Doctor) converge(ctx context.Context, findings []DoctorFinding, posture 
 			}
 			continue
 		}
-		// An item's posture is fixed when it is filed, so an open item
-		// filed with another posture (a readiness card from before it
-		// turned advisory, #3212) is concluded and the finding refiled.
 		kept := existingItems[:0:0]
 		for _, existing := range existingItems {
 			if existing.Posture == nil || *existing.Posture == posture {

@@ -12,7 +12,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 )
 
-// AuthorityDocumentStore is the operator-authored installation-policy file.
 type AuthorityDocumentStore interface {
 	UpdateDocument(
 		context.Context,
@@ -20,14 +19,10 @@ type AuthorityDocumentStore interface {
 	) error
 }
 
-// QuarantinedInstallationStore verifies the terminal quarantine and retains the
-// original authority under the same lock as the replacement document write.
 type QuarantinedInstallationStore interface {
 	UpdateQuarantinedInstallation(context.Context, int64, int64, func(*publish.InstallationAuthorityDocument) error) error
 }
 
-// RecoverInstallation starts a fresh native installation, never a reactivation.
-// Only the selected withdrawn binding and its own pending request are replaced.
 func RecoverInstallation(
 	ctx context.Context, documents QuarantinedInstallationStore,
 	oldInstallationID int64, req InstallationIntentRequest, now func() time.Time,
@@ -70,8 +65,6 @@ func RecoverInstallation(
 	return pending, err
 }
 
-// installationDocument lets recovery reuse the ordinary intent rules inside
-// its already-held durable transaction, without a second store lock or write.
 type installationDocument struct {
 	document *publish.InstallationAuthorityDocument
 }
@@ -83,8 +76,6 @@ func (d installationDocument) UpdateDocument(ctx context.Context, update func(*p
 	return update(d.document)
 }
 
-// InstallationIntentRequest supplies canonical coordinates already displayed
-// by GitHub's native installation flow.
 type InstallationIntentRequest struct {
 	RegistrationID int64
 	Account        string
@@ -92,14 +83,9 @@ type InstallationIntentRequest struct {
 	InstallationID int64
 	RepositoryID   int64
 	ExpiresAt      time.Time
-	// Replace is the caller's explicit consent to replace a recorded intent,
-	// live or expired. Replacing bumps DurableIntentRevision, which changes
-	// the approval digest an operator may already have reviewed.
-	Replace bool
+	Replace        bool
 }
 
-// BeginInstallation records the bounded selected-repository exception before
-// the operator enters GitHub's native flow.
 func BeginInstallation(
 	ctx context.Context,
 	documents AuthorityDocumentStore,
@@ -126,8 +112,6 @@ func BeginInstallation(
 		if err != nil {
 			return err
 		}
-		// An expired intent is refused too: the operator may hold a digest
-		// reviewed against it, and only an explicit replacement may move it.
 		if entry.Pending != nil && !req.Replace {
 			return errors.New(
 				"begin installation: registration already has a pending intent; pass -resume to continue it or replace it explicitly")
@@ -171,8 +155,6 @@ func BeginInstallation(
 	return pending, nil
 }
 
-// PromoteInstallation converts exactly the still-current pending envelope to
-// a trusted binding after the janitor's canonical pass reports PendingReady.
 func PromoteInstallation(
 	ctx context.Context,
 	documents AuthorityDocumentStore,

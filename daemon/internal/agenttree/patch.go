@@ -7,11 +7,6 @@ import (
 	"strings"
 )
 
-// Patch renders the change from one revision's files to another as a patch
-// `git apply` accepts at the checkout root. The daemon never applies it:
-// adoption prints it, and a human reviews and commits it, so the tree only
-// ever changes through review. A changed file is replaced whole, which keeps
-// the patch a function of the two revisions alone.
 func Patch(old, next Files) ([]byte, error) {
 	paths := sortedPaths(old)
 	for _, path := range sortedPaths(next) {
@@ -47,7 +42,6 @@ func Patch(old, next Files) ([]byte, error) {
 			to = "/dev/null"
 		}
 		if len(removed)+len(added) == 0 {
-			// An empty file created or deleted has a header and no hunk.
 			continue
 		}
 		fmt.Fprintf(&out, "--- %s\n+++ %s\n@@ -%s +%s @@\n", from, to, hunkRange(removed), hunkRange(added))

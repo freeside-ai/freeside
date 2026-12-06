@@ -18,29 +18,22 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// Config binds the inference boundary once at daemon composition.
 type Config struct {
 	Logger     *slog.Logger
 	StatePath  string
 	AnchorPath string
-	// Roles resolves each call's role through the lineup. Nil is the
-	// explicit inference-down state: every call returns its site fallback.
-	Roles RoleSource
-	// Health hears which roles could not be admitted. Nil reports nothing.
-	Health   HealthReporter
-	Sites    []Site
-	Advisory AdvisoryWriter
-	Now      func() time.Time
+	Roles      RoleSource
+	Health     HealthReporter
+	Sites      []Site
+	Advisory   AdvisoryWriter
+	Now        func() time.Time
 }
 
-// AdvisoryWriter deliberately exposes only the append boundary. Inference
-// code cannot read advisory output back into a later policy-affecting call.
 type AdvisoryWriter interface {
 	Append(context.Context, advisory.Entry) error
 	Prune(context.Context) error
 }
 
-// Client validates and accounts every daemon-side inference call.
 type Client struct {
 	logger     *slog.Logger
 	roles      RoleSource
@@ -54,9 +47,6 @@ type Client struct {
 	slots      *callSlots
 }
 
-// New constructs a client. A nil RoleSource, or a resolved role with a nil
-// Driver, is permitted and represents the explicit inference-down state;
-// every such call returns its site fallback.
 func New(cfg Config) (*Client, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
@@ -81,8 +71,6 @@ func New(cfg Config) (*Client, error) {
 		if err := site.validate(); err != nil || sites[site.ID].ID != "" {
 			return nil, errors.New("invalid inference site registry")
 		}
-		// Every site belongs to exactly one role (plan §5.13); a site no
-		// role names has no line to look up and cannot be registered.
 		role, ok := domain.RoleForSite(site.ID)
 		if !ok {
 			return nil, errors.New("invalid inference site registry")
@@ -169,9 +157,6 @@ func New(cfg Config) (*Client, error) {
 	}, nil
 }
 
-// SupportsSite reports whether the composition registered siteID. Callers use
-// it to keep optional inference sites fail-safe when a narrower registry is
-// deliberately composed.
 func (c *Client) SupportsSite(siteID string) bool {
 	if c == nil {
 		return false
@@ -180,27 +165,17 @@ func (c *Client) SupportsSite(siteID string) bool {
 	return ok
 }
 
-// admittedCall is a role admitted for one call: the admission, the identity
-// the ledger stamps, and the means to make the call.
 type admittedCall struct {
 	identity   callIdentity
 	producer   string
 	prompt     RolePrompt
 	driver     Driver
 	credential Secret
-	// launch is the model and effort the driver passes for the admitted agent.
-	launch domain.AgentLaunchSelection
-	// pool is the usage pool the call draws on and maxCalls that pool's call
-	// limit per site, as the source read them for this admission.
-	pool     domain.UsagePoolID
-	maxCalls int
+	launch     domain.AgentLaunchSelection
+	pool       domain.UsagePoolID
+	maxCalls   int
 }
 
-// admit resolves the site's role and runs the wardless admission on what the
-// source returned. The source's answer is input, not a verdict: the prompt
-// bytes are held to the digest the line names, and the admission class
-// re-checks the agent, the launch proof, and the credential window against
-// this call's deadline. Any failure is the role being unbound.
 func (c *Client) admit(ctx context.Context, site Site, role domain.RoleName) (admittedCall, error) {
 	return admitRole(ctx, c.roles, c.callLaunch, c.now(), site, role)
 }
@@ -239,25 +214,15 @@ func admitRole(
 		return admittedCall{}, err
 	}
 	selection, adapter := resolved.Selection, resolved.Adapter
-	// A call's treatment is a run's with the call launch in the launch
-	// position (plan §5.4), so it is the same at every site of a selection.
 	treatment, err := domain.SelectionTreatmentDigest(resolved.Route, adapter, launch.Digest, selection)
 	if err != nil {
 		return admittedCall{}, fmt.Errorf("role %s: %w", role, err)
 	}
-	// What the launch passes is the ward admission's derivation, so a call
-	// and a run read one native-default rule.
 	model, nativeEffort := selection.LaunchValues(adapter.ClientKind)
-	// A call launch always passes a model, and nothing in the daemon supplies
-	// one for the native-default id. A ward launch on that id passes no
-	// model; a call has no such launch.
 	if model == "" {
 		return admittedCall{}, fmt.Errorf(
 			"role %s: the line names the native-default model, and a judgment call needs a line that names one", role)
 	}
-	// The call record names its requested effort as a Freeside level. Every
-	// audited call adapter drives claude_code, whose native efforts carry
-	// the level names, so an effort that names no level has no record.
 	requested := domain.EffortLevel(selection.Effort)
 	if !slices.Contains(domain.AllEffortLevels, requested) {
 		return admittedCall{}, fmt.Errorf("role %s: effort %q names no effort level the call record can carry",
@@ -267,9 +232,6 @@ func admitRole(
 	if effective == "" {
 		effective = string(domain.EffortHarnessDefault)
 	}
-	// ResolveAgentSelection held the model and effort to launch option
-	// values; this keeps a role unbound here, where it is reported, instead
-	// of failing every call at the driver with nothing said.
 	if !ValidLaunchValue(model) || !ValidLaunchValue(nativeEffort) {
 		return admittedCall{}, fmt.Errorf("role %s: model %q or effort %q cannot be passed to a launch as one option value",
 			role, model, nativeEffort)
@@ -282,8 +244,6 @@ func admitRole(
 		EffectiveEffort: effective,
 	}
 	if role.JudgesWrittenWork() {
-		// Recorded, never enforced (plan revision 65): the call runs whatever
-		// the relation is.
 		for _, writer := range domain.WritingRoles {
 			identity.Independence = append(identity.Independence, independenceEntry{
 				WritingRole: writer,
@@ -299,9 +259,6 @@ func admitRole(
 	}, nil
 }
 
-// Call enforces the site allowlist, sensitivity declaration, the role's
-// admission through the lineup, redaction, cumulative budgets, output bounds,
-// schema, producer label, and audit sample.
 func (c *Client) Call(ctx context.Context, siteID, project, root string, fields map[string]InputField) (result CallResult, err error) {
 	defer func() {
 		if !result.Fallback {
@@ -347,13 +304,6 @@ func (c *Client) Call(ctx context.Context, siteID, project, root string, fields 
 		return fallback(site, unboundProducer, FallbackRoleSourceAbsent), nil
 	}
 	role := c.siteRoles[site.ID]
-	// A call takes a place at its site on the pool it draws on, waiting its
-	// turn when the pool's call limit is reached, and never falls back
-	// because another task is calling. The wait comes before the ledger
-	// reservation and the deadline, so neither counts it. Admission computes
-	// the credential window from now, so a call that waited is admitted
-	// again; if that admission names another pool, the call gives its place
-	// back and waits there.
 	var (
 		held     *callSlotKey
 		prepared preparedCall
@@ -378,8 +328,6 @@ func (c *Client) Call(ctx context.Context, siteID, project, root string, fields 
 		releaseHeld()
 		waited, err := c.slots.acquire(ctx, key, prepared.admitted.maxCalls)
 		if err != nil {
-			// A caller that ends while it waits gets what a canceled call
-			// gets: there is no record, since none was reserved.
 			if errors.Is(err, context.DeadlineExceeded) {
 				return fallback(site, prepared.admitted.producer, FallbackDeadlineExceeded), nil
 			}
@@ -412,9 +360,6 @@ func (c *Client) Call(ctx context.Context, siteID, project, root string, fields 
 		result.Identity = identity
 		return result
 	}
-	// Only the outer call can produce and settle this record's audit. Release
-	// its retention protection when that path returns, even if a provider that
-	// ignored cancellation remains orphaned in the background.
 	defer c.ledger.releaseCall(record.ID)
 	callCtx, cancel := context.WithTimeout(ctx, site.Timeout)
 	defer cancel()
@@ -435,7 +380,6 @@ func (c *Client) Call(ctx context.Context, siteID, project, root string, fields 
 		select {
 		case completed <- completion{response: response, err: err}:
 		case <-abandoned:
-			// An abandoned call keeps its place until the provider call ends.
 			c.slots.release(key)
 		}
 	}()
@@ -463,9 +407,6 @@ func (c *Client) Call(ctx context.Context, siteID, project, root string, fields 
 		response.ComputeUnits > site.MaxComputeUnits || !response.Observed.valid() {
 		return fail(FallbackResponseExceededContract), nil
 	}
-	// The observation is recorded for every answer within the contract,
-	// whether or not its output then passes the schema: what answered is a
-	// fact about the call, not about the answer's quality.
 	if err := c.ledger.recordObserved(record.ID, observedFrom(response.Observed)); err != nil {
 		return fail(FallbackCallRecordPersistenceFailed), err
 	}
@@ -486,17 +427,12 @@ func (c *Client) Call(ctx context.Context, siteID, project, root string, fields 
 	return result, nil
 }
 
-// preparedCall is a call admitted and checked up to its ledger reservation:
-// the admission and the redacted request body it sends.
 type preparedCall struct {
 	admitted admittedCall
 	outbound map[string]string
 	digest   string
 }
 
-// prepare admits the site's role and builds the redacted request, or returns
-// the fallback that ends the call first. It runs again after a wait, so the
-// admission, redaction, and driver are the ones the call runs with.
 func (c *Client) prepare(
 	ctx context.Context, site Site, role domain.RoleName, fields map[string]InputField,
 ) (preparedCall, *CallResult) {
@@ -534,32 +470,23 @@ func (c *Client) prepare(
 	return preparedCall{admitted: admitted, outbound: outbound, digest: contentaddr.Sum(body)}, nil
 }
 
-// RoleCheck is one judgment role's standing admission result.
 type RoleCheck struct {
 	Role domain.RoleName
-	// Off reports a role this configuration deliberately leaves off.
-	Off bool
-	// Err is why no call for the role can be admitted now; nil when the role
-	// is admitted or off.
-	Err error
+	Off  bool
+	Err  error
 }
 
-// roleSite is one site and the role that calls it.
 type roleSite struct {
 	site Site
 	role domain.RoleName
 }
 
-// checkRoleSites admits each role once per site, in site order, and returns
-// the roles' results in domain.AllRoleNames order.
 func checkRoleSites(
 	ctx context.Context, roles RoleSource, launch domain.CallLaunch, now time.Time, sites []roleSite,
 ) []RoleCheck {
 	slices.SortFunc(sites, func(a, b roleSite) int { return strings.Compare(a.site.ID, b.site.ID) })
 	checks := map[domain.RoleName]RoleCheck{}
 	for _, entry := range sites {
-		// A role's sites differ only in their deadline; its first failure is
-		// the role's result.
 		if prior, seen := checks[entry.role]; seen && (prior.Off || prior.Err != nil) {
 			continue
 		}
@@ -580,10 +507,6 @@ func checkRoleSites(
 	return out
 }
 
-// CheckRoles admits every role the sites call, as a call at each of them
-// would be admitted at now. It makes no call, reads no ledger, and reports to
-// no one, so preflight can name a role the lineup cannot fill before a daemon
-// starts. A site no role names is an error.
 func CheckRoles(ctx context.Context, roles RoleSource, sites []Site, now time.Time) ([]RoleCheck, error) {
 	launch, err := domain.NewCallLaunch()
 	if err != nil {
@@ -600,13 +523,6 @@ func CheckRoles(ctx context.Context, roles RoleSource, sites []Site, now time.Ti
 	return checkRoleSites(ctx, roles, launch, now, entries), nil
 }
 
-// CheckRoles admits every role with a registered site as CheckRoles does and
-// tells the health reporter each result, and whether the ledger is loaded.
-// The daemon runs it at startup, so a role the lineup cannot fill or a
-// ledger that did not load is named before a site returns its fail-safe,
-// and so an item whose cause has since been fixed is resolved even while
-// that item is what holds the work that would have called the role. A nil
-// RoleSource has no role to check; the ledger is reported either way.
 func (c *Client) CheckRoles(ctx context.Context) []RoleCheck {
 	c.reportLedger(ctx)
 	if c.roles == nil {
@@ -633,11 +549,6 @@ func (c *Client) reportResolved(ctx context.Context, role domain.RoleName) {
 	}
 }
 
-// reportLedger tells the health reporter whether the ledger is loaded. It
-// runs at the startup check and after every reservation, as the role
-// reports do, so a ledger disabled by a failed persist is reported by the
-// next call and the item of a ledger that loads again resolves at that
-// start.
 func (c *Client) reportLedger(ctx context.Context) {
 	if c.health == nil {
 		return
@@ -649,8 +560,6 @@ func (c *Client) reportLedger(ctx context.Context) {
 	c.health.LedgerLoaded(ctx)
 }
 
-// observedFrom turns a driver's observation into the record's shape, where a
-// fact the driver does not have is null and not an empty string.
 func observedFrom(observed Observed) observedCall {
 	optional := func(value string) *string {
 		if value == "" {
@@ -679,8 +588,6 @@ func fallback(site Site, producer string, reason FallbackReason) CallResult {
 }
 
 func (c *Client) audit(ctx context.Context, site Site, record callRecord, result CallResult) error {
-	// The durable site-call ordinal is daemon-owned and deterministic across
-	// restart; untrusted input cannot steer whether its call is sampled.
 	if !record.AuditRequired {
 		return nil
 	}
@@ -695,9 +602,6 @@ func (c *Client) audit(ctx context.Context, site Site, record callRecord, result
 	return c.ledger.completeAudit(record.ID)
 }
 
-// Maintain enforces physical retention for advisory rows and inference-call
-// metadata. Maintenance failure never changes daemon workflow authority, but
-// later inference calls still fail closed at their audit boundary.
 func (c *Client) Maintain(ctx context.Context) error {
 	return errors.Join(c.advisory.Prune(ctx), c.ledger.pruneCalls())
 }

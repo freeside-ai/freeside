@@ -8,20 +8,12 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// caseFold performs Unicode full case folding, the fold a case-insensitive
-// filesystem uses. It is stateless and safe to reuse.
 var caseFold = cases.Fold()
 
-// FoldComponent folds one repository path component using the case and
-// Unicode normalization posture of the reference checkout filesystem. Full
-// folding, not simple lowercasing, matches APFS: it folds ß→ss and the ﬁ
-// ligature→fi while keeping İ (U+0130) apart from i.
 func FoldComponent(component string) string {
 	return caseFold.String(norm.NFC.String(component))
 }
 
-// FoldPath folds a whole path for use as a case- and
-// normalization-insensitive collision or matching key.
 func FoldPath(p string) string {
 	components := strings.Split(p, "/")
 	for i, component := range components {
@@ -30,10 +22,6 @@ func FoldPath(p string) string {
 	return strings.Join(components, "/")
 }
 
-// NormalizeAliases folds each path component through the deterministic
-// aliases a downstream NTFS/HFS checkout collapses: HFS-ignorable code points
-// stripped, an NTFS alternate-data-stream suffix dropped at the first colon,
-// and trailing dots/spaces trimmed. Case folding is left to MatchAny.
 func NormalizeAliases(p string) string {
 	components := strings.Split(p, "/")
 	for i, component := range components {
@@ -58,8 +46,6 @@ func normalizeComponentAliases(component string) string {
 	return strings.TrimRight(component, ". ")
 }
 
-// hfsIgnorable reports the code points HFS+ filename comparison ignores,
-// matching git's own protectHFS set.
 func hfsIgnorable(r rune) bool {
 	switch {
 	case r >= 0x200c && r <= 0x200f,
@@ -71,11 +57,6 @@ func hfsIgnorable(r rune) bool {
 	return false
 }
 
-// MatchAny reports whether p matches any slash-separated glob pattern. "**"
-// spans any number of path segments; other segments use path.Match semantics.
-// When fold is true, patterns and p use the same NFC plus Unicode full case
-// fold as the APFS collision model. When false, case and normalization remain
-// exact while the glob syntax still applies.
 func MatchAny(patterns []string, p string, fold bool) bool {
 	if fold {
 		p = FoldPath(p)
@@ -114,10 +95,6 @@ func matchSegments(pattern, segments []string) bool {
 	return matchSegments(pattern[1:], segments[1:])
 }
 
-// ValidGlob reports whether every segment of a slash-separated pattern
-// compiles under path.Match. "**" is handled specially by matchSegments and
-// is always valid, so callers can reject an invalid policy before it silently
-// matches nothing and fails open.
 func ValidGlob(pattern string) error {
 	for _, segment := range strings.Split(pattern, "/") {
 		if segment == "**" {
@@ -130,8 +107,6 @@ func ValidGlob(pattern string) error {
 	return nil
 }
 
-// ValidSHA1Hex reports whether s is a full 40-character lowercase hex object
-// name.
 func ValidSHA1Hex(s string) bool {
 	if len(s) != 40 {
 		return false

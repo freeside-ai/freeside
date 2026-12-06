@@ -13,23 +13,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/publicationtext"
 )
 
-// The publication-author role (plan §5.13, §5.15) runs as two judgment sites
-// under one refinable role prompt: explain writes the PR prose, propose emits a
-// bounded source-issue-closure recommendation. Both are advisory: their output
-// never feeds trust computation or publish_eligible, and neither can be
-// interpolated into a Closes/Refs line, a CI-skip marker, or a commit trailer.
-// The reference-line writing and the closure proposal itself belong to the
-// publish unit (#1419), which resolves these sites' inputs and stores the
-// authoring artifact (domain.PublicationAuthoring).
 const (
 	PublicationAuthorExplainSiteID = "publication_author_explain"
 	PublicationAuthorProposeSiteID = "publication_author_propose"
 )
 
-// Per-field input budgets. The diff and issue body are truncated rather than
-// refused so a large change still gets authored text; a control file is never
-// truncated, because half a rule set would mislead the model, so an oversized
-// one fails the call to its deterministic fallback instead.
 const (
 	maxAuthorDiffBytes        = 256 << 10
 	maxAuthorIssueBodyBytes   = 64 << 10
@@ -40,10 +28,6 @@ const (
 	issueBodyTruncationMarker = "\n\n[content truncated to fit the model input budget]"
 )
 
-// RepositoryVisibility is a repository's public/private visibility as the
-// caller resolves it (#1419 binds it to real repository state). It maps to the
-// domain sensitivity class the plan derives from visibility. The zero value is
-// invalid by design.
 type RepositoryVisibility string
 
 const (
@@ -51,7 +35,6 @@ const (
 	RepositoryPrivate RepositoryVisibility = "private"
 )
 
-// AllRepositoryVisibilities is the single registration point for the enum.
 var AllRepositoryVisibilities = []RepositoryVisibility{RepositoryPublic, RepositoryPrivate}
 
 func (v RepositoryVisibility) valid() bool {
@@ -63,10 +46,6 @@ func (v RepositoryVisibility) valid() bool {
 	}
 }
 
-// sensitivityClass maps visibility to the derived domain class: public is
-// normal, private is sensitive. The switch dispatches over the mapping and so
-// omits default; the trailing empty (invalid) class fails closed for the zero
-// value, which build() rejects before this is reached.
 func (v RepositoryVisibility) sensitivityClass() domain.SensitivityClass {
 	switch v {
 	case RepositoryPublic:
@@ -77,19 +56,12 @@ func (v RepositoryVisibility) sensitivityClass() domain.SensitivityClass {
 	return ""
 }
 
-// ControlFile is a digest-bound control-plane input resolved from the trusted
-// base, never the candidate head: the PR template or the composed instruction
-// snapshot. A candidate edit to either cannot change the resolved input,
-// because the caller supplies the trusted-base content and its digest and the
-// input check recomputes the digest.
 type ControlFile struct {
 	Content           string
 	Digest            string
 	TrustedBaseCommit string
 }
 
-// AuthorControlFileError reports a fixed validation cause without copying
-// control-plane content into a checkpoint or preflight manifest.
 type AuthorControlFileError struct {
 	Field string
 	Bytes int
@@ -101,8 +73,6 @@ func (e *AuthorControlFileError) Error() string {
 	return fmt.Sprintf("%s: %d bytes (limit %d): %s", e.Field, e.Bytes, e.Limit, e.Cause)
 }
 
-// ValidateAuthorControlFile is shared by preflight and both runtime sites.
-// Callers pass only the two fixed author field names.
 func ValidateAuthorControlFile(field string, cf ControlFile) error {
 	limit := 0
 	switch field {
@@ -130,10 +100,6 @@ func ValidateAuthorControlFile(field string, cf ControlFile) error {
 	return nil
 }
 
-// checked returns the control file's content only when it is digest-consistent,
-// carries a trusted-base commit, is valid UTF-8, and fits the input budget. Any
-// failure aborts the call to its fail-safe: the type has no field that could
-// carry a candidate-head copy, so a rejected control file cannot be smuggled in.
 func (cf ControlFile) checked(field string) (string, error) {
 	if err := ValidateAuthorControlFile(field, cf); err != nil {
 		return "", err
@@ -141,10 +107,6 @@ func (cf ControlFile) checked(field string) (string, error) {
 	return cf.Content, nil
 }
 
-// PublicationAuthorInput carries the fields both sites run over. It has no field
-// for a private summary, a credential, or a candidate-head copy of a control
-// file. The caller (#1419) resolves the values; this type defines the inputs
-// and enforces their rules where the call is made.
 type PublicationAuthorInput struct {
 	Project     string
 	RootLineage string
@@ -164,17 +126,10 @@ type PublicationAuthorInput struct {
 	PRTemplate          ControlFile
 	InstructionSnapshot ControlFile
 
-	// Evidence is the candidate's artifacts; build() keeps only current,
-	// policy-approved, publish-eligible artifacts no more restrictive than the
-	// target class. ApprovedRecipes is the current approved-recipe set the
-	// publish-eligibility gate re-runs against, never a trusted stored bit.
 	Evidence        []domain.Artifact
 	ApprovedRecipes map[domain.Digest]bool
 }
 
-// builtRequest is the resolved outbound payload plus the classes and kept
-// evidence the client methods return so #1419 can label and resolve what it
-// stores.
 type builtRequest struct {
 	fields       map[string]InputField
 	targetClass  domain.SensitivityClass
@@ -182,11 +137,6 @@ type builtRequest struct {
 	evidence     []domain.Artifact
 }
 
-// build resolves the input into the outbound field allowlist, the target class,
-// the per-content-input classes, and the kept evidence. It returns an error
-// (which both methods turn into their fail-safe) when a visibility is invalid,
-// a control file is not digest-consistent or lacks a trusted-base commit, or a
-// control file exceeds its budget.
 func (in PublicationAuthorInput) build() (builtRequest, error) {
 	if !in.TargetVisibility.valid() || !in.SourceVisibility.valid() {
 		return builtRequest{}, errors.New("invalid repository visibility")
@@ -201,10 +151,6 @@ func (in PublicationAuthorInput) build() (builtRequest, error) {
 	if err != nil {
 		return builtRequest{}, err
 	}
-	// Cross-visibility: a source issue more restrictive than the target
-	// contributes only its reference. Its title and body never cross into a
-	// less-restrictive publication; the reference is kept so the author can
-	// still mention the issue by number.
 	issueTitle, issueBody := in.SourceIssueTitle, in.SourceIssueBody
 	if sourceClass.MoreRestrictiveThan(targetClass) {
 		issueTitle, issueBody = "", ""
@@ -228,10 +174,6 @@ func (in PublicationAuthorInput) build() (builtRequest, error) {
 		"instruction_snapshot": {Value: snapshot, Sensitivity: SensitivityRepository},
 		"evidence_refs":        {Value: refs, Sensitivity: SensitivityRepository},
 	}
-	// The per-input classes cover the repository-content inputs #1419 stores:
-	// the diff and control files take the target repository's tier, the source
-	// issue its own repository's tier. The identifier fields are operational
-	// (repository names, outcomes) and carry no stored content class.
 	inputClasses := map[string]domain.SensitivityClass{
 		"diff":                 targetClass,
 		"pr_template":          targetClass,
@@ -242,12 +184,6 @@ func (in PublicationAuthorInput) build() (builtRequest, error) {
 	return builtRequest{fields: fields, targetClass: targetClass, inputClasses: inputClasses, evidence: kept}, nil
 }
 
-// keepPublishableEvidence applies the same trust rule as the store's
-// gatePublicationAuthoring: an artifact is kept only when its persisted
-// publish_eligible bit agrees with policy over the current approved-recipe set,
-// it is publish-eligible, and its class is no more restrictive than the target.
-// So whatever the author may cite, the store will accept, and sensitive or
-// non-publishable evidence is never an input.
 func keepPublishableEvidence(
 	evidence []domain.Artifact, approved map[domain.Digest]bool, target domain.SensitivityClass,
 ) []domain.Artifact {
@@ -267,8 +203,6 @@ func keepPublishableEvidence(
 	return kept
 }
 
-// encodeEvidenceReferences renders the kept evidence as references the model
-// may cite: id and kind only, never the artifact body.
 func encodeEvidenceReferences(evidence []domain.Artifact) (string, error) {
 	type reference struct {
 		ID   string `json:"id"`
@@ -285,10 +219,6 @@ func encodeEvidenceReferences(evidence []domain.Artifact) (string, error) {
 	return string(body), nil
 }
 
-// truncateUTF8 caps s at max bytes on a valid UTF-8 boundary and appends a
-// visible marker; a value already within the budget is returned unchanged.
-// Truncating on a rune boundary keeps the field valid UTF-8, which Client.Call
-// requires.
 func truncateUTF8(s string, max int, marker string) string {
 	if len(s) <= max {
 		return s
@@ -300,11 +230,6 @@ func truncateUTF8(s string, max int, marker string) string {
 	return b + marker
 }
 
-// publicationAuthorFields is the fixed outbound allowlist both sites declare.
-// Client.Call requires an exact per-field sensitivity match on every call, so
-// the tiers cannot vary per call: repository content is SensitivityRepository,
-// identifiers are SensitivityOperational. The derived domain.SensitivityClass
-// values travel beside the fields in the call result, not on this policy.
 func publicationAuthorFields() []FieldPolicy {
 	return []FieldPolicy{
 		{Name: "target_repository", Sensitivity: SensitivityOperational},
@@ -331,19 +256,9 @@ type publicationAuthorExplainOutput struct {
 }
 
 type publicationAuthorProposeOutput struct {
-	// Resolves is a pointer so a missing field is rejected: the answer must be
-	// exactly {"resolves":true} or {"resolves":false}.
 	Resolves *bool `json:"resolves"`
 }
 
-// PublicationAuthorExplainSite writes the schema-valid, producer-labeled PR
-// prose. Its answer fits domain.PublicationAuthoring's five fields and bounds,
-// so every accepted answer can be stored. The 64 KiB output cap matches the
-// advisory store's sampled-audit body limit; the 120 second timeout matches the
-// per-root allowance sized on the adjudicator. The instruction names the parts
-// the publisher writes so the author leaves them out without comment: the output
-// screen refuses a copied Verification heading, and a note about the gap reads to
-// the reviewer as pipeline noise. The role prompt carries the same rule.
 func PublicationAuthorExplainSite(budget Budget) Site {
 	return Site{
 		ID: PublicationAuthorExplainSiteID, Authority: AuthorityExplain,
@@ -358,9 +273,6 @@ func PublicationAuthorExplainSite(budget Budget) Site {
 	}
 }
 
-// PublicationAuthorProposeSite emits the bounded source-issue-closure
-// recommendation as a single boolean, so its answer carries no text that could
-// reach a Closes line.
 func PublicationAuthorProposeSite(budget Budget) Site {
 	return Site{
 		ID: PublicationAuthorProposeSiteID, Authority: AuthorityPropose,
@@ -375,8 +287,6 @@ func PublicationAuthorProposeSite(budget Budget) Site {
 	}
 }
 
-// authorOutputRefusal is constructed only from fixed schema text or the shared
-// screen's content-free diagnostic. Client.Call never forwards arbitrary errors.
 type authorOutputRefusal struct{ reason string }
 
 func (e *authorOutputRefusal) Error() string { return e.reason }
@@ -398,7 +308,6 @@ func validatePublicationAuthorExplain(data []byte) error {
 			return &authorOutputRefusal{reason: err.Error()}
 		}
 	}
-	// Empty optional notes retain their existing absent-value behavior.
 	if output.ReviewerNotes != nil && *output.ReviewerNotes != "" {
 		if err := publicationtext.ScreenField("reviewer_notes", *output.ReviewerNotes, domain.MaxPublicationAuthoringReviewerNotesBytes); err != nil {
 			return &authorOutputRefusal{reason: err.Error()}
@@ -421,9 +330,6 @@ func validatePublicationAuthorPropose(data []byte) error {
 	return nil
 }
 
-// validateEvidenceRefIDs enforces the domain bound, non-emptiness, and
-// duplicate-freedom of the cited ids. The client method separately rejects an
-// id the call did not supply.
 func validateEvidenceRefIDs(ids []string) error {
 	if len(ids) > domain.MaxPublicationEvidenceRefs {
 		return errors.New("too many evidence references")
@@ -441,9 +347,6 @@ func validateEvidenceRefIDs(ids []string) error {
 	return nil
 }
 
-// AuthoredPublication is the validated, producer-labeled explain result. #1419
-// builds and stores domain.PublicationAuthoring from it; this unit writes no
-// advisory-store entry for the prose.
 type AuthoredPublication struct {
 	Title               string
 	Body                string
@@ -477,12 +380,6 @@ func authorInputRefusalReason(err error) string {
 	return ""
 }
 
-// AuthorPublication runs the explain site and returns the validated prose plus
-// each cited reference resolved to the supplied artifact's digest. It falls
-// back (never blocking publication) when the input cannot be built, inference
-// is unavailable, or the answer cites an id the call did not supply. An error
-// that arrives with a fallback result (an audit-store failure) is treated as a
-// fallback, like DiscussAttentionItem.
 func (c *Client) AuthorPublication(ctx context.Context, input PublicationAuthorInput) (AuthoredPublication, error) {
 	built, err := input.build()
 	if err != nil {
@@ -515,10 +412,6 @@ func (c *Client) AuthorPublication(ctx context.Context, input PublicationAuthorI
 	}, nil
 }
 
-// ProposeSourceIssueClosure runs the propose site and returns its boolean
-// recommendation. It shares the input builder but fails on its own: an explain
-// failure does not change its result, and its own failure returns resolves
-// false.
 func (c *Client) ProposeSourceIssueClosure(ctx context.Context, input PublicationAuthorInput) (ProposedClosure, error) {
 	built, err := input.build()
 	if err != nil {
@@ -542,10 +435,6 @@ func (c *Client) ProposeSourceIssueClosure(ctx context.Context, input Publicatio
 	}, nil
 }
 
-// resolveEvidenceReferences maps each id the model cited to the supplied
-// artifact's digest. It reports false when the answer names an id the call did
-// not supply, which the caller treats as a fallback. Duplicate ids are already
-// rejected by the site validator.
 func resolveEvidenceReferences(
 	ids []string, evidence []domain.Artifact,
 ) ([]domain.PublicationEvidenceReference, bool) {

@@ -14,8 +14,6 @@ var (
 	ErrAmbiguousDatabasePath = errors.New("database has multiple hard links")
 )
 
-// Lock is acquired before a daemon opens its database and released with the
-// process (including when it dies). It is deliberately not a PID-file lease.
 type Lock struct {
 	mu sync.Mutex
 	f  *os.File

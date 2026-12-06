@@ -11,46 +11,22 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 )
 
-// DefaultAuthorPrompt is the publication author's prompt when Roles names
-// none. The author sites refuse an empty prompt, so the fixture carries one.
 const DefaultAuthorPrompt = "Write the pull request for the reviewer who will merge it.\n"
 
-// AuditedOn is the date on the launch proof Roles supplies.
 const AuditedOn = "2026-09-09"
 
-// Roles is a static inference.RoleSource: every judgment role resolves to one
-// admissible call selection that Driver answers. The selection is a real
-// resolution (a sealed route and the baseline call adapter, joined by
-// domain.ResolveAgentSelection under the bridge), so the client's admission
-// passes on its merits and a test that edits one fact sees the admission
-// that fact fails.
 type Roles struct {
-	// Provider and Model are the route's service operator and the
-	// selection's model; the client's producer label is "Provider/Model".
-	// The model's lineage group is domain.LineageGroupOf's for claude_code.
-	Provider string
-	Model    string
-	// Effort is the effort every role's selection names, as the level the
-	// claude_code native table translates; empty is harness_default. The
-	// baseline call adapter can send it.
-	Effort domain.EffortLevel
-	// WriterLineage is what the source reports for the writing roles' lines.
-	WriterLineage map[domain.RoleName]string
-	Credential    inference.Secret
-	Driver        inference.Driver
-	// AuthorPrompt is the publication author's prompt file; empty selects
-	// DefaultAuthorPrompt.
-	AuthorPrompt []byte
-	// MaxCallsPerSite is the call limit of the pool every role draws on;
-	// zero is one.
+	Provider        string
+	Model           string
+	Effort          domain.EffortLevel
+	WriterLineage   map[domain.RoleName]string
+	Credential      inference.Secret
+	Driver          inference.Driver
+	AuthorPrompt    []byte
 	MaxCallsPerSite int
-	// Edit, when set, changes what the source returns for a role after the
-	// admissible answer is built. An error is the source's own refusal.
-	Edit func(domain.RoleName, *inference.RoleCall) error
+	Edit            func(domain.RoleName, *inference.RoleCall) error
 }
 
-// Prompt returns the prompt Roles resolves for a role, which is also what its
-// lineup line names.
 func (r Roles) Prompt(role domain.RoleName) (inference.RolePrompt, bool) {
 	if role == domain.RolePublicationAuthor {
 		body := r.AuthorPrompt
@@ -62,7 +38,6 @@ func (r Roles) Prompt(role domain.RoleName) (inference.RolePrompt, bool) {
 	return inference.CodeOwnedRolePrompt(role)
 }
 
-// ResolveRole implements inference.RoleSource.
 func (r Roles) ResolveRole(_ context.Context, role domain.RoleName) (inference.RoleCall, error) {
 	prompt, ok := r.Prompt(role)
 	if !ok {

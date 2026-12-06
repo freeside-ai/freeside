@@ -10,20 +10,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 )
 
-// The builders below each return the value behind one golden in
-// internal/domain/golden_test.go, and TestGolden takes those fixtures from
-// them, so "valid" has one definition. An option edits the value, or for a
-// constructed type the constructor's input, before validation. A builder
-// panics when its options produce an invalid value, as MustConclude does: that
-// is a broken fixture, not a case under test. A test that needs an invalid
-// value changes the returned value instead.
-
-// goldenTime is the instant the golden fixtures are stamped with.
 var goldenTime = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-// Run returns the golden run, a production retry with one admitted
-// implementation stage and the base its first admission recorded, after
-// applying opts.
 func Run(opts ...func(*domain.Run)) domain.Run {
 	run := domain.Run{
 		TaskID: "task-1", ID: "run-1", ProjectID: "proj-1", SpecDigest: "sha256:spec",
@@ -48,11 +36,6 @@ func Run(opts ...func(*domain.Run)) domain.Run {
 	return run
 }
 
-// ReviewRecord returns the golden review record, a round-one review with one
-// finding attributed by the seeded reviewer's admission snapshot. opts edit
-// the input to domain.NewReviewRecord, so its canonical finding order holds.
-// The admission snapshot names the run and invocation, so an option that
-// changes either also replaces Admission, as fake.SeededReviewAdmission does.
 func ReviewRecord(opts ...func(*domain.ReviewRecord)) domain.ReviewRecord {
 	in := domain.ReviewRecord{
 		InvocationID: "review-run-1-1", RunID: "run-1", Round: 1,
@@ -73,11 +56,6 @@ func ReviewRecord(opts ...func(*domain.ReviewRecord)) domain.ReviewRecord {
 	return record
 }
 
-// ExecutionAdmission returns the golden execution admission, an attended
-// Claude implementation attempt on the handoff backend. opts edit the input
-// to domain.NewExecutionAdmission, so the admission's ID covers them. Its
-// capabilities are listed unsorted to exercise the constructor's
-// canonicalization.
 func ExecutionAdmission(opts ...func(*domain.ExecutionAdmissionInput)) domain.ExecutionAdmission {
 	stageInputs := goldenStageInputs()
 	authIdentity := AuthIdentity().ID
@@ -108,8 +86,6 @@ func ExecutionAdmission(opts ...func(*domain.ExecutionAdmissionInput)) domain.Ex
 	return admission
 }
 
-// AuthIdentity returns the golden auth identity, the owner's enabled Claude
-// subscription identity, after applying opts.
 func AuthIdentity(opts ...func(*domain.AuthIdentity)) domain.AuthIdentity {
 	identity := domain.AuthIdentity{
 		ID: "auth-claude-owner", Provider: "claude",
@@ -127,7 +103,6 @@ func AuthIdentity(opts ...func(*domain.AuthIdentity)) domain.AuthIdentity {
 	return identity
 }
 
-// goldenPolicy is the resolved policy the golden run and admission bind.
 func goldenPolicy() domain.ResolvedPolicy {
 	policy, err := domain.NewResolvedPolicy("run-1", []domain.PolicyKey{{
 		Key: "rein", Value: "tight",
@@ -139,7 +114,6 @@ func goldenPolicy() domain.ResolvedPolicy {
 	return policy
 }
 
-// goldenStageInputs is the stage input snapshot the golden admission binds.
 func goldenStageInputs() domain.StageInputSnapshot {
 	conversationDigest := goldenDigest("7")
 	vendorDigest := goldenDigest("8")
@@ -163,8 +137,6 @@ func goldenStageInputs() domain.StageInputSnapshot {
 	return snapshot
 }
 
-// goldenDigest is the content address of 64 copies of the hex digit fill,
-// the shape the golden fixtures use for placeholder digests.
 func goldenDigest(fill string) domain.Digest {
 	addr, ok := contentaddr.FromHex(strings.Repeat(fill, 64))
 	if !ok {

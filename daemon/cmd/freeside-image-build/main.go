@@ -31,7 +31,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 	flags.SetOutput(stderr)
 	containerBin := flags.String("container", "container", "Apple container executable")
 	if err := flags.Parse(args); err != nil {
-		// The flag set already reported the error and usage on stderr.
 		return 2, nil
 	}
 	if flags.NArg() == 0 {

@@ -9,8 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
 )
 
-// Script registers one successful specifier invocation with deterministic
-// inspect progression and a canonical contract result.
 func Script(
 	driver *execfake.StageDriver,
 	id domain.InvocationID,
