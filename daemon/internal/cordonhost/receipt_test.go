@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -566,4 +567,60 @@ func padBlock(b []byte) []byte {
 		b = append(b, make([]byte, 512-r)...)
 	}
 	return b
+}
+
+func TestAReceivedManifestsRefusalNamesNoEntryPath(t *testing.T) {
+	t.Parallel()
+	exp := exportFixture(t, map[string]string{"README": "the change\n"})
+	path := filepath.Join(exp.Dir, export.ManifestFilename)
+	body, err := os.ReadFile(path) //nolint:gosec // G304: the test's own export
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest map[string]any
+	if err := json.Unmarshal(body, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest["entries"].([]any)[0].(map[string]any)["path"] = "../agent-chosen-name"
+	if body, err = json.Marshal(manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = readReceived(exp.Dir)
+	if !errors.Is(err, ErrExportRefused) || strings.Contains(err.Error(), "agent-chosen-name") {
+		t.Fatalf("readReceived = %v, want ErrExportRefused naming no entry path", err)
+	}
+}
+
+func TestADiscardedReceiptKeepsTheExportOnlyWhenItsRecordWasWritten(t *testing.T) {
+	t.Parallel()
+	for _, recorded := range []bool{false, true} {
+		dir := filepath.Join(t.TempDir(), "run-1")
+		l := receiptLayout{
+			dir: dir, receiving: filepath.Join(dir, receivingName),
+			export: filepath.Join(dir, exportName), record: filepath.Join(dir, recordName),
+		}
+		for _, d := range []string{l.receiving, l.export} {
+			if err := os.MkdirAll(d, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if recorded {
+			if err := os.WriteFile(l.record, []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := l.discard(); err != nil {
+			t.Fatalf("discard (recorded %v): %v", recorded, err)
+		}
+		if _, err := os.Lstat(l.receiving); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("recorded %v: the receiving tree survived discard: %v", recorded, err)
+		}
+		_, err := os.Lstat(l.export)
+		if kept := err == nil; kept != recorded {
+			t.Fatalf("recorded %v: export kept = %v (%v), want %v", recorded, kept, err, recorded)
+		}
+	}
 }
