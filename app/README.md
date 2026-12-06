@@ -835,6 +835,22 @@ Deliberate constant-input force unwraps on mock and fixture surfaces carry
 `// swift-format-ignore: NeverForceUnwrap` annotations; the rule stays on
 everywhere else.
 
+### Strip and Prove Swift Comments
+
+`CommentTools/` holds the Swift comment strip and proof, the twins of the
+daemon's Go tools (AGENTS.md, Code Comments). From the repository root:
+
+```sh
+swift run --package-path app/CommentTools freeside-swift-comment-strip <file.swift>...
+swift run --package-path app/CommentTools freeside-swift-comment-proof <base> <head> <path>...
+```
+
+The strip doesn't format: run the rewrite commands above on the stripped
+files, commit, then run the proof between the base and that commit. What
+survives, how strip removes, and how the proof decides are in
+`CommentTools/README.md`. `bash scripts/check.sh app comment-tools` runs the
+package's tests.
+
 ### Copyable Text
 
 Displayed text is copyable by default (#1917): drag or double-click and ⌘C
