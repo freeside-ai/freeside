@@ -193,6 +193,8 @@ func (b *Backend) Handoff(ctx context.Context, hs HandoffSpec) (result *HandoffR
 		}
 		if !st.preserveForRecovery {
 			terr = b.teardown(ctx, names, st)
+		} else {
+			b.freeLeaseSlot(st)
 		}
 		if terr != nil {
 			result = nil
@@ -202,7 +204,7 @@ func (b *Backend) Handoff(ctx context.Context, hs HandoffSpec) (result *HandoffR
 				err = errors.Join(err, terr)
 			}
 		}
-		if st.journalOpen && !st.journalRecoverOnly && !st.leaveJournalOpen {
+		if st.journalOpen && !st.journalRecoverOnly && !st.leaveJournalOpen && !st.preserveForRecovery {
 			jctx, jcancel := context.WithTimeout(context.WithoutCancel(ctx), b.cfg.TeardownTimeout)
 			switch {
 			case terr == nil && st.cancellationRequested:
@@ -225,7 +227,7 @@ func (b *Backend) Handoff(ctx context.Context, hs HandoffSpec) (result *HandoffR
 				} else {
 					st.journalOpen = false
 				}
-			case terr == nil && !st.preserveForRecovery:
+			case terr == nil:
 				if cerr := b.cfg.Journal.Close(jctx, hs.RunID, HandoffLoss); cerr != nil {
 					err = errors.Join(err, fmt.Errorf("journal close loss: %w", cerr))
 				} else {
@@ -535,14 +537,6 @@ func (b *Backend) Handoff(ctx context.Context, hs HandoffSpec) (result *HandoffR
 			return nil, st.agentLaunch.nameFailure(hs.Class, hs.Size, oerr)
 		}
 		if status != 0 {
-			if st.journalOpen {
-				st.preserveForRecovery = true
-				if jerr := b.cfg.Journal.MarkWriterFailed(ctx, hs.RunID, status); jerr != nil {
-					return nil, fmt.Errorf("journal writer failure: %w", jerr)
-				}
-				st.preserveForRecovery = false
-			}
-			st.writerFailureStatus = &status
 			return nil, st.agentLaunch.nameFailure(hs.Class, hs.Size, writerFailureError(status))
 		}
 	}
