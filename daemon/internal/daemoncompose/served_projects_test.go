@@ -620,3 +620,22 @@ func TestAStoreCompositionServesANoImageProjectOnlyAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestPrepareChecksNoImageRecordForAnAttendedOrNoImageStart(t *testing.T) {
+	t.Parallel()
+	attended := twoServedProjects()
+	attended.OperatingMode = domain.ModeAttendedDev
+	noImage := noImageClaudeConfig(ClaudeDriverConfig{
+		OperatingMode: domain.ModeUnattended, ProjectID: "project-a", Repo: "owner/a", RepositoryID: 1, BaseRef: "main",
+	})
+	for name, cfg := range map[string]ClaudeDriverConfig{"attended": attended, "no project image": noImage} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+			started, err := prepareServedProjects(t.Context(), st, cfg)
+			if err != nil || len(started.images) != 0 || started.preparation != nil {
+				t.Fatalf("start with no recorded image: %+v, %v; want nothing checked or prepared", started, err)
+			}
+		})
+	}
+}

@@ -236,3 +236,14 @@ func TestJudgmentConfigRefusesAPartialPin(t *testing.T) {
 		t.Fatal("unconfigured fallback changed")
 	}
 }
+
+func TestAnAbsentJudgmentSectionTurnsSubscriptionJudgmentsOff(t *testing.T) {
+	t.Parallel()
+	if cfg := newJudgmentConfig(nil, "sha256:launch"); cfg != (JudgmentConfig{}) {
+		t.Fatalf("absent judgment section composed %+v, want the zero configuration", cfg)
+	}
+	unavailable, _, err := ComposeJudgments(newJudgmentConfig(nil, "sha256:launch"))
+	if err != nil || unavailable.Driver != nil {
+		t.Fatalf("absent judgment section: driver %v, err %v; want judgments off", unavailable.Driver, err)
+	}
+}
