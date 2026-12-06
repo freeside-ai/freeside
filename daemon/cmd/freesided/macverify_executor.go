@@ -11,9 +11,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 )
 
-// macverifyExecutorFlags registers the executor's flags. The slot and port
-// base defaults match the install command's. The returned function takes the
-// daemon's -listen address, whose port the executor refuses to reserve.
 func macverifyExecutorFlags(flags *flag.FlagSet) func(listen string) daemoncompose.MacverifyExecutorConfig {
 	root := flags.String("macverify-root", "",
 		"root of the installed macOS verification executor; empty (default) configures none, so macos_host recipe commands fail")
@@ -33,9 +30,6 @@ func macverifyExecutorFlags(flags *flag.FlagSet) func(listen string) daemoncompo
 	}
 }
 
-// listenPort is the port of a host:port listen address, or 0 when it names
-// none or does not parse; the listener refuses an address that does not
-// parse, so the executor need not.
 func listenPort(addr string) int {
 	_, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -48,15 +42,8 @@ func listenPort(addr string) int {
 	return n
 }
 
-// deputyMacverify is the deputy settings file's optional macos_verification
-// object, the instance settings' section of the same name, so the file and
-// the store hold one definition. A present object must set every key but
-// port_base; see domain.MacosVerificationSettings.
 type deputyMacverify = domain.MacosVerificationSettings
 
-// validateDeputyMacverify refuses a present object that cannot name an
-// executor, one line naming the field, before the deputy takes its lease. An
-// absent object (nil) passes and configures none.
 func validateDeputyMacverify(section *deputyMacverify) error {
 	if section == nil {
 		return nil

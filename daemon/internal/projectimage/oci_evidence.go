@@ -1,8 +1,3 @@
-// This file reads and verifies an OCI image-layout archive from any source:
-// the index, manifest, and config it names, each layer's diff ID, and the
-// files the provenance check asks for. It reads a tar file on disk and does
-// not depend on how that file was exported.
-
 package projectimage
 
 import (
@@ -286,11 +281,6 @@ func readOCIBlob(archivePath string, descriptor ociDescriptor, limit int64) ([]b
 	return body, nil
 }
 
-// extractOCILayers writes each manifest layer's archive blob to a private
-// file and returns one path per layer, in manifest order. Every blob is
-// checked against its descriptor's size and digest as it is written. A blob
-// the manifest lists more than once is written once and shared by each of
-// its positions, which must carry the identical descriptor.
 func extractOCILayers(
 	archivePath string,
 	layers []ociDescriptor,
@@ -307,10 +297,6 @@ func extractOCILayers(
 		}
 		entry := "blobs/sha256/" + contentaddr.Hex(descriptor.Digest)
 		if first, repeated := byEntry[entry]; repeated {
-			// An image may place one blob at several positions: two build
-			// steps that change nothing each add the same empty layer. The
-			// later position reads the file the first one extracted and
-			// verified, so it needs the identical descriptor.
 			if layers[first] != descriptor {
 				return nil, fmt.Errorf("OCI image repeats layer %s with another descriptor", descriptor.Digest)
 			}
@@ -427,8 +413,6 @@ func readProvenanceLayer(
 			if header.Typeflag != tar.TypeReg || header.Size < 0 || header.Size > limit {
 				return fmt.Errorf("project image rootfs has invalid %s", absoluteName)
 			}
-			// One allocation of the checked size: io.ReadAll's growth would
-			// hold two copies of a 1 GiB Swift archive at once.
 			body := make([]byte, header.Size)
 			if _, err := io.ReadFull(reader, body); err != nil {
 				return fmt.Errorf("project image rootfs truncated %s", absoluteName)

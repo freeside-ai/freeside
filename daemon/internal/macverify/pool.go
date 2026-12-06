@@ -7,20 +7,12 @@ import (
 	"sync"
 )
 
-// ErrNoFreeSlot refuses a job when every slot is leased or quarantined. The
-// pool never waits: a job refused while a slot is leased retries on a later
-// engine pass, and the engine raises a notice on the run when every slot is
-// quarantined, since no retry gets one until the daemon restarts (#3004).
 var ErrNoFreeSlot = errors.New("macverify: no free verification slot")
 
-// NoFreeSlotError is the refusal lease returns, matching ErrNoFreeSlot. It
-// tells a busy pool, whose leased slot frees, from one whose every slot is
-// quarantined, which no later lease in this process can serve.
 type NoFreeSlotError struct {
 	ExecutorRoot string
 	Slots        int
-	// Quarantined names the quarantined slots, sorted.
-	Quarantined []string
+	Quarantined  []string
 }
 
 func (e *NoFreeSlotError) Error() string {
@@ -28,20 +20,12 @@ func (e *NoFreeSlotError) Error() string {
 		ErrNoFreeSlot, e.ExecutorRoot, e.Slots, len(e.Quarantined))
 }
 
-// Is matches ErrNoFreeSlot, so a caller that only asks whether a slot was
-// free need not know the type.
 func (e *NoFreeSlotError) Is(target error) bool { return target == ErrNoFreeSlot }
 
-// AllQuarantined reports whether every slot in a non-empty pool is
-// quarantined, so no slot frees without a restart.
 func (e *NoFreeSlotError) AllQuarantined() bool {
 	return e.Slots > 0 && len(e.Quarantined) == e.Slots
 }
 
-// slotPool leases one slot per command, held across its pre-job probe and
-// the command itself. A quarantined slot, one whose absence
-// proof failed, is never leased again by this daemon process; after a
-// restart, slot-run's prepare refuses it until it owns no process.
 type slotPool struct {
 	mu          sync.Mutex
 	root        string
@@ -76,9 +60,6 @@ func (p *slotPool) lease() (string, error) {
 	return "", &NoFreeSlotError{ExecutorRoot: p.root, Slots: len(p.slots), Quarantined: quarantined}
 }
 
-// leaseNamed leases exactly slot, refusing one that is leased, quarantined,
-// or not in the pool. The conformance pass proves each slot by name and
-// never waits for one.
 func (p *slotPool) leaseNamed(slot string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()

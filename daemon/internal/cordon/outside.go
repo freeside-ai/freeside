@@ -16,29 +16,14 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
 )
 
-// outsideHost is what Full does outside the launch on the account's own
-// launchd and Simulator: its stand-in job, and the effects it looks for
-// after the probe. Every job it starts, reads, or stops is under
-// probeLabelPrefix.
 type outsideHost interface {
-	// guiDomain is the account's launchd GUI domain, gui/<uid>.
 	guiDomain() string
-	// startJob bootstraps the job plist names into the GUI domain.
 	startJob(ctx context.Context, plist string) error
-	// job reads the job at target (domain/label): its pid, and whether it
-	// is loaded.
 	job(ctx context.Context, target string) (pid int, loaded bool, err error)
-	// kickstartJob kills and restarts the job at target (kickstart -k).
 	kickstartJob(ctx context.Context, target string) error
-	// stopJob boots the job at target out.
 	stopJob(ctx context.Context, target string) error
-	// simDeviceType is a device type simctl can create, or "" when simctl
-	// can't run on this host.
 	simDeviceType(ctx context.Context) (string, error)
-	// simDevices counts the devices named name.
 	simDevices(ctx context.Context, name string) (int, error)
-	// simDelete deletes the devices named name, a name only the probe
-	// uses; none is not an error.
 	simDelete(ctx context.Context, name string) error
 }
 
@@ -47,7 +32,6 @@ const (
 	xcrunPath     = "/usr/bin/xcrun"
 )
 
-// systemOutside runs launchctl and simctl as the daemon.
 type systemOutside struct{}
 
 func (systemOutside) guiDomain() string { return "gui/" + strconv.Itoa(os.Getuid()) }
@@ -62,7 +46,6 @@ func (o systemOutside) startJob(ctx context.Context, plist string) error {
 
 var launchctlPid = regexp.MustCompile(`(?m)^\s*pid = (\d+)$`)
 
-// job reads launchctl print, which fails for a label nothing loaded.
 func (systemOutside) job(ctx context.Context, target string) (int, bool, error) {
 	if err := ownTarget(target); err != nil {
 		return 0, false, err
@@ -105,8 +88,6 @@ func (systemOutside) stopJob(ctx context.Context, target string) error {
 	return nil
 }
 
-// ownTarget refuses a launchd target outside the suite's own label space,
-// so nothing the suite runs can reach another job.
 func ownTarget(target string) error {
 	_, label, ok := strings.Cut(strings.TrimPrefix(target, "gui/"), "/")
 	if !strings.HasPrefix(target, "gui/") || !ok || !strings.HasPrefix(label, probeLabelPrefix) {
@@ -173,8 +154,6 @@ func (o systemOutside) simDelete(ctx context.Context, name string) error {
 	return nil
 }
 
-// simctlList runs simctl list in JSON. ok is false when simctl can't run
-// here: no xcrun, or no Xcode for it to find.
 func simctlList(ctx context.Context, what string) ([]byte, bool, error) {
 	if _, err := os.Stat(xcrunPath); errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
@@ -190,12 +169,6 @@ func simctlList(ctx context.Context, what string) ([]byte, bool, error) {
 	return out, true, nil
 }
 
-// runOutside runs a launchctl or simctl command under procbound, capturing
-// stdout, and stderr too when combined. Every caller aims it at the
-// suite's own stand-in job, plist, or device, or at a fixed listing. A command
-// that failed once ctx ended returns ctx's error and not its own, which for
-// one the cancellation killed is an exit status a caller reads as an answer:
-// a job that isn't loaded, or a simctl that can't run.
 func runOutside(ctx context.Context, combined bool, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: callers name only the suite's own targets
 	var out bytes.Buffer

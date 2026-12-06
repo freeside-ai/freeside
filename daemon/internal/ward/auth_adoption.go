@@ -10,31 +10,15 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// ErrUnadoptable marks an identity whose existing store cannot back an
-// enrollment (plan §5.4): the store yields no account binding, or its account
-// already belongs to another identity. Adoption records nothing for it, and
-// the cutover retires it. Every other failure is an ordinary error the
-// operator fixes and retries.
 var ErrUnadoptable = errors.New("auth identity cannot be adopted")
 
-// AuthAdoptionStore is the persistence port for adopting a flag-era
-// identity. Begin and AppendGeneration are the first-enrollment writes
-// `auth add` uses, except that adoption's Begin also enables the identity;
-// Enrolled finds an enrollment the identity already holds.
 type AuthAdoptionStore interface {
 	ClaudeAuthEnrollmentStore
-	// Enrolled returns the identity's enrollment for the client and its
-	// current generation. found is false when there is no such enrollment or
-	// it holds no generation yet; more than one enrollment for the client is
-	// an error, because adoption cannot choose between them.
 	Enrolled(
 		ctx context.Context, identity domain.AuthIdentityID, client domain.HarnessClientKind,
 	) (enrollment domain.ClientEnrollment, generation domain.EnrollmentGeneration, found bool, err error)
 }
 
-// AuthAdoptionConfig is what both adoption paths share. Identity is the
-// stored declaration: adoption enrolls the store its interim facts already
-// name, and writes no store bytes.
 type AuthAdoptionConfig struct {
 	Identity     domain.AuthIdentity
 	EnrollmentID domain.ClientEnrollmentID
@@ -49,37 +33,23 @@ type AuthAdoptionConfig struct {
 	TeardownTimeout time.Duration
 }
 
-// AuthAdoptionResult names the enrollment an adopted identity now runs under.
 type AuthAdoptionResult struct {
 	Enrollment domain.ClientEnrollment     `json:"enrollment"`
 	Generation domain.EnrollmentGeneration `json:"generation"`
-	// Reused is true when the identity was already enrolled and adoption
-	// appended nothing.
-	Reused bool `json:"reused"`
+	Reused     bool                        `json:"reused"`
 }
 
-// ClaudeAuthAdoptionConfig adopts a flag-era Claude identity's existing
-// setup-token volume.
 type ClaudeAuthAdoptionConfig struct {
 	AuthAdoptionConfig
-	// AccountBinding is the operator's attestation of the subscription
-	// account: a setup-token store carries no account of its own.
 	AccountBinding string
 
-	// ObserveVolume proves the volume's setup-token manifest and returns its
-	// tree digest; production passes ObserveSetupTokenVolume.
 	ObserveVolume func(ctx context.Context, volume string) (domain.Digest, error)
 }
 
-// ObserveSetupTokenVolume returns the observation AdoptClaudeAuth records:
-// the networkless exporter proof over an existing setup-token volume, as the
-// content address of its complete tree.
 func ObserveSetupTokenVolume(
 	runtime Runtime, exporterImage string, authorize RuntimeResourceAuthorizer,
 ) func(context.Context, string) (domain.Digest, error) {
 	return func(ctx context.Context, volume string) (domain.Digest, error) {
-		// The observer runs this image with the credential volume mounted,
-		// so it is trusted compute under the same pin rule as ward.Config.
 		if !digestPinnedImagePattern.MatchString(exporterImage) {
 			return "", errors.New("exporter image is not digest-pinned")
 		}
@@ -97,10 +67,6 @@ func ObserveSetupTokenVolume(
 	}
 }
 
-// AdoptClaudeAuth enrolls the Claude Code client over the identity's existing
-// credential volume. Unlike EnrollClaudeSetupToken it captures no token and
-// authors no volume: generation one records the volume as it stands, under
-// the tree digest the manifest observer proves.
 func AdoptClaudeAuth(ctx context.Context, cfg ClaudeAuthAdoptionConfig) (AuthAdoptionResult, error) {
 	if err := normalizeAuthAdoptionConfig(&cfg.AuthAdoptionConfig); err != nil {
 		return AuthAdoptionResult{}, err
@@ -138,17 +104,11 @@ func AdoptClaudeAuth(ctx context.Context, cfg ClaudeAuthAdoptionConfig) (AuthAdo
 	}, volume, &digest, nil, "claude-auth-adoption-")
 }
 
-// CodexAuthAdoptionConfig adopts a flag-era Codex identity's live store.
 type CodexAuthAdoptionConfig struct {
 	AuthAdoptionConfig
-	// AuthStoreRoot is the private directory the identity's store lives in.
 	AuthStoreRoot string
 }
 
-// AdoptCodexAuth enrolls the Codex CLI client over the identity's existing
-// live store. Unlike EnrollCodexAuth it replaces and refreshes nothing:
-// generation one records the store as it stands, bound to the account the
-// store's own tokens name.
 func AdoptCodexAuth(ctx context.Context, cfg CodexAuthAdoptionConfig) (AuthAdoptionResult, error) {
 	if err := normalizeAuthAdoptionConfig(&cfg.AuthAdoptionConfig); err != nil {
 		return AuthAdoptionResult{}, err
@@ -180,8 +140,6 @@ func AdoptCodexAuth(ctx context.Context, cfg CodexAuthAdoptionConfig) (AuthAdopt
 	auth, expiresAt, err := inspectCodexHostAuth(CodexAuthSubscription, body)
 	if err != nil || expiresAt == nil || auth.Tokens == nil ||
 		auth.Tokens.AccountID == nil || *auth.Tokens.AccountID == "" {
-		// The cause stays out of the message's wrap chain on purpose: it
-		// describes store contents, and the sentinel is what callers match.
 		return AuthAdoptionResult{}, fmt.Errorf(
 			"auth identity %s: its store is not a subscription login that names its account: %w",
 			cfg.Identity.ID, ErrUnadoptable)
@@ -197,28 +155,13 @@ func AdoptCodexAuth(ctx context.Context, cfg CodexAuthAdoptionConfig) (AuthAdopt
 	}, storePath, new(domain.Digest(contentaddr.Sum(body))), &expiry, "codex-auth-adoption-")
 }
 
-// AntigravityAuthAdoptionConfig adopts an Antigravity home volume an operator
-// already signed in, such as one prepared by hand before `auth add` could.
 type AntigravityAuthAdoptionConfig struct {
 	AuthAdoptionConfig
-	// AccountBinding is the operator's label for the Google account: the
-	// daemon never reads the home, so nothing else can name it.
 	AccountBinding string
-	// Volume is the existing home volume.
-	Volume string
-	// Runtime confirms the volume exists; it reads metadata only.
-	Runtime Runtime
+	Volume         string
+	Runtime        Runtime
 }
 
-// AdoptAntigravityAuth enrolls the Antigravity CLI over an existing home
-// volume. It runs no guest and reads no byte of the home: generation one
-// records the volume with no digest and no expiry, as a sign-in through
-// EnrollAntigravity does. Whether the home is signed in is the probe's
-// sign-in check to report, not adoption's to prove.
-//
-// Antigravity has no flag-era identity, so the identity is a new Google one
-// with no interim facts, in place of the leased identity with an interim
-// store the Claude and Codex paths require.
 func AdoptAntigravityAuth(ctx context.Context, cfg AntigravityAuthAdoptionConfig) (AuthAdoptionResult, error) {
 	if err := normalizeAuthAdoptionConfig(&cfg.AuthAdoptionConfig); err != nil {
 		return AuthAdoptionResult{}, err
@@ -254,9 +197,6 @@ func AdoptAntigravityAuth(ctx context.Context, cfg AntigravityAuthAdoptionConfig
 		cfg.Volume, nil, nil, "antigravity-auth-adoption-")
 }
 
-// reuseEnrollment returns the enrollment the identity already holds for the
-// client. An enrolled identity keeps its enrollment and adoption appends
-// nothing, but the cost owner given must still be the stored one.
 func reuseEnrollment(
 	ctx context.Context, cfg AuthAdoptionConfig, client domain.HarnessClientKind,
 ) (AuthAdoptionResult, bool, error) {
@@ -271,13 +211,6 @@ func reuseEnrollment(
 	return AuthAdoptionResult{Enrollment: enrollment, Generation: generation, Reused: true}, true, nil
 }
 
-// adoptStore records the enrollment and its first generation over a store
-// that already exists. Begin binds the account and cost owner onto the
-// identity, enables it, records the enrollment, and takes the bound lease in
-// one transaction, so an account another identity holds records nothing and
-// leaves the identity as it was. Only this first enrollment enables: an
-// identity whose enrollment holds a generation is reused and keeps its stored
-// bit, because a disable recorded after that is deliberate.
 func adoptStore(
 	ctx context.Context, cfg AuthAdoptionConfig, enrollment domain.ClientEnrollment,
 	volume string, digest *domain.Digest, expiry *time.Time, holderPrefix string,
@@ -299,8 +232,6 @@ func adoptStore(
 		EnableIdentity: true,
 	}, holder, now, now.Add(cfg.LeaseDuration))
 	if errors.Is(err, domain.ErrAccountBindingTaken) {
-		// The store's error names the account binding, and this message is
-		// reported, so it is replaced rather than wrapped.
 		return AuthAdoptionResult{}, fmt.Errorf(
 			"auth identity %s: its account is already bound to another identity: %w", cfg.Identity.ID, ErrUnadoptable)
 	}

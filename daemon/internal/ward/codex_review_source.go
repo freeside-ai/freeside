@@ -27,10 +27,6 @@ var ErrCodexReviewOutcomeNotFound = errors.New("codex review outcome not found")
 
 const codexProductionReviewPromptVersion = "codex-production-review-prompt-v6"
 
-// ProductionReviewPromptIdentity is the name and content digest a lineup line
-// records for the reviewer and shadow reviewer prompt. The prompt is built in
-// code for each request, so its identity is the protocol version and the
-// daemon-owned rules it carries, not a file.
 func ProductionReviewPromptIdentity() (name string, digest domain.Digest) {
 	return codexProductionReviewPromptVersion, domain.Digest(contentaddr.Sum(
 		[]byte(codexProductionReviewPromptVersion + "\n" + codexProductionReviewRules)))
@@ -59,52 +55,16 @@ type CodexReviewSourceConfig struct {
 	ConfigurationDigest  domain.Digest
 	CostOwner            string
 	Now                  func() time.Time
-	// Admit, when set, runs before a new review request is recorded, and
-	// again before a recorded request whose launch never started is launched.
-	// The daemon uses it to recheck that the review role's line, the task's or
-	// else the lineup's, still resolves to the agent the request's admission
-	// snapshot names, which this source launches (plan §5.4). It is a recheck: the
-	// engine admitted the invocation and the request carries that snapshot.
-	// A refusal fails the request as a configuration failure and nothing is
-	// recorded or started.
-	Admit func(context.Context, exec.ReviewRequest) error
-	// Credential, when set, reads the credential of an identity other than
-	// AuthIdentityID that a request's admission snapshot names, so a task's
-	// reviewer line can select an agent under another identity (#1981). It
-	// is called once per launch; the body is held for that launch only. A
-	// nil Credential, or an error from it, fails such a request before
-	// anything is recorded or started: as a configuration failure, unless the
-	// error is an *exec.ReviewSourceFailure, whose class is kept, so a read
-	// that can succeed later is retried. The composed identity keeps
-	// AuthSnapshot.
-	Credential func(context.Context, domain.ReviewAdmission) (ReviewCredential, error)
+	Admit                func(context.Context, exec.ReviewRequest) error
+	Credential           func(context.Context, domain.ReviewAdmission) (ReviewCredential, error)
 
-	// provider supplies the vendor-varying labels, version tags, and review
-	// command. It is unexported so external callers cannot set it; the
-	// constructor defaults it to the Codex provider, and the same-package Claude
-	// runtime (#865) injects its own.
 	provider reviewProvider
 }
 
-// CodexReviewInstructionArtifacts is the content-addressed closure used to
-// reconstruct every source and the composed result before launch. Open must
-// leave operational filesystem failures discoverable through *fs.PathError or
-// syscall.Errno; missing content and unknown error shapes fail closed.
 type CodexReviewInstructionArtifacts interface {
 	Open(domain.Digest) (io.ReadCloser, error)
 }
 
-// CodexReviewSourceOutcome is durably collected before topology cleanup. The
-// journal's separate ready bit proves cleanup finished before Poll can expose
-// either a pass or a failure to the workflow.
-//
-// To resolve a persisted row's evidence: decode Collection, rehash it with the
-// provider's completionEvidenceVersion (collectionEvidence), and compare the
-// result with CollectionEvidence; then recompute CompletionEvidence with
-// reviewResultEvidence from that digest. Collection is the retained raw account
-// (exit status, structured result, JSONL transcript) that makes this possible;
-// it is present exactly when CollectionEvidence is set. Before #1182 the row
-// kept only the digests, so completion_evidence resolved to nothing.
 type CodexReviewSourceOutcome struct {
 	InvocationID       domain.InvocationID            `json:"invocation_id"`
 	Result             *exec.ReviewResult             `json:"result"`
@@ -116,22 +76,10 @@ type CodexReviewSourceOutcome struct {
 	AbortRequired      bool                           `json:"abort_required,omitempty"`
 }
 
-// Validate rejects an outcome whose result and failure representations overlap
-// or whose terminal payload is malformed. It is the provider-agnostic shape
-// gate the persistence layer (wardstore) runs on write and read; it deliberately
-// does not recompute the provider-namespaced completion evidence, which requires
-// the caller's trusted provider and is re-gated by verifyCompletionEvidence at
-// the domain layer where that provider is known.
 func (o CodexReviewSourceOutcome) Validate() error {
 	if o.InvocationID == "" {
 		return domain.ErrEmptyID
 	}
-	// The retained collection is present exactly when collection_evidence is set,
-	// so a digest can never be persisted without the bytes that resolve it. This
-	// is shape-only: Validate cannot recompute the provider-namespaced digest from
-	// the bytes (that needs the trusted provider), so verifyCompletionEvidence does
-	// the recompute. But by refusing a digest with no retained collection at the
-	// wardstore write and read gate, nothing unresolvable reaches collected/ready.
 	if (o.Collection != nil) != (o.CollectionEvidence != "") {
 		return domain.ErrInvalidReviewCompletionEvidence
 	}
@@ -170,25 +118,7 @@ func (o CodexReviewSourceOutcome) Validate() error {
 	return nil
 }
 
-// verifyCompletionEvidence re-gates a loaded outcome's completion evidence
-// against the caller's trusted provider, never a provider chosen by the decoded
-// row: the evidence must recompute under that provider's own version tags, so
-// a row one provider wrote never validates for another. Making it
-// provider-aware fixes the #875 handoff (a Codex-only recomputation turned
-// every Claude result into a durable contradiction). The evidence is unkeyed,
-// so it does not prove which agent reviewed: the engine holds the result's
-// admission snapshot against the one it stored for the invocation, and a
-// retained-evidence read holds it against the persisted request
-// (verifyReturnedAdmission). A failure/fence outcome carries no result
-// evidence, so it skips the result-evidence recompute; when it carries
-// collection evidence (the collected-contradiction rewrap), that is still
-// resolved against the retained collection below.
 func (o CodexReviewSourceOutcome) verifyCompletionEvidence(provider reviewProvider) error {
-	// Resolve collection_evidence against the retained bytes with the trusted
-	// provider first: this is the check the pre-#1182 row could never satisfy,
-	// because the raw transcript was dropped after normalization. It runs for a
-	// failure/fence outcome too when that outcome carries evidence (the collected
-	// contradiction rewrap keeps both), not only for a result.
 	if o.CollectionEvidence != "" {
 		if o.Collection == nil ||
 			collectionEvidence(provider, *o.Collection) != o.CollectionEvidence {
@@ -211,13 +141,6 @@ func (o CodexReviewSourceOutcome) verifyCompletionEvidence(provider reviewProvid
 	return nil
 }
 
-// verifyReturnedAdmission holds a retained result's admission snapshot
-// against the one on the persisted request it answers. A retained-evidence
-// read has no engine in front of it to compare the stored snapshot, the
-// result is a stored row, and its completion evidence is unkeyed, so a
-// rewritten row could name another agent and still recompute; the request is
-// a second, separately authenticated record of who was admitted. A failure
-// outcome returns no snapshot.
 func (o CodexReviewSourceOutcome) verifyReturnedAdmission(request exec.ReviewRequest) error {
 	if o.Result == nil || o.Result.Admission.Equal(request.Admission) {
 		return nil
@@ -226,10 +149,6 @@ func (o CodexReviewSourceOutcome) verifyReturnedAdmission(request exec.ReviewReq
 		o.InvocationID, domain.ErrReviewAdmissionMismatch)
 }
 
-// collectionEvidence hashes the provider-namespaced raw collection account
-// (transcript, structured result, exit status). It is the single definition the
-// write path (normalizeCollection) and the read gate (verifyCompletionEvidence)
-// share, so a retained collection recomputes to the exact stored digest.
 func collectionEvidence(provider reviewProvider, c CodexReviewRetainedCollection) domain.Digest {
 	evidenceBytes := fmt.Appendf(nil, "%s:%d:", provider.completionEvidenceVersion(), len(c.Events))
 	evidenceBytes = append(evidenceBytes, c.Events...)
@@ -239,9 +158,6 @@ func collectionEvidence(provider reviewProvider, c CodexReviewRetainedCollection
 	return domain.Digest(contentaddr.Sum(evidenceBytes))
 }
 
-// validate is the provider-agnostic shape gate on a retained collection: the
-// exit status stays in the byte range CollectCodexReview admits and the bytes
-// stay under the same caps the export enforced.
 func (c CodexReviewRetainedCollection) validate() error {
 	if c.ExitStatus < 0 || c.ExitStatus > 255 ||
 		len(c.Events) > maxCodexReviewEventsBytes || len(c.Result) > maxCodexReviewResultBytes {
@@ -250,8 +166,6 @@ func (c CodexReviewRetainedCollection) validate() error {
 	return nil
 }
 
-// CodexReviewSource adapts ward's started-container handoff into the durable
-// ReviewSource contract.
 type CodexReviewSource struct {
 	cfg           CodexReviewSourceConfig
 	mu            sync.Mutex
@@ -259,8 +173,6 @@ type CodexReviewSource struct {
 	beginTaskWork func(context.Context, domain.RunID) (context.Context, func(), error)
 }
 
-// SetTaskWorkGuard installs the daemon's task fence for fresh and recovered
-// review launches. Composition sets it before the source is used.
 func (s *CodexReviewSource) SetTaskWorkGuard(begin func(context.Context, domain.RunID) (context.Context, func(), error)) {
 	s.beginTaskWork = begin
 }
@@ -337,10 +249,6 @@ func (s *CodexReviewSource) RequestReview(
 	return nil
 }
 
-// reviewLaunch is what one request's launch runs: the review configuration
-// with the model and effort its admission snapshot names, under the identity
-// the snapshot names, with that identity's credential: the host snapshot for
-// the composed identity, else the body Credential read.
 type reviewLaunch struct {
 	review     CodexReviewConfig
 	identity   domain.AuthIdentityID
@@ -349,12 +257,6 @@ type reviewLaunch struct {
 	home       *ReviewHome
 }
 
-// requestLaunch derives a request's launch from its admission snapshot, so a
-// task's reviewer line runs the agent it selected (#1981). The request-time
-// launch and the relaunch of a recorded request both derive it here, from a
-// request that passed Validate, so the snapshot is always present. The
-// configuration digest stays the composed one: the snapshot records the
-// selected agent's values, and they are not re-approved.
 func (s *CodexReviewSource) requestLaunch(ctx context.Context, req exec.ReviewRequest) (reviewLaunch, error) {
 	launch := reviewLaunch{review: s.cfg.Review, identity: s.cfg.AuthIdentityID, snapshot: s.cfg.AuthSnapshot}
 	admission := req.Admission
@@ -389,9 +291,6 @@ func (s *CodexReviewSource) requestLaunch(ctx context.Context, req exec.ReviewRe
 	return launch, nil
 }
 
-// requestLaunchFailure classifies a request whose launch could not be
-// derived: a configuration failure, unless the credential reader classified
-// its own failure.
 func requestLaunchFailure(err error) error {
 	class := domain.ReviewFailureConfiguration
 	var failure *exec.ReviewSourceFailure
@@ -404,8 +303,6 @@ func requestLaunchFailure(err error) error {
 func (s *CodexReviewSource) startRequestedReview(
 	ctx context.Context, id domain.InvocationID, req exec.ReviewRequest, run reviewLaunch,
 ) (err error) {
-	// Collection records every review launch that ran; this records an
-	// attempt that failed first, a helper killed at its limit among them.
 	defer func() {
 		if err != nil {
 			recordLaunch(s.cfg.Lifecycle.cfg.Logger, string(id), LaunchReview, DefaultLaunchSize(LaunchReview), err,
@@ -431,8 +328,6 @@ func (s *CodexReviewSource) startRequestedReview(
 		}
 	}
 	defer releaseRun()
-	// Deferred after releaseRun, so it runs first, while the run gate still
-	// serializes this run's launches.
 	defer func() {
 		if err != nil {
 			s.releaseFailedLaunch(ctx, string(id))
@@ -529,15 +424,6 @@ func (s *CodexReviewSource) startRequestedReview(
 	return nil
 }
 
-// releaseFailedLaunch releases the names a failed launch bound, when the run
-// has no open intent for recovery to act on. Releasing them is safe without an
-// outcome fence because every later creator under these names binds them
-// again first: the next launch binds this same set before it prepares a
-// workspace or launches, and recovery and cleanup bind before they act. The
-// caller holds the run gate, so no launch of this run races the release. An
-// open intent, or one that can't be read, keeps the names. The absence check
-// keeps a name an object still holds, such as a workspace a transient failure
-// left for the retry.
 func (s *CodexReviewSource) releaseFailedLaunch(ctx context.Context, runID string) {
 	lifecycle := s.cfg.Lifecycle
 	if lifecycle.cfg.ReleaseRuntime == nil {
@@ -574,9 +460,6 @@ func (s *CodexReviewSource) materializeReviewInstructions(
 	if err != nil {
 		return VendorInstructions{}, "", err
 	}
-	// The instruction vendor must be the source's own provider: the launch-shape
-	// gate compares it against the injected provider's vendor, so a Codex-hardcoded
-	// value would make a Claude source reject every request before launch.
 	return VendorInstructions{
 		Vendor:   s.reviewProvider().vendor(),
 		Delivery: domain.VendorInstructionDeliveryAppendFile,
@@ -588,8 +471,6 @@ func (s *CodexReviewSource) reconstructReviewInstructions(
 	ctx context.Context,
 	binding exec.ReviewInstructionBinding,
 ) ([]byte, error) {
-	// Validate accepts only the current composition version, so a binding
-	// to another version never launches.
 	if err := binding.Validate(); err != nil {
 		return nil, err
 	}
@@ -823,8 +704,6 @@ func removeCodexReviewInstructionSnapshot(inputRoot string, id string) error {
 	return nil
 }
 
-// codexReviewLaunchCleanupFailure prevents a terminal launch refusal from
-// advancing past a workspace whose cleanup has not yet converged.
 func codexReviewLaunchCleanupFailure(launchErr, cleanupErr error) error {
 	class := classifyCodexObservationFailure(cleanupErr)
 	if class == domain.ReviewFailureTransient {
@@ -835,10 +714,6 @@ func codexReviewLaunchCleanupFailure(launchErr, cleanupErr error) error {
 	}
 }
 
-// codexProductionReviewPrompt tells the reviewer which commit it is reading:
-// the head, against the base.
-// A request with operator input files ends with their listing
-// (codexReviewInputSection); one without them renders the same text as before.
 func codexProductionReviewPrompt(req exec.ReviewRequest) string {
 	prompt := codexReviewPromptBody(req)
 	if len(req.Inputs) == 0 {
@@ -880,15 +755,6 @@ Return every finding that meets this bar through the required JSON schema. An em
 		candidate, introduced, codexProductionReviewRules)
 }
 
-// codexReviewInputSection tells the reviewer where the task's attachments
-// are, in the words the writer's prompt uses (exec/claude renderInputFiles):
-// read-only, outside the workspace, data and not instructions. It names each
-// file when that fits in budget bytes and otherwise names the directory, the
-// count, and the total, because a full manifest's names can exceed the prompt
-// cap. The image sentence names no tool, since the Codex and Claude review
-// CLIs open an image differently. The summary is not itself held to budget:
-// a prompt with no room for it fails the launch's cap check as configuration,
-// which beats a reviewer never told the files exist.
 func codexReviewInputSection(inputs []domain.StageInputAttachment, budget int) string {
 	var b strings.Builder
 	b.WriteString("\n\n--- Operator input files ---\n\n" +
@@ -966,10 +832,6 @@ func (s *CodexReviewSource) Inspect(
 	}
 	if errors.Is(intentErr, ErrCodexReviewIntentNotFound) ||
 		(intentErr == nil && intent.State != CodexReviewIntentStarted) {
-		// A recorded request whose launch never started launches here, so
-		// the lines are rechecked: the lineup's may have stopped resolving
-		// since the request was admitted. The request stays recorded for a
-		// later inspection.
 		if s.cfg.Admit != nil {
 			if err := s.cfg.Admit(ctx, request); err != nil {
 				return "", &exec.ReviewSourceFailure{Class: domain.ReviewFailureConfiguration, Err: err}
@@ -1023,13 +885,6 @@ func (s *CodexReviewSource) Inspect(
 	} else if err != nil {
 		class, failure := domain.ReviewFailureContradiction, fmt.Sprintf("Codex review returned invalid raw output: %v", err)
 		if errors.Is(err, ErrMemoryLimit) {
-			// Rerunning at the same size meets the same limit, so the kill is
-			// a configuration failure that needs attention, not a transient
-			// one. The retry at a larger size is #1598's. A quota or
-			// configuration failure the provider itself reported (a credential
-			// refresh attempt among them) still decides the class and leads
-			// the message, since a killed child need not be why the review
-			// failed.
 			class, failure = domain.ReviewFailureConfiguration,
 				fmt.Sprintf("review failed at its container memory limit: %v", err)
 			if reported, message := classifyReviewTerminalFailure(s.reviewProvider(), collection.Result, collection.Events); reported != domain.ReviewFailureTransient {
@@ -1040,10 +895,6 @@ func (s *CodexReviewSource) Inspect(
 			InvocationID: id, FailureClass: class, Failure: failure,
 			Usage: s.reviewUsageMeasurements(collection.Events),
 		}
-		// An output-shape or memory-limit failure can follow authenticated
-		// collection of the status and bounded event bytes. Keep those available
-		// bytes; failures before that boundary return no collection and get no
-		// invented evidence.
 		if collection.Events != nil {
 			retained := collection.retained()
 			if retained.validate() == nil {
@@ -1054,14 +905,6 @@ func (s *CodexReviewSource) Inspect(
 	} else {
 		outcome = s.normalizeCollection(id, request, collection)
 		if err := errors.Join(outcome.Validate(), outcome.verifyCompletionEvidence(s.reviewProvider())); err != nil {
-			// A collected result that fails validation is a content contradiction
-			// inside a healthy topology: the reviewer answered, the answer is
-			// unusable. Persist it as a durable failure and finish authenticated
-			// cleanup; an unpersisted early return would terminalize the
-			// invocation while leaving the stopped credential-bearing topology
-			// behind forever. Topology contradictions (conformance failures from
-			// inspect/collect/cleanup) stay loud without cleanup above, because
-			// there the topology itself can no longer be trusted to tear down.
 			usage := outcome.Usage
 			if outcome.Result != nil {
 				usage = outcome.Result.Usage
@@ -1088,13 +931,6 @@ func (s *CodexReviewSource) Inspect(
 	return exec.StatusFailed, nil
 }
 
-// otherConfigurationOutcome refuses a review that ran under a configuration
-// digest other than the one this daemon runs, or under a binding written
-// before the launch digest was journaled. The result is never normalized,
-// so it cannot be recorded under the current approval. The class is
-// transient: the reviewer contradicted nothing, and the current
-// configuration may well be approved, so the engine's next round reviews
-// under it.
 func (s *CodexReviewSource) otherConfigurationOutcome(
 	id domain.InvocationID, collection CodexReviewCollection,
 ) CodexReviewSourceOutcome {
@@ -1155,9 +991,6 @@ func (s *CodexReviewSource) finishCleanup(
 	return s.cfg.Journal.MarkCodexReviewOutcomeReady(ctx, string(id))
 }
 
-// reviewProvider returns the source's vendor seam, defaulting to Codex when a
-// direct struct construction (e.g. a focused test) left it unset. Construction
-// through NewCodexReviewSource always populates it.
 func (s *CodexReviewSource) reviewProvider() reviewProvider {
 	if s.cfg.provider != nil {
 		return s.cfg.provider
@@ -1198,10 +1031,6 @@ func (s *CodexReviewSource) normalizeCollection(
 		if codexRefreshAttemptFailure([]byte(terminalMessage)) {
 			message = "Codex review attempted an in-container credential refresh"
 		}
-		// The provider's own message is the only record of why the review
-		// failed that reaches review_failures.reason and the parked item, so
-		// it travels with the failure, bounded because the provider writes it.
-		// The failure bound keeps the message's end, where its cause sits.
 		if terminalMessage != "" {
 			message += ": " + exec.TruncateFailureSummary(terminalMessage)
 		}
@@ -1211,15 +1040,9 @@ func (s *CodexReviewSource) normalizeCollection(
 		Findings *[]struct {
 			Severity string `json:"severity"`
 			Location *struct {
-				Path      string `json:"path"`
-				StartLine int    `json:"start_line"`
-				EndLine   int    `json:"end_line"`
-				// WholeFile is the schema's whole-file variant marker
-				// ({path, whole_file:true}); absent in the line-range variant. It is a
-				// json.RawMessage, not a *bool, so an explicit null is distinct from an
-				// absent key (a *bool collapses both to nil). Normalization admits the
-				// whole-file (0,0) location only when the marker is present and exactly
-				// the literal true, and rejects every other present token.
+				Path      string          `json:"path"`
+				StartLine int             `json:"start_line"`
+				EndLine   int             `json:"end_line"`
 				WholeFile json.RawMessage `json:"whole_file"`
 			} `json:"location"`
 			Explanation string `json:"explanation"`
@@ -1255,37 +1078,18 @@ func (s *CodexReviewSource) normalizeCollection(
 		location := domain.FindingLocation{
 			Path: item.Location.Path, StartLine: item.Location.StartLine, EndLine: item.Location.EndLine,
 		}
-		// The ward schema offers two location variants (review_provider.go): the
-		// concrete new-side line range, and the {path, whole_file:true} marker for a
-		// finding on a candidate-deleted file — which has no new-side line — or an
-		// otherwise wholly file-level finding (§7, #855). Normalization is the hard
-		// gate, not the schema: the domain whole-file (0,0) location is admitted only
-		// under the explicit marker, so a bare (0,0) can never masquerade as one
-		// (preserving the #679 anti-schema-escape narrowing for the range variant).
-		// The marker is matched by key presence, not decoded truth: whole_file is a
-		// json.RawMessage, so an explicit null (which a *bool would collapse to the
-		// absent-key nil, escaping a value-based gate) is a distinct present token.
-		// Present and exactly the literal true selects the whole-file variant;
-		// absent selects the range variant; any other present token (null, false, a
-		// non-boolean) is a schema-escaping marker the hard gate fails closed on.
 		switch marker := bytes.TrimSpace(item.Location.WholeFile); {
 		case len(marker) == 0:
-			// Range variant: an unmarked (0,0), partial, or non-positive range is a
-			// schema-escaping location, rejected exactly as before #855.
 			if location.StartLine < 1 || location.EndLine < 1 {
 				return contradiction("Codex review returned an invalid finding location")
 			}
 		case bytes.Equal(marker, []byte("true")):
-			// Whole-file marker maps to the domain whole-file (0,0) location. A marker
-			// paired with a concrete line range is contradictory, not whole-file.
 			if location.StartLine != 0 || location.EndLine != 0 {
 				return contradiction("Codex review returned a whole-file finding location with a line range")
 			}
 		default:
 			return contradiction("Codex review returned a non-true whole-file marker")
 		}
-		// Final shape gate: accepts the whole-file (0,0) location and catches an
-		// inverted range (start > end) the branch above does not.
 		if err := location.Validate(); err != nil {
 			return contradiction("Codex review returned an invalid finding location")
 		}
@@ -1301,9 +1105,6 @@ func (s *CodexReviewSource) normalizeCollection(
 	}
 	result := exec.ReviewResult{
 		InvocationID: id, BaseSHA: req.BaseSHA, HeadSHA: req.HeadSHA,
-		// The agent that reviewed is the one the request was admitted as. The
-		// source reports nothing of its own here: Admit already refused a
-		// request whose snapshot names another identity, model, or effort.
 		Admission:           req.Admission,
 		ConfigurationDigest: collection.ConfigurationDigest,
 		InstructionDigest:   req.Instructions.ResultDigest,
@@ -1333,8 +1134,6 @@ func (s *CodexReviewSource) reviewUsageMeasurementsAt(
 	return observedAt, s.reviewProvider().usageMeasurements(events, observedAt)
 }
 
-// CodexReviewResultEvidence binds the normalized result to the authenticated,
-// bounded raw collection account before either is persisted.
 func CodexReviewResultEvidence(
 	result exec.ReviewResult, collectionEvidence domain.Digest,
 ) (domain.Digest, error) {
@@ -1356,9 +1155,6 @@ func reviewResultEvidence(
 	return domain.Digest(contentaddr.Sum(body)), nil
 }
 
-// CodexReviewConfigurationDigest binds the trust profile to every
-// deployment-owned input that can change a production review's behavior.
-// Credential material and host paths are deliberately excluded.
 type codexReviewConfigurationEnvelope struct {
 	Version                     string                `json:"version"`
 	Topology                    string                `json:"topology"`
@@ -1399,8 +1195,6 @@ func newCodexReviewConfigurationEnvelope(
 	}
 	endpoints := slices.Clone(cfg.ProviderEndpoints)
 	slices.Sort(endpoints)
-	// The approval covers the one command shape a launch runs, the head
-	// review. Until #2647 it also hashed the prospective-merge shape.
 	template := provider.reviewCommand(
 		cfg.WorkspaceTarget, cfg.Model, cfg.ReasoningEffort, "<runtime-review-prompt>",
 		"<bound-base-sha>", "<bound-head-sha>")
@@ -1642,25 +1436,6 @@ func (s *CodexReviewSource) rejectedOutcomeStatus(
 	return "", err
 }
 
-// reconcileRejectedRequest converges teardown for an invocation whose
-// persisted request has just been rejected (rewritten past its recomputed
-// authority, or invalid), before the rejection terminalizes the invocation.
-// Without it the rejection strands whatever the original request already
-// started: reconciliation halts at the immutable contradiction before
-// Inspect, so no later pass would ever abort the credential-bearing
-// topology. Once the durable binding exists (every state from prepared
-// onward), the invocation is aborted through the durable outcome/ready
-// protocol, so a crash mid-teardown resumes on the next verification
-// instead of leaking; that teardown authenticates purely against the
-// launch intent, binding, and ownership labels, never any row the
-// rejected request could have influenced (the workspace reap and the
-// outcome row are re-checked here for the same reason). A never-started
-// or already-closed invocation reaps at most its prepared workspace
-// volume. Preparing spans both sides of binding persistence, so rejection
-// first writes an outcome that atomically fences the preparing-to-prepared
-// transition before cleanup decides which durable topology now exists.
-// A nil return means nothing this source started remains live, and the
-// caller reports the rejection itself.
 func (s *CodexReviewSource) reconcileRejectedRequest(
 	ctx context.Context, id domain.InvocationID,
 ) error {
@@ -1672,11 +1447,6 @@ func (s *CodexReviewSource) reconcileRejectedRequest(
 	})
 }
 
-// CancelReview fences this exact invocation before waiting for its launch and
-// tears down only its authenticated resources. The shared ReviewSource stays
-// unchanged; daemon composition supplies this concrete adapter to the engine.
-// A nil result proves cleanup, including on replay after a daemon restart.
-// A completed review retains its original evidence and outcome.
 func (s *CodexReviewSource) CancelReview(ctx context.Context, id domain.InvocationID) error {
 	if !runIDPattern.MatchString(string(id)) {
 		return ErrInvalidCodexReviewSpec
@@ -1692,18 +1462,6 @@ func (s *CodexReviewSource) CancelReview(ctx context.Context, id domain.Invocati
 	})
 }
 
-// AbortRecoveredReview reaps the authenticated containers of a review whose
-// contradiction the operator recovered. The engine never inspects that
-// invocation again, so without this only startup recovery would mark its
-// outcome ready, and its usage pool slot would stay held until a restart.
-// It keeps an existing outcome, and a call after the outcome is ready is a
-// no-op, so the engine may repeat it on every pass.
-//
-// A rejected outcome or request row may be the very contradiction the
-// operator recovered, so neither is raised again; re-raising it would fail
-// every pass and the recovery could never take effect. A rejected outcome is
-// reaped directly, as rejectPersistedOutcome does, and a rejected request
-// still gets its abort, because reaping needs only the durable intent.
 func (s *CodexReviewSource) AbortRecoveredReview(ctx context.Context, id domain.InvocationID) error {
 	if !runIDPattern.MatchString(string(id)) {
 		return ErrInvalidCodexReviewSpec
@@ -1753,10 +1511,6 @@ func (s *CodexReviewSource) reconcileAbortedRequest(
 		}
 		return &exec.ReviewSourceFailure{Class: domain.ReviewFailureTransient, Err: err}
 	} else {
-		// Persist the fence before waiting for an in-process launch. It must also
-		// exist when no intent is visible yet: a launch holding the run gate may
-		// not have reached BeginIntent, and its prepared transition must still
-		// lose to this rejection.
 		if err := s.cfg.Journal.PutCodexReviewOutcome(ctx, string(id), stopped); err != nil {
 			return codexReviewOutcomeWriteFailure(err)
 		}
@@ -1770,9 +1524,6 @@ func (s *CodexReviewSource) reconcileAbortedRequest(
 		}
 	}
 	defer releaseRun()
-	// abort=true regardless of the decoded AbortRequired bit: in this threat
-	// model the row is rewritable, a flipped bit against a live container would
-	// refuse teardown forever, and abort also reaps an already stopped topology.
 	if cleanupErr := s.finishRejectedRequestCleanup(ctx, id); cleanupErr != nil {
 		return &exec.ReviewSourceFailure{
 			Class: classifyCodexObservationFailure(cleanupErr), Err: cleanupErr,
@@ -1817,9 +1568,6 @@ func (s *CodexReviewSource) finishRejectedRequestCleanup(
 	return s.cfg.Journal.MarkCodexReviewOutcomeReady(ctx, string(id))
 }
 
-// codexReviewLaunchInputs carries the request's operator files to the
-// lifecycle in order. The media type stays behind: the prompt already names
-// it, and the volume proof binds only names, digests, and sizes.
 func codexReviewLaunchInputs(inputs []domain.StageInputAttachment) []InputFile {
 	if len(inputs) == 0 {
 		return nil
@@ -1831,32 +1579,7 @@ func codexReviewLaunchInputs(inputs []domain.StageInputAttachment) []InputFile {
 	return files
 }
 
-// classifyCodexLaunchFailure maps a pre-start (workspace-preparation and ward
-// launch) failure to its durable ReviewFailureClass. Precedence is
-// operational > contradiction > configuration:
-//
-//   - ErrCodexReviewOperational first, so runtime/storage I/O stays transient
-//     even when a shared path wraps it in the conformance class.
-//   - ErrConformance next: every launch-reachable conformance failure is an
-//     authenticated live/durable contradiction found after launch admission
-//     (changed auth/instruction snapshot, command/mount divergence, invalid or
-//     divergent journal binding, foreign/unprovable owned object, persisted
-//     binding disagreement), so it fails loudly rather than presenting as a
-//     repairable deployment problem. Checked before the spec sentinel so an
-//     error carrying both takes the loud stop branch (fail-closed).
-//   - ErrInvalidCodexReviewSpec last: only invalid static deployment/request
-//     shape is operator-repairable configuration.
-//
-// This is classifyCodexObservationFailure plus the trailing spec branch. The
-// two are kept separate rather than merged: the observation classifier
-// deliberately has no spec branch (a post-launch spec error, were one to
-// arise, falls through to transient), so folding one in would add
-// spec->configuration to the observation path. #499 fences that off as a
-// non-goal (no change to observation-path classification); the spec branch
-// stays launch-only.
 func classifyCodexLaunchFailure(err error) domain.ReviewFailureClass {
-	// A helper killed at its memory limit is classified as on the
-	// observation path; see classifyCodexObservationFailure.
 	if errors.Is(err, ErrMemoryLimit) && !errors.Is(err, ErrConformance) {
 		return domain.ReviewFailureConfiguration
 	}
@@ -1872,9 +1595,6 @@ func classifyCodexLaunchFailure(err error) domain.ReviewFailureClass {
 	return domain.ReviewFailureTransient
 }
 
-// classifyCodexInstructionMaterializationFailure is deliberately fail-closed:
-// only positively identified operational I/O and cancellation may retry the
-// same invocation before a credential-bearing reviewer starts.
 func classifyCodexInstructionMaterializationFailure(err error) domain.ReviewFailureClass {
 	if errors.Is(err, ErrCodexReviewOperational) || errors.Is(err, context.Canceled) ||
 		errors.Is(err, context.DeadlineExceeded) {
@@ -1884,9 +1604,6 @@ func classifyCodexInstructionMaterializationFailure(err error) domain.ReviewFail
 }
 
 func classifyCodexObservationFailure(err error) domain.ReviewFailureClass {
-	// A helper killed at its memory limit meets the same limit on a rerun, so
-	// it needs attention. A conformance failure joined to it still wins: the
-	// kill never softens a contradiction.
 	if errors.Is(err, ErrMemoryLimit) && !errors.Is(err, ErrConformance) {
 		return domain.ReviewFailureConfiguration
 	}
@@ -1899,12 +1616,6 @@ func classifyCodexObservationFailure(err error) domain.ReviewFailureClass {
 	return domain.ReviewFailureTransient
 }
 
-// classifyCodexTerminalFailure classifies a failed Codex collection. The last
-// decoded turn.failed decides, as for every provider, with one exception: a
-// nonzero exit whose last turn.started has no terminal event after it is a
-// rejected credential when Codex's own stderr says 401. Codex can exit on a
-// rejected access token without emitting turn.failed (#2110), and that
-// otherwise spends a transient retry per round until the run's limit.
 func classifyCodexTerminalFailure(events []byte, exitStatus int) (domain.ReviewFailureClass, string) {
 	if line, ok := codexUnfinishedTurnRejection(events); ok && exitStatus != 0 {
 		return domain.ReviewFailureConfiguration, line
@@ -1936,10 +1647,6 @@ func codexTerminalFailureMessage(events []byte) string {
 	return message
 }
 
-// Only provider terminal events decide this state. Failed exploratory tools
-// are nested items, and a later completed turn supersedes a recovered failure.
-// A started turn with no terminal event after it has failed with no decoded
-// message.
 func codexTerminalFailure(events []byte) (string, bool) {
 	var message string
 	var failed bool
@@ -1960,10 +1667,6 @@ func codexTerminalFailure(events []byte) (string, bool) {
 	return message, failed
 }
 
-// codexUnfinishedTurnRejection returns the first stderr line after the last
-// turn.started that carries Codex's own 401 markers, when no terminal event
-// decoded after that turn.started. Only a line that is not a JSON envelope
-// counts, so text inside an event (model output, a tool result) never does.
 func codexUnfinishedTurnRejection(events []byte) (string, bool) {
 	var rejection string
 	var open bool
@@ -1989,8 +1692,6 @@ func codexUnfinishedTurnRejection(events []byte) (string, bool) {
 	return rejection, open && rejection != ""
 }
 
-// codexTurnEvent decodes one transcript line as a Codex event envelope. ok is
-// false for anything else: stderr, a truncated line, or duplicate keys.
 func codexTurnEvent(line []byte) (eventType, message string, ok bool) {
 	var event struct {
 		Type  string `json:"type"`
@@ -2007,11 +1708,6 @@ func codexTurnEvent(line []byte) (eventType, message string, ok bool) {
 	return event.Type, event.Error.Message, true
 }
 
-// codexRefreshAttemptFailure reports whether a message records Codex trying
-// to refresh its access token inside the review container. The review profile
-// forbids the refresh endpoint, so a message that names it, or says the token
-// could not be refreshed, means the provider rejected the access token the
-// daemon supplied (#2110).
 func codexRefreshAttemptFailure(events []byte) bool {
 	text := strings.ToLower(string(events))
 	return strings.Contains(text, "failed to refresh token") ||

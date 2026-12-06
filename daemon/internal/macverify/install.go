@@ -12,81 +12,41 @@ import (
 	"time"
 )
 
-// The executor's host state (#2878) is installed, checked, and removed here,
-// not in cmd/freesided, because every create, adopt, and delete decision is
-// part of this Tier A package. A Host performs the side effects.
-//
-// Ownership rules:
-//
-//   - An account is a slot install may adopt, repair, or delete only when its
-//     primary group id is the spec's and its home is <root>/homes/<name>. That
-//     adopts the hand setup daemon/README.md once described and refuses a real
-//     user who merely shares a name.
-//   - The slot group is install's only when it has the spec's id and every
-//     member, and every account with it as primary group, is a slot.
-//   - The sudoers drop-in and LaunchDaemon are removed only when their bytes
-//     are exactly what install writes; the executor root only when it holds a
-//     slot-run helper.
-//   - The Swift cache under the root is the operator's: install creates it
-//     empty and takes over only one root owns, and removal deletes it, entries
-//     and all, with the rest of the root.
-
-// ErrInvalidSpec refuses an install spec the helper could not act on.
 var ErrInvalidSpec = errors.New("macverify: invalid install spec")
 
-// ErrInstallRefused refuses an install or removal before it changes anything.
 var ErrInstallRefused = errors.New("macverify: install refused")
 
 const (
 	sudoersDir       = "/etc/sudoers.d"
 	launchDaemonsDir = "/Library/LaunchDaemons"
-	// anchorParent is the stock ruleset's anchor point: /etc/pf.conf declares
-	// anchor "com.apple/*", so pf evaluates every child loaded under it.
-	anchorParent = "com.apple"
-	slotShell    = "/usr/bin/false"
-	slotPassword = "*"
-	maxSlots     = 64
+	anchorParent     = "com.apple"
+	slotShell        = "/usr/bin/false"
+	slotPassword     = "*"
+	maxSlots         = 64
 )
 
 var (
-	// accountNamePattern is slot-run's slot-name rule.
 	accountNamePattern = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 	operatorPattern    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,63}$`)
-	// rootPattern is slot-run's executor-root character rule.
-	rootPattern   = regexp.MustCompile(`^[A-Za-z0-9/._-]+$`)
-	anchorPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-	labelPattern  = regexp.MustCompile(`^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$`)
-	// sudoersNamePattern has no dot: sudo skips an includedir file whose name
-	// contains one.
+	rootPattern        = regexp.MustCompile(`^[A-Za-z0-9/._-]+$`)
+	anchorPattern      = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	labelPattern       = regexp.MustCompile(`^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$`)
 	sudoersNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 )
 
-// InstallSpec names the executor's host state. Slots are <SlotPrefix>1 to
-// <SlotPrefix><SlotCount>; the group's id is FirstID and slot n's uid is
-// FirstID+n.
 type InstallSpec struct {
-	Root       string
-	SlotPrefix string
-	SlotCount  int
-	Group      string
-	FirstID    int
-	// Operator is the user the daemon runs as, granted the helper in sudoers.
-	Operator string
-	// Anchor is the pf anchor's name under com.apple/.
-	Anchor string
-	// Label is the boot LaunchDaemon's label.
-	Label string
-	// SudoersName is the drop-in's file name under /etc/sudoers.d.
+	Root        string
+	SlotPrefix  string
+	SlotCount   int
+	Group       string
+	FirstID     int
+	Operator    string
+	Anchor      string
+	Label       string
 	SudoersName string
-	// PortBase is the first reserved port; bin/ports.conf gives slot n in
-	// sorted order the portsPerSlot ports from PortBase+portsPerSlot*(n-1).
-	PortBase int
+	PortBase    int
 }
 
-// validate checks the spec. forInstall adds what only install and inspect
-// read: the operator and the port base. Removal reads neither, since
-// bin/ports.conf goes with the tree, so a host whose ephemeral range has
-// moved can still remove an install.
 func (s InstallSpec) validate(forInstall bool) error {
 	if !filepath.IsAbs(s.Root) || filepath.Clean(s.Root) != s.Root || s.Root == "/" ||
 		!rootPattern.MatchString(s.Root) {
@@ -136,7 +96,6 @@ func (s InstallSpec) validate(forInstall bool) error {
 	return nil
 }
 
-// Slots lists the slot account names in id order.
 func (s InstallSpec) Slots() []string {
 	slots := make([]string, s.SlotCount)
 	for i := range slots {
@@ -145,8 +104,6 @@ func (s InstallSpec) Slots() []string {
 	return slots
 }
 
-// Config returns the macverify.Config fields this install determines:
-// ExecutorRoot, Slots (sorted), PacketFilterRules, and PortBase.
 func (s InstallSpec) Config() Config {
 	slots := s.Slots()
 	slices.Sort(slots)
@@ -168,10 +125,6 @@ func (s InstallSpec) homePath(slot string) string {
 	return s.path("homes", slot)
 }
 
-// rootEntries are the names install creates directly under the root, in
-// removal order. The caches go first: the operator can make them fail to
-// delete (an immutable file), and the helper in bin is what lets a rerun
-// removal recognize the root as install's.
 var rootEntries = []string{swiftCacheDirName, goCacheDirName, "bin", "jobs", "homes", "template", "pf"}
 
 func (s InstallSpec) treeDirs() []string {
@@ -181,9 +134,6 @@ func (s InstallSpec) treeDirs() []string {
 	}
 }
 
-// treeEntries names what each tree directory may hold. Install refuses a
-// directory holding anything else, so it never adopts an existing tree (a
-// mistyped -root such as /usr/local) that removal would later delete.
 func (s InstallSpec) treeEntries(dir string) []string {
 	switch dir {
 	case s.Root:
@@ -204,34 +154,26 @@ func (s InstallSpec) bootPlist() []byte {
 	return renderBootPlist(s.Label, s.anchorPath(), s.anchorFilePath())
 }
 
-// isSlotShaped is the adoption rule: an account install may adopt, repair,
-// or delete as a slot.
 func (s InstallSpec) isSlotShaped(a Account) bool {
 	return a.UID > 0 && a.PrimaryGID == s.FirstID && a.Home == s.homePath(a.Name)
 }
 
-// State is what check found for one piece.
 type State string
 
 const (
 	StatePresent       State = "present"
 	StateMissing       State = "missing"
 	StateMisconfigured State = "misconfigured"
-	// StateForeign is a name, id, or path held by something install did not
-	// create. Install refuses while any piece is foreign.
-	StateForeign State = "foreign"
-	// StateUnread is a piece this process lacks the rights to read.
-	StateUnread State = "unread"
+	StateForeign       State = "foreign"
+	StateUnread        State = "unread"
 )
 
-// Finding is one piece's state, with the reason when it is not present.
 type Finding struct {
 	Piece  string
 	State  State
 	Detail string
 }
 
-// Healthy reports whether the piece needs no repair.
 func (f Finding) Healthy() bool { return f.State == StatePresent || f.State == StateUnread }
 
 type piece struct {
@@ -247,9 +189,6 @@ type installer struct {
 
 func (in installer) pieces() []piece {
 	s := in.spec
-	// The tree, helper, and slot list come before the accounts, so an
-	// install that stops partway leaves a slots.conf naming every account it
-	// may have created, and removal can find them.
 	ps := []piece{in.ancestorsPiece()}
 	for _, dir := range s.treeDirs() {
 		ps = append(ps, in.dirPiece(dir))
@@ -279,9 +218,6 @@ func (in installer) pieces() []piece {
 	return ps
 }
 
-// ancestorsPiece holds every directory above the root to the helper's
-// standard: root-owned and not group- or world-writable. Install creates a
-// missing ancestor but never changes an existing one.
 func (in installer) ancestorsPiece() piece {
 	var ancestors []string
 	for dir := filepath.Dir(in.spec.Root); ; dir = filepath.Dir(dir) {
@@ -431,18 +367,12 @@ func (in installer) accountPiece(slot string, uid int) piece {
 	}
 }
 
-// isIncomplete reports a record that dscl stopped writing partway: each of
-// its uid, primary gid, and home is unset or install's, and one is unset. A
-// real account has all three, so this adopts only what install began.
 func isIncomplete(a, want Account) bool {
 	uid, gid, home := a.UID == unsetID, a.PrimaryGID == unsetID, a.Home == ""
 	return (uid || a.UID == want.UID) && (gid || a.PrimaryGID == want.PrimaryGID) &&
 		(home || a.Home == want.Home) && (uid || gid || home)
 }
 
-// dirPiece holds a tree directory root-owned at 0755 holding only what
-// install puts there. A directory some other user owns is foreign: install
-// takes over no one's directory.
 func (in installer) dirPiece(dir string) piece {
 	p := in.ownedDirPiece("directory "+dir, dir, 0, 0o755, true)
 	inspect := p.inspect
@@ -473,8 +403,6 @@ func (in installer) dirPiece(dir string) piece {
 	return p
 }
 
-// isTempEntry matches the temporary file an interrupted WriteFile leaves
-// beside one of the allowed names.
 func isTempEntry(entry string, allowed []string) bool {
 	for _, name := range allowed {
 		if strings.HasPrefix(entry, "."+name+".tmp-") {
@@ -484,12 +412,6 @@ func isTempEntry(entry string, allowed []string) bool {
 	return false
 }
 
-// operatorCachePiece holds a cache directory under the root (swift-cache or
-// go-cache) to what populate fills as the operator and slot-run reads from:
-// a directory the operator owns at 0755. The caches are the tree directories
-// root does not own. A root-owned one, as an interrupted Mkdir leaves, is
-// install's to repair; one another user owns is foreign, so install never
-// hands that user's entries to the operator.
 func (in installer) operatorCachePiece(name, dirName string) piece {
 	s := in.spec
 	dir := s.path(dirName)
@@ -534,9 +456,6 @@ func (in installer) operatorCachePiece(name, dirName string) piece {
 	}
 }
 
-// homePiece holds a slot's home to what slot-run's reset leaves: the slot's,
-// at 0700. Its group is whatever the template copy gave it, so only the owner
-// and mode are checked; its contents are reset before every job.
 func (in installer) homePiece(slot string, uid int) piece {
 	return in.ownedDirPiece("home "+slot, in.spec.homePath(slot), uid, 0o700, false)
 }
@@ -571,9 +490,6 @@ func (in installer) ownedDirPiece(name, dir string, uid int, mode fs.FileMode, c
 	}
 }
 
-// filePiece holds a root-owned file to exact bytes and mode. owned, when
-// set, says whether differing content is install's to overwrite; without it,
-// any regular file at the path is.
 func (in installer) filePiece(name, path string, want []byte, mode fs.FileMode, owned func([]byte) bool) piece {
 	return piece{
 		name: name + " " + path,
@@ -590,7 +506,6 @@ func (in installer) filePiece(name, path string, want []byte, mode fs.FileMode, 
 		},
 		repair: func() error {
 			if path == in.spec.plistPath() {
-				// A loaded job keeps its old definition until booted out.
 				if err := in.bootout(); err != nil {
 					return err
 				}
@@ -604,7 +519,6 @@ func (in installer) bootPlistOwned(content []byte) bool {
 	return bootPlistShaped(content, in.spec.Label)
 }
 
-// inspectFile reads a root-owned regular file and judges its content.
 func (in installer) inspectFile(path string, mode fs.FileMode, judge func([]byte) (State, string)) (State, string, error) {
 	info, err := in.host.Stat(path)
 	if err != nil {
@@ -688,19 +602,11 @@ func (in installer) servicePiece() piece {
 	}
 }
 
-// bootJobTimeout bounds the wait for the boot job's first run; its one
-// pfctl call takes well under a second.
 const (
 	bootJobTimeout = 30 * time.Second
 	bootJobPoll    = 100 * time.Millisecond
 )
 
-// awaitBootJob waits for the job bootstrapping just started to finish its
-// first run. RunAtLoad runs its pfctl -f on the anchor, and a second load
-// while that one is in flight fails with "Resource busy" (#3009), so the
-// anchor piece, which comes next, must see the job's result rather than
-// load the anchor itself. A run that exits nonzero fails install: the job
-// is what loads the rules at every boot.
 func (in installer) awaitBootJob() error {
 	deadline := time.Now().Add(bootJobTimeout)
 	for {
@@ -722,9 +628,6 @@ func (in installer) awaitBootJob() error {
 	}
 }
 
-// anchorRulesPiece compares the loaded anchor with the slot set. pfctl prints
-// a rule's user by uid, so each slot must have one in and one out rule naming
-// its uid or its name, and nothing else may be loaded there.
 func (in installer) anchorRulesPiece() piece {
 	s := in.spec
 	return piece{
@@ -772,10 +675,6 @@ func (in installer) anchorRulesPiece() piece {
 	}
 }
 
-// anchorRuleKey reads a rule as pfctl prints PacketFilterRules' shape,
-// "block drop <dir> quick on ! lo0 all user = <who>". The shape before the
-// loopback exemption, "block drop <dir> quick all user = <who>", is not
-// read: Inspect reports it as stale (anchorRuleStale).
 func anchorRuleKey(rule string) (dir, who string, ok bool) {
 	fields := strings.Fields(rule)
 	if len(fields) != 11 || fields[0] != "block" || fields[1] != "drop" || fields[3] != "quick" ||
@@ -786,8 +685,6 @@ func anchorRuleKey(rule string) (dir, who string, ok bool) {
 	return fields[2], fields[10], true
 }
 
-// anchorRuleStale reports whether rule has the shape install loaded before
-// the loopback exemption (#3155), which drops a job's loopback traffic.
 func anchorRuleStale(rule string) bool {
 	fields := strings.Fields(rule)
 	return len(fields) == 8 && fields[0] == "block" && fields[1] == "drop" && fields[3] == "quick" &&
@@ -823,9 +720,6 @@ func inspectPieces(pieces []piece) ([]Finding, error) {
 	return findings, nil
 }
 
-// Inspect reports every piece of the install as present, missing,
-// misconfigured, foreign, or unread. Without root it cannot read pf or the
-// sudoers drop-in, and says so.
 func Inspect(spec InstallSpec, host Host) ([]Finding, error) {
 	if err := spec.validate(true); err != nil {
 		return nil, err
@@ -833,14 +727,6 @@ func Inspect(spec InstallSpec, host Host) ([]Finding, error) {
 	return inspectPieces(installer{spec: spec, host: host}.pieces())
 }
 
-// Install creates or completes the executor's host state and returns the
-// findings it verified afterwards. It refuses, changing nothing, unless it
-// runs as root for a known operator other than root, and while any piece is
-// foreign: a name or id held by something install did not create, or an
-// ancestor of the root that is not root-owned or is writable by group or
-// others. It repairs only what it owns: missing pieces, modes and owners in
-// the root tree, files whose bytes differ, and the attributes of an account
-// the adoption rule marks as a slot.
 func Install(spec InstallSpec, host Host) ([]Finding, error) {
 	if err := spec.validate(true); err != nil {
 		return nil, err
@@ -869,10 +755,6 @@ func Install(spec InstallSpec, host Host) ([]Finding, error) {
 	if len(foreign) > 0 {
 		return findings, fmt.Errorf("%w: %s", ErrInstallRefused, strings.Join(foreign, "; "))
 	}
-	// Each piece is inspected again just before its repair, since an earlier
-	// repair can satisfy it: bootstrapping the job loads the anchor, and the
-	// boot job's repair waits for that load so the anchor piece finds the
-	// rules instead of racing the job with a load of its own.
 	for _, p := range pieces {
 		state, _, err := p.inspect()
 		if err != nil {
@@ -899,19 +781,11 @@ func Install(spec InstallSpec, host Host) ([]Finding, error) {
 	return findings, nil
 }
 
-// RemoveReport lists what removal deleted and what it left, with why.
 type RemoveReport struct {
 	Removed []string
 	Left    []string
 }
 
-// Remove deletes what install created and nothing else: the sudoers drop-in
-// and boot LaunchDaemon only when their bytes are exactly install's, each
-// account listed in the root's slots.conf that the adoption rule marks as a
-// slot, the group once nothing names it, and the executor root, Swift cache
-// included, only when it holds a slot-run helper. Anything else is reported in Left. An absent
-// install is a no-op. The sudoers rule goes first, so the daemon starts no
-// job while removal runs.
 func Remove(spec InstallSpec, host Host) (RemoveReport, error) {
 	var r RemoveReport
 	if err := spec.validate(false); err != nil {
@@ -952,9 +826,6 @@ func Remove(spec InstallSpec, host Host) (RemoveReport, error) {
 		}
 	}
 
-	// The root is deleted only when it is a root-owned directory below
-	// ancestors install would accept, so no one but root can swap a path
-	// under the deletion.
 	ancestors, _, err := in.ancestorsPiece().inspect()
 	if err != nil {
 		return r, err
@@ -969,21 +840,16 @@ func Remove(spec InstallSpec, host Host) (RemoveReport, error) {
 	}
 	rootOwned := ancestors == StatePresent && rootInfo.Kind == FileDir && rootInfo.UID == 0 && helperShaped(helper)
 
-	// Slots stop before the anchor is flushed, so no slot process outlives
-	// the pf layer.
 	confTrusted, deleted, err := in.removeSlots(&r, left)
 	if err != nil {
 		return r, err
 	}
-	// Once a slot account is gone its uid can be reused, so its rules go too.
 	if plistOwned || rootOwned || deleted > 0 {
 		if err := host.FlushAnchor(spec.anchorPath()); err != nil {
 			return r, fmt.Errorf("flush anchor %s: %w", spec.anchorPath(), err)
 		}
 		r.Removed = append(r.Removed, "rules in anchor "+spec.anchorPath())
 	}
-	// The group goes only with evidence of an install, so remove never
-	// deletes some other group that merely has the name and id it was given.
 	if confTrusted || rootOwned {
 		if err := in.removeGroup(&r, left); err != nil {
 			return r, err
@@ -1001,8 +867,6 @@ func Remove(spec InstallSpec, host Host) (RemoveReport, error) {
 	return r, nil
 }
 
-// removeRoot deletes the entries install names under the root, then the root
-// and /Library/Freeside only if that leaves each empty.
 func (in installer) removeRoot(r *RemoveReport, left func(string, ...any)) error {
 	s := in.spec
 	for _, entry := range rootEntries {
@@ -1037,8 +901,6 @@ func (in installer) removeRoot(r *RemoveReport, left func(string, ...any)) error
 	return nil
 }
 
-// readIfRegular returns a regular file's bytes. present reports whether
-// anything is at path, so a directory there reads as present with no bytes.
 func (in installer) readIfRegular(path string) (content []byte, present bool, err error) {
 	info, err := in.host.Stat(path)
 	if err != nil || info.Kind == FileMissing {
@@ -1059,10 +921,6 @@ func (in installer) removePath(r *RemoveReport, path string) error {
 	return nil
 }
 
-// removeSlots deletes each account slots.conf lists that is shaped as a slot,
-// after killing its processes and, acting as the slot, clearing the flags it
-// may have set on files it wrote, so the root tree can be deleted. trusted
-// reports whether it read a root-owned slots.conf.
 func (in installer) removeSlots(r *RemoveReport, left func(string, ...any)) (trusted bool, deleted int, err error) {
 	s := in.spec
 	info, err := in.host.Stat(s.slotsConfPath())

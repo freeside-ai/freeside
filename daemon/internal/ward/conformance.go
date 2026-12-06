@@ -10,32 +10,6 @@ import (
 
 const fixedContainerPathEnv = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-// validateAgentSpec verifies the generated writer spec against checks 1 and
-// 2. It runs on the spec the gate itself built: the gate re-verifies its own
-// construction instead of trusting it, so a future spec-builder change that
-// violates the contract fails here, not in review.
-//
-// Check 1 (credential_separation): the workspace is its own named volume,
-// mounted read-write at exactly the configured target; the vendor-instruction
-// overlay is a second distinct volume, read-only at the native user
-// instruction directory; every credential is a different named volume,
-// read-only, at its own absolute target outside both. The one exception is
-// writableCredentialTarget: when non-empty,
-// exactly one credential mount sits at that target and is read-write — the
-// leased auth-store mount (§5.4), granted only after HandoffSpec.validate
-// tied it to an AuthStoreLease claim. Both directions are enforced: a
-// read-only mount at the leased target would silently deliver a writer that
-// cannot refresh its store, and a writable mount anywhere else is the
-// original violation. The spec vocabulary cannot place a credential in the
-// root filesystem image; a mount that tries (target "/", or a path under
-// the workspace) is rejected here.
-//
-// Check 2 (control_plane_isolation): no host bind of any kind, so no host
-// CLI, runtime socket, daemon state, SSH agent, home directory, or registry
-// credential can reach the VM; ContainerSpec cannot express SSH forwarding
-// or published sockets at all. Environment content is not scanned: a
-// credential smuggled into Env is not mechanically detectable, and §5.4
-// scanning of the export is the honest downstream control.
 func validateAgentSpec(
 	cfg Config,
 	spec ContainerSpec,
@@ -47,9 +21,6 @@ func validateAgentSpec(
 	hasInputs bool,
 ) error {
 	workspaceVolume := names.Workspace
-	// A bare-key env entry makes the CLI inherit the host's value, pulling a
-	// host credential into the writer VM (check 2); every entry must set an
-	// explicit value.
 	for _, e := range spec.Env {
 		if envInherits(e) {
 			return failf(CheckControlPlaneIsolation,
@@ -108,9 +79,6 @@ func validateAgentSpec(
 		if m.Type == MountBind {
 			return failf(CheckControlPlaneIsolation, "agent spec carries a host bind")
 		}
-		// A comma or control character in a mount field would let the CLI
-		// parse an injected mount option, realizing a topology this
-		// spec-level check did not approve before the runtime re-inspection.
 		if !cliSafe(m.Source) {
 			return failf(CheckCredentialSeparation, "agent mount source carries a CLI delimiter")
 		}
@@ -185,7 +153,6 @@ func validateAgentSpec(
 			}
 		}
 
-		// Every other mount is a credential mount.
 		if strings.HasPrefix(m.Target, cfg.WorkspaceTarget+"/") {
 			return failf(CheckCredentialSeparation, "credential mount is inside the workspace")
 		}
@@ -231,10 +198,6 @@ func validateAgentSpec(
 	return nil
 }
 
-// verifyAgentAllowlist re-runs checks 1 and 2 against the runtime-realized
-// writer before it receives credentials or executes. The generated spec is
-// necessary intent evidence, but only inspect proves the VM topology the
-// runtime will actually start.
 func verifyAgentAllowlist(rep InspectReport, spec ContainerSpec) error {
 	if rep.ID != spec.Name {
 		return failf(CheckControlPlaneIsolation, "agent inspection identified the wrong container")
@@ -276,8 +239,6 @@ func verifyAgentAllowlist(rep InspectReport, spec ContainerSpec) error {
 	return nil
 }
 
-// realizedSize reports whether inspect observed exactly the declared size, so
-// an agent never runs under a runtime default the spec did not ask for.
 func realizedSize(rep InspectReport, size ContainerSize) bool {
 	return rep.ResourcesObserved &&
 		rep.CPUs == size.CPUs &&
@@ -313,13 +274,6 @@ func environmentByKey(entries []string) (map[string]string, bool) {
 	return result, true
 }
 
-// sameImage reports whether an observed runtime image reference names the same
-// digest-pinned image as the expected (spec) reference. Trust binds to the
-// @sha256 digest; the name is compared tag-normalized as defense in depth. It
-// fails closed unless both references carry a digest, so a tagless observed
-// reference (no pin) never matches. The expected reference is guaranteed
-// digest-pinned upstream (HandoffSpec/Config validation), but parsing it here
-// too keeps the comparison self-contained and symmetric.
 func sameImage(expected, observed string) bool {
 	expName, expDigest, expOK := splitImageRef(expected)
 	obsName, obsDigest, obsOK := splitImageRef(observed)
@@ -343,14 +297,6 @@ func sameMounts(got, want []Mount) bool {
 	return true
 }
 
-// verifyExporterAllowlist is check 4: the exporter's runtime-observed
-// configuration, inspected before it ever executes, must match the generated
-// allowlist exactly — one persistent mount (the expected workspace volume,
-// read-only, at the expected target), no credential volume, no host bind, no
-// SSH forwarding, no environment beyond the image PATH, and no published
-// socket, port, or network attachment. It verifies the runtime's report, not
-// the gate's own spec:
-// what the VM would actually get, not what was asked for.
 func verifyExporterAllowlist(cfg Config, rep InspectReport, exporterID, workspaceVolume string) error {
 	if rep.ID != exporterID {
 		return failf(CheckExporterAllowlist, "exporter inspection identified the wrong container")
@@ -367,10 +313,6 @@ func verifyExporterAllowlist(cfg Config, rep InspectReport, exporterID, workspac
 	if rep.WorkingDirectory != "/" {
 		return failf(CheckExporterAllowlist, "exporter working directory is not the fixed image root")
 	}
-	// Inspect-before-execution: the report must describe a container that has
-	// not run. On the reference runtime a created-not-started container is
-	// stopped; any other observed state means the trusted payload may already
-	// have executed before the gate approved its configuration.
 	if rep.State != StateStopped {
 		return failf(CheckExporterAllowlist, "exporter was not observed stopped before execution")
 	}
@@ -411,20 +353,6 @@ func verifyExporterAllowlist(cfg Config, rep InspectReport, exporterID, workspac
 	return nil
 }
 
-// verifySeedRoleAllowlist approves one seeding-role container (the seeder or
-// the observer) from its runtime-observed configuration, before it executes.
-//
-// It is deliberately a separate function rather than a generalization of
-// verifyExporterAllowlist. That verifier is check 4's frozen contract surface,
-// proven on the reference runtime and pinned by a golden; refactoring it into a
-// shared body would put regression risk on it to save duplication that costs
-// nothing. The two are expected to read almost identically, and any divergence
-// between them should be a deliberate, reviewed one.
-//
-// The single difference from the exporter's rules is the workspace mount's
-// access: the seeder holds it read-write to place the checkout, the observer
-// read-only to attest it. Everything else is the same allowlist, because these
-// containers run in the same credential-free, network-free position.
 func verifySeedRoleAllowlist(
 	rep InspectReport,
 	spec ContainerSpec,
@@ -432,8 +360,6 @@ func verifySeedRoleAllowlist(
 	c Check,
 ) error {
 	if len(spec.Mounts) != 1 {
-		// The gate generates these specs, so a caller cannot reach this. It is
-		// asserted rather than assumed so the mount indexing below is total.
 		return failf(c, "seeding container spec does not carry exactly one mount")
 	}
 	if rep.ID != spec.Name {
@@ -451,9 +377,6 @@ func verifySeedRoleAllowlist(
 	if rep.WorkingDirectory != "/" {
 		return failf(c, "seeding container working directory is not the fixed image root")
 	}
-	// Inspect-before-execution, as for the agent and exporter: a container
-	// observed in any other state may already have run before the gate approved
-	// what it would run as.
 	if rep.State != StateStopped {
 		return failf(c, "seeding container was not observed stopped before execution")
 	}
@@ -494,20 +417,8 @@ func verifySeedRoleAllowlist(
 	return nil
 }
 
-// verifyCredentialObserverAllowlist approves one credential-store observer
-// from its runtime-observed configuration, before it executes.
-//
-// Deliberately separate from verifySeedRoleAllowlist for the same reason that
-// is separate from verifyExporterAllowlist: each is a frozen contract
-// surface, and divergence between them should be a deliberate, reviewed one.
-// The differences here: the single mount is the leased credential volume at
-// its declared target rather than the workspace, always read-only (this
-// container attests the store; only the writer, under the lease, may mutate
-// it).
 func verifyCredentialObserverAllowlist(rep InspectReport, spec ContainerSpec) error {
 	if len(spec.Mounts) != 1 {
-		// The gate generates these specs, so a caller cannot reach this. It is
-		// asserted rather than assumed so the mount indexing below is total.
 		return failf(CheckAuthStoreMutationLease, "credential observer spec does not carry exactly one mount")
 	}
 	if rep.ID != spec.Name {
@@ -525,8 +436,6 @@ func verifyCredentialObserverAllowlist(rep InspectReport, spec ContainerSpec) er
 	if rep.WorkingDirectory != "/" {
 		return failf(CheckAuthStoreMutationLease, "credential observer working directory is not the fixed image root")
 	}
-	// Inspect-before-execution, as for every other role: a container observed
-	// in any other state may already have run before the gate approved it.
 	if rep.State != StateStopped {
 		return failf(CheckAuthStoreMutationLease, "credential observer was not observed stopped before execution")
 	}
@@ -567,26 +476,12 @@ func verifyCredentialObserverAllowlist(rep InspectReport, spec ContainerSpec) er
 	return nil
 }
 
-// credProof is a parsed credential observer proof. The token fields are set
-// only by an integrity proof.
 type credProof struct {
-	// tree is the hex SHA-256 over the volume's complete tree.
-	tree string
-	// tokenDigest is the hex SHA-256 of the token file's bytes, empty when
-	// the volume holds no regular token file.
-	tokenDigest string
-	// tokenLengthOK reports the token file is at least MinSetupTokenBytes
-	// long. It is false when the file is absent.
+	tree          string
+	tokenDigest   string
 	tokenLengthOK bool
 }
 
-// verifyCredProof reads the credential observer's proof file and returns the
-// observed tree digest. Held to verifyBaseProof's line: the proof comes out
-// of an archive nothing has scanned, so it is parsed strictly and never
-// echoed — every required key exactly once, no unknown key, the nonce must be
-// this invocation's unpredictable token (that is what makes the proof this
-// run's, not a file the image shipped or an earlier run left), and the digest
-// must be shaped like one before anything compares it.
 func verifyCredProof(
 	data []byte,
 	nonce string,
@@ -596,10 +491,6 @@ func verifyCredProof(
 	return proof.tree, err
 }
 
-// parseCredProof is verifyCredProof's parser. With integrity set it also
-// requires the two token keys credIntegrityObserverScript appends, under the
-// same exactly-once, known-value discipline; without it both stay unknown
-// keys, so the handoff gate's proof contract does not widen.
 func parseCredProof(
 	data []byte,
 	nonce string,
@@ -635,8 +526,6 @@ func parseCredProof(
 		switch key {
 		case credProofNonceKey:
 			if value != nonce {
-				// Categorical: naming the mismatch would confirm a guessed
-				// token to whoever produced the file.
 				return fail("credential proof reports an unexpected value for a required key")
 			}
 		case credProofTreeKey:
@@ -685,60 +574,23 @@ func parseCredProof(
 			return fail("credential proof omits a required key")
 		}
 	}
-	// The script sets both token keys in one branch, so a proof that reports
-	// a digest without a length, or a length without a digest, is not its
-	// output.
 	if integrity && (proof.tokenDigest == "") != lengthAbsent {
 		return fail("credential proof reports contradictory token facts")
 	}
 	return proof, nil
 }
 
-// verifyBaseProof reads the observer's proof file and returns the base the
-// workspace was observed to hold.
-//
-// It is modeled on verifyProof and holds the same line: the proof comes out of
-// an archive nothing has scanned, so its content is parsed strictly and never
-// echoed. Every required key must appear exactly once, no unknown key is
-// tolerated, the fixed-value keys must carry their fixed values, and the SHA
-// must be a full lowercase commit. A proof that omits a key is rejected rather
-// than defaulted, so a truncated write cannot pass as a partial observation.
-//
-// The nonce must equal this invocation's unpredictable ownership token. That is
-// what makes the proof this run's rather than a file the image shipped with or
-// an earlier run left behind.
-//
-// extra carries additional required key/value pairs a caller's extended
-// observer script emits (the Codex review workspace probe); they are held to
-// the same exactly-once, exact-value discipline as the base keys. A nil map
-// keeps the base contract, under which any extra key is unknown and rejected.
 func verifyBaseProof(data []byte, nonce, treeDigest string, extra map[string]string) (string, error) {
 	fixed := map[string]string{
-		baseProofNonceKey:    nonce,
-		baseProofGitDirKey:   "present",
-		baseProofDetachedKey: "yes",
-		// The observer hashes raw worktree bytes without clean filters and
-		// compares those blob IDs and executable modes directly with HEAD. A
-		// legitimate empty commit is clean; an unmaterialized non-empty
-		// checkout is dirty.
-		baseProofWorktreeKey: "clean",
-		// Replacement refs and legacy grafts change the object graph Git shows
-		// the writer. The observer disables them while proving HEAD and also
-		// requires that the copied repository carries none.
+		baseProofNonceKey:        nonce,
+		baseProofGitDirKey:       "present",
+		baseProofDetachedKey:     "yes",
+		baseProofWorktreeKey:     "clean",
 		baseProofReplacementsKey: "absent",
-		// The host refuses symlinks and every other non-regular kind in the
-		// source; this is that refusal observed on the volume, so a source
-		// mutated between the walk and the copy cannot slip one past both.
-		baseProofIrregularKey: "absent",
-		// The tree the host verified, recomputed by the observer over the
-		// volume. HEAD is a pointer and proves nothing about content; this is
-		// what makes the attestation cover what the writer will actually see.
-		baseProofTreeKey: treeDigest,
+		baseProofIrregularKey:    "absent",
+		baseProofTreeKey:         treeDigest,
 	}
 	for key, value := range extra {
-		// A collision would silently replace a base authentication
-		// expectation (the nonce, the tree digest); no honest caller extends
-		// the proof with a key the base contract already owns.
 		if _, exists := fixed[key]; exists || key == baseProofSHAKey {
 			return "", failf(CheckObservedBaseIdentity, "base proof extra expectation collides with a base key")
 		}
@@ -772,9 +624,6 @@ func verifyBaseProof(data []byte, nonce, treeDigest string, extra map[string]str
 			return "", failf(CheckObservedBaseIdentity, "base proof carries an unknown key")
 		}
 		if value != want {
-			// Deliberately categorical, including for the nonce: naming which
-			// key mismatched would confirm a guessed token to whoever produced
-			// the file.
 			return "", failf(CheckObservedBaseIdentity, "base proof reports an unexpected value for a required key")
 		}
 	}
@@ -797,30 +646,13 @@ func verifyBaseProof(data []byte, nonce, treeDigest string, extra map[string]str
 	return observed, nil
 }
 
-// requiredProof is check 5's contract with the conformance probe
-// (probeInExporterVerification): the probe runs inside the exporter image and
-// its observations land as exactly these key=value lines in the proof file.
-// Check 5 is attested by that dedicated probe, not the per-handoff exporter,
-// which now runs only the trusted helper. These expected markers are trusted,
-// but observed proof content comes from the unscanned archive and is never
-// echoed in failure reasons.
 var requiredProof = map[string]string{
-	// /proc/mounts reports the workspace mounted read-only.
 	"workspace_mounted": "ro",
-	// A write probe into the workspace failed.
-	"workspace_write": "blocked",
-	// The expected credential path does not exist in the exporter.
-	"credentials": "absent",
-	// No host home directory is visible in the exporter.
-	"host_home": "absent",
+	"workspace_write":   "blocked",
+	"credentials":       "absent",
+	"host_home":         "absent",
 }
 
-// verifyProof is check 5: the proof file collected from the probe's exported
-// rootfs must contain exactly the required observations — every required key,
-// the required value, no duplicates, no unknown keys, nothing else. Any
-// deviation, including a missing or empty file, is a conformance failure; the
-// probe's exit status is not consulted because a stopped container exports
-// regardless of how its command exited.
 func verifyProof(data []byte) error {
 	seen := make(map[string]bool, len(requiredProof))
 	sc := bufio.NewScanner(bytes.NewReader(data))

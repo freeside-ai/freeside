@@ -23,41 +23,23 @@ import (
 const (
 	archiveName = "cache.tar"
 	recordName  = "record.json"
-	// finderName is the one file macOS writes into a directory it shows. It
-	// goes with its cache, or a cache someone looked at would stay for good.
-	finderName = ".DS_Store"
+	finderName  = ".DS_Store"
 
-	// stagingPrefix and removingPrefix start the names the store gives a
-	// cache being written and one being removed. Neither is a cache's name,
-	// so neither is ever listed, and Open removes what a stopped daemon left
-	// under either.
 	stagingPrefix  = ".staging-"
 	removingPrefix = ".removing-"
 )
 
-// Retain is how many caches the store keeps for one repository. A
-// verification's base is often older than the newest tip, and a cache newer
-// than the base can't serve it, so more than one is worth its disk.
 const Retain = 4
 
 var cacheName = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// Store is the daemon's build caches, one directory each under dir. One
-// process owns dir: the daemon that holds its state directory's lock.
 type Store struct {
 	dir    string
 	logger *slog.Logger
 	max    limits
-	// mu serializes the writers of dir's entries, Put and Prune. A reader
-	// takes no lock: a cache appears whole, by rename, and one removed while
-	// it is being unpacked stays readable through the open file.
-	mu sync.Mutex
+	mu     sync.Mutex
 }
 
-// Open makes dir ready to hold caches. It creates it (mode 0700) when
-// missing, refuses one that is a symlink or no directory, and removes what
-// a stopped daemon left half written or half removed. A leftover it can't
-// remove is logged and costs only disk.
 func Open(dir string, logger *slog.Logger) (*Store, error) {
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
 		return nil, fmt.Errorf("build cache directory %q is not absolute and clean", dir)
@@ -89,8 +71,6 @@ func Open(dir string, logger *slog.Logger) (*Store, error) {
 	return s, nil
 }
 
-// Put seals the cache directories under workDir, which a room wrote and
-// nothing writes any longer, and stores them bound to binding.
 func (s *Store) Put(ctx context.Context, workDir string, binding Binding, builtAt time.Time) (Record, error) {
 	if err := binding.validate(); err != nil {
 		return Record{}, err
@@ -126,8 +106,6 @@ func (s *Store) put(
 	}
 	written, err := writeArchive(ctx, workDir, archive, s.max)
 	if err == nil {
-		// Synced before the rename, here and below, so a host that loses
-		// power leaves a whole cache or a staging directory Open removes.
 		err = archive.Sync()
 	}
 	if err := errors.Join(err, archive.Close()); err != nil {
@@ -153,17 +131,12 @@ func (s *Store) put(
 		return Record{}, err
 	}
 	record.Digest = digest
-	// A rename onto a cache already stored under this digest fails, which
-	// leaves that one in place.
 	if err := root.Rename(staging, contentaddr.Hex(string(digest))); err != nil {
 		return Record{}, err
 	}
 	return record, nil
 }
 
-// List returns the repository's stored caches, newest first. A directory
-// whose record is unreadable or isn't the one its name addresses is logged
-// and left out.
 func (s *Store) List(repositoryID int64) ([]Record, error) {
 	root, err := openRealDir(s.dir)
 	if err != nil {
@@ -196,10 +169,6 @@ func (s *Store) list(root *os.Root, repositoryID int64) ([]Record, error) {
 	return records, nil
 }
 
-// Unpack writes a private copy of the cache to dst, which must not exist,
-// for one command to own. It returns only once everything the stored
-// archive holds has matched record; on any error dst is gone. No test
-// result in the copy is ever reused.
 func (s *Store) Unpack(ctx context.Context, record Record, dst string) (err error) {
 	if err := record.validate(); err != nil {
 		return err
@@ -236,7 +205,6 @@ func (s *Store) Unpack(ctx context.Context, record Record, dst string) (err erro
 	return nil
 }
 
-// Prune removes all but the repository's newest keep caches.
 func (s *Store) Prune(repositoryID int64, keep int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -255,13 +223,10 @@ func (s *Store) Prune(repositoryID int64, keep int) error {
 			continue
 		}
 		name := contentaddr.Hex(string(record.Digest))
-		// A directory that will stay whole stays listed, so it still counts.
 		if _, err := cacheFiles(root, name); err != nil {
 			failed = errors.Join(failed, err)
 			continue
 		}
-		// The rename ends the cache in one step, so no reader ever sees one
-		// with a file missing.
 		if err := root.Rename(name, removingPrefix+name); err != nil {
 			failed = errors.Join(failed, err)
 			continue
@@ -274,9 +239,6 @@ func (s *Store) Prune(repositoryID int64, keep int) error {
 	return nil
 }
 
-// removeCacheDir removes the two files a cache holds, with the one macOS adds
-// to a directory it shows, and then their directory, and nothing else: an entry that isn't a directory, or a
-// directory that holds anything more, stays whole and is an error.
 func removeCacheDir(root *os.Root, name string) error {
 	held, err := cacheFiles(root, name)
 	if err != nil {
@@ -290,8 +252,6 @@ func removeCacheDir(root *os.Root, name string) error {
 	return root.Remove(name)
 }
 
-// cacheFiles lists the directory name, refusing one that holds anything but
-// a cache's two files and macOS's.
 func cacheFiles(root *os.Root, name string) ([]string, error) {
 	listed, err := root.Lstat(name)
 	if err != nil {
@@ -336,8 +296,6 @@ func readRecord(root *os.Root, name string) (Record, error) {
 	return decodeRecord(body, domain.Digest(digest))
 }
 
-// openFile opens one file of the cache directory name, refusing a directory
-// or a file that is not a real one.
 func openFile(root *os.Root, name, file string) (*os.File, error) {
 	dir, err := root.Lstat(name)
 	if err != nil {

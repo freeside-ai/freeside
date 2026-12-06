@@ -14,20 +14,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
 )
 
-// ErrToolchainMismatch refuses a job when the host's Xcode or Swift differs
-// from the configuration's pin, so a toolchain change invalidates the
-// conformance pass instead of running under it.
 var ErrToolchainMismatch = errors.New("macverify: host toolchain differs from the configured pin")
 
-// Toolchain identifies an operator-installed Xcode and Swift by the tokens
-// app CI already keys its Swift build cache on (app/README.md).
 type Toolchain struct {
-	// XcodeBuild is the build number `xcodebuild -version` prints, such as
-	// 17F42.
 	XcodeBuild string
-	// Swift is the swiftlang- token `swift --version` prints, such as
-	// swiftlang-6.1.2.1.2.
-	Swift string
+	Swift      string
 }
 
 var (
@@ -49,11 +40,6 @@ func (t Toolchain) validate() error {
 
 func (t Toolchain) String() string { return "Xcode " + t.XcodeBuild + ", " + t.Swift }
 
-// HostToolchain reads the Xcode and Swift a recipe command on this host
-// would run. It runs both tools with the command PATH and without the
-// daemon's environment, so a DEVELOPER_DIR the daemon inherited cannot make
-// it read a toolchain the slot would not use; the slot and the daemon share
-// the host's one xcode-select choice.
 func HostToolchain(ctx context.Context) (Toolchain, error) {
 	xcode, err := runToolchainProbe(ctx, "xcodebuild", "-version")
 	if err != nil {
@@ -86,13 +72,8 @@ func runToolchainProbe(ctx context.Context, tool string, args ...string) (string
 	return out.String(), nil
 }
 
-// hostToolWaitDelay bounds the wait for a host tool's output pipes after it
-// exits, since xcrun and xcodebuild may leave a helper holding them.
 const hostToolWaitDelay = 10 * time.Second
 
-// toolEnv is the environment for the host tools macverify runs as the
-// daemon user: the command PATH and the user's own home and temporary
-// directory, nothing else inherited.
 func toolEnv() []string {
 	env := []string{"PATH=" + commandPath, "LC_ALL=C"}
 	for _, key := range []string{"HOME", "TMPDIR"} {

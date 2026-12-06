@@ -15,10 +15,6 @@ import (
 
 const registryBuildsVersion = 1
 
-// registryBuildRecord lists the Freeside database paths that have built on a
-// loopback registry port, bound to the registry container's owner label. It
-// lives beside the port's lease file as <port>.builds.json, and callers must
-// hold that lease while reading or writing it.
 type registryBuildRecord struct {
 	Version   int      `json:"version"`
 	Owner     string   `json:"owner"`
@@ -85,12 +81,6 @@ func writeRegistryBuildRecord(lockDir string, port int, record registryBuildReco
 	return nil
 }
 
-// recordRegistryBuild records databasePath against the loopback registry on
-// port while the caller holds the port's lease. A build that started the
-// registry writes a fresh record naming its owner label, replacing any stale
-// one. A build that reused a registry appends its database only when a record
-// already exists for that exact owner; a missing record or one naming another
-// owner is left untouched so legacy registries stay hand-cleared.
 func recordRegistryBuild(lockDir string, port int, owner, databasePath string, started bool) error {
 	if owner == "" {
 		return errors.New("record registry build: empty registry owner")
@@ -122,11 +112,6 @@ func recordRegistryBuild(lockDir string, port int, owner, databasePath string, s
 	return writeRegistryBuildRecord(lockDir, port, record)
 }
 
-// resolveDatabasePath resolves a builder's database path to a clean absolute
-// path with symlinks evaluated, so every instance that builds on one port
-// records the same canonical path retirement will later inspect. The file must
-// already exist as a regular file; a guessed canonical path for a missing file
-// could later read as gone during retirement.
 func resolveDatabasePath(path string) (string, error) {
 	if strings.TrimSpace(path) == "" {
 		return "", fmt.Errorf("database path is required: %w", ErrInvalidRequest)

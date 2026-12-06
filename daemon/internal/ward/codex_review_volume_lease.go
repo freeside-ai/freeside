@@ -7,10 +7,6 @@ import (
 	"sync"
 )
 
-// RuntimeCodexReviewVolumeLeaser serializes every review-volume attachment
-// through the same Runtime instance. Start holds the coordinator lock across
-// the runtime call, making the final read-only observations and the container
-// attachment one exclusive lifecycle window.
 type RuntimeCodexReviewVolumeLeaser struct {
 	mu        sync.Mutex
 	runtime   Runtime
@@ -154,10 +150,6 @@ func (l *RuntimeCodexReviewVolumeLeaser) reconstructTransferLocked(
 	return transfer, transfer.Container != "", nil
 }
 
-// distinctVolumes reports whether the leased set is well-formed: at least two
-// volumes, each nonempty and unique. The lease spans the workspace, the .agents
-// shadow, and the credential snapshot, plus the input volume when a review
-// delivers input files.
 func distinctVolumes(volumes []string) bool {
 	if len(volumes) < 2 {
 		return false

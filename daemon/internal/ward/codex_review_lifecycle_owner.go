@@ -47,30 +47,17 @@ func (c codexReviewLifecycleConfig) seedConfig() Config {
 	}
 }
 
-// CodexReviewLifecycle owns the runtime topology, durable reconstruction, and
-// in-process serialization for Codex reviews. Construct one shared instance
-// for every source and recovery path that can address the same run IDs.
 type CodexReviewLifecycle struct {
 	runtimeOps
 	cfg                       codexReviewLifecycleConfig
 	authorizeRuntimeResources RuntimeResourceAuthorizer
 
-	// provider supplies the vendor-varying launch decisions (review command,
-	// topology-version tag). It is unexported so external callers cannot set it;
-	// NewCodexReviewLifecycle defaults it to the Codex provider, and the
-	// same-package Claude runtime (#865) injects its own.
 	provider reviewProvider
 
-	// codexReviewMu guards per-run lifecycle gates. A rejected request must not
-	// recover a preparing intent while the in-process launch still creates and
-	// journals resources under that same durable owner.
 	codexReviewMu   sync.Mutex
 	codexReviewRuns map[string]chan struct{}
 }
 
-// NewCodexReviewLifecycle builds the Codex review runtime owner. Config is
-// defaulted, validated, and frozen independently of Backend. Review-specific
-// host auth dependencies arrive through CodexReviewConfig at launch.
 func NewCodexReviewLifecycle(
 	rt Runtime, cfg Config, authorizeRuntimeResources RuntimeResourceAuthorizer,
 ) (*CodexReviewLifecycle, error) {
@@ -101,9 +88,6 @@ func (l *CodexReviewLifecycle) valid() bool {
 	return l != nil && l.rt != nil && l.codexReviewRuns != nil
 }
 
-// reviewProvider returns the lifecycle's vendor seam, defaulting to Codex when
-// a direct struct construction (e.g. a focused test) left it unset.
-// NewCodexReviewLifecycle always populates it.
 func (l *CodexReviewLifecycle) reviewProvider() reviewProvider {
 	if l.provider != nil {
 		return l.provider
@@ -123,9 +107,6 @@ func (l *CodexReviewLifecycle) authorizeRuntime(
 	return l.authorizeRuntimeResources(ctx, resources)
 }
 
-// Running Codex workspaces never hold the handoff gate's auth-store lease.
-// Review launch holds its separate host-auth lease through container start,
-// then releases it before returning; teardown therefore receives no auth hooks.
 func (l *CodexReviewLifecycle) teardown(
 	ctx context.Context, names handoffNames, st *runState,
 ) error {

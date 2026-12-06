@@ -68,11 +68,6 @@ import (
 	"unsafe"
 )
 
-// execDisclaimed replaces this process with argv[0], started with disclaimed
-// responsibility: macOS charges the program's permissions to the program
-// itself and not to whatever this process was charged to. The pid, process
-// group, and open descriptors stay this process's. It returns only when it
-// fails.
 func execDisclaimed(argv, env []string) error {
 	cArgv, freeArgv := cStrings(argv)
 	defer freeArgv()
@@ -84,7 +79,6 @@ func execDisclaimed(argv, env []string) error {
 	return nil
 }
 
-// cStrings is list as a null-terminated C array.
 func cStrings(list []string) ([]*C.char, func()) {
 	array := make([]*C.char, 0, len(list)+1)
 	for _, s := range list {
@@ -98,6 +92,4 @@ func cStrings(list []string) ([]*C.char, func()) {
 	}
 }
 
-// responsiblePid is the process macOS charges pid's permissions to, and -1
-// when the system can't say.
 func responsiblePid(pid int) int { return int(C.cordon_responsible_pid(C.pid_t(pid))) }

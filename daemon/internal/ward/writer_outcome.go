@@ -10,9 +10,6 @@ import (
 	"strings"
 )
 
-// ErrWriterFailed marks a nonzero writer status read from a marker carrying
-// this run's nonce. The status is durable in the journal before this error is
-// returned.
 var ErrWriterFailed = errors.New("writer process failed")
 
 const maxWriterOutcomeProofBytes = 256
@@ -25,10 +22,6 @@ func (b *Backend) observeWriterOutcome(
 ) (int, error) {
 	spec := buildWriterOutcomeObserverSpec(b.cfg, hs, names, st.ownershipLabel)
 	var status int
-	// proofChecked marks that checkProof accepted the status, so only the
-	// delete and the absence proof can have failed since; those alone take
-	// writerObservationError's wrapping, as every earlier failure either
-	// precedes the status or already carries ErrWriterFailed.
 	proofChecked := false
 	err := b.runtimeOps.runHelperRole(ctx, helperRole{
 		spec: spec, label: "writer-outcome observer", claim: &st.writerObserver, owner: st.ownershipLabel,
@@ -47,8 +40,6 @@ func (b *Backend) observeWriterOutcome(
 			}
 			return nil, err
 		},
-		// The journal write stays ahead of the delete: the failure status is
-		// durable before the observer that read it is gone.
 		checkProof: func([]byte) error {
 			if status != 0 {
 				if b.cfg.Journal != nil {
@@ -125,16 +116,6 @@ func (b *Backend) readWriterOutcomeProof(
 	return status, nil
 }
 
-// verifyWriterOutcomeProof authenticates the marker's freshness and shape,
-// not its authorship. The writer shares a PID namespace with the launcher, so
-// the nonce is readable from the launcher's own cmdline and cannot stop the
-// writer composing a well-formed line. What stops it placing one is the
-// marker's directory: root-owned, writable by nobody else, and inside a
-// root-owned sticky evidence directory, so an unprivileged writer can neither
-// write into it, rename it, nor unlink it. A launcher may leave the directory
-// searchable while it is empty, and closes it to 0700 before it writes
-// anything there. Giving up the ownership, the write bits, or the sticky
-// parent removes the control, whatever this function proves about the bytes.
 func verifyWriterOutcomeProof(data []byte, nonce string) (int, error) {
 	if len(data) == 0 || data[len(data)-1] != '\n' ||
 		strings.Count(string(data), "\n") != 1 {
@@ -154,9 +135,6 @@ func verifyWriterOutcomeProof(data []byte, nonce string) (int, error) {
 	return status, nil
 }
 
-// writerFailure is a nonzero writer status. It matches ErrWriterFailed and
-// keeps the status, so the conformance suite can name the writer step that
-// status reports.
 type writerFailure struct {
 	status int
 }

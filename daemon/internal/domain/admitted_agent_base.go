@@ -11,28 +11,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 )
 
-// ErrAdmittedAgentBaseInvalid marks a malformed admitted agent base or
-// pointer.
 var ErrAdmittedAgentBaseInvalid = errors.New("admitted agent base is invalid")
 
-// AgentBaseSourceDir is the directory of the source repository whose tree
-// defines the Claude agent base: its Containerfile and the files it copies.
-// The upkeep job builds a base only from this directory at the source
-// repository's merged tip.
 const AgentBaseSourceDir = "images/agent-claude"
 
-// AdmittedAgentBase is one agent base the daemon built, probed, and admitted
-// (plan §5.7, Agent-base upkeep). It is write-once and content-addressed:
-// ID is the digest of every fact but AdmittedAt, so the same build of the
-// same source tree records once.
-//
-// The base is built from AgentBaseSourceDir at SourceCommit of the one
-// repository the agent_base instance setting names; SourceTreeSHA is that
-// directory's git tree, so a tip that changes nothing under it needs no
-// build. HarnessBuild is the harness build the probe read from the image,
-// in the form agentbaseline pins (for Claude, "claude-code <version>"), and
-// the record exists only because it equaled the daemon's own pin. ImageRef
-// is the published, digest-pinned base that project images build FROM.
 type AdmittedAgentBase struct {
 	ID               Digest            `json:"id"`
 	Harness          HarnessClientKind `json:"harness"`
@@ -45,7 +27,6 @@ type AdmittedAgentBase struct {
 	AdmittedAt       time.Time         `json:"admitted_at"`
 }
 
-// AdmittedAgentBaseInput is everything but the derived ID.
 type AdmittedAgentBaseInput struct {
 	Harness          HarnessClientKind
 	ImageRef         ImageRef
@@ -57,7 +38,6 @@ type AdmittedAgentBaseInput struct {
 	AdmittedAt       time.Time
 }
 
-// NewAdmittedAgentBase builds and validates a record, deriving its ID.
 func NewAdmittedAgentBase(in AdmittedAgentBaseInput) (AdmittedAgentBase, error) {
 	base := AdmittedAgentBase{
 		Harness: in.Harness, ImageRef: in.ImageRef, HarnessBuild: in.HarnessBuild,
@@ -89,9 +69,6 @@ type canonicalAdmittedAgentBase struct {
 	SourceTreeSHA    string            `json:"source_tree_sha"`
 }
 
-// ComputeID returns the versioned content address of every fact but
-// AdmittedAt. The store rebuilds it on decode, so a row whose columns were
-// changed no longer matches its key.
 func (b AdmittedAgentBase) ComputeID() (Digest, error) {
 	body, err := json.Marshal(canonicalAdmittedAgentBase{
 		Version: admittedAgentBaseEncodingVersion,
@@ -105,7 +82,6 @@ func (b AdmittedAgentBase) ComputeID() (Digest, error) {
 	return Digest(contentaddr.Sum(body)), nil
 }
 
-// Validate checks the record's shape and that ID addresses its facts.
 func (b AdmittedAgentBase) Validate() error {
 	if !b.Harness.valid() {
 		return fmt.Errorf("admitted agent base harness %q: %w", b.Harness, ErrInvalidHarnessClientKind)
@@ -141,8 +117,6 @@ func (b AdmittedAgentBase) Validate() error {
 	return nil
 }
 
-// validHarnessBuild accepts a short printable build string such as
-// "claude-code 2.1.319".
 func validHarnessBuild(build string) bool {
 	if build == "" || len(build) > 128 || strings.TrimSpace(build) != build {
 		return false
@@ -165,17 +139,12 @@ func validAgentBaseSource(repositoryID int64, repository string) error {
 	return nil
 }
 
-// AdmittedAgentBasePointer names the agent base project images for one
-// harness build FROM. Like AdmittedImagePointer it selects a record and
-// never vouches for one: the store advances it only to a recorded base of
-// the same harness and re-reads that record whenever it decodes it.
 type AdmittedAgentBasePointer struct {
 	Harness    HarnessClientKind `json:"harness"`
 	BaseID     Digest            `json:"base_id"`
 	AdvancedAt time.Time         `json:"advanced_at"`
 }
 
-// Validate checks the pointer's own shape.
 func (p AdmittedAgentBasePointer) Validate() error {
 	if !p.Harness.valid() {
 		return fmt.Errorf("admitted agent base pointer harness %q: %w", p.Harness, ErrInvalidHarnessClientKind)

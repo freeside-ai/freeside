@@ -24,30 +24,18 @@ import (
 )
 
 const (
-	// GoBuildDir and LintDir are the two directories a cache holds, under
-	// the directory a room mounts: the room's GOCACHE and
-	// GOLANGCI_LINT_CACHE.
 	GoBuildDir = "go-build"
 	LintDir    = "golangci-lint"
 
-	// testExpiry is the file in a Go build cache that names the time, in
-	// nanoseconds since 1970, before which no test result is reused.
 	testExpiry = GoBuildDir + "/testexpire.txt"
 
-	// fuzzCorpus is the directory of a Go build cache that keeps the inputs
-	// fuzzing found, which a later fuzz run starts from.
 	fuzzCorpus = GoBuildDir + "/fuzz"
 
 	copyBuffer = 1 << 20
 
-	// maxDepth bounds an entry's path components. Go's deepest entry has
-	// four (go-build/00/<hash>-d/<binary>). Unpacking resolves every path
-	// from the top, so unbounded depth would let a small archive cost hours.
 	maxDepth = 8
 )
 
-// testLogMagic and coverMagic start a test's input list and its coverage
-// profile in a Go build cache.
 var (
 	testLogMagic = []byte("# test log\n")
 	coverMagic   = []byte("mode: ")
@@ -55,8 +43,6 @@ var (
 
 var cacheDirs = []string{GoBuildDir, LintDir}
 
-// limits bounds one archive. They are far above a measured cache and exist
-// so a build room can't fill the host's disk through the store.
 type limits struct {
 	bytes   int64
 	entries int
@@ -65,28 +51,15 @@ type limits struct {
 var defaultLimits = limits{bytes: 8 << 30, entries: 1 << 18}
 
 var (
-	// ErrEmptyCache marks a build room that left no Go build cache, as the
-	// recipe of a repository with no Go commands does.
-	ErrEmptyCache = errors.New("build room left no Go build cache")
-	// ErrCacheRefused marks a build room's directory or an archive that
-	// holds something a cache never does, or more than one may.
+	ErrEmptyCache   = errors.New("build room left no Go build cache")
 	ErrCacheRefused = errors.New("build cache refused")
 )
 
-// sealed is what writeArchive wrote.
 type sealed struct {
 	sha256 domain.Digest
 	bytes  int64
 }
 
-// writeArchive writes the cache directories under dir to w as one
-// uncompressed tar. The bytes depend only on the files' paths, contents,
-// and execute bits: entries are sorted and carry no time, owner, or other
-// mode.
-//
-// dir is a directory a room could write, so every entry is opened through a
-// root confined to it, with no link followed, and the opened file must be
-// the one listed.
 func writeArchive(ctx context.Context, dir string, w io.Writer, max limits) (sealed, error) {
 	root, err := openRealDir(dir)
 	if err != nil {
@@ -111,7 +84,6 @@ func writeArchive(ctx context.Context, dir string, w io.Writer, max limits) (sea
 	if err := s.tar.Close(); err != nil {
 		return sealed{}, err
 	}
-	// The padding and the trailer count too, as they do for a reader.
 	if counted.n > max.bytes {
 		return sealed{}, overBytes(max)
 	}
@@ -127,13 +99,10 @@ type sealer struct {
 	counted *countingWriter
 	max     limits
 	entries int
-	// built is true once a file of the Go build cache was written.
-	built  bool
-	buffer []byte
+	built   bool
+	buffer  []byte
 }
 
-// dir writes the directory name of parent, whose archive path is at, and
-// everything under it. Only a cache directory itself may be absent.
 func (s *sealer) dir(parent *os.Root, name, at string) error {
 	listed, err := parent.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) && name == at {
@@ -167,8 +136,6 @@ func (s *sealer) dir(parent *os.Root, name, at string) error {
 			return err
 		}
 		childAt := path.Join(at, child)
-		// Every unpacked copy gets its own mark, and no copy a past run's
-		// fuzz inputs, under any case the host's file system may fold.
 		if childAt == testExpiry || strings.EqualFold(childAt, fuzzCorpus) {
 			continue
 		}
@@ -193,7 +160,6 @@ func (s *sealer) dir(parent *os.Root, name, at string) error {
 }
 
 func (s *sealer) file(dir *os.Root, name, at string, listed fs.FileInfo) error {
-	// O_NONBLOCK keeps a file swapped for a FIFO from blocking the open.
 	file, err := dir.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return err
@@ -223,8 +189,6 @@ func (s *sealer) file(dir *os.Root, name, at string, listed fs.FileInfo) error {
 	if err := s.header(header); err != nil {
 		return err
 	}
-	// The header fixes the length: a file that shrank fails the next
-	// header's write, and one that grew is cut at it.
 	content := io.MultiReader(bytes.NewReader(prefix), io.LimitReader(file, opened.Size()-int64(len(prefix))))
 	if _, err := io.CopyBuffer(onlyWriter{s.tar}, content, s.buffer); err != nil {
 		return err
@@ -235,10 +199,6 @@ func (s *sealer) file(dir *os.Root, name, at string, listed fs.FileInfo) error {
 	return nil
 }
 
-// testData reports whether a file starts as the two the toolchain reads a
-// past test run back from: the list of inputs the run read, without which
-// no result is looked up, and its coverage profile. Any name is checked,
-// because the host's file system may fold case.
 func testData(prefix []byte) bool {
 	return bytes.HasPrefix(prefix, testLogMagic) || bytes.HasPrefix(prefix, coverMagic)
 }
@@ -265,10 +225,6 @@ func (s *sealer) header(header *tar.Header) error {
 	return nil
 }
 
-// readArchive unpacks r into dir, an empty directory the caller made, and
-// reports the length and hash of everything r held. Nothing in dir may be
-// used until the caller has compared both with the record: the bytes are
-// checked as a whole, after they are written.
 func readArchive(ctx context.Context, r io.Reader, dir string, max limits) (sealed, error) {
 	root, err := openRealDir(dir)
 	if err != nil {
@@ -295,8 +251,6 @@ func readArchive(ctx context.Context, r io.Reader, dir string, max limits) (seal
 			return sealed{}, err
 		}
 	}
-	// The tar ends before its file can: what follows is hashed too, so an
-	// archive with bytes appended never matches.
 	if _, err := io.CopyBuffer(io.Discard, onlyReader{buffered}, buffer); err != nil {
 		return sealed{}, err
 	}
@@ -314,8 +268,6 @@ func unpackEntry(root *os.Root, archive *tar.Reader, header *tar.Header, buffer 
 	}
 	switch header.Typeflag {
 	case tar.TypeDir:
-		// Every directory's own entry comes before its contents, so a
-		// missing parent is a malformed archive and fails here.
 		return root.Mkdir(name, 0o755)
 	case tar.TypeReg:
 		if name == testExpiry {
@@ -336,12 +288,6 @@ func unpackEntry(root *os.Root, archive *tar.Reader, header *tar.Header, buffer 
 	}
 }
 
-// expireTestResults marks every test result in the cache unpacked at dir
-// expired, so none is reused even by a toolchain that reads one back some
-// other way than testData knows. Go reuses a result only when it was stored
-// at or after this time. The last instant an int64 holds, rather than now,
-// keeps a build room's clock that ran ahead of the host's from leaving one
-// newer than the mark.
 func expireTestResults(dir string) error {
 	root, err := openRealDir(dir)
 	if err != nil {
@@ -351,7 +297,6 @@ func expireTestResults(dir string) error {
 	return root.WriteFile(testExpiry, []byte(strconv.FormatInt(math.MaxInt64, 10)+"\n"), 0o644)
 }
 
-// openRealDir opens dir confined to itself, refusing a symlink.
 func openRealDir(dir string) (*os.Root, error) {
 	listed, err := os.Lstat(dir)
 	if err != nil {
@@ -400,8 +345,6 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// countingReader also ends a read when ctx does, so a canceled unpack stops
-// within one buffer.
 type countingReader struct {
 	ctx context.Context
 	r   io.Reader
@@ -417,8 +360,6 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// onlyWriter and onlyReader hide ReadFrom and WriteTo, so io.CopyBuffer
-// uses the buffer it was given.
 type (
 	onlyWriter struct{ io.Writer }
 	onlyReader struct{ io.Reader }

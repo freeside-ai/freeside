@@ -16,8 +16,6 @@ import "C"
 
 import "fmt"
 
-// preventIdleSleep takes a power assertion against idle system sleep and
-// returns its release.
 func preventIdleSleep() (func() error, error) {
 	var id C.IOPMAssertionID
 	if ret := C.cordonhost_prevent_idle_sleep(&id); ret != C.kIOReturnSuccess {

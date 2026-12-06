@@ -18,25 +18,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// A launch's records live in its ctl directory, which no launch can read or
-// write, so each says only what the daemon or its supervisor wrote. Each is
-// created once and never replaced, but for the one that shows what holds a
-// Simulator run's end (simend.go). No record names a path: every path a
-// reader acts on follows from RunsRoot and the run ID (layoutFor).
-
-// ErrNoEndRecord means a launch has no proven end: it is running, it was
-// blocked, or it failed before it returned a result.
 var ErrNoEndRecord = errors.New("cordon: the launch has no end record")
 
-// maxRecordBytes bounds a record read; a real one is a few hundred bytes.
 const maxRecordBytes = 64 << 10
 
 const endRecordVersion = "freeside.cordon.end/v1"
 
-// endRecord is how a launch ended. Launch writes it only once the run-end
-// proof has passed and the agent's output is closed, as the last step
-// before it returns a result, so its presence means no process of the
-// launch is alive and the worktree holds still.
 type endRecord struct {
 	Version    string  `json:"version"`
 	RunID      string  `json:"run_id"`
@@ -52,17 +39,11 @@ func writeEndRecord(l layout, rec endRecord) error {
 	return writeRecord(l.ended, rec)
 }
 
-// writeHeld records the end a supervisor will record once its run's device
-// step is done.
 func writeHeld(l layout, rec endRecord) error {
 	rec.Version = endRecordVersion
 	return writeRecord(l.held, rec)
 }
 
-// readEndRecord reads runID's end record, refusing one that isn't this
-// run's or doesn't parse. A cancellation marker outranks the recorded
-// ending: a run whose cancellation was requested reads as canceled, even
-// when its agent exited cleanly first, so it is never exported.
 func readEndRecord(l layout, runID string) (endRecord, error) {
 	rec, err := readRecordedEnd(l, runID)
 	if err != nil {
@@ -78,9 +59,6 @@ func readEndRecord(l layout, runID string) (endRecord, error) {
 	return rec, nil
 }
 
-// readRecordedEnd is readEndRecord without the cancellation marker: how the
-// supervisor saw the program end. A cancellation that ended the program is
-// recorded as one.
 func readRecordedEnd(l layout, runID string) (endRecord, error) {
 	var rec endRecord
 	if err := readRecord(l.ended, &rec); err != nil {
@@ -95,17 +73,8 @@ func readRecordedEnd(l layout, runID string) (endRecord, error) {
 	return rec, nil
 }
 
-// requestVersion v4 adds a Simulator launch's part; v3 named the launch's
-// kind (launchKind), which decides the program's input and token; v2 named
-// them as two flags, and v1 gave a writer ctl/prompt as plain stdin.
 const requestVersion = "freeside.cordon.supervise/v4"
 
-// launchKind is what a launch runs. It decides what the program gets and
-// whether the run can export: a writer is the agent CLI, which gets its
-// input streamed from ctl/prompt and the inbox (inbox.go) and the token on
-// tokenFD, and only a writer's run exports; a check is one recipe command,
-// which gets neither and whose two output streams go to one transcript; a
-// probe is the conformance suite's, which gets neither either.
 type launchKind string
 
 const (
@@ -114,8 +83,6 @@ const (
 	kindProbe  launchKind = "probe"
 )
 
-// allLaunchKinds lists every valid launchKind; it is the single
-// registration point.
 var allLaunchKinds = []launchKind{kindWriter, kindCheck, kindProbe}
 
 func (k launchKind) valid() bool {
@@ -127,30 +94,16 @@ func (k launchKind) valid() bool {
 	}
 }
 
-// supervisedProcess is one process a supervisor starts, already confined
-// (confinedArgv) by the daemon that wrote the request.
 type supervisedProcess struct {
 	Argv []string `json:"argv"`
 	Dir  string   `json:"dir"`
 	Env  []string `json:"env"`
 }
 
-// supervisorRequest is ctl/request.json: everything a supervisor runs, so
-// it needs nothing from the daemon but the run's directory and, for a
-// writer, the token's pipe on tokenFD. The daemon writes it after the seed
-// and before it starts the supervisor. No older version's reader is kept: the
-// record is private to this package and its supervisor, the same binary,
-// and an update drains every run first, so an older request left by a
-// forced update fails check and its run is never exported.
 type supervisorRequest struct {
-	Version string `json:"version"`
-	RunID   string `json:"run_id"`
-	// Kind decides whether the program's input is streamed from
-	// ctl/prompt and the inbox, or is /dev/null, whether it gets the
-	// supervisor's tokenFD as its own, and whether the run can export.
-	Kind launchKind `json:"kind"`
-	// Repository, BaseRef, and BaseSHA go into the end record; a probe
-	// launch, which is never exported, has none.
+	Version         string            `json:"version"`
+	RunID           string            `json:"run_id"`
+	Kind            launchKind        `json:"kind"`
 	Repository      string            `json:"repository"`
 	BaseRef         string            `json:"base_ref"`
 	BaseSHA         string            `json:"base_sha"`
@@ -159,10 +112,7 @@ type supervisorRequest struct {
 	StallLimit      int64             `json:"stall_limit_ns"`
 	EndGrace        int64             `json:"end_grace_ns"`
 	EndProofTimeout int64             `json:"end_proof_timeout_ns"`
-	// Simulator is set for a writer's or a check's launch of a Simulator
-	// class and null for every other: its program starts only over a
-	// recorded device baseline.
-	Simulator *simulatorRequest `json:"simulator"`
+	Simulator       *simulatorRequest `json:"simulator"`
 }
 
 func (r supervisorRequest) check(runID string) error {
@@ -185,10 +135,6 @@ func (r supervisorRequest) check(runID string) error {
 	return nil
 }
 
-// readRequestKind reads runID's supervisor request and returns its kind.
-// A missing request's error matches os.ErrNotExist, and one that reads but
-// isn't this run's current request matches errMalformedRecord; any other
-// error is a failed read that may not repeat.
 func readRequestKind(l layout, runID string) (launchKind, error) {
 	var req supervisorRequest
 	if err := readRecord(l.request, &req); err != nil {
@@ -202,16 +148,9 @@ func readRequestKind(l layout, runID string) (launchKind, error) {
 
 const claimVersion = "freeside.cordon.claim/v1"
 
-// supervisorClaim is ctl/supervisor.json, the one decision of who owns a
-// run: its supervisor, which claims before it starts anything, or recovery,
-// which claims a run no supervisor claimed so that none ever starts it.
-// Whoever creates it first owns the run.
 type supervisorClaim struct {
-	Version string `json:"version"`
-	RunID   string `json:"run_id"`
-	// Supervisor is the supervisor's pid and start time, so nothing
-	// signals or waits on a later process that reuses its pid. It is null
-	// in recovery's claim.
+	Version    string          `json:"version"`
+	RunID      string          `json:"run_id"`
 	Supervisor *claimedProcess `json:"supervisor"`
 }
 
@@ -224,8 +163,6 @@ func (p claimedProcess) hostProcess() hostProcess {
 	return hostProcess{pid: p.PID, start: p.Start, settled: true}
 }
 
-// claimRun writes runID's claim, naming supervisor or, when it is nil,
-// recovery. won is false when the run was already claimed.
 func claimRun(l layout, runID string, supervisor *claimedProcess) (won bool, _ error) {
 	err := writeRecord(l.claim, supervisorClaim{Version: claimVersion, RunID: runID, Supervisor: supervisor})
 	if errors.Is(err, fs.ErrExist) {
@@ -234,8 +171,6 @@ func claimRun(l layout, runID string, supervisor *claimedProcess) (won bool, _ e
 	return err == nil, err
 }
 
-// readClaim reads runID's claim. A missing claim's error matches
-// os.ErrNotExist.
 func readClaim(l layout, runID string) (supervisorClaim, error) {
 	var c supervisorClaim
 	if err := readRecord(l.claim, &c); err != nil {
@@ -249,13 +184,11 @@ func readClaim(l layout, runID string) (supervisorClaim, error) {
 
 const cancelVersion = "freeside.cordon.cancel/v1"
 
-// cancelMarker is ctl/cancel.json, the durable cancellation request.
 type cancelMarker struct {
 	Version string `json:"version"`
 	RunID   string `json:"run_id"`
 }
 
-// cancellationRequested reports whether runID's cancellation marker exists.
 func cancellationRequested(l layout, runID string) (bool, error) {
 	var m cancelMarker
 	err := readRecord(l.cancel, &m)
@@ -273,10 +206,6 @@ func cancellationRequested(l layout, runID string) (bool, error) {
 
 const exportRecordVersion = "freeside.cordon.export/v1"
 
-// exportRecord binds a launch's released export to the bytes Export wrote:
-// the digest of each fixed member, null for a member that is absent. The
-// importer checks every blob against the manifest, so binding the three
-// members binds the whole export.
 type exportRecord struct {
 	Version    string  `json:"version"`
 	RunID      string  `json:"run_id"`
@@ -285,12 +214,6 @@ type exportRecord struct {
 	CommitPlan *string `json:"commit_plan_sha256"`
 }
 
-// AuthenticateReleasedExport accepts exportDir only as runID's export
-// directory with every fixed member's bytes matching its export record.
-// The stage driver's cordon port refuses a cordoned run's export for good
-// on ErrExportUnauthenticated rather than retrying it, and its own path
-// check accepts only this run's export directory. The recorded digests are
-// only compared: they never choose what is read or removed.
 func (b *Backend) AuthenticateReleasedExport(ctx context.Context, runID, exportDir string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -312,10 +235,6 @@ func (b *Backend) AuthenticateReleasedExport(ctx context.Context, runID, exportD
 	return VerifyExportDigests(exportDir, rec.digests())
 }
 
-// ExportDigests are the content addresses of an export directory's three
-// fixed members, nil for an absent optional member. The importer checks
-// every blob against the manifest, so binding the three members binds the
-// whole export.
 type ExportDigests struct {
 	Manifest   string
 	Evidence   *string
@@ -326,8 +245,6 @@ func (r exportRecord) digests() ExportDigests {
 	return ExportDigests{Manifest: r.Manifest, Evidence: r.Evidence, CommitPlan: r.CommitPlan}
 }
 
-// DigestExportDir digests dir's three fixed members, streaming each. The
-// manifest must be present; every present member must be a regular file.
 func DigestExportDir(dir string) (ExportDigests, error) {
 	var d ExportDigests
 	manifest, present, err := digestMember(dir, export.ManifestFilename)
@@ -353,9 +270,6 @@ func DigestExportDir(dir string) (ExportDigests, error) {
 	return d, nil
 }
 
-// VerifyExportDigests accepts dir only when each fixed member is present
-// exactly when want names it, with the digest want names. Every refusal
-// wraps ErrExportUnauthenticated.
 func VerifyExportDigests(dir string, want ExportDigests) error {
 	members := []struct {
 		name string
@@ -377,8 +291,6 @@ func VerifyExportDigests(dir string, want ExportDigests) error {
 	return nil
 }
 
-// openMember opens one fixed member of an export directory, which must be
-// a regular file. It returns nil for an absent member.
 func openMember(dir, name string) (*os.File, error) {
 	p := filepath.Join(dir, name)
 	info, err := os.Lstat(p)
@@ -398,8 +310,6 @@ func openMember(dir, name string) (*os.File, error) {
 	return f, nil
 }
 
-// digestMember returns a member's content address, streaming it, and
-// whether it is present.
 func digestMember(dir, name string) (string, bool, error) {
 	f, err := openMember(dir, name)
 	if err != nil || f == nil {
@@ -413,7 +323,6 @@ func digestMember(dir, name string) (string, bool, error) {
 	return contentaddr.Format(h.Sum(nil)), true, nil
 }
 
-// readMember returns a member's bytes, or nil when it is absent.
 func readMember(dir, name string) ([]byte, error) {
 	f, err := openMember(dir, name)
 	if err != nil || f == nil {
@@ -440,8 +349,6 @@ func writeRecordUpTo(path string, rec any, limit int) error {
 	return nil
 }
 
-// encodeRecord encodes rec for path. readRecord refuses more than limit, so
-// nothing writes what can't be read.
 func encodeRecord(path string, rec any, limit int) ([]byte, error) {
 	body, err := json.Marshal(rec)
 	if err != nil {
@@ -453,10 +360,6 @@ func encodeRecord(path string, rec any, limit int) ([]byte, error) {
 	return body, nil
 }
 
-// readRecord decodes a record strictly: unknown fields, duplicate names, and
-// trailing data refuse. A missing record's error matches os.ErrNotExist.
-// errMalformedRecord marks a record that was read but can't be used, which
-// reading it again won't change, apart from a failed open or read.
 var errMalformedRecord = errors.New("cordon: malformed record")
 
 func readRecord(path string, rec any) error { return readRecordUpTo(path, rec, maxRecordBytes) }

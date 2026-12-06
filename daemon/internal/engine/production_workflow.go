@@ -24,48 +24,18 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// Production workflow lane (#237, plan §5.12): a run created by `freesided
-// submit` from an operator-approved, digest-addressed specification, executed
-// unattended by the real stage driver. The lane shares the store, admission,
-// and driver contracts with the 1A.0 walking skeleton but binds its
-// invocation to input artifacts alone (ConversationID nil, the shape
-// domain.AgentInvocation reserves for exactly this), so no conversation or
-// attention item participates in dispatch.
-//
-// Ownership marker: a Run carries no workflow-kind discriminator, so each
-// lane needs its own concrete marker (see reconcileRuns). The production
-// marker is the deterministic invocation-request outbox row committed in the
-// same transaction as the run: its idempotency key is the lane's derived
-// invocation id and its kind is KindProductionInvocationRequested, so a
-// foreign run can never acquire one retroactively and a submit replay
-// converges on it.
-
-// KindProductionInvocationRequested is the outbox kind for the production
-// lane's dispatch intent. Exported with its backup-payload extractor so the
-// daemon composition can register it (store.BackupPayloadDigestExtractor).
 const KindProductionInvocationRequested = string(domain.ProductionInvocationRequestedKind)
 
-// kindProductionStageTerminal is the inbox kind recording the engine's
-// at-most-once acceptance of a production stage's terminal outcome.
 const kindProductionStageTerminal = "production_stage_terminal"
 
-// productionStageName is the single Phase 1A.2 implement stage (§11 1A.2).
 const productionStageName = "implement"
 
-// productionSpecificationArtifactType is the exact role registered by
-// freesided submit for the one invocation-owned production input.
 const productionSpecificationArtifactType = domain.ArtifactKindSpecification
 
-// productionPolicyArtifactType is the exact role registered by freesided
-// submit for the canonical resolved-policy bytes.
 const productionPolicyArtifactType = domain.ArtifactKindPolicy
 
 const (
-	maxProductionPublicationTitleBytes = 256
-	// productionInvocationVersionNamespace is the marker version's namespace,
-	// and productionInvocationRequestVersionNumber the release this binary
-	// implements. They compose productionInvocationRequestVersion, and a test
-	// pins that composition so the three cannot drift apart.
+	maxProductionPublicationTitleBytes       = 256
 	productionInvocationVersionNamespace     = "freeside.production-invocation/v"
 	productionInvocationRequestVersionNumber = 2
 	productionInvocationRequestVersion       = "freeside.production-invocation/v2"
@@ -83,10 +53,6 @@ func productionInvocationID(runID domain.RunID) domain.InvocationID {
 	return domain.InvocationID(productionInvocationIDPrefix + string(runID))
 }
 
-// productionRunIDFromInvocationID inverts productionInvocationID, reporting
-// false for a key this lane could not have derived. It attributes a marker row
-// to a run by the key the row is filed under, never by its payload: the
-// payload is exactly what has failed to reconstruct at the one call site.
 func productionRunIDFromInvocationID(id domain.InvocationID) (domain.RunID, bool) {
 	runID, ok := strings.CutPrefix(string(id), productionInvocationIDPrefix)
 	if !ok || runID == "" {
@@ -114,17 +80,10 @@ func productionVerificationInvocationIDForProducer(
 	return ""
 }
 
-// ProductionLaneIDs names the stage and invocation the production lane
-// derives for runID. The marker's decode refuses any other pair, so a writer
-// outside the engine (a development fixture) takes them from here.
 func ProductionLaneIDs(runID domain.RunID) (domain.StageID, domain.InvocationID) {
 	return productionStageID(runID), productionInvocationID(runID)
 }
 
-// ProductionInvocationRequestPayload is the canonical outbox payload of
-// runID's production dispatch intent: the exact bytes decodeProductionRequest
-// accepts. It does not validate publication; SubmitProductionRun does that
-// before writing, and the decode re-checks it on every read.
 func ProductionInvocationRequestPayload(runID domain.RunID, publication ProductionPublication) ([]byte, error) {
 	stageID, invocationID := ProductionLaneIDs(runID)
 	return json.Marshal(productionInvocationRequest{
@@ -134,9 +93,6 @@ func ProductionInvocationRequestPayload(runID domain.RunID, publication Producti
 	})
 }
 
-// productionInvocationRequest is the outbox payload for one production
-// dispatch intent. Unlike the conversation lane's request it carries the run
-// and stage directly: there is no attention item to resolve them through.
 type productionInvocationRequest struct {
 	Version      string                `json:"version"`
 	InvocationID domain.InvocationID   `json:"invocation_id"`
@@ -153,40 +109,26 @@ type productionInvocationRequestWire struct {
 	Publication  json.RawMessage     `json:"publication,omitempty"`
 }
 
-// ProductionPublication binds literal operator prose or a versioned recipe,
-// plus claimed public commit attribution. The agent specification and private
-// driver summary never supply public prose. Production composition verifies
-// CommitAuthor against the selected App registration before execution/import.
 type ProductionPublication struct {
 	Branch       string                 `json:"branch,omitempty"`
 	Title        string                 `json:"title"`
 	Body         string                 `json:"body"`
 	CommitAuthor ProductionCommitAuthor `json:"commit_author"`
-	// Omitted fields preserve the canonical bytes of historical literal inputs.
-	Recipe      string `json:"recipe,omitempty"`
-	SourceIssue string `json:"source_issue,omitempty"`
+	Recipe       string                 `json:"recipe,omitempty"`
+	SourceIssue  string                 `json:"source_issue,omitempty"`
 }
 
-// ProductionCommitAuthor is the claimed public GitHub App bot identity used
-// for the daemon-authored import commit. Bot user ID and slug are attribution
-// metadata, not publication authority; the selected App installation remains
-// the token and forge authority and must authenticate this claim.
 type ProductionCommitAuthor struct {
 	AppSlug   string `json:"app_slug"`
 	BotUserID int64  `json:"bot_user_id"`
 }
 
-// Name is GitHub's canonical App bot login used as the Git author name.
 func (a ProductionCommitAuthor) Name() string { return a.AppSlug + "[bot]" }
 
-// Email is GitHub's canonical App bot no-reply address, which associates the
-// import commit with the App account and its avatar.
 func (a ProductionCommitAuthor) Email() string {
 	return fmt.Sprintf("%d+%s@users.noreply.github.com", a.BotUserID, a.Name())
 }
 
-// Validate checks attribution syntax, not the selected App's authority. The
-// production composition must still authenticate this claim before using it.
 func (a ProductionCommitAuthor) Validate() error {
 	if a.BotUserID <= 0 || a.AppSlug == "" || len(a.AppSlug) > 34 {
 		return errors.New("production commit author requires a canonical App slug and positive bot user id")
@@ -201,9 +143,6 @@ func (a ProductionCommitAuthor) Validate() error {
 	return nil
 }
 
-// Validate rejects metadata that cannot be safely persisted as one GitHub
-// title and body. The body limit reserves every publisher-owned section,
-// including the identity marker, advisories, and disposition history.
 func (p ProductionPublication) Validate() error {
 	if err := p.validateRetained(); err != nil {
 		return err
@@ -214,21 +153,13 @@ func (p ProductionPublication) Validate() error {
 	return nil
 }
 
-// validateRetained checks immutable metadata for backup reconstruction only.
-// Historical prose remains data even when a later publisher reserves another
-// heading or more section space. Retention grants no execution or publication
-// authority: those readers continue to use Validate against current policy.
 func (p ProductionPublication) validateRetained() error {
 	if p.Branch != "" {
 		if err := publicationrecord.ValidateDeclaredBranch(p.Branch, ""); err != nil {
 			return fmt.Errorf("production publication: %w", err)
 		}
 	}
-	// The intake recipe carries literal title and body as its fallback, so it
-	// takes the literal checks below, including the ban on a source issue.
 	if p.Recipe != "" && !intakePublicationRecipe(p.Recipe) {
-		// Both refusals name keys, never values: preflight prints this text
-		// into the composition manifest.
 		if p.Recipe != clientPublicationRecipeV1 && p.Recipe != clientPublicationRecipeV2 &&
 			p.Recipe != clientPublicationRecipeV3 {
 			return errors.New(`publication "recipe" is not an accepted recipe: ` +
@@ -273,8 +204,6 @@ func (p ProductionPublication) validateRetained() error {
 	return nil
 }
 
-// presentLiteralKeys names the literal-form keys a recipe publication also
-// set, with the verb that agrees with them, or "" when it set neither.
 func (p ProductionPublication) presentLiteralKeys() (keys, verb string) {
 	switch {
 	case p.Title != "" && p.Body != "":
@@ -287,55 +216,30 @@ func (p ProductionPublication) presentLiteralKeys() (keys, verb string) {
 	return "", ""
 }
 
-// ProductionRunSpec is the fixed input `freesided submit` registers: the
-// operator-approved specification, resolved policy, and reviewer-facing
-// publication metadata (§5.12).
 type ProductionRunSpec struct {
-	RunID     domain.RunID
-	ProjectID domain.ProjectID
-	// SpecArtifactID and PolicyArtifactID name the pre-registered artifacts
-	// whose digests become the run's SpecDigest and PolicyDigest. Submission
-	// verifies the registration rather than trusting caller-supplied digests.
-	SpecArtifactID domain.ArtifactID
-	// PolicyArtifactID addresses the canonical ResolvedPolicy.Keys bytes;
-	// ResolvedPolicy is persisted atomically with the run.
+	RunID            domain.RunID
+	ProjectID        domain.ProjectID
+	SpecArtifactID   domain.ArtifactID
 	PolicyArtifactID domain.ArtifactID
 	ResolvedPolicy   domain.ResolvedPolicy
 	Publication      ProductionPublication
-	// WorkUnit, when present, is the operator's explicit §5.18 work-unit
-	// declaration, captured verbatim in the submission transaction; nil
-	// submits an undeclared run, which records nothing (capture stores
-	// explicit declarations only).
-	WorkUnit      *domain.WorkUnitDeclarationInput
-	CampaignID    domain.CampaignID
-	AttemptNumber int
-	AttemptReason string
-	ParentRunID   domain.RunID
+	WorkUnit         *domain.WorkUnitDeclarationInput
+	CampaignID       domain.CampaignID
+	AttemptNumber    int
+	AttemptReason    string
+	ParentRunID      domain.RunID
 }
 
-// ProductionRun reports the durable identities one submission converges on.
 type ProductionRun struct {
 	Run          domain.Run
 	InvocationID domain.InvocationID
 	StageID      domain.StageID
 }
 
-// SubmitProductionRun idempotently persists one production run with its
-// implement stage, its artifact-bound invocation, and the dispatch intent the
-// engine's reconcile loop picks up, all in one transaction. It is a package
-// function over the store, not an Engine method: submission needs no driver
-// or attention composition, so `freesided submit` can call it in-process.
-//
-// A replay converges on the stored state; a retry whose fixed bindings
-// disagree with the stored run fails rather than retargeting it.
 func SubmitProductionRun(ctx context.Context, st *store.Store, spec ProductionRunSpec) (ProductionRun, error) {
 	return submitProductionRun(ctx, st, spec, nil)
 }
 
-// submitProductionRun is the single production intake transaction. Only the
-// authenticated specification approval path can supply a reservation grant;
-// external callers use SubmitProductionRun and therefore cannot bypass a
-// pre-approval implementation claim.
 func submitProductionRun(
 	ctx context.Context,
 	st *store.Store,
@@ -354,8 +258,6 @@ func submitProductionRun(
 	return result, err
 }
 
-// A deliberate reattempt shares this transaction with attempt allocation and
-// may request cap-checked re-admission. No routine submission grants that right.
 func submitProductionRunTx(ctx context.Context, tx *store.WriteTx, spec ProductionRunSpec, specificationGrant *specificationRequest, readmit bool) (ProductionRun, error) {
 	if spec.RunID == "" || spec.ProjectID == "" {
 		return ProductionRun{}, fmt.Errorf("submit production run: run and project ids are required: %w", domain.ErrEmptyID)
@@ -402,10 +304,6 @@ func submitProductionRunTx(ctx context.Context, tx *store.WriteTx, spec Producti
 		if err := authorizeProductionSubmission(ctx, tx, spec, specificationGrant); err != nil {
 			return err
 		}
-		// The digests come from the registered artifacts, not the caller: a
-		// submission for bytes the store does not hold is refused, and the
-		// run's trusted configuration is bound to what was actually
-		// registered (§5.8).
 		specArtifact, err := tx.GetArtifact(ctx, spec.SpecArtifactID)
 		if err != nil {
 			return fmt.Errorf("specification artifact %q: %w", spec.SpecArtifactID, err)
@@ -456,10 +354,6 @@ func submitProductionRunTx(ctx context.Context, tx *store.WriteTx, spec Producti
 			}
 			want.TaskID = parent.TaskID
 		}
-		// A later attempt's admission retires the open recovery cards its
-		// earlier attempts left behind: the campaign has moved past those runs
-		// (contract #1127). Placed inside this transaction so the supersession
-		// rolls back with it if the submission is refused below.
 		if spec.CampaignID != "" && spec.AttemptNumber >= 2 {
 			if err := supersedeEarlierAttemptFailures(
 				ctx, tx, spec.CampaignID, spec.AttemptNumber, spec.AttemptReason,
@@ -480,10 +374,6 @@ func submitProductionRunTx(ctx context.Context, tx *store.WriteTx, spec Producti
 			if _, ok := findProductionStage(existing); !ok {
 				return fmt.Errorf("stored run has no %q stage: %w", productionStageName, domain.ErrParentKeyMismatch)
 			}
-			// The marker is the production lane's ownership fact and must
-			// already be part of an existing run's atomic creation. Creating
-			// it here would let a replayed submission retroactively claim a
-			// structurally compatible run from another workflow.
 			entry, markerErr := tx.GetOutbox(ctx, string(invocationID))
 			if markerErr != nil {
 				if errors.Is(markerErr, store.ErrNotFound) {
@@ -554,18 +444,9 @@ func submitProductionRunTx(ctx context.Context, tx *store.WriteTx, spec Producti
 		}
 
 		if runCreated {
-			// A committed publisher intent at the derived production key is
-			// external history, not resumable state for a run that did not exist
-			// when this transaction began. Refuse it before this new run claims
-			// the key; the transaction rollback keeps every run-local row absent.
 			if err := publish.CheckInvocationAvailable(ctx, tx, publicationReservation); err != nil {
 				return err
 			}
-			// A newly created production run must create its invocation and
-			// policy and ownership marker in this transaction. Pre-existing
-			// lane keys are not partial production state: they belong to
-			// something else or are damaged, and adopting them would recreate
-			// the same retroactive-claim bug under a different object.
 			if _, err := tx.GetResolvedPolicy(ctx, spec.RunID); err == nil {
 				return fmt.Errorf(
 					"new production run's resolved policy already exists: %w",
@@ -610,24 +491,9 @@ func submitProductionRunTx(ctx context.Context, tx *store.WriteTx, spec Producti
 				)
 			}
 		}
-		// Publication ownership is reserved in the same transaction as a new
-		// run and is re-checked on every converged submission. The producing
-		// export does not exist yet, so the reservation is the only safe durable
-		// claim until the execution-bound publisher promotes it.
 		if err := publish.ClaimInvocation(ctx, tx, publicationReservation); err != nil {
 			return err
 		}
-		// The §5.18 work-unit declaration rides the run-creating transaction
-		// and only that one: whether a run is declared is fixed at intake. A
-		// converged re-submission must re-state the same declaration
-		// (compared modulo the stamped instant); a disagreeing one is
-		// refused like any other fixed binding, since a changed declaration
-		// is a different unit, never an update; and declaring an existing
-		// undeclared run is refused too — the run may already be executing,
-		// published, or terminal, where a retroactive declaration mints a
-		// unit no remaining pass can ever bind or complete (and a
-		// pre-capture run must not gain one, the migration's no-backfill
-		// rule).
 		if spec.WorkUnit != nil {
 			declared, err := domain.NewWorkUnitDeclaration(
 				*spec.WorkUnit, spec.RunID, spec.ProjectID, time.Now().UTC())
@@ -657,18 +523,9 @@ func submitProductionRunTx(ctx context.Context, tx *store.WriteTx, spec Producti
 				return declErr
 			}
 		}
-		// The submitted milestone rides only the creating transaction: the
-		// atomic creation makes it exact, and a replayed submission against
-		// a run persisted before migration 0024 must not backfill a
-		// submission instant that was never observed (the migration's
-		// no-backfill rule). A post-0024 replay converges on the row the
-		// creation already wrote.
 		if !runCreated {
 			return nil
 		}
-		// The submission and the task start it records happen at one instant,
-		// so the timeline's same-instant tie-break, not microseconds between
-		// two clock reads, orders the start below its first submission.
 		submittedAt := time.Now().UTC()
 		observedInvocation := invocationID
 		if err := tx.AppendRunMilestone(ctx, domain.RunMilestone{
@@ -798,8 +655,6 @@ func authenticateProductionAttempt(
 		}
 	}
 	if grant != nil {
-		// Terminal verification authenticates the complete input sequence. Its
-		// first artifact remains the source when revisions add prior work and feedback.
 		if len(grant.InputArtifactIDs) == 0 {
 			return fmt.Errorf("specification grant source inputs: %w", domain.ErrParentKeyMismatch)
 		}
@@ -834,12 +689,6 @@ func hasSpecificationReservationEvidence(
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return false, err
 	}
-	// This fallback is a conservative existence probe used only to refuse an
-	// ungranted production submission when the deterministic reservation claim
-	// is missing. It never grants execution or transition authority, so parsing
-	// any surviving marker here does not substitute for transition-chain
-	// verification; a match can only turn the answer from "unreserved" into
-	// "damaged reservation, fail closed."
 	for _, list := range []func(context.Context, string) ([]store.QueueEntry, error){
 		tx.ListPendingOutbox,
 		tx.ListDispatchedOutbox,
@@ -859,9 +708,6 @@ func hasSpecificationReservationEvidence(
 	return false, nil
 }
 
-// ProductionInvocationBackupPayloadDigests validates a durable production
-// dispatch intent for the local checkpoint-health scan. The request is
-// self-contained and needs no external blobs.
 func ProductionInvocationBackupPayloadDigests(entry store.QueueEntry) ([]domain.Digest, error) {
 	if _, err := decodeProductionRequestWithPublication(entry, ProductionPublication.validateRetained); err != nil {
 		return nil, err
@@ -869,10 +715,6 @@ func ProductionInvocationBackupPayloadDigests(entry store.QueueEntry) ([]domain.
 	return nil, nil
 }
 
-// ProductionInvocationPublication reconstructs reviewer and commit-author
-// metadata from the durable production ownership marker. Every marker that
-// decodes carries publication metadata: the released v1 shape without it is
-// refused.
 func ProductionInvocationPublication(entry store.QueueEntry) (ProductionPublication, error) {
 	request, err := decodeProductionRequest(entry)
 	if err != nil {
@@ -881,23 +723,11 @@ func ProductionInvocationPublication(entry store.QueueEntry) (ProductionPublicat
 	return request.Publication, nil
 }
 
-// errProductionMarkerUnsupportedVersion marks a stored marker written by a
-// newer daemon: its shape is a released contract this binary does not know,
-// so reconstruction is impossible here but succeeds again after an upgrade.
-// errProductionMarkerUnreadable marks every other reconstruction failure of a
-// marker row, which no upgrade repairs. Both classify one run out of this
-// daemon's production lane (see quarantineProductionMarker); neither loosens
-// a released version's canonical decode.
 var (
 	errProductionMarkerUnsupportedVersion = errors.New("production marker version is not supported")
 	errProductionMarkerUnreadable         = errors.New("production marker cannot be authenticated")
 )
 
-// authenticateProductionMarker authenticates one stored marker as run runID's,
-// classifying every failure so a caller can quarantine the run instead of
-// failing its whole reconcile pass. The gates are decodeProductionRequest's
-// unchanged ones plus the run the caller loaded the row under; classification
-// adds a wrapper, never a tolerance.
 func authenticateProductionMarker(
 	entry store.QueueEntry, runID domain.RunID,
 ) (productionInvocationRequest, error) {
@@ -917,18 +747,6 @@ func authenticateProductionMarker(
 	return request, nil
 }
 
-// unsupportedProductionMarkerVersion names the marker version this binary does
-// not know, or "" for anything it should decode strictly. It reads the version
-// envelope leniently and ahead of the strict decode, because a newer version
-// normally *adds* a field, and DisallowUnknownFields would otherwise reject
-// the payload before the version was ever read: the downgrade this lane exists
-// to survive would then be reported as a malformed marker, losing the one
-// diagnosis that tells an operator an upgrade repairs the hold.
-//
-// It is a classifier, never an acceptance path. Every payload it passes over
-// still goes through the unchanged strict decode and its gates, so nothing
-// this reports can widen what the daemon accepts: it can only decide which
-// refusal an operator reads.
 func unsupportedProductionMarkerVersion(payload []byte) string {
 	var envelope struct {
 		Version json.RawMessage `json:"version"`
@@ -940,10 +758,6 @@ func unsupportedProductionMarkerVersion(payload []byte) string {
 	if err := json.Unmarshal(envelope.Version, &version); err != nil {
 		return ""
 	}
-	// Only a version in this lane's own namespace that orders *after* the
-	// release this binary implements is a newer daemon's. Anything else — a
-	// corrupt string, a foreign namespace, a non-canonical number — is an
-	// unreadable marker, and must not be told that an upgrade repairs it.
 	number, ok := strings.CutPrefix(version, productionInvocationVersionNamespace)
 	if !ok {
 		return ""
@@ -956,10 +770,6 @@ func unsupportedProductionMarkerVersion(payload []byte) string {
 	return version
 }
 
-// decodeProductionRequest reconstructs and re-checks one production dispatch// decodeProductionRequest reconstructs and re-checks one production dispatch
-// intent against its own row. Queue payloads are opaque to the store, so the
-// decoded intent is a reconstruction boundary (the same discipline as
-// signet's decodeBoundInvocationRequest).
 func decodeProductionRequest(entry store.QueueEntry) (productionInvocationRequest, error) {
 	return decodeProductionRequestWithPublication(entry, ProductionPublication.Validate)
 }
@@ -982,9 +792,6 @@ func decodeProductionRequestWithPublication(
 		return productionInvocationRequest{}, fmt.Errorf(
 			"intent %q has kind %q: %w", entry.IdempotencyKey, entry.Kind, domain.ErrParentKeyMismatch)
 	}
-	// A payload without a version is the released v1 or unversioned preview
-	// shape, which no current writer produces. It is refused as unreadable, not
-	// unsupported: no upgrade repairs it.
 	if len(wire.Version) == 0 {
 		return productionInvocationRequest{}, errors.New("decode payload: version is required")
 	}
@@ -1039,18 +846,6 @@ func decodeProductionRequestWithPublication(
 	return request, nil
 }
 
-// ownsProductionRun reports whether this run belongs to the production lane:
-// its exact derived dispatch intent exists. The payload is reconstruction
-// authority too: trusting only the kind would let a malformed or retargeted
-// row classify a foreign run as production-owned before dispatch's stricter
-// decoder sees it.
-//
-// A marker that fails that authentication makes the run unowned here rather
-// than failing the pass. Every stored run is scanned, so one unreconstructable
-// row would otherwise end reconciliation on every pass and take the daemon's
-// unrelated runs down with it (#424, the shape #418 fixed for legacy rows).
-// Unowned is the safe answer, not a quiet one: the run is never dispatched or
-// accepted as production work, and quarantineProductionMarker records why.
 func (e *Engine) ownsProductionRun(ctx context.Context, run domain.Run) (bool, error) {
 	var transition authenticatedProductionRunTransition
 	err := e.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -1069,9 +864,6 @@ func (e *Engine) ownsProductionRun(ctx context.Context, run domain.Run) (bool, e
 		err = authenticateProductionRunInput(artifacts, transition)
 	}
 	if err == nil && transition.production == nil {
-		// No marker row means the run is not this lane's, which is also how a
-		// repaired store looks after the bad row is removed: the hold a
-		// quarantine notice describes has ended either way.
 		if releaseErr := releaseProductionQuarantine(
 			ctx, e.store, e.signet, productionMarkerQuarantinePrefix, run.ID,
 		); releaseErr != nil {
@@ -1105,10 +897,6 @@ func (e *Engine) ownsProductionRun(ctx context.Context, run domain.Run) (bool, e
 	if err != nil {
 		return false, fmt.Errorf("authenticate production transition for run %q: %w", run.ID, err)
 	}
-	// The marker reads again, so an earlier pass's quarantine no longer
-	// describes this run: the upgrade the notice asked for has happened, or
-	// the row was repaired. Retiring it here is what keeps the notice a
-	// notice rather than a permanent, contradicted claim.
 	if err := releaseProductionQuarantine(
 		ctx, e.store, e.signet, productionMarkerQuarantinePrefix, run.ID); err != nil {
 		return false, err
@@ -1117,10 +905,6 @@ func (e *Engine) ownsProductionRun(ctx context.Context, run domain.Run) (bool, e
 		ctx, e.store, e.signet, remediationMarkerQuarantinePrefix, run.ID)
 }
 
-// loadProductionBinding resolves the durable state behind one production
-// invocation. The conversation-lane fields of invocationBinding stay zero;
-// stageInputSnapshot and admitAttempt already branch on the invocation's nil
-// ConversationID.
 func (e *Engine) loadProductionBinding(ctx context.Context, request productionInvocationRequest) (invocationBinding, error) {
 	var binding invocationBinding
 	err := e.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -1168,31 +952,18 @@ func (e *Engine) loadProductionBinding(ctx context.Context, request productionIn
 	return binding, nil
 }
 
-// productionTerminalRecord is the inbox payload recording one production
-// stage's terminal outcome at most once. Status is the recorded terminal
-// class: completed, failed, canceled, or gone for a session lost without a
-// committed result.
 type productionTerminalRecord struct {
-	InvocationID domain.InvocationID `json:"invocation_id"`
-	RunID        domain.RunID        `json:"run_id"`
-	StageID      domain.StageID      `json:"stage_id"`
-	Status       exec.Status         `json:"status"`
-	HeadSHA      string              `json:"head_sha,omitempty"`
-	Artifacts    []domain.Digest     `json:"artifacts,omitempty"`
-	Summary      string              `json:"summary,omitempty"`
-	// Cause is the driver's failure cause, carried so a failed outcome the
-	// engine records names it; omitempty keeps rows written before causes
-	// existed byte-identical.
-	Cause domain.FailureCause `json:"cause,omitempty"`
-	// QuotaRefusal is the refused window and reset a quota failure named;
-	// omitempty keeps rows written before it existed byte-identical.
+	InvocationID domain.InvocationID  `json:"invocation_id"`
+	RunID        domain.RunID         `json:"run_id"`
+	StageID      domain.StageID       `json:"stage_id"`
+	Status       exec.Status          `json:"status"`
+	HeadSHA      string               `json:"head_sha,omitempty"`
+	Artifacts    []domain.Digest      `json:"artifacts,omitempty"`
+	Summary      string               `json:"summary,omitempty"`
+	Cause        domain.FailureCause  `json:"cause,omitempty"`
 	QuotaRefusal *domain.QuotaRefusal `json:"quota_refusal,omitempty"`
 }
 
-// decodeProductionTerminal reconstructs and re-gates one stored terminal
-// record against the row it came from and the run it claims. It mirrors
-// decodeProductionRequest: the same strict decode, the same derivation
-// checks, so a row that survives is one this lane could itself have written.
 func decodeProductionTerminal(
 	entry store.QueueEntry, run domain.Run,
 ) (productionTerminalRecord, error) {
@@ -1223,16 +994,11 @@ func decodeProductionTerminal(
 		return productionTerminalRecord{}, fmt.Errorf(
 			"terminal record %q disagrees with lane derivation for run %q: %w",
 			entry.IdempotencyKey, run.ID, domain.ErrParentKeyMismatch)
-	// A non-terminal or unknown status is not a recorded outcome, so it must
-	// not stand in for one. StatusGone is this lane's own record of a session
-	// lost without a result, so it is admitted alongside the terminal set.
 	case terminal.Status != exec.StatusGone && !terminal.Status.Terminal():
 		return productionTerminalRecord{}, fmt.Errorf(
 			"terminal record %q carries status %q: %w",
 			entry.IdempotencyKey, terminal.Status, exec.ErrInvalidStatus)
 	}
-	// The resume gate reads the refusal's window, so a stored refusal is held
-	// to the rule StageResult.Validate applied before it was recorded.
 	if refusal := terminal.QuotaRefusal; refusal != nil {
 		if terminal.Status != exec.StatusFailed || terminal.Cause != domain.FailureCauseQuota {
 			return productionTerminalRecord{}, fmt.Errorf("terminal record %q: %w",
@@ -1246,13 +1012,6 @@ func decodeProductionTerminal(
 	return terminal, nil
 }
 
-// acceptProductionAttempt closes one production attempt: a completed result
-// is re-gated before its first acceptance, while a failed, canceled, or lost
-// one is recorded and surfaced as an execution_failure item instead of
-// failing the reconcile loop (unattended operation must not wedge the engine
-// on one bad run). The durable inbox row is the at-most-once guard, mirroring
-// signet's completion intake. It reports true only for an accepted completed
-// result.
 func (e *Engine) acceptProductionAttempt(ctx context.Context, run domain.Run, attempt domain.Attempt) (bool, error) {
 	if attempt.ID != attemptIDFor(attempt.InvocationID) {
 		return false, fmt.Errorf("attempt %q disagrees with invocation %q: %w",
@@ -1283,20 +1042,6 @@ func (e *Engine) acceptProductionAttempt(ctx context.Context, run domain.Run, at
 		outcomeRecorded bool
 	)
 	err = e.store.Read(ctx, func(tx *store.ReadTx) error {
-		// The terminal inbox row is checked first: once collection has recorded
-		// one, it is authenticated against the driver through the `recorded`
-		// path below, never the skip, until the row is settled.
-		//
-		// A stored row is a reconstruction boundary, not authority. Trusting
-		// the kind alone would let a corrupted or fabricated row permanently
-		// suppress this attempt's collection: no accepted result, and no
-		// execution_failure item either, which is the one outcome that makes
-		// a failure invisible rather than loud. A settled row has already
-		// been proven against the driver (or was written from the driver's
-		// own collection), so it still decodes and validates here but is not
-		// collected again: the driver's state for a finished invocation may
-		// be gone, and its absence must not fail an outcome already proven
-		// (#388).
 		entry, err := tx.GetInbox(ctx, string(attempt.InvocationID))
 		switch {
 		case err == nil:
@@ -1310,20 +1055,6 @@ func (e *Engine) acceptProductionAttempt(ctx context.Context, run domain.Run, at
 		case !errors.Is(err, store.ErrNotFound):
 			return err
 		}
-		// No terminal row. Skip collection only for the #842 delivery refusal:
-		// the one engine path that records a failed outcome and its
-		// execution_failure item without ever starting the driver or writing a
-		// terminal row, so collecting it would call the driver on an invocation
-		// it never saw and fail the pass on a dispatched marker. Both the
-		// outcome record and that item must be present, because that pair is
-		// exactly what recordProductionDeliveryRefusal leaves behind.
-		//
-		// A driver-recorded failed, canceled, or lost outcome has no item yet
-		// (the driver records the outcome before the engine's next pass), so
-		// the engine must still collect the terminal and raise it;
-		// executionFailureFacts then converges on that stored record. A blocked
-		// outcome carries an agent_question item, not an execution_failure one,
-		// so it is collected too.
 		if _, outcomeErr := tx.GetExecutionOutcomeRecord(ctx, attempt.InvocationID); errors.Is(outcomeErr, store.ErrNotFound) {
 			return nil
 		} else if outcomeErr != nil {
@@ -1358,8 +1089,6 @@ func (e *Engine) acceptProductionAttempt(ctx context.Context, run domain.Run, at
 		if recordedEntry.Settled() {
 			return false, nil
 		}
-		// A disagreement returns before the row is settled, so it keeps
-		// failing closed on every pass.
 		if err := e.authenticateProductionTerminal(ctx, run, attempt, *recorded); err != nil {
 			return false, err
 		}
@@ -1383,9 +1112,6 @@ func (e *Engine) acceptProductionAttempt(ctx context.Context, run domain.Run, at
 	accepted, recordedTerminal, err := e.settleProductionAttempt(ctx, run, attempt, operatorFeedback)
 	switch {
 	case MutableAdmissionPolicyRefusal(err):
-		// A transient current-policy refusal holds this attempt for a later
-		// pass; record why so the operator sees the cause instead of a silent
-		// skip (issue #1181).
 		if obsErr := e.observeRefusalHold(ctx, run.ID, attempt.InvocationID, err); obsErr != nil {
 			return false, obsErr
 		}
@@ -1393,16 +1119,6 @@ func (e *Engine) acceptProductionAttempt(ctx context.Context, run domain.Run, at
 	case err != nil:
 		return false, err
 	}
-	// Clear a stale refusal hold only on the still-running inspection: the
-	// policy passed this pass without committing a terminal, so an earlier
-	// refusal on this path has recovered and its hold must go (issue #1194). A
-	// pass that committed a terminal is deliberately excluded: its milestone
-	// already cleared the run hold inside the recording transaction, so a
-	// second clear here would be redundant and, worse, its independent failure
-	// would surface as an error that halts the reconcile loop and strands a
-	// completion that is already durable. The early returns above
-	// (already-recorded outcome, an authenticated terminal, a queued
-	// completion) evaluate no policy and never reach here.
 	if !recordedTerminal {
 		if err := e.clearRefusalHold(ctx, run.ID); err != nil {
 			return false, err
@@ -1411,17 +1127,6 @@ func (e *Engine) acceptProductionAttempt(ctx context.Context, run domain.Run, at
 	return accepted, nil
 }
 
-// settleProductionAttempt closes a production attempt once acceptProductionAttempt
-// has ruled out an already-recorded, authenticated, or queued disposition: it
-// inspects the driver, records the terminal, and re-gates a completed result at
-// the last point the engine controls. It returns a mutable admission-policy
-// refusal unwrapped rather than observing it, so its one caller records the
-// hold on a refusal. The recordedTerminal result tells that caller whether this
-// pass committed a terminal: a still-running inspection commits none, so the
-// caller clears a stale refusal hold there (issue #1194); a committed terminal
-// already cleared the hold through its milestone in the recording transaction,
-// so the caller must not issue a second, redundant clear whose failure would
-// strand the just-committed completion.
 func (e *Engine) settleProductionAttempt(
 	ctx context.Context, run domain.Run, attempt domain.Attempt, operatorFeedback bool,
 ) (accepted bool, recordedTerminal bool, err error) {
@@ -1449,10 +1154,6 @@ func (e *Engine) settleProductionAttempt(
 		terminal.QuotaRefusal = result.QuotaRefusal
 	}
 	if terminal.Status == exec.StatusCompleted {
-		// Re-gated at the last point the engine controls before the
-		// acceptance commits, for the same reason acceptAttempt re-gates: the
-		// trust anchor of an unattended or waived admission can move while a
-		// driver call is in flight.
 		admission, err := e.productionAdmission(ctx, attempt.InvocationID)
 		if err != nil {
 			return false, false, err
@@ -1463,9 +1164,6 @@ func (e *Engine) settleProductionAttempt(
 		}
 		switch admission.OperatingMode {
 		case domain.ModeAttendedDev:
-			// A prior build could start production work while attended. Preserve
-			// its authentic terminal result, but never turn that attended
-			// admission into an automatic publication candidate.
 			accepted, err = e.recordProductionTerminal(ctx, run, terminal)
 			return accepted, true, err
 		case domain.ModeUnattended:
@@ -1518,9 +1216,6 @@ func (e *Engine) authenticateProductionTerminal(
 	return nil
 }
 
-// sameProductionTerminal compares canonical causes: a failed terminal stored
-// before causes existed has none, while the driver reports unknown for the
-// same failure once it restores the result from the durable outcome.
 func sameProductionTerminal(recorded, actual productionTerminalRecord) bool {
 	return recorded.InvocationID == actual.InvocationID &&
 		recorded.RunID == actual.RunID &&
@@ -1543,8 +1238,6 @@ func sameQuotaRefusal(recorded, actual *domain.QuotaRefusal) bool {
 		(recorded.ResetsAt == nil || recorded.ResetsAt.Equal(*actual.ResetsAt))
 }
 
-// productionTerminalCause is the cause a terminal with this status records:
-// unknown for a failed terminal whose driver classified nothing.
 func productionTerminalCause(status exec.Status, cause domain.FailureCause) domain.FailureCause {
 	if status != exec.StatusFailed {
 		return cause
@@ -1552,10 +1245,6 @@ func productionTerminalCause(status exec.Status, cause domain.FailureCause) doma
 	return domain.CanonicalFailureCause(domain.ExecutionOutcomeFailed, cause)
 }
 
-// requireProductionAdmissionRecord authenticates the immutable admission
-// authority for terminal history without re-applying mutable current policy.
-// A recorded terminal has already crossed the current-policy acceptance gate;
-// replay only proves that the durable record still agrees with the driver.
 func (e *Engine) requireProductionAdmissionRecord(
 	ctx context.Context, invocationID domain.InvocationID,
 ) error {
@@ -1570,10 +1259,6 @@ func (e *Engine) requireProductionAdmissionRecord(
 	return nil
 }
 
-// requireProductionAdmissible applies the same current-policy reconstruction
-// gate as the legacy lane, but also requires the admission row to exist.
-// Production dispatch cannot create an attempt without that row, so absence
-// later is lost audit authority, never a pre-admission legacy attempt.
 func (e *Engine) requireProductionAdmissible(
 	ctx context.Context, invocationID domain.InvocationID,
 ) error {
@@ -1603,12 +1288,6 @@ func (e *Engine) productionAdmission(
 	return admission, nil
 }
 
-// recordProductionTerminal commits one terminal record and, for anything but
-// a completed result, the deterministic execution_failure item in the same
-// transaction. A converged replay (row already present with identical bytes)
-// writes nothing. Its caller must have built terminal from the driver's
-// collection in the same pass (settleProductionAttempt), because the row it
-// inserts is settled: acceptProductionAttempt never collects it again (#388).
 func (e *Engine) recordProductionTerminal(
 	ctx context.Context, run domain.Run, terminal productionTerminalRecord,
 ) (bool, error) {
@@ -1626,10 +1305,6 @@ func (e *Engine) recordProductionTerminalWithAuthority(
 	)
 }
 
-// recordProductionTerminalWithCompletion settles the row it inserts only when
-// collected is true: the terminal came from this pass's driver collection, so
-// it agrees with the driver by construction. Any other row is written pending
-// and acceptProductionAttempt authenticates it against the driver once.
 func (e *Engine) recordProductionTerminalWithCompletion(
 	ctx context.Context,
 	run domain.Run,
@@ -1643,15 +1318,8 @@ func (e *Engine) recordProductionTerminalWithCompletion(
 		return false, fmt.Errorf("record terminal for %q: %w", terminal.InvocationID, err)
 	}
 	inserted := false
-	// parked is the hold a quota refusal parks the run's next attempt under,
-	// in place of the failure card (quotaParkHold).
 	var parked *domain.QuotaWindowHold
-	// rerun is the attempt reason of the daemon re-run that answers a lost or
-	// canceled root invocation, in place of the failure card
-	// (daemonRerunReason); "" when there is none.
 	var rerun string
-	// A terminal a daemon re-run may answer is a durable transition: the
-	// terminal and the next attempt commit together or not at all.
 	rerunBoundary := completion == nil && daemonRerunCandidate(run, terminal)
 	_, startedHere := e.startedRoots.Load(terminal.InvocationID)
 	if rerunBoundary {
@@ -1664,10 +1332,6 @@ func (e *Engine) recordProductionTerminalWithCompletion(
 		parked = nil
 		rerun = ""
 		if terminal.Status == exec.StatusCompleted {
-			// Repeat the current-policy gate in the terminal write
-			// transaction. The earlier check closes the driver-call window;
-			// this one prevents a trust-profile update from interleaving
-			// between that check and acceptance.
 			var err error
 			if requireCurrentAdmission {
 				_, err = tx.GetExecutionAdmission(ctx, terminal.InvocationID)
@@ -1713,9 +1377,6 @@ func (e *Engine) recordProductionTerminalWithCompletion(
 			if err != nil {
 				return err
 			}
-			// A parked quota refusal or a daemon re-run raises no card: the
-			// next attempt takes its place. The outcome above still records
-			// the cause.
 			if completion == nil {
 				if parked, err = quotaParkHold(ctx, tx, e.agentSelection(), run, terminal, createdAt); err != nil {
 					return err
@@ -1752,9 +1413,6 @@ func (e *Engine) recordProductionTerminalWithCompletion(
 				if err != nil {
 					return err
 				}
-				// The card offers alternates for the implementer only: a
-				// retry reattempts the run from its start, which a failed
-				// remediation round must not discard its reviewed work for.
 				var offers []domain.AlternateAgentOffer
 				if selection := e.agentSelection(); !stopped && selection != nil && facts != nil && role == domain.RoleImplementer {
 					offers, err = selection.alternateAgentOffers(ctx, &tx.ReadTx, alternateAgentFailure{
@@ -1773,9 +1431,6 @@ func (e *Engine) recordProductionTerminalWithCompletion(
 				}
 			}
 		}
-		// The terminal milestone rides the recording transaction; only the
-		// closed status class crosses into the projection, never the head,
-		// artifacts, or summary (issue #394).
 		if insertedNow {
 			observed, ok := observedStatus(terminal.Status)
 			if !ok {
@@ -1849,10 +1504,6 @@ func (e *Engine) recordProductionTerminalWithCompletion(
 	}
 	if inserted && terminal.Status != exec.StatusCompleted && terminal.Status != exec.StatusBlocked &&
 		parked == nil && rerun == "" && e.inference != nil {
-		// A diagnostic claim is advisory-only. Failure to produce or retain one
-		// cannot roll back the durable failure fact or make the engine
-		// unavailable, so its model call runs outside the pass and nothing
-		// waits for it (#3215).
 		e.diagnoses.Go(run.ID, func() {
 			workCtx, finish, err := e.beginTaskWork(ctx, run)
 			if err != nil {
@@ -1872,12 +1523,6 @@ func (e *Engine) recordProductionTerminalWithCompletion(
 	return inserted && terminal.Status == exec.StatusCompleted, nil
 }
 
-// recordProductionDeliveryRefusal closes one deterministic pre-start refusal.
-// A fresh refusal has no admission to close, while a replay of a pre-fix
-// admitted attempt records the standard non-export outcome so identity
-// capacity and restart reconstruction use the same authority as every other
-// failed execution. The attention item and dispatched marker commit beside
-// that authority, leaving no successor task for an invocation that never ran.
 func (e *Engine) recordProductionDeliveryRefusal(
 	ctx context.Context,
 	run domain.Run,
@@ -1967,15 +1612,6 @@ func (e *Engine) recordProductionDeliveryRefusal(
 			if err != nil {
 				return err
 			}
-			// The store derives the task binding, decision surface, and
-			// recommendation on write, and delivery receipts change timing
-			// under the same version, so a rebuilt item never carries them;
-			// compare against the stored values. The display names are
-			// derived too: the store keeps the item's stored project label
-			// when a repository rename or a late projects row changes the
-			// current one (#1535, #1537, #2495). The task label already
-			// agrees, because reads project the current task name. Every
-			// other field still fails closed.
 			if want.Subject.TaskID == nil {
 				want.Subject.TaskID = item.Subject.TaskID
 			}
@@ -1991,13 +1627,6 @@ func (e *Engine) recordProductionDeliveryRefusal(
 	})
 }
 
-// productionFailureItem is the §4 execution_failure notice for a production
-// stage that ended without an accepted result. Deterministic identity and
-// content, so a replayed pass converges instead of raising a second item.
-// Discuss and stop are always executable. A capability retry is offered only
-// when the failure facts carry a policy-derived, enforceable alternative, and
-// an alternate-agent retry only when offers names an agent that escapes the
-// failure's cause; the alternate comes first, since it answers the cause.
 func productionFailureItem(
 	run domain.Run, terminal productionTerminalRecord, createdAt time.Time,
 	facts *domain.ExecutionFailureFacts, offers []domain.AlternateAgentOffer,
@@ -2010,9 +1639,6 @@ func productionFailureItem(
 		reason += " Summary: " + terminal.Summary
 	}
 	actions := []domain.Action{domain.ActionDiscuss, domain.ActionStop}
-	// An operator feedback card gets Retry from its own reconciler, which
-	// first checks the feedback lineage. Retry starts a campaign attempt, so
-	// a run outside a campaign can't take one.
 	if retryCanStart && facts != nil && facts.OffersSameAgentRetry() && run.CampaignID != "" &&
 		!domain.HasOperatorFeedbackInvocationPrefix(terminal.InvocationID) {
 		actions = append([]domain.Action{domain.ActionRetry}, actions...)
@@ -2040,9 +1666,6 @@ func productionFailureItem(
 	}, nil)
 }
 
-// productionDeliveryRefusalItem preserves the acknowledge-only pre-start
-// notice. This boundary did not run a stage, so widening it to a conversation
-// requires a separate policy decision.
 func productionDeliveryRefusalItem(
 	run domain.Run, terminal productionTerminalRecord, createdAt time.Time,
 	facts *domain.ExecutionFailureFacts, displayNames *domain.DisplayNames,
@@ -2055,13 +1678,6 @@ func productionDeliveryRefusalItem(
 	return item, item.Validate()
 }
 
-// Quarantine reasons for a run whose durable production rows cannot be
-// reconstructed. Daemon-authored and fixed: the row is the untrusted input
-// here, so the decode error's text — which quotes the stored version, kind,
-// and identities — never reaches an operator-facing field (the ward and
-// finding rule: never echo the untrusted bytes in the reason). The classified
-// reason plus the item's run subject is what an operator needs; the full
-// error stays in the daemon's own error path.
 const (
 	productionQuarantineUnsupportedVersion = "A stored production marker was written by a newer daemon " +
 		"than this one. The run is held out of the production lane, and resumes by itself once a " +
@@ -2079,16 +1695,10 @@ const (
 		"that can authenticate the task runs again."
 )
 
-// Quarantine notices are per run and per row class: the marker's notice is
-// retired when the marker reads again, so a task row's hold must not ride the
-// same identity and be retired with it.
 const (
-	productionMarkerQuarantinePrefix = "production-marker-quarantined-"
-	productionTaskQuarantinePrefix   = "production-task-quarantined-"
-	productionScopeQuarantinePrefix  = "production-scope-quarantined-"
-	// The task-marker notice is the publication lane's own: only that lane
-	// compares a task with the run's remediation record, so a lane that
-	// authenticates the marker alone must not retire it.
+	productionMarkerQuarantinePrefix     = "production-marker-quarantined-"
+	productionTaskQuarantinePrefix       = "production-task-quarantined-"
+	productionScopeQuarantinePrefix      = "production-scope-quarantined-"
 	productionTaskMarkerQuarantinePrefix = "production-task-marker-quarantined-"
 )
 
@@ -2096,9 +1706,6 @@ func productionQuarantineItemID(runID domain.RunID) domain.ItemID {
 	return productionQuarantineOccurrenceID(productionMarkerQuarantinePrefix, runID, 1)
 }
 
-// productionQuarantineReason classifies one marker failure into its operator
-// notice, reporting false for every error that is not a marker
-// reconstruction failure (a store fault stays loud and retryable).
 func productionQuarantineReason(err error) (string, bool) {
 	switch {
 	case errors.Is(err, errProductionMarkerUnsupportedVersion):
@@ -2109,14 +1716,6 @@ func productionQuarantineReason(err error) (string, bool) {
 	return "", false
 }
 
-// productionQuarantineItem is the §4 execution_failure notice for a run this
-// daemon cannot claim, following productionFailureItem: deterministic
-// identity and content, so a replayed pass converges instead of raising a
-// second item. Stop is the only action offered: nothing an operator can
-// decide repairs a stored marker (the repair is a daemon upgrade or the
-// row's own removal), retry would re-enter the same failed reconstruction,
-// and discuss rides a conversation channel a production run has none of, so
-// stop — the boundary's concluding action — is the one this can honour.
 func productionQuarantineItem(
 	itemID domain.ItemID, runID domain.RunID, projectID domain.ProjectID, reason string,
 	names ...*domain.DisplayNames,
@@ -2142,17 +1741,6 @@ func productionQuarantineItem(
 	}, nil)
 }
 
-// quarantineProductionMarker records the durable notice that one run left the
-// production lane, and reports whether cause was a marker failure at all.
-// Quarantine is this daemon's own classification, deliberately not a stored
-// outbox status: its main cause is a downgrade past a newer marker version,
-// which the matching upgrade reverses, and a durable status change would
-// strand a marker that is authentic under the daemon that wrote it.
-//
-// The notice is written once and then left alone: a later pass that finds it
-// present writes nothing, so an operator's acknowledgement is never
-// overwritten and the item is never duplicated. A store fault while recording
-// it is returned, because a run must not leave the lane unrecorded.
 func quarantineProductionMarker(
 	ctx context.Context,
 	st *store.Store,
@@ -2170,31 +1758,12 @@ func quarantineProductionMarker(
 	return true, err
 }
 
-// productionQuarantineOccurrenceID names the nth notice for one run and row
-// class. Deterministic, so a repeated pass converges on the occurrence it
-// already recorded, and distinct, because a concluded notice cannot reopen
-// (a terminal item_status is final) and reusing its identity would leave a
-// recurring quarantine holding a run behind nothing but a historical record.
-//
-// The occurrence sits between the class prefix and the run id, never appended
-// after it. A run id is validated only as non-empty, so appending would make
-// run "foo"'s second notice collide with run "foo-2"'s first, and the
-// mismatched subject that collision produces is an error on a path whose
-// whole purpose is to keep the reconcile loop running. Splitting on the first
-// "-" after a digit run is unambiguous, so this form is injective over
-// (occurrence, run id).
 func productionQuarantineOccurrenceID(
 	prefix string, runID domain.RunID, occurrence int,
 ) domain.ItemID {
 	return domain.ItemID(fmt.Sprintf("%s%d-%s", prefix, occurrence, runID))
 }
 
-// recordProductionQuarantine writes one run's quarantine notice, converging
-// on the notice already there. An open notice for this run is the record, and
-// a later pass writes nothing, so an operator's decision is never overwritten
-// and the item is never duplicated; a *concluded* notice is history, and the
-// current hold gets its own. A store fault while recording it is returned,
-// because a run must not leave the lane unrecorded.
 func recordProductionQuarantine(
 	ctx context.Context,
 	st *store.Store,
@@ -2217,11 +1786,6 @@ func recordProductionQuarantine(
 	if err != nil {
 		return fmt.Errorf("derive quarantine display names for run %q: %w", runID, err)
 	}
-	// The walk stops at the first slot that is free or open, so it only steps
-	// over notices an operator has concluded. That history grows one entry per
-	// repair, never per pass, so there is no cap: a bound here would have to
-	// choose between failing, which ends the reconcile loop this path exists
-	// to keep running, and holding the run behind no current notice at all.
 	for occurrence := 1; ; occurrence++ {
 		itemID := productionQuarantineOccurrenceID(prefix, runID, occurrence)
 		current, found, err := readProductionQuarantineItem(ctx, st, itemID)
@@ -2244,22 +1808,12 @@ func recordProductionQuarantine(
 			if !errors.Is(err, store.ErrStaleWrite) && !errors.Is(err, store.ErrImmutableConflict) {
 				return fmt.Errorf("create quarantine item for run %q: %w", runID, err)
 			}
-			// A concurrent pass created this id first. Its content is not
-			// assumed to be the notice this one would have written: re-read
-			// and check what is actually stored, so a divergent item is never
-			// accepted as this run's quarantine record.
 			return confirmProductionQuarantineItem(ctx, st, itemID, item, err)
 		}
 		return nil
 	}
 }
 
-// refreshProductionQuarantine keeps the open notice describing the hold that
-// is actually current. The stored row is re-checked rather than trusted: it
-// carries this run's bindings or it is not this run's notice, and its reason
-// is rewritten when the condition changes class, so an operator is never left
-// reading that an upgrade will repair a marker that has since become
-// malformed instead.
 func refreshProductionQuarantine(
 	ctx context.Context,
 	attention attentionService,
@@ -2282,19 +1836,12 @@ func refreshProductionQuarantine(
 	if sameProductionQuarantineNotice(current, want) {
 		return nil
 	}
-	// Whole-shape rather than field-by-field: the stored row is a
-	// reconstruction, so every operator-facing field is re-derived from the
-	// current hold, and a row that drifted in priority, offered action, or
-	// interruption class is repaired rather than accepted as the record.
 	want.Status = domain.StatusOpen
 	want.ItemVersion = current.ItemVersion + 1
 	want.Timing = current.Timing
 	want.ConversationID = current.ConversationID
 	want.ExpiresWhen = current.ExpiresWhen
 	if err := attention.PutItem(ctx, want); err != nil {
-		// A decision or a sibling pass moved the notice on. Either way the
-		// repair is cosmetic next to keeping the loop running, and the next
-		// pass reconverges from whatever is stored.
 		if errors.Is(err, store.ErrStaleWrite) || errors.Is(err, store.ErrImmutableConflict) {
 			return nil
 		}
@@ -2303,21 +1850,12 @@ func refreshProductionQuarantine(
 	return nil
 }
 
-// sameProductionQuarantineBinding reports whether a stored row is bound to the
-// run and class the caller is asking about. These are the fields a notice can
-// never legitimately change, so a mismatch is a contradiction, not drift.
 func sameProductionQuarantineBinding(current, want domain.AttentionItem) bool {
 	return current.ProjectID == want.ProjectID && current.Type == want.Type &&
 		current.Subject.Type == want.Subject.Type && current.Subject.ID == want.Subject.ID
 }
 
-// sameProductionQuarantineNotice reports whether a stored row is the canonical
-// notice this lane would write for the current hold, ignoring only the
-// lifecycle fields a decision or a delivery legitimately advances. Comparing
-// the whole shape is what makes this check closed: a subset check can only
-// ever authenticate the fields someone thought to list.
 func sameProductionQuarantineNotice(current, want domain.AttentionItem) bool {
-	// The stored task binding is derived from the run, not a constructor fact.
 	want.Subject.TaskID = current.Subject.TaskID
 	normalized := current
 	normalized.Status = want.Status
@@ -2332,10 +1870,6 @@ func sameProductionQuarantineNotice(current, want domain.AttentionItem) bool {
 	return reflect.DeepEqual(normalized, want)
 }
 
-// confirmProductionQuarantineItem accepts a concurrently created notice only
-// when the stored row is this run's quarantine notice: same bindings, one of
-// this lane's reasons, and still open. Anything else keeps the write's
-// original conflict.
 func confirmProductionQuarantineItem(
 	ctx context.Context,
 	st *store.Store,
@@ -2355,9 +1889,6 @@ func confirmProductionQuarantineItem(
 			"quarantine item %q disagrees with this run's notice: %w",
 			itemID, domain.ErrParentKeyMismatch))
 	}
-	// Each contender stamps its own candidate before PutItem. Compare the
-	// losing candidate using the durable winner's stamp so a legitimate
-	// create race converges without weakening the whole-shape check.
 	want.CreatedAt = current.CreatedAt
 	if !sameProductionQuarantineNotice(current, want) {
 		return errors.Join(conflict, fmt.Errorf(
@@ -2367,26 +1898,17 @@ func confirmProductionQuarantineItem(
 	return nil
 }
 
-// productionQuarantineNoticeFor reports whether a reason is one this row
-// class writes. The class matters, not merely lane membership: a marker
-// release must not conclude the task row's notice or the reverse.
 func productionQuarantineNoticeFor(prefix, reason string) bool {
 	if prefix == launchMemoryRefusedPrefix {
-		// Its reason carries the refused numbers or runtime version, so no
-		// fixed text names it; the prefix is this notice's alone.
 		return reason != ""
 	}
 	if prefix == admissionConfigurationChangedPrefix {
-		// Its reason names the invocation, so no fixed text names it.
 		return reason != ""
 	}
 	if prefix == hostSlotsQuarantinedPrefix {
-		// Its reason carries the executor root and slot count, so no fixed
-		// text names it either.
 		return reason != ""
 	}
 	if prefix == uncordonedCheckRefusedPrefix {
-		// Its reason names the class and the settings.
 		return reason != ""
 	}
 	if prefix == productionScopeQuarantinePrefix {
@@ -2432,19 +1954,6 @@ func readProductionQuarantineItem(
 	return item, true, nil
 }
 
-// supersedeEarlierAttemptFailures retires every open execution-failure
-// recovery card raised by an earlier attempt of this campaign, once a later
-// attempt reaches admission. It supersedes rather than resolves, following
-// releaseProductionQuarantine and supersedeBlockedHold: nothing was decided,
-// the campaign advanced past the run the card described. Each retired card
-// appends which attempt superseded it and why, so its history stays legible
-// under Resolved and the client row already reads "This execution failure item
-// is superseded." with no app change.
-//
-// The sweep runs at admission, not publication: a reattempt requires its
-// parent run to be final, so no earlier-attempt failure card can appear after
-// a later attempt is admitted (contract #1127). It is idempotent because the
-// open-only read finds nothing to write on a replayed admission.
 func supersedeEarlierAttemptFailures(
 	ctx context.Context,
 	tx *store.WriteTx,
@@ -2458,16 +1967,12 @@ func supersedeEarlierAttemptFailures(
 		if err != nil {
 			return fmt.Errorf("load earlier attempt %s/%d: %w", campaignID, n, err)
 		}
-		// Every attempt shares attempt 1's specification run, so the
-		// specification run id dedups to a single entry across the campaign.
 		for _, runID := range []domain.RunID{earlier.SpecificationRunID, earlier.ImplementationRunID} {
 			if !slices.Contains(runIDs, runID) {
 				runIDs = append(runIDs, runID)
 			}
 		}
 	}
-	// A deterministic write order keeps the item versions a test observes
-	// stable and independent of attempt-load order.
 	slices.Sort(runIDs)
 	for _, runID := range runIDs {
 		items, err := tx.ListOpenAttentionItemRecordsForRun(ctx, runID)
@@ -2475,10 +1980,6 @@ func supersedeEarlierAttemptFailures(
 			return fmt.Errorf("list open items for earlier-attempt run %q: %w", runID, err)
 		}
 		for _, item := range items {
-			// The ID prefix, not the type alone, separates a recovery card
-			// (productionFailureItem, productionDeliveryRefusalItem, and the
-			// specification failure and revision cards) from a quarantine
-			// marker notice, without tracking the full quarantine-reason set.
 			if item.Type != domain.AttentionExecutionFailure ||
 				!domain.HasExecutionFailureItemPrefix(item.ID) {
 				continue
@@ -2489,9 +1990,6 @@ func supersedeEarlierAttemptFailures(
 			)
 			item.Reason += " " + superseded
 			item.ItemVersion++
-			// The conclusion leaves out the operator's reattempt reason: its
-			// reason is daemon-owned prose that the task record prints and
-			// caps, and the item's reason above already carries it.
 			item, err = item.ConcludeByDaemon(domain.ConcludedBySupersession, time.Now().UTC(),
 				fmt.Sprintf("Superseded by attempt %d of this campaign; no recovery choice is needed.", attemptNumber), nil)
 			if err != nil {
@@ -2505,12 +2003,6 @@ func supersedeEarlierAttemptFailures(
 	return nil
 }
 
-// releaseProductionQuarantine supersedes the open quarantine notice once the
-// hold it reported on has ended, following supersedeBlockedHold. It
-// supersedes rather than resolves: nothing was decided, the condition stopped
-// holding. A notice an operator already concluded is left alone, and one that
-// binds a different run or type is a contradiction, not this run's notice to
-// retire.
 func releaseProductionQuarantine(
 	ctx context.Context,
 	st *store.Store,
@@ -2518,7 +2010,6 @@ func releaseProductionQuarantine(
 	prefix string,
 	runID domain.RunID,
 ) error {
-	// Bounded by the same concluded-notice history the recorder walks.
 	for occurrence := 1; ; occurrence++ {
 		itemID := productionQuarantineOccurrenceID(prefix, runID, occurrence)
 		item, found, err := readProductionQuarantineItem(ctx, st, itemID)
@@ -2531,13 +2022,6 @@ func releaseProductionQuarantine(
 		if item.Status != domain.StatusOpen {
 			continue
 		}
-		// An item under this id that is not this hold's notice is not this
-		// path's to conclude. Leaving it alone rather than erroring is the
-		// asymmetry with the recorder: there, a divergent item means the hold
-		// cannot be recorded and the run would be held silently, which must
-		// surface; here it means someone else's item sits at this id, and
-		// failing to retire a notice this lane does not own is harmless while
-		// erroring would end the reconcile loop.
 		if item.Type != domain.AttentionExecutionFailure ||
 			item.Subject.Type != domain.SubjectRun ||
 			item.Subject.ID != domain.SubjectID(runID) ||
@@ -2554,20 +2038,12 @@ func releaseProductionQuarantine(
 			if !errors.Is(err, store.ErrStaleWrite) && !errors.Is(err, store.ErrImmutableConflict) {
 				return fmt.Errorf("retire quarantine item for run %q: %w", runID, err)
 			}
-			// An operator's decision committed between the read and this
-			// write. Their conclusion is the release: the notice is already
-			// off the operator's queue, and turning that race into an error
-			// would end the reconcile loop this whole path exists to keep
-			// running.
 			return confirmProductionQuarantineRelease(ctx, st, itemID, runID, err)
 		}
 		return nil
 	}
 }
 
-// confirmProductionQuarantineRelease treats a lost release race as converged
-// only when the stored notice is genuinely concluded; a still-open item means
-// the write failed for a reason the race does not explain.
 func confirmProductionQuarantineRelease(
 	ctx context.Context,
 	st *store.Store,
@@ -2585,11 +2061,6 @@ func confirmProductionQuarantineRelease(
 	return nil
 }
 
-// quarantinePendingProductionMarker records the quarantine for a pending
-// dispatch intent, whose run the caller knows only by the row's key. A run
-// the store cannot produce is not quarantinable state — there is nothing to
-// hold out of the lane and no subject to file the notice under — so it
-// reports false and stays the caller's loud failure.
 func (e *Engine) quarantinePendingProductionMarker(
 	ctx context.Context, runID domain.RunID, cause error,
 ) (bool, error) {

@@ -11,19 +11,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Alternate-agent retry records (migration 0125; plan §5.4 admission step 5)
-// are immutable: a row is one operator choice and nothing updates it. The
-// body is the authority; task_id, command_id, and recorded_at are copies a
-// read checks against it, and the id is re-derived from the decoded body, so
-// a row edited in place fails closed as a corrupt row.
-
 const alternateAgentRetryColumns = `id, task_id, command_id, recorded_at, body`
 
-// RecordAlternateAgentRetry stores an operator's choice in the caller's
-// transaction. The record is validated first, so a record whose id does not
-// address its content never reaches the table. Storing the same record again
-// is an idempotent replay; a second record for one command is refused by the
-// table's unique command_id.
 func (tx *WriteTx) RecordAlternateAgentRetry(ctx context.Context, record domain.AlternateAgentRetry) error {
 	if err := record.Validate(); err != nil {
 		return fmt.Errorf("record alternate agent retry: %w", err)
@@ -50,7 +39,6 @@ func (tx *WriteTx) RecordAlternateAgentRetry(ctx context.Context, record domain.
 	return nil
 }
 
-// GetAlternateAgentRetry returns the record with the given id.
 func (tx *ReadTx) GetAlternateAgentRetry(ctx context.Context, id domain.Digest) (domain.AlternateAgentRetry, error) {
 	record, err := scanAlternateAgentRetry(tx.tx.QueryRowContext(ctx,
 		`SELECT `+alternateAgentRetryColumns+` FROM alternate_agent_retries WHERE id = ?`, id))
@@ -63,8 +51,6 @@ func (tx *ReadTx) GetAlternateAgentRetry(ctx context.Context, id domain.Digest) 
 	return record, nil
 }
 
-// GetAlternateAgentRetryByCommand returns the record the command made: the
-// engine finds a card retry's record from its decision this way.
 func (tx *ReadTx) GetAlternateAgentRetryByCommand(ctx context.Context, commandID string) (domain.AlternateAgentRetry, error) {
 	record, err := scanAlternateAgentRetry(tx.tx.QueryRowContext(ctx,
 		`SELECT `+alternateAgentRetryColumns+` FROM alternate_agent_retries WHERE command_id = ?`, commandID))
@@ -93,17 +79,6 @@ func scanAlternateAgentRetry(row scanner) (domain.AlternateAgentRetry, error) {
 	return record, nil
 }
 
-// RecordAlternateAgentMoveLines records the lines a parked task's move sets,
-// in the caller's transaction, and returns them. The record must already be
-// stored in this transaction and be a parked move; every input must be an
-// alternate_agent_move line of the record's task that cites it, and one must
-// set the record's role to the record's selection. Admission holds the line
-// to the record again (anchorAlternateAgentMoveLine).
-// Unlike a router line, a moved line supersedes the role's current version,
-// whatever set it.
-//
-// Like RecordTaskLineChange, this advances the task's own version, so sync
-// serves the new task_lines.
 func (tx *WriteTx) RecordAlternateAgentMoveLines(
 	ctx context.Context, record domain.AlternateAgentRetry, inputs []domain.TaskLineInput,
 ) ([]domain.TaskLine, error) {

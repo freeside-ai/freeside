@@ -25,24 +25,14 @@ const (
 	maxProxyHeaderBytes = 8 << 10
 	maxClientHelloBytes = 64 << 10
 	maxProxyConnections = 32
-	// registryPort is the one port a declared registry host is reached on
-	// (plan §5.4 names authorities; the registry set declares hosts).
-	registryPort = "443"
-	// registryDialStagger is how long the proxy gives one registry address
-	// before it also tries the next. An address that never answers (a
-	// blackholed IPv6 route ahead of a working IPv4 one) then delays the
-	// tunnel by this much instead of spending its dial budget.
+	registryPort        = "443"
 	registryDialStagger = 250 * time.Millisecond
 )
 
 type dialContextFunc func(context.Context, string, string) (net.Conn, error)
 
-// lookupIPFunc resolves a registry host name to its addresses.
 type lookupIPFunc func(ctx context.Context, host string) ([]netip.Addr, error)
 
-// registryRoutes is the provider_registry half of a proxy's allowlist: the
-// declared registry authorities and the resolver their addresses come from.
-// The zero value admits no registry, which is every provider_only proxy.
 type registryRoutes struct {
 	authorities []string
 	lookup      lookupIPFunc
@@ -50,17 +40,9 @@ type registryRoutes struct {
 
 var errClientHelloCaptured = errors.New("TLS ClientHello captured")
 
-// connectProxy is the daemon-side half of provider_only and
-// provider_registry. The writer sits on a host-only runtime network, so its
-// only route beyond that network is this CONNECT-only listener on the
-// network's host gateway. Exact authorities are admitted; ordinary HTTP,
-// alternate ports, IP literals, and every undeclared destination are refused.
 type connectProxy struct {
-	listener net.Listener
-	url      string
-	// allowed holds every admitted CONNECT authority; the value is true for
-	// a declared registry and false for a provider endpoint. It is written
-	// once, before serve starts.
+	listener  net.Listener
+	url       string
 	allowed   map[string]bool
 	clientNet *net.IPNet
 	dial      dialContextFunc
@@ -74,26 +56,16 @@ type connectProxy struct {
 	sem    chan struct{}
 	wg     sync.WaitGroup
 
-	mu     sync.Mutex
-	err    error
-	active map[net.Conn]struct{}
-	// lastProviderByte is when a provider last sent the writer a byte: the
-	// stall heartbeat. Only the provider-to-writer leg stamps it, so bytes
-	// the writer uploads can neither refresh nor suppress it.
+	mu               sync.Mutex
+	err              error
+	active           map[net.Conn]struct{}
 	lastProviderByte time.Time
 }
 
-// startConnectProxy starts a proxy that admits the provider endpoints only.
 func startConnectProxy(parent context.Context, gateway, subnet string, allowed []string, timeout time.Duration, dial dialContextFunc, now func() time.Time) (*connectProxy, error) {
 	return startRegistryConnectProxy(parent, gateway, subnet, allowed, registryRoutes{}, timeout, dial, now, nil)
 }
 
-// startRegistryConnectProxy starts a proxy that admits the provider endpoints
-// and the declared registry authorities. The two differ in how the proxy
-// reaches them. A provider endpoint is daemon configuration and is dialed by
-// name. A registry authority comes from project policy, whose host check is
-// only syntactic, so the proxy resolves the name itself and refuses it unless
-// every address is public (dialRegistry).
 func startRegistryConnectProxy(parent context.Context, gateway, subnet string, providers []string, registry registryRoutes, timeout time.Duration, dial dialContextFunc, now func() time.Time, listen func() (net.Listener, error)) (*connectProxy, error) {
 	ip := net.ParseIP(gateway)
 	if ip == nil || ip.To4() == nil {
@@ -112,11 +84,6 @@ func startRegistryConnectProxy(parent context.Context, gateway, subnet string, p
 		gatewayIP[2] != networkIP[2] || gatewayIP[3] != networkIP[3]+1 {
 		return nil, errors.New("egress network reported an invalid IPv4 subnet")
 	}
-	// The vmnet gateway is the address the guest uses for its host, not an
-	// address assigned to a macOS interface, so macOS refuses a direct bind.
-	// Bind the ephemeral provider proxy on all host interfaces and advertise
-	// only the host-only gateway into the writer. Keeping unrelated daemon
-	// listeners off this gateway is the separate listener-isolation contract.
 	if listen == nil {
 		listen = func() (net.Listener, error) {
 			return net.Listen("tcp4", "0.0.0.0:0") //nolint:gosec // vmnet's guest-visible gateway is not host-bindable; source admission is restricted to its attested per-run /24 below
@@ -156,8 +123,6 @@ func startRegistryConnectProxy(parent context.Context, gateway, subnet string, p
 	for _, authority := range registry.authorities {
 		p.allowed[authority] = true
 	}
-	// A provider endpoint is admitted under every profile, so an authority
-	// declared as both stays on the provider path: declaring it grants nothing.
 	for _, authority := range providers {
 		p.allowed[authority] = false
 	}
@@ -165,15 +130,10 @@ func startRegistryConnectProxy(parent context.Context, gateway, subnet string, p
 	return p, nil
 }
 
-// ipResolver is the part of net.Resolver a registry lookup uses.
 type ipResolver interface {
 	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
 }
 
-// rootedLookup resolves a host through resolver as a rooted name. A declared
-// registry host is relative as written, so without the trailing dot the
-// resolver's search list could answer for a different name under a local
-// suffix.
 func rootedLookup(resolver ipResolver) lookupIPFunc {
 	return func(ctx context.Context, host string) ([]netip.Addr, error) {
 		return resolver.LookupNetIP(ctx, "ip", host+".")
@@ -191,10 +151,6 @@ func (p *connectProxy) URL() string {
 	return p.url
 }
 
-// Allowlist reports the authorities this proxy admits, read from the table
-// handle consults rather than from what the caller asked for: the provider
-// endpoints it dials by name, and the registry authorities it resolves and
-// holds to public addresses. Each list is sorted.
 func (p *connectProxy) Allowlist() (providers, registries []string) {
 	for authority, registry := range p.allowed {
 		if registry {
@@ -208,8 +164,6 @@ func (p *connectProxy) Allowlist() (providers, registries []string) {
 	return providers, registries
 }
 
-// LastProviderByte reports when a provider last sent the writer a byte, or
-// the zero time before the first one.
 func (p *connectProxy) LastProviderByte() time.Time {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -307,10 +261,6 @@ func (p *connectProxy) handle(client net.Conn) {
 	}
 	_ = client.SetReadDeadline(time.Time{})
 
-	// The header cap ends at the CONNECT boundary. Drain any tunnel bytes
-	// bufio prefetched through the LimitedReader, then continue from the raw
-	// client; using reader alone would cap the entire upload at the header
-	// limit.
 	clientTunnel := io.MultiReader(reader, client)
 	expectedServerName, _, _ := net.SplitHostPort(authority)
 	clientTunnel, err = requireTLSServerName(p.ctx, client, clientTunnel, expectedServerName, p.timeout)
@@ -325,8 +275,6 @@ func (p *connectProxy) handle(client net.Conn) {
 		}
 		copyDone <- struct{}{}
 	}()
-	// Only a provider's bytes are the stall heartbeat: a registry download
-	// is tool activity, not a response from the model.
 	var fromUpstream io.Reader = upstream
 	if !registry {
 		fromUpstream = providerBytes{r: upstream, p: p}
@@ -347,13 +295,6 @@ func (p *connectProxy) handle(client net.Conn) {
 	}
 }
 
-// dialRegistry connects to a declared registry authority, or reports the
-// status to refuse the CONNECT with. It resolves the name once and dials an
-// address it checked, so a second resolution cannot hand the dialer a
-// different one. Any address outside public unicast space refuses the whole
-// name, including one that also has a public address: a declared registry is
-// a public service, and a name that answers with a private address would let
-// the writer reach the host's own networks through the allowlist.
 func (p *connectProxy) dialRegistry(ctx context.Context, authority string) (net.Conn, int) {
 	host, port, _ := net.SplitHostPort(authority)
 	addrs, err := p.lookup(ctx, host)
@@ -372,12 +313,6 @@ func (p *connectProxy) dialRegistry(ctx context.Context, authority string) (net.
 	return conn, http.StatusOK
 }
 
-// dialFirst dials addrs in resolver order, starting each one
-// registryDialStagger after the one before, and returns the first connection,
-// or nil when every attempt fails or ctx ends. Trying them strictly in turn
-// would let unanswering addresses at the head of the list spend the budget
-// before a working one is tried. It returns only once every attempt has
-// ended, so none outlives the call and a connection that loses is closed.
 func (p *connectProxy) dialFirst(ctx context.Context, addrs []netip.Addr, port string) net.Conn {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -411,12 +346,6 @@ func (p *connectProxy) dialFirst(ctx context.Context, addrs []netip.Addr, port s
 	return first
 }
 
-// The IANA special-purpose address blocks: nothing in them is a public
-// package registry. IPv4 is public unless listed. IPv6 is public only inside
-// the global unicast block, less the parts of it reserved for protocols,
-// documentation, and 6to4 (which embeds an IPv4 address this check would not
-// see). NAT64 (64:ff9b::/96) falls outside the global block and is refused
-// for the same reason.
 var (
 	nonPublicIPv4 = parsePrefixes(
 		"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
@@ -436,8 +365,6 @@ func parsePrefixes(values ...string) []netip.Prefix {
 	return prefixes
 }
 
-// publicUnicast reports whether addr is a public unicast address. The zero
-// Addr and a zoned (link-scoped) address are not.
 func publicUnicast(addr netip.Addr) bool {
 	if addr.Zone() != "" {
 		return false
@@ -452,8 +379,6 @@ func publicUnicast(addr netip.Addr) bool {
 	return globalUnicastIPv6.Contains(addr) && !inAny(nonPublicIPv6)
 }
 
-// providerBytes stamps the proxy's heartbeat on every read from the
-// provider that returns data.
 type providerBytes struct {
 	r io.Reader
 	p *connectProxy
@@ -470,12 +395,6 @@ func (b providerBytes) Read(buf []byte) (int, error) {
 	return n, err
 }
 
-// requireTLSServerName asks the standard library TLS parser to read exactly
-// the client's first handshake far enough to expose SNI, without terminating
-// TLS at the proxy. Every byte it consumed is replayed to the provider before
-// the remainder of the tunnel. A CONNECT line alone is not enough: on a
-// shared CDN an adversarial writer could otherwise name an allowed authority
-// in cleartext and select a different tenant inside TLS.
 func requireTLSServerName(
 	parent context.Context,
 	client net.Conn,
@@ -578,10 +497,6 @@ func canonicalAuthority(value string) (string, error) {
 	if host != strings.ToLower(host) || strings.HasSuffix(host, ".") || net.ParseIP(host) != nil {
 		return "", errors.New("authority host is not a canonical DNS name")
 	}
-	// macOS resolves decimal, octal, and hexadecimal single labels and
-	// shortened dotted numeric forms as IPv4 even though net.ParseIP rejects
-	// them. Require a multi-label DNS name with at least one nonnumeric label
-	// before the resolver sees it.
 	labels := strings.Split(host, ".")
 	hasNonnumericLabel := false
 	for _, label := range labels {
@@ -630,8 +545,6 @@ func proxyAddress(proxyURL string) (string, error) {
 	return u.Host, nil
 }
 
-// registryAuthorities returns the CONNECT authority of each declared registry
-// host.
 func registryAuthorities(hosts []string) []string {
 	authorities := make([]string, len(hosts))
 	for i, host := range hosts {
@@ -640,15 +553,6 @@ func registryAuthorities(hosts []string) []string {
 	return authorities
 }
 
-// realizedAllowlist reads back the table the started proxy enforces and
-// refuses one that is not exactly what the requested profile calls for (plan
-// §5.7: the realized allowlist is conformance-checked against the requested
-// profile, never trusted from configuration). The required side is derived
-// here from the profile, the provider endpoints, and the declared registry
-// set; the realized side comes from the proxy, split by how it reaches each
-// authority, so a registry admitted on the provider's dial-by-name path is a
-// difference too. It returns the whole allowlist, sorted, for the handoff's
-// record.
 func (b *Backend) realizedAllowlist(hs HandoffSpec, proxy *connectProxy) ([]string, error) {
 	read := b.cfg.readEgressAllowlist
 	if read == nil {
@@ -677,16 +581,6 @@ func (b *Backend) realizedAllowlist(hs HandoffSpec, proxy *connectProxy) ([]stri
 	return allowlist, nil
 }
 
-// attestHostOnlyNetwork checks a fresh inspection of a network this
-// invocation just created: the report names the network, its mode is
-// host-only, and it carries the invocation's ownership label. The gate
-// trusts nothing a Runtime returns, so a caller attests the network here
-// rather than assuming it from how CreateNetwork made it. Every refusal is
-// a ConformanceFailure for CheckAgentEgress whose reason starts with label.
-//
-// It returns the ownership fingerprint: the creation date, empty when the
-// runtime reports none, in which case the ownership label is the whole
-// evidence. A caller that needs a non-empty fingerprint refuses "" itself.
 func attestHostOnlyNetwork(report NetworkReport, name string, owner Label, label string) (string, error) {
 	if report.Name != name {
 		return "", failf(CheckAgentEgress, "%s network inspection identified the wrong network", label)
@@ -701,9 +595,6 @@ func attestHostOnlyNetwork(report NetworkReport, name string, owner Label, label
 	return fingerprint, nil
 }
 
-// prepareProviderEgress creates the run's host-only network and starts its
-// proxy. The returned allowlist is the proxy's own, already checked against
-// the requested profile.
 func (b *Backend) prepareProviderEgress(ctx context.Context, hs HandoffSpec, names handoffNames, st *runState) (NetworkReport, string, []string, error) {
 	st.network.attempted = true
 	labels := append(runLabels(hs.RunID), st.ownershipLabel)

@@ -10,14 +10,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Production admission and operator renewal must use the same lifetime gates.
 const (
 	CodexAuthProductionLifetimeFloor    = time.Hour
 	CodexAuthProductionRefreshThreshold = 2 * time.Hour
 )
 
-// CodexAuthRenewalConfig identifies an existing, daemon-owned subscription
-// store. Renewal cannot enroll an identity or accept a re-enrollment hold.
 type CodexAuthRenewalConfig struct {
 	AuthStoreRoot               string
 	AuthStorePath               string
@@ -31,8 +28,6 @@ type CodexAuthRenewalConfig struct {
 	AccessTokenRefreshThreshold time.Duration
 }
 
-// CodexAuthRenewalResult exposes readiness coordinates, never credentials.
-// Rotated includes a rotation recovered from an interrupted invocation.
 type CodexAuthRenewalResult struct {
 	AuthIdentityID       domain.AuthIdentityID `json:"auth_identity_id"`
 	AuthStorePath        string                `json:"auth_store_path"`
@@ -41,9 +36,6 @@ type CodexAuthRenewalResult struct {
 	Rotated              bool                  `json:"rotated"`
 }
 
-// RenewCodexAuth uses review launch's durable refresh transaction under the
-// identity's mutation lease. A revoked or ambiguous chain requires enrollment;
-// renewal never creates or clears the run-bound re-enrollment marker.
 func RenewCodexAuth(ctx context.Context, cfg CodexAuthRenewalConfig) (_ CodexAuthRenewalResult, retErr error) {
 	if cfg.AuthIdentityID == "" || cfg.AuthStoreLeaser == nil || cfg.AuthState == nil || cfg.AuthRefresher == nil {
 		return CodexAuthRenewalResult{}, errors.New("codex renewal requires an identity, lease store, auth state, and refresher")

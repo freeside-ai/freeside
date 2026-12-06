@@ -9,8 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// ErrAdmittedAgentBaseUnrecorded is returned (wrapped) when a pointer advance
-// names a base the daemon did not record for that harness.
 var ErrAdmittedAgentBaseUnrecorded = errors.New("admitted agent base is not a recorded base for the harness")
 
 const (
@@ -39,11 +37,6 @@ ON CONFLICT (harness) DO UPDATE SET
 SELECT base_id, advanced_at FROM admitted_agent_base_pointers WHERE harness = ?`
 )
 
-// RecordAdmittedAgentBase write-once records one admitted agent base and
-// returns the stored record. The record is content-addressed, so recording
-// the same base again converges on the first row, keeping its admitted_at.
-// Like project images, bases are daemon-internal, so this belongs on
-// InternalTx and does not bump the server revision.
 func (tx *InternalTx) RecordAdmittedAgentBase(
 	ctx context.Context, base domain.AdmittedAgentBase,
 ) (domain.AdmittedAgentBase, error) {
@@ -66,9 +59,6 @@ func (tx *InternalTx) RecordAdmittedAgentBase(
 	return base, nil
 }
 
-// GetAdmittedAgentBase reads one recorded base by ID. The ID is rebuilt from
-// the columns, so a row whose facts no longer address it fails closed with
-// errRowInconsistent.
 func (tx *ReadTx) GetAdmittedAgentBase(ctx context.Context, id domain.Digest) (domain.AdmittedAgentBase, error) {
 	base, err := scanAdmittedAgentBase(tx.tx.QueryRowContext(ctx, getAdmittedAgentBaseSQL, id))
 	if err != nil {
@@ -80,11 +70,6 @@ func (tx *ReadTx) GetAdmittedAgentBase(ctx context.Context, id domain.Digest) (d
 	return base, nil
 }
 
-// FindAdmittedAgentBaseByImage reads the recorded base whose published image
-// is ref, reporting absence rather than erroring. A rebuild uses it to tell a
-// base the daemon admitted, which it builds FROM through the base's local
-// tag, from a base the operator built. Sources that differ only outside
-// what the build reads admit one image more than once; it reads the latest.
 func (tx *ReadTx) FindAdmittedAgentBaseByImage(
 	ctx context.Context, ref domain.ImageRef,
 ) (domain.AdmittedAgentBase, bool, error) {
@@ -101,9 +86,6 @@ func (tx *ReadTx) FindAdmittedAgentBaseByImage(
 	return base, true, nil
 }
 
-// AdmittedAgentBaseRefsOnRegistry returns each distinct recorded admitted
-// agent-base reference whose registry is exactly registry (for example
-// "127.0.0.1:5216"), in first-insertion order.
 func (tx *ReadTx) AdmittedAgentBaseRefsOnRegistry(
 	ctx context.Context, registry string,
 ) ([]domain.ImageRef, error) {
@@ -135,17 +117,12 @@ func scanAdmittedAgentBase(row *sql.Row) (domain.AdmittedAgentBase, error) {
 		SourceRepoID: repositoryID, SourceRepository: repository,
 		SourceCommit: commit, SourceTreeSHA: tree, AdmittedAt: admittedAt,
 	}
-	// Validate rebuilds the ID from the other columns.
 	if err := base.Validate(); err != nil {
 		return domain.AdmittedAgentBase{}, errors.Join(errRowInconsistent, err)
 	}
 	return base, nil
 }
 
-// AdvanceAdmittedAgentBasePointer points a harness at a recorded base,
-// creating or replacing the pointer. The base row must exist in this
-// transaction and be of the pointer's harness, or the advance fails with
-// ErrAdmittedAgentBaseUnrecorded.
 func (tx *InternalTx) AdvanceAdmittedAgentBasePointer(
 	ctx context.Context, pointer domain.AdmittedAgentBasePointer,
 ) error {
@@ -171,10 +148,6 @@ func (tx *InternalTx) AdvanceAdmittedAgentBasePointer(
 	return nil
 }
 
-// GetAdmittedAgentBasePointer reads a harness's pointer together with the
-// base it names, reporting absence rather than erroring. The base row is
-// re-read and must be of the pointer's harness, or the read fails closed
-// with errRowInconsistent.
 func (tx *ReadTx) GetAdmittedAgentBasePointer(
 	ctx context.Context, harness domain.HarnessClientKind,
 ) (domain.AdmittedAgentBasePointer, domain.AdmittedAgentBase, bool, error) {

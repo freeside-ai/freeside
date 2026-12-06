@@ -52,8 +52,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The bootstrap server's refusals, from <servers/bootstrap.h>: a lookup the
-// sandbox denies, and a name nothing registered.
 const (
 	bootstrapNotPrivileged  = 1100
 	bootstrapUnknownService = 1102
@@ -93,8 +91,6 @@ func lookUpService(name string) int {
 	return int(C.cordon_probe_look_up(cname))
 }
 
-// processStart is pid's start time in microseconds, the run-end proof's
-// identity for a process.
 func processStart(pid int) (int64, error) {
 	k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	if err != nil {

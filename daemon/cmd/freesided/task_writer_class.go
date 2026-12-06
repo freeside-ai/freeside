@@ -32,20 +32,12 @@ type taskWriterClassConfig struct {
 	Clear  bool
 }
 
-// taskWriterClassResult reports the task's requirement after the command:
-// WriterClass is null once it is cleared. Removed is true when -clear
-// removed a requirement the task had.
 type taskWriterClassResult struct {
 	TaskID      domain.TaskID           `json:"task_id"`
 	WriterClass *domain.TaskWriterClass `json:"writer_class"`
 	Removed     bool                    `json:"removed"`
 }
 
-// runTaskWriterClassCommand sets or clears a task's requirement that its
-// writers run warded (#3471). The store accepts only the warded class and
-// refuses a task that doesn't exist. A writer admission reads the
-// requirement when it admits, so a running daemon needs no restart; what a
-// change after the task's first writer admission does is #3472's rule.
 func runTaskWriterClassCommand(ctx context.Context, args []string, stdout, stderr io.Writer) (err error) {
 	cfg, err := parseTaskWriterClassConfig(args, stderr)
 	if err != nil {
@@ -88,8 +80,6 @@ func runTaskWriterClassCommand(ctx context.Context, args []string, stdout, stder
 
 const taskWriterClassRoute = "/tasks/writer-class"
 
-// parseTaskWriterClassConfig checks only that the flags form one request.
-// The class is refused by the store, which accepts only the warded class.
 func parseTaskWriterClassConfig(args []string, output io.Writer) (taskWriterClassConfig, error) {
 	var (
 		cfg         taskWriterClassConfig

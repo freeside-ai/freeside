@@ -39,22 +39,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// From darwin's <sys/proc.h>, which golang.org/x/sys doesn't define:
-// SIDL, a process fork is still creating; SZOMB (internal/procbound uses
-// the same value); and P_WEXIT, a process working on its exit.
 const (
 	stateCreating = 1
 	stateZombie   = 5
 	flagExiting   = 0x00002000
 )
 
-// darwinHost answers the proof's queries from the kernel.
 type darwinHost struct{}
 
 func newHostProcesses() (hostProcesses, error) { return darwinHost{}, nil }
 
-// live lists every process on the host, not only the account's: a member
-// that ran a setuid program changed its uid but not its rules.
 func (darwinHost) live() ([]hostProcess, error) {
 	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
 	if err != nil {
@@ -69,8 +63,6 @@ func (darwinHost) live() ([]hostProcess, error) {
 	return listed, nil
 }
 
-// same reads pid's entry again. The kernel answers a pid it doesn't know
-// with an empty entry or EIO, depending on the release.
 func (darwinHost) same(p hostProcess) (bool, error) {
 	k, err := unix.SysctlKinfoProc("kern.proc.pid", p.pid)
 	if errors.Is(err, syscall.EIO) || errors.Is(err, syscall.ESRCH) {
@@ -96,9 +88,6 @@ func (darwinHost) lookup(pid int) (hostProcess, bool, error) {
 	return hostProcess{pid: pid, start: startMicros(&k.Proc), settled: settled(&k.Proc)}, true, nil
 }
 
-// settled reports a process neither being created nor exiting nor a
-// zombie. sandbox_check's answer for a process in transition can't be
-// trusted: a fork chain's links read as unsandboxed while they hand over.
 func settled(p *unix.ExternProc) bool {
 	return p.P_stat != stateCreating && p.P_stat != stateZombie && p.P_flag&flagExiting == 0
 }
@@ -107,10 +96,6 @@ func startMicros(p *unix.ExternProc) int64 {
 	return p.P_starttime.Sec*1_000_000 + int64(p.P_starttime.Usec)
 }
 
-// member reports whether pid is sandboxed, denied the launch's tag, and
-// allowed its control. On this host a zombie reads as denied both, and a
-// missing path reads as denied for every sandboxed process, which is what
-// the control check catches.
 func (darwinHost) member(pid int, target proofTarget) (bool, error) {
 	sandboxed, err := C.cordon_sandboxed(C.pid_t(pid))
 	if gone, err := checkResult(sandboxed, err); gone || err != nil {
@@ -140,8 +125,6 @@ func metadataDenied(pid int, path string) (bool, error) {
 	return r == 1, nil
 }
 
-// checkResult reads a sandbox_check result: -1 with ESRCH means the process
-// is gone, any other -1 is an error.
 func checkResult(r C.int, err error) (gone bool, _ error) {
 	if r != -1 {
 		return false, nil

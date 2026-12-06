@@ -11,16 +11,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// maxSeedEntries bounds the seed-root walk, as the preflight's seed_root
-// check does.
 const maxSeedEntries = 100_000
 
-// HostCheckError is a named start check that failed: the check, what it
-// found, and the operator's fix. The installed daemon serves driverless
-// with a card that names all three (ExecutionHostCheckFailed); any other
-// caller reads it as an ordinary error. Check carries the preflight's name
-// for the same check where one exists, so a card and a preflight manifest
-// name a failure the same way.
 type HostCheckError struct {
 	Check, Evidence, Fix string
 	Err                  error
@@ -32,7 +24,6 @@ func (e *HostCheckError) Error() string {
 
 func (e *HostCheckError) Unwrap() error { return e.Err }
 
-// hostProbes is what the host checks reach outside the process.
 type hostProbes struct {
 	imageInStore func(ctx context.Context, containerBin, ref string) error
 	lookPath     func(file string) (string, error)
@@ -49,14 +40,6 @@ func productionHostProbes() hostProbes {
 	}
 }
 
-// checkHost runs the host half of the preflight that needs no rig, before
-// the installed daemon composes its driver, and returns the first failure as
-// a HostCheckError. These are the checks whose failure composition would
-// otherwise report late or without a fix. What else the preflight checks is
-// covered elsewhere: the settings loader refuses a malformed section, the
-// readiness record holds the per-project checks, composition's own steps
-// fail by name through namedCompositionFailure, and the rig's checks have no
-// rig to check.
 func checkHost(ctx context.Context, cfg ClaudeDriverConfig, probes hostProbes) error {
 	if info, err := os.Stat(cfg.ContainerBin); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
 		return &HostCheckError{
@@ -67,16 +50,12 @@ func checkHost(ctx context.Context, cfg ClaudeDriverConfig, probes hostProbes) e
 			Err: err,
 		}
 	}
-	// launchd's default PATH holds /usr/bin, where macOS keeps git once the
-	// command line tools are installed.
 	if _, err := probes.lookPath("git"); err != nil {
 		return &HostCheckError{
 			Check: "host_tools.git", Evidence: "git does not resolve on this daemon's PATH",
 			Fix: "install the Xcode command line tools with xcode-select --install", Err: err,
 		}
 	}
-	// A project image is checked by the readiness record. A project with none
-	// runs its specifier on the agent base, which nothing else checks.
 	images := []struct{ check, ref string }{
 		{"exporter_image", cfg.ExporterImage},
 		{"reviewer_image", cfg.ReviewImage},
@@ -129,11 +108,6 @@ func checkHost(ctx context.Context, cfg ClaudeDriverConfig, probes hostProbes) e
 	return nil
 }
 
-// namedCompositionFailure names a composition failure whose cause the
-// operator fixes on the host or in the settings, or returns nil for one it
-// cannot name, which keeps the composition_failed card and its error text.
-// It names the step's own HostCheckError (the macOS verification executor's
-// conformance pass) and the agent selection that resolves no line.
 func namedCompositionFailure(err error) *HostCheckError {
 	var (
 		named            *HostCheckError

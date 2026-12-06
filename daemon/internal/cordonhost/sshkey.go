@@ -21,40 +21,20 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
 )
 
-// The system's OpenSSH tools, by absolute path so no PATH entry can stand
-// in for them. The daemon shells out to them instead of carrying an SSH
-// implementation of its own.
 const (
 	SSH        = "/usr/bin/ssh"
 	SSHKeygen  = "/usr/bin/ssh-keygen"
 	SSHKeyscan = "/usr/bin/ssh-keyscan"
 )
 
-// DaemonKeyName is the daemon's private key's file name in its key
-// directory.
 const DaemonKeyName = "id_ed25519"
 
-// toolEnv is the whole environment the OpenSSH tools run with: no agent
-// socket, no askpass program, and nothing else of the daemon's.
 func toolEnv(home string) []string {
 	return []string{"PATH=/usr/bin:/bin", "HOME=" + home}
 }
 
-// toolTimeout bounds a key tool's run; a scan's own timeout is shorter.
 const toolTimeout = 30 * time.Second
 
-// EnsureDaemonKey makes the daemon's SSH key in dir once, with keygen
-// (SSHKeygen outside tests), and returns its public half as one
-// "ssh-ed25519 <base64>" line.
-//
-// The private key is a credential on the daemon's host: dir sits under the
-// daemon's state directory, a protected root no cordoned run reaches. The
-// private key never enters this process. keygen writes it, and keygen
-// derives the public half from it on every call, so no separate public
-// file can drift from it. dir must be the account's own at 0700, and an
-// existing key the account's own at 0600; anything else is refused, since
-// ssh would use a key others could read. Two callers that race to make the
-// key keep the first one's.
 func EnsureDaemonKey(ctx context.Context, keygen, dir string) (string, error) {
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
 		return "", fmt.Errorf("cordonhost: the daemon's key directory %q must be clean and absolute", dir)
@@ -91,9 +71,6 @@ func EnsureDaemonKey(ctx context.Context, keygen, dir string) (string, error) {
 	return public, nil
 }
 
-// makeDaemonKey generates the key in a fresh directory beside key and
-// links it into place, so a racing caller's key, already linked, wins and
-// no caller ever sees a partly written file.
 func makeDaemonKey(ctx context.Context, keygen, dir, key string) error {
 	tmp, err := os.MkdirTemp(dir, ".new-")
 	if err != nil {
@@ -110,8 +87,6 @@ func makeDaemonKey(ctx context.Context, keygen, dir, key string) error {
 	return nil
 }
 
-// checkPrivate refuses path unless it is the account's own and nobody
-// else can reach it: a 0700 directory, or a regular 0600 file.
 func checkPrivate(path string, dir bool) error {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -133,8 +108,6 @@ func checkPrivate(path string, dir bool) error {
 	return nil
 }
 
-// runTool runs one of the OpenSSH tools with toolEnv and returns its
-// standard output. Its standard error joins the error.
 func runTool(ctx context.Context, program, home string, args ...string) ([]byte, error) {
 	if !filepath.IsAbs(program) {
 		return nil, fmt.Errorf("cordonhost: %q is not an absolute path", program)
@@ -151,12 +124,8 @@ func runTool(ctx context.Context, program, home string, args ...string) ([]byte,
 	return stdout.Bytes(), nil
 }
 
-// ed25519KeyType is the only host-key type the daemon pins or accepts.
 const ed25519KeyType = "ssh-ed25519"
 
-// CheckHostKey reports whether key is one "ssh-ed25519 <base64>" public
-// key: the base64 decodes to the key type's wire name and a 32-byte key,
-// nothing more.
 func CheckHostKey(key string) error {
 	_, err := hostKeyBlob(key)
 	return err
@@ -171,8 +140,6 @@ func hostKeyBlob(key string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cordonhost: the host key's base64: %w", err)
 	}
-	// The wire form: a uint32 length and the type name, then a uint32
-	// length and the 32-byte key.
 	rest := blob
 	name, rest, ok := wireString(rest)
 	if !ok || string(name) != ed25519KeyType {
@@ -196,8 +163,6 @@ func wireString(b []byte) (s, rest []byte, ok bool) {
 	return b[4 : 4+n], b[4+n:], true
 }
 
-// Fingerprint is key's SHA256 fingerprint as OpenSSH prints it: "SHA256:"
-// and the unpadded base64 of the SHA-256 of the key's blob.
 func Fingerprint(key string) (string, error) {
 	blob, err := hostKeyBlob(key)
 	if err != nil {
@@ -207,14 +172,8 @@ func Fingerprint(key string) (string, error) {
 	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:]), nil
 }
 
-// scanTimeout is ssh-keyscan's own connection timeout, in seconds.
 const scanTimeout = "10"
 
-// ScanHostKey reads address's ed25519 host key with keyscan (SSHKeyscan
-// outside tests) and returns it as one "ssh-ed25519 <base64>" line. It
-// refuses an answer with no ed25519 key or with more than one. The key is
-// unauthenticated: the caller pins it, which is trust on first use, and
-// shows its fingerprint for the operator to compare.
 func ScanHostKey(ctx context.Context, keyscan, home, address string) (string, error) {
 	host, port, err := ParseAddress(address)
 	if err != nil {
@@ -254,10 +213,6 @@ func ScanHostKey(ctx context.Context, keyscan, home, address string) (string, er
 	return "", fmt.Errorf("cordonhost: %s offered %d ed25519 host keys; expected one", address, len(keys))
 }
 
-// WriteKnownHosts writes path as a known-hosts file holding only key under
-// alias, through a temporary file and a rename, at 0600. The forward names
-// alias as its HostKeyAlias, so ssh accepts key and no other, whatever
-// address it dials.
 func WriteKnownHosts(path, alias, key string) error {
 	if !validAlias(alias) {
 		return fmt.Errorf("cordonhost: host key alias %q", alias)
@@ -283,20 +238,12 @@ func WriteKnownHosts(path, alias, key string) error {
 	return nil
 }
 
-// aliasPattern is a host id: what known_hosts and HostKeyAlias take
-// without quoting.
 var aliasPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
 func validAlias(alias string) bool { return len(alias) <= 64 && aliasPattern.MatchString(alias) }
 
-// hostPattern is a DNS name or an IPv4 address; a leading letter or digit
-// keeps it from reading as an option to the tools.
 var hostPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]*$`)
 
-// ParseAddress splits a host's address into its host and, when one is
-// given, its port: "host", "host:port", "[v6]:port", or a bare IPv6
-// address. The host must be a DNS name or an IP address, so it can't
-// carry an option or an ssh user.
 func ParseAddress(address string) (host, port string, err error) {
 	switch {
 	case strings.HasPrefix(address, "["):
@@ -324,12 +271,8 @@ func ParseAddress(address string) (host, port string, err error) {
 	return host, port, nil
 }
 
-// accountPattern is a macOS short account name, which can't read as an
-// option.
 var accountPattern = regexp.MustCompile(`^[a-z_][a-z0-9_.-]*$`)
 
-// CheckAccount reports whether account is a run account's short name the
-// forward can log in as.
 func CheckAccount(account string) error {
 	if len(account) > 64 || !accountPattern.MatchString(account) {
 		return fmt.Errorf("cordonhost: run account %q must be a short account name", account)

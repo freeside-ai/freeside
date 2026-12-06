@@ -15,20 +15,13 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// ErrSpecificationNotRetryable refuses a specification retry whose newest
-// invocation has not ended failed, canceled, or lost with its failure card
-// still open, or already has a pending retry for another reason.
 var ErrSpecificationNotRetryable = errors.New("specification invocation is not retryable")
 
-// SpecificationRetrySpec names one deliberate retry of a failed
-// specification invocation, before its specification is approved (#2315).
 type SpecificationRetrySpec struct {
 	SpecificationRunID domain.RunID
 	Reason             string
 }
 
-// SpecificationRetry reports the iteration a retry added, or the pending one
-// a repeated command with the same reason found (Created false).
 type SpecificationRetry struct {
 	Created             bool
 	Run                 domain.Run
@@ -42,40 +35,22 @@ type SpecificationRetry struct {
 	Reason              string
 }
 
-// SpecificationRetryFact is one retry iteration of a specification run, for
-// the task record.
 type SpecificationRetryFact struct {
 	InvocationID        domain.InvocationID
 	RetriedInvocationID domain.InvocationID
 	Reason              string
 }
 
-// RetrySpecificationRun adds one iteration to a specification run whose
-// newest invocation ended failed, canceled, or lost. The iteration repeats
-// that invocation's inputs and records the operator's reason; no run,
-// campaign, or task is created. The same write supersedes the failure card,
-// which together with the failed terminal is what lets the chain check
-// accept the new iteration. Dispatch runs the ordinary delivery check and
-// execution admission, so none runs here.
 func RetrySpecificationRun(
 	ctx context.Context, st *store.Store, spec SpecificationRetrySpec,
 ) (SpecificationRetry, error) {
 	return retrySpecificationRun(ctx, st, spec, "")
 }
 
-// operatorSpecificationRetryReason is the reason a Retry command's iteration
-// records. It names the command, so a replayed pass finds the iteration the
-// command already added, and the chain check finds the command.
 func operatorSpecificationRetryReason(commandID string) string {
 	return "operator retry " + commandID
 }
 
-// retrySpecificationRun is RetrySpecificationRun, or with commandID the
-// iteration an accepted Retry command on the failure card asks for (#3440).
-// The command already concluded the card, so the card must be the one it
-// resolved and is left as it is; and any iteration that already records the
-// command's reason is a replay, pending or ended, so the command starts at
-// most one iteration.
 func retrySpecificationRun(
 	ctx context.Context, st *store.Store, spec SpecificationRetrySpec, commandID string,
 ) (SpecificationRetry, error) {
@@ -120,8 +95,6 @@ func retrySpecificationRun(
 				}
 			}
 		}
-		// A command's replay above holds after its task closed; any new
-		// iteration needs the task open.
 		if err := requireTaskExecutionOpen(ctx, &tx.ReadTx, run.ID); err != nil {
 			return err
 		}
@@ -140,12 +113,10 @@ func retrySpecificationRun(
 			return err
 		}
 		if !ended {
-			// A repeated command finds its own pending retry; anything else
-			// pending is not this command's to replace.
 			if latest.RetryReason == spec.Reason {
 				out.InvocationID = latest.InvocationID
 				out.RetriedInvocationID = requests[len(requests)-2].InvocationID
-				return errReplay // Roll back, so a replay writes nothing.
+				return errReplay
 			}
 			return fmt.Errorf("specification invocation %q has not ended: %w",
 				latest.InvocationID, ErrSpecificationNotRetryable)
@@ -200,8 +171,6 @@ func retrySpecificationRun(
 				" Superseded by specification iteration %d (retry reason: %s); no recovery choice is needed.",
 				next.Iteration, spec.Reason)
 			card.ItemVersion++
-			// As for a superseded attempt's card, the conclusion leaves out the
-			// operator's reason, which the item's reason already carries.
 			card, err = card.ConcludeByDaemon(domain.ConcludedBySupersession, time.Now().UTC(),
 				fmt.Sprintf("Superseded by specification iteration %d; no recovery choice is needed.", next.Iteration), nil)
 			if err != nil {
@@ -211,7 +180,6 @@ func retrySpecificationRun(
 				return err
 			}
 		}
-		// Refuse to commit an iteration dispatch would quarantine.
 		if _, err := verifySpecificationChain(ctx, &tx.ReadTx, next); err != nil {
 			return err
 		}
@@ -226,10 +194,6 @@ func retrySpecificationRun(
 	return out, nil
 }
 
-// SpecificationRetries lists a specification run's retry iterations, oldest
-// first, after authenticating its whole chain. A run's first iteration cannot
-// be a retry, so a run with at most one iteration has none and is not read
-// further.
 func SpecificationRetries(
 	ctx context.Context, tx *store.ReadTx, runID domain.RunID,
 ) ([]SpecificationRetryFact, error) {
@@ -266,8 +230,6 @@ func SpecificationRetries(
 	return facts, nil
 }
 
-// specificationRequests reads a run's dispatch markers in iteration order,
-// from its first iteration to its newest.
 func specificationRequests(
 	ctx context.Context, tx *store.ReadTx, runID domain.RunID,
 ) ([]specificationRequest, error) {
@@ -293,7 +255,6 @@ func specificationRequests(
 	}
 }
 
-// specificationTerminalFor reads request's terminal, if it has ended.
 func specificationTerminalFor(
 	ctx context.Context, tx *store.ReadTx, request specificationRequest,
 ) (specificationTerminal, bool, error) {
@@ -315,9 +276,6 @@ func specificationTerminalFor(
 	return terminal, true, nil
 }
 
-// retryableSpecificationStatus names the terminals an operator may retry:
-// the invocation ended without output. A completed invocation recorded its
-// output or a refusal after it, and a blocked one awaits its blocker.
 func retryableSpecificationStatus(status exec.Status) bool {
 	switch status {
 	case exec.StatusFailed, exec.StatusCanceled, exec.StatusGone:
@@ -328,11 +286,6 @@ func retryableSpecificationStatus(status exec.Status) bool {
 	return false
 }
 
-// authenticateSpecificationRetryTransition accepts next as request's retry
-// only when it repeats request with a reason and the failed invocation's
-// card was concluded for it: by supersession, which only RetrySpecificationRun
-// does to a specification failure card, or by the accepted Retry command
-// that next's reason names.
 func authenticateSpecificationRetryTransition(
 	ctx context.Context, tx *store.ReadTx, run domain.Run, request, next specificationRequest,
 ) error {
@@ -361,10 +314,6 @@ func authenticateSpecificationRetryTransition(
 		next.InvocationID, domain.ErrParentKeyMismatch)
 }
 
-// requireRetryCommandResolved checks that commandID is the accepted Retry
-// command that resolved the failure card: the command names the card and
-// the version it decided, the card offered Retry, and its conclusion is
-// that command's decision.
 func requireRetryCommandResolved(
 	ctx context.Context, tx *store.ReadTx, card domain.AttentionItem, commandID string,
 ) error {
@@ -379,8 +328,6 @@ func requireRetryCommandResolved(
 	return nil
 }
 
-// retryCommandResolved reports whether command is the accepted Retry that
-// concluded card, which offered it and whose facts still offer it.
 func retryCommandResolved(command domain.Command, card domain.AttentionItem) bool {
 	return command.Action == domain.ActionRetry && command.ItemID == card.ID &&
 		command.ItemVersion+1 == card.ItemVersion && command.PRHeadSHA == card.PRHeadSHA &&
@@ -394,10 +341,6 @@ func retryCommandResolved(command domain.Command, card domain.AttentionItem) boo
 		card.Conclusion.Decision.Action == domain.ActionRetry
 }
 
-// specificationRetryWithinBudget reports whether one more iteration of
-// request's run fits the policy's maximum, so its failure card may offer
-// Retry: an accepted Retry concludes the card, so an offer the budget could
-// not honor would drop the operator's decision.
 func specificationRetryWithinBudget(
 	ctx context.Context, tx *store.ReadTx, request specificationRequest,
 ) (bool, error) {

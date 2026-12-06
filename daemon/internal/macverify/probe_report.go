@@ -8,7 +8,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// The probe's modes (RunProbe). Each is one job on a slot.
 const (
 	probeModeSandbox      = "sandbox"
 	probeModePacketFilter = "packet-filter"
@@ -16,8 +15,6 @@ const (
 	probeModeHomeClean    = "home-clean"
 )
 
-// The probe's check names. RunProbe prints them and checkProbeReport
-// requires them, so the two cannot drift.
 const (
 	checkLoopbackRefused       = "loopback-refused"
 	checkForeignBindRefused    = "foreign-bind-refused"
@@ -36,15 +33,10 @@ func checkWriteDenied(dir string) string { return "write-denied " + dir }
 
 func checkReservedPort(port int) string { return "reserved-port " + strconv.Itoa(port) }
 
-// probeExecutable is the probe's file name in the probe workspace, and
-// probeCommand the arguments before the mode: the daemon's own hidden verb,
-// which the live suite's test binary answers too (TestMain).
 const probeExecutable = "probe"
 
 var probeCommand = []string{"./" + probeExecutable, "macverify", "probe"}
 
-// permissiveProfile turns the sandbox off, so the packet-filter mode sees the
-// anchor alone.
 var permissiveProfile = []byte("(version 1)\n(allow default)\n")
 
 type probeCheck struct {
@@ -52,8 +44,6 @@ type probeCheck struct {
 	confinement Confinement
 }
 
-// probeSpec is one probe job: its mode and arguments, and the checks its
-// report must prove.
 type probeSpec struct {
 	mode   string
 	args   []string
@@ -66,10 +56,6 @@ func (s probeSpec) argv() []string {
 	return append(argv, s.args...)
 }
 
-// sandboxTargets are what the sandbox mode tries to reach and write. Off-host
-// targets are host:port literals the probe dials without resolving. ports are
-// the slot's reserved ports, which the probe must be able to use, and
-// foreignPort one outside them, which it must not.
 type sandboxTargets struct {
 	loopbackPort string
 	resolverHost string
@@ -119,12 +105,6 @@ func homeCleanProbe() probeSpec {
 	return probeSpec{mode: probeModeHomeClean, checks: []probeCheck{{checkHomeReset, ConfinementHomeReset}}}
 }
 
-// checkProbeReport passes only a report that proves every check of spec: the
-// probe exited 0, printed "ok <name>" exactly once for each expected check,
-// and printed nothing else but indented "  (…)" detail lines. Anything else
-// fails closed as a ConformanceFailure: a FAIL line names its own check's
-// confinement, and any other defect names the first confinement the report
-// leaves unproven.
 func checkProbeReport(slot string, spec probeSpec, res verify.StepResult) error {
 	if len(spec.checks) == 0 {
 		return fmt.Errorf("probe mode %s has no checks", spec.mode)

@@ -23,19 +23,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// runCordonMain answers the cordon's hidden verbs. probe is the
-// conformance probe a cordoned probe launch runs, from a copy of this
-// binary, so the probe is the build the conformance record names; it prints
-// only its report. stand-in is the window that probe captures and types
-// into, which the suite starts outside the launch. disclaim becomes the
-// program its arguments name, which macOS then charges nothing of this
-// binary's to: it starts a launch where this binary holds an approval.
-// supervise is the process that owns one cordoned launch:
-// the daemon starts it in its own session so the launch outlives a daemon
-// restart. serve is the host launcher, run as a LaunchAgent in a run
-// account's desktop session: it serves the backend and its suite to
-// clients on the same host. holds asks that launcher whether it holds a
-// launch. None needs a daemon root.
 func runCordonMain(args []string) {
 	if len(args) > 0 {
 		switch args[0] {
@@ -62,15 +49,6 @@ func runCordonMain(args []string) {
 	os.Exit(2)
 }
 
-// runCordonServe runs the host launcher until SIGTERM or SIGINT. It
-// builds the backend's configuration with the daemon's own builder, the
-// control root standing in for the state directory, and refuses to serve
-// from an install the run account could change (cordonhost.CheckInstall).
-// Its backend has no forge seeder, and its suite also proves a run can't
-// reach its socket or write its binary or plist.
-//
-// Tier A: the flags here choose the configuration a launcher serves and
-// the paths its install check and suite hold to.
 func runCordonServe(args []string) int {
 	flags := flag.NewFlagSet("freesided cordon serve", flag.ContinueOnError)
 	controlRoot := flags.String("control-root", "",
@@ -93,24 +71,8 @@ func runCordonServe(args []string) int {
 	return 0
 }
 
-// cordonHoldsTimeout bounds the whole question. The launcher may list its
-// devices and processes for the answer, which the daemon's own read of it
-// allows as long (hostLeftoversTimeout).
 const cordonHoldsTimeout = 5 * time.Minute
 
-// runCordonHolds tells the fleet repository whether the launcher on this host
-// holds a launch, so it replaces the host's build only once none is alive:
-//
-//   - 0: it holds none;
-//   - 1: it holds the runs printed, one a line;
-//   - 2: the check can't tell, for the reason printed, so nothing may be
-//     replaced.
-//
-// It asks under this binary's build, so it must be the binary the launcher
-// serves from, run as the account that may open its socket.
-//
-// Tier A: exit 0 is what lets the fleet replace the build, so every failure
-// to learn the answer exits 2.
 func runCordonHolds(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("freesided cordon holds", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -163,8 +125,6 @@ func serveCordon(controlRoot, socket, plist string, backendConfig daemoncompose.
 	}); err != nil {
 		return err
 	}
-	// The suite probes the resolved paths, which are what the sandbox
-	// matches; the install check has already checked both forms.
 	binary, err := filepath.EvalSymlinks(exe)
 	if err != nil {
 		return err
@@ -205,18 +165,12 @@ func serveCordon(controlRoot, socket, plist string, backendConfig daemoncompose.
 	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT)
 	go func() {
 		<-signals
-		// Detaching leaves every run to its supervisor, for the next
-		// launcher to recover.
 		server.Close()
 	}()
 	logger.Info("cordon launcher serving", "socket", socket, "build", buildVersion(), "digest", classes[0].Backend.ConfigurationDigest())
 	return server.Serve(ln)
 }
 
-// servedClasses builds a backend and its suite for every class a launcher
-// launches, the cordoned one first. They share cfg, so one runs root. Every
-// launcher serves every class, whatever it holds: the approvals its program
-// holds decide which launches it refuses, and they change while it serves.
 func servedClasses(cfg cordon.Config, launcher cordon.Launcher) ([]cordonhost.ServedClass, error) {
 	var classes []cordonhost.ServedClass
 	for _, class := range []domain.RunnerBackendClass{
@@ -237,8 +191,6 @@ func servedClasses(cfg cordon.Config, launcher cordon.Launcher) ([]cordonhost.Se
 	return classes, nil
 }
 
-// listenCordonSocket serves on path, first removing a socket an earlier
-// launcher left there, and only a socket.
 func listenCordonSocket(path string) (net.Listener, error) {
 	info, err := os.Lstat(path)
 	switch {
@@ -262,9 +214,6 @@ func listenCordonSocket(path string) (net.Listener, error) {
 	return ln, nil
 }
 
-// cordonBackendFlags registers the cordoned launch backend's flags, which
-// take effect with -driver claude. An empty -cordon-agent-cli configures
-// none.
 func cordonBackendFlags(flags *flag.FlagSet) func() daemoncompose.CordonBackendConfig {
 	agentCLI := flags.String("cordon-agent-cli", "",
 		"with -driver claude: absolute path of the pinned agent CLI a cordoned launch runs; empty (default) configures no cordon")

@@ -14,26 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// verificationBuildCache chooses the stored build cache a verification's
-// ward room is seeded from, or nil when none fits or the run has no ward
-// room. Trouble is logged and is nil too: a cache only saves time, so it
-// never fails or holds the verification.
-//
-// This is the Tier A gate on a stored cache (plan §5.8). It trusts no
-// cache for having been stored, and re-checks, for every verification,
-// that the cache
-//
-//   - was built for the repository of the image the room runs;
-//   - was built in that exact image, and so with its recipe and module
-//     cache;
-//   - was built with that image's toolchain digest;
-//   - was built at the verification's base or an ancestor of it, by git's
-//     own answer in this verification's checkout. A commit the checkout
-//     lacks is no ancestor.
-//
-// The store re-checks the rest: the record's bytes against its name when
-// they are listed, and the whole archive against the record each time it
-// is unpacked, once per command (buildcache.Store.Unpack).
 func (w *productionPublicationWorkflow) verificationBuildCache(
 	ctx context.Context, binding productionBinding, checkoutDir, baseSHA string,
 ) verify.BuildCacheSource {
@@ -59,8 +39,6 @@ func (w *productionPublicationWorkflow) verificationBuildCache(
 	return chosenBuildCache{caches: w.buildCaches, record: *record, logger: logger}
 }
 
-// chooseBuildCache returns the fitting cache nearest to base, by the number
-// of commits between, newest first among equals, or nil when none fits.
 func chooseBuildCache(
 	ctx context.Context, caches *buildcache.Store, image domain.ProjectImage, workDir, checkoutDir, baseSHA string,
 ) (*buildcache.Record, error) {
@@ -109,10 +87,6 @@ func chooseBuildCache(
 	return nearest, nil
 }
 
-// commitsSince is how many commits base has past commit, and false when
-// commit is not base or an ancestor of it. Git answers every "no", a commit
-// the checkout lacks included, with a failure, so any failure is a no
-// unless the pass itself ended.
 func commitsSince(ctx context.Context, runner *gitrun.Runner, commit, base string) (int, bool, error) {
 	if _, err := runner.Run(ctx, nil, "merge-base", "--is-ancestor", commit, base); err != nil {
 		return 0, false, ctx.Err()
@@ -128,8 +102,6 @@ func commitsSince(ctx context.Context, runner *gitrun.Runner, commit, base strin
 	return distance, true, nil
 }
 
-// chosenBuildCache unpacks one chosen cache for each command, and logs the
-// refusals the verifier only records as a cold run.
 type chosenBuildCache struct {
 	caches *buildcache.Store
 	record buildcache.Record

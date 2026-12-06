@@ -11,40 +11,19 @@ import (
 	"time"
 )
 
-// What is left on a host the operator declared lost (#2167; plan §5.7, Host
-// states). The daemon ended that host's attempts without asking it, so it
-// gives the host no launch until this report names nothing. The report
-// changes nothing on the host: it ends no process and deletes no device.
-
-// Leftovers is what is left on a host of the runs this account's launches
-// made. Every entry is an identifier, never a device's name, since a run
-// writes those.
 type Leftovers struct {
-	// Runs are the runs that are, or may yet be, alive.
-	Runs []string
-	// Marked are the Simulator devices a run marked as its own that exist, or
-	// that a run began to delete and whose processes are alive.
-	Marked []string
-	// Running are the devices that aren't a run's own, started running after
-	// its program did, and still run. A run whose device step is done has
-	// none: its step waited for them.
-	Running []string
-	// Complete is whether everything was read. A report that isn't complete
-	// is never empty, whatever it names.
+	Runs     []string
+	Marked   []string
+	Running  []string
 	Complete bool
 }
 
-// maxLeftovers bounds each list. What it cuts off is named once something
-// before it is gone, and a report it cut names something.
 const maxLeftovers = maxHeldDevices
 
-// Empty reports whether everything was read and nothing is left.
 func (l Leftovers) Empty() bool {
 	return l.Complete && len(l.Runs)+len(l.Marked)+len(l.Running) == 0
 }
 
-// Valid reports whether l is well formed: bounded lists of run and device
-// identifiers. The launcher's client checks what a host sent.
 func (l Leftovers) Valid() bool {
 	if len(l.Runs) > maxLeftovers || len(l.Marked) > maxLeftovers || len(l.Running) > maxLeftovers {
 		return false
@@ -62,16 +41,6 @@ func (l Leftovers) Valid() bool {
 	return true
 }
 
-// Leftovers reads what is left on this host. Beside anything it can't read
-// it returns an error and a report that isn't complete, which still names
-// what it could read: a live run must be named for the daemon to cancel it,
-// and one bad record, or a device process that run just started, would
-// otherwise hide it. A run it can't read counts as alive. The conformance
-// suite's own probe launches aren't reported.
-//
-// Tier A: a lost host gets launches again on an empty report alone, so a
-// path that skips a live run or device here lets a second writer start
-// beside the first.
 func (b *Backend) Leftovers(ctx context.Context) (Leftovers, error) {
 	host, err := b.newHost()
 	if err != nil {
@@ -102,8 +71,6 @@ func (b *Backend) Leftovers(ctx context.Context) (Leftovers, error) {
 	return left.Bounded(), errors.Join(unread...)
 }
 
-// runIDsIn lists the run identifiers that name a directory in dir, none when
-// dir doesn't exist.
 func runIDsIn(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -121,21 +88,10 @@ func runIDsIn(dir string) ([]string, error) {
 	return ids, nil
 }
 
-// mayBeAlive reports whether anything of runID is alive or may yet start:
-//
-//   - A run with an end record isn't: the run-end proof passed.
-//   - One recovery claimed never started.
-//   - One nothing claimed may yet be started, unless its cancellation is
-//     recorded, which a supervisor reads after its claim and then runs no
-//     program. The cancellation is read before the claim, so a claim that
-//     comes between the two finds it.
-//   - One whose supervisor is alive is.
-//   - One whose supervisor is gone is alive while any process runs under its
-//     rules.
 func (b *Backend) mayBeAlive(ctx context.Context, runID string, host hostProcesses) (bool, error) {
 	l, err := b.existingRun(ctx, runID)
 	if errors.Is(err, ErrNoRun) {
-		return false, nil // released since the listing, so it had ended
+		return false, nil
 	}
 	if err != nil {
 		return false, err
@@ -158,9 +114,6 @@ func (b *Backend) mayBeAlive(ctx context.Context, runID string, host hostProcess
 	if err != nil || alive {
 		return alive, err
 	}
-	// The supervisor records the end as its last step, so one that has just
-	// exited may have left a record since the read above. The run had ended
-	// then, and this finds no process of it.
 	c, target, err := b.proofCanary(l, host)
 	if err != nil {
 		return false, err
@@ -169,10 +122,6 @@ func (b *Backend) mayBeAlive(ctx context.Context, runID string, host hostProcess
 	return memberAlive(ctx, host, target, b.cfg.EndProofTimeout)
 }
 
-// memberAlive reports whether a process other than target's canary runs
-// under target's rules. Like endLaunch, it trusts a pass that finds no such
-// process only when it found the canary and every listed process was settled
-// and still there after its query. Unlike endLaunch, it ends nothing.
 func memberAlive(ctx context.Context, host hostProcesses, target proofTarget, timeout time.Duration) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -213,10 +162,6 @@ func memberAlive(ctx context.Context, host hostProcesses, target proofTarget, ti
 	}
 }
 
-// leftDevices reads Leftovers' Marked and Running over every run that
-// recorded a device baseline. Those records outlive the runs' directories,
-// so a run already released still counts. It reads the devices only when
-// there is such a run, since a host may have no Simulator.
 func (b *Backend) leftDevices(ctx context.Context) (marked, running []string, _ error) {
 	ids, err := runIDsIn(filepath.Dir(simulatorRecords(b.cfg.RunsRoot, "any")))
 	if err != nil {
@@ -246,8 +191,6 @@ func (b *Backend) leftDevices(ctx context.Context) (marked, running []string, _ 
 			return nil, nil, err
 		}
 		if done {
-			// The step waited out everything else. What runs now and didn't
-			// before this run is whoever used the host since.
 			for _, dev := range devices {
 				if step.owned(dev) {
 					marked = append(marked, dev.id)
@@ -269,8 +212,6 @@ func (b *Backend) leftDevices(ctx context.Context) (marked, running []string, _ 
 	return marked, running, errors.Join(unnamedIn...)
 }
 
-// Bounded is l with each list sorted, its repeats dropped, and cut to the
-// bound. No list is nil.
 func (l Leftovers) Bounded() Leftovers {
 	bound := func(ids []string) []string {
 		ids = slices.Compact(slices.Sorted(slices.Values(ids)))

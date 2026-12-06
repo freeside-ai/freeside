@@ -63,9 +63,6 @@ func verifyCodexReviewStateBody(record store.CodexReviewOpaqueRecord) error {
 	return nil
 }
 
-// Adapters groups the two production ports backed by one open Store. They are
-// separate Go types because AuthStoreLeaser.Get and HandoffJournal.Get
-// intentionally use the same verb for different records.
 type Adapters struct {
 	Journal    *Journal
 	Leaser     *Leaser
@@ -75,31 +72,24 @@ type Adapters struct {
 	Adoption   *Adoption
 }
 
-// Journal backs ward's journal and atomic leased-open interfaces.
 type Journal struct {
 	store *store.Store
 }
 
-// Leaser backs ward's identity binding and mutation-lease interface.
 type Leaser struct {
 	store *store.Store
 }
 
-// AuthState backs ward's durable, identity-scoped Codex re-enrollment marker.
 type AuthState struct {
 	store *store.Store
 	now   func() time.Time
 }
 
-// Enrollment backs ward's Codex enrollment journal and verified projection
-// port. It owns the transaction that creates an initial identity and marker
-// before acquiring the exact mutation lease.
 type Enrollment struct {
 	store     *store.Store
 	authState *AuthState
 }
 
-// New constructs the production ward persistence adapters.
 func New(st *store.Store) (*Adapters, error) {
 	if st == nil {
 		return nil, errors.New("ward store adapters: nil store")
@@ -521,7 +511,6 @@ func (a *Journal) GetCodexReviewBinding(
 	return binding, nil
 }
 
-// GetIdentity reconstructs the current trusted identity declaration.
 func (a *Leaser) GetIdentity(
 	ctx context.Context, id domain.AuthIdentityID,
 ) (domain.AuthIdentity, error) {
@@ -537,13 +526,6 @@ func (a *Leaser) GetIdentity(
 	return identity, nil
 }
 
-// AuthStoreVolume returns the trusted volume binding for the store holder
-// mounts under the identity. A holder whose admission carries an agent
-// binding mounts the enrollment generation that admission recorded, read by
-// its exact ordinal, so a later generation never retargets an admitted
-// attempt. Every other holder reads the identity's interim binding: a legacy
-// admission is never resolved against current configuration (§5.4), and a
-// mutation outside any admission (enrollment, refresh, review) has none.
 func (a *Leaser) AuthStoreVolume(
 	ctx context.Context, id domain.AuthIdentityID, holder domain.InvocationID,
 ) (string, error) {
@@ -629,11 +611,6 @@ type codexAuthReenrollmentOccurrences struct {
 	open             []domain.AttentionItem
 }
 
-// finishedInitialCodexEnrollment reports whether the identity's latest marker
-// is the one an initial journal's projection already resolved by the daemon,
-// carrying that journal's binding, with no marker open since. A rerun of
-// that enrollment then recovers the finished result instead of beginning a
-// new operation, which would open a hold and spend the already spent login.
 func finishedInitialCodexEnrollment(
 	journal store.CodexReenrollmentJournal, binding domain.CodexReenrollmentRecoveryBinding,
 	occurrences codexAuthReenrollmentOccurrences,
@@ -670,14 +647,6 @@ func scanCodexAuthReenrollmentOccurrences(
 	return occurrences, nil
 }
 
-// NeedsCodexAuthReenrollment authenticates the newest occurrence for id. The
-// item is advisory globally; this identity-specific predicate is the refusal.
-// A resolved latest marker clears the identity only when it carries the
-// latest verified journal's exact binding and either that journal is the
-// identity's initial enrollment, which the daemon resolved at projection, or
-// a command-backed recovery transition names the marker and binding. The
-// journal's own validation confines an initial one to the first occurrence,
-// so any revocation after it reopens the gate.
 func (a *AuthState) NeedsCodexAuthReenrollment(
 	ctx context.Context, id domain.AuthIdentityID,
 ) (bool, error) {
@@ -748,9 +717,6 @@ func (a *AuthState) NeedsCodexAuthReenrollment(
 	return needs, err
 }
 
-// MarkCodexAuthNeedsReenrollment converges on an unbound occurrence. A later
-// revocation supersedes a marker that already carries, or has completed, a
-// verified operation so the older authority cannot clear the new failure.
 func (a *AuthState) MarkCodexAuthNeedsReenrollment(
 	ctx context.Context, runID domain.RunID, id domain.AuthIdentityID,
 ) error {
@@ -805,8 +771,6 @@ func (a *AuthState) MarkCodexAuthNeedsReenrollment(
 		if err != nil {
 			return err
 		}
-		// The superseded marker names the request that replaced it, so it is
-		// built after the replacement and written before it.
 		if superseded != nil {
 			closed, err := superseded.ConcludeByDaemon(domain.ConcludedBySupersession, a.now().UTC(),
 				"Superseded by a new re-enrollment request after the credential failed again.", &item.ID)
@@ -822,13 +786,6 @@ func (a *AuthState) MarkCodexAuthNeedsReenrollment(
 	})
 }
 
-// ProjectVerifiedCodexReenrollment attaches the latest verified operation to
-// the exact open marker and exposes its resolving action. The synchronized
-// item update and journal re-read share one SQLite transaction. For an
-// initial enrollment the same transaction then resolves the marker by the
-// daemon, because the identity had no hold before enrolling; initial reports
-// which case ran. A revoked identity's marker stays open for the paired
-// client's resolve_reenrollment.
 func (a *AuthState) ProjectVerifiedCodexReenrollment(
 	ctx context.Context, id domain.AuthIdentityID,
 ) (projected domain.AttentionItem, initial bool, err error) {
@@ -879,8 +836,6 @@ func (a *AuthState) ProjectVerifiedCodexReenrollment(
 		if err := tx.PutAttentionItem(ctx, item); err != nil {
 			return err
 		}
-		// The binding attaches only to an open marker, so a first enrollment
-		// closes it in a second write of this transaction.
 		if latest.Initial {
 			item, err = item.ConcludeByDaemon(domain.ConcludedByDaemon, a.now().UTC(),
 				"The identity's first Codex enrollment verified, so it needs no re-enrollment.", nil)
@@ -898,12 +853,6 @@ func (a *AuthState) ProjectVerifiedCodexReenrollment(
 	return projected, initial, err
 }
 
-// Begin creates an initial identity and marker when needed, or authenticates
-// the current unbound marker for an existing identity, then opens the #684
-// journal under the exact lease in the same synchronized transaction. A
-// non-nil bootstrap also binds the identity's account, records the client
-// enrollment, and takes the lease bound to the enrollment's first generation,
-// all in that same transaction; nil keeps the unbound interim lease.
 func (a *Enrollment) Begin(
 	ctx context.Context,
 	identity domain.AuthIdentity,
@@ -933,11 +882,6 @@ func (a *Enrollment) Begin(
 		case err != nil:
 			return err
 		default:
-			// The fixed-bindings predicate, not whole-record equality: the
-			// operator fields (enabled, cost owner, budget) and the set-once
-			// account binding may lawfully differ from what enrollment
-			// constructs, and comparing them here would refuse re-enrollment
-			// of an identity the operator has since characterized.
 			if !stored.SameFixedBindings(identity) {
 				return fmt.Errorf("existing Codex auth identity has incompatible fixed bindings: %w",
 					domain.ErrImmutableTransition)
@@ -957,20 +901,12 @@ func (a *Enrollment) Begin(
 		}
 		var marker domain.AttentionItem
 		var replaced *domain.AttentionItem
-		// initial holds only for the identity's first marker opened by an
-		// enrollment: one this Begin creates when no occurrence exists, or
-		// that same marker reused by a retry after the first enrollment
-		// failed. A marker a revocation opened is never initial.
 		initial := false
 		if len(occurrences.open) == 1 {
 			marker = occurrences.open[0]
 			if marker.ID != occurrences.latest.ID {
 				return domain.ErrCodexReenrollmentMarkerMismatch
 			}
-			// A valid, explicit replacement enrollment has already authenticated
-			// fresh operator input before reaching this port. It supersedes a
-			// projected marker whose bound store no longer serves that authority,
-			// rather than letting stale verified evidence block repair forever.
 			if marker.CodexReenrollmentRecoveryBinding != nil ||
 				marker.Offers(domain.ActionResolveReenrollment) {
 				stale := marker
@@ -1001,8 +937,6 @@ func (a *Enrollment) Begin(
 			if err != nil {
 				return err
 			}
-			// The replaced marker names the one that took its place, so it is
-			// built after the replacement and written before it.
 			if replaced != nil {
 				closed, err := replaced.ConcludeByDaemon(domain.ConcludedBySupersession, now.UTC(),
 					"Superseded by the marker for a replacement Codex enrollment.", &marker.ID)
@@ -1026,10 +960,6 @@ func (a *Enrollment) Begin(
 	return lease, err
 }
 
-// Fail records one credential-free terminal class. If an ordinary terminal
-// proves impossible because the lease ended, retry with #684's constrained
-// lease_lost outcome; the store accepts it only for this original holder and
-// exact expired, released, or superseded fence.
 func (a *Enrollment) Fail(
 	ctx context.Context,
 	id domain.AuthIdentityID,
@@ -1076,10 +1006,6 @@ func codexEnrollmentFailureClass(
 	return "", fmt.Errorf("unknown Codex auth enrollment failure class %q", class)
 }
 
-// Verify records the exact digest and access-token expiry while this holder's
-// lease is still live. A non-nil generation is appended in the same
-// transaction, so an enrollment's store history and the verified journal
-// entry never disagree about whether the mutation happened.
 func (a *Enrollment) Verify(
 	ctx context.Context,
 	id domain.AuthIdentityID,
@@ -1103,11 +1029,6 @@ func (a *Enrollment) Verify(
 	})
 }
 
-// RecoverableVerified returns the latest verified coordinates only while
-// their exact marker is still the sole open occurrence for this identity
-// (pending), or is the latest occurrence a finished first enrollment resolved
-// (finished). The caller must independently re-verify the live auth-store
-// bytes before projecting the resolving action.
 func (a *Enrollment) RecoverableVerified(
 	ctx context.Context,
 	identity domain.AuthIdentity,
@@ -1156,16 +1077,12 @@ func (a *Enrollment) RecoverableVerified(
 	return recovery, found, err
 }
 
-// ProjectVerified exposes resolve_reenrollment only after the journal's
-// verified terminal has committed, and resolves an initial enrollment's
-// marker in the same write.
 func (a *Enrollment) ProjectVerified(
 	ctx context.Context, id domain.AuthIdentityID,
 ) (domain.AttentionItem, bool, error) {
 	return a.authState.ProjectVerifiedCodexReenrollment(ctx, id)
 }
 
-// Acquire opens or converges on one mutation window.
 func (a *Leaser) Acquire(
 	ctx context.Context,
 	id domain.AuthIdentityID,
@@ -1184,7 +1101,6 @@ func (a *Leaser) Acquire(
 	return lease, nil
 }
 
-// Get reconstructs the identity's current mutation-window row.
 func (a *Leaser) Get(
 	ctx context.Context, id domain.AuthIdentityID,
 ) (domain.AuthStoreMutationLease, error) {
@@ -1200,7 +1116,6 @@ func (a *Leaser) Get(
 	return lease, nil
 }
 
-// Renew extends the exact live mutation window.
 func (a *Leaser) Renew(
 	ctx context.Context,
 	id domain.AuthIdentityID,
@@ -1220,10 +1135,6 @@ func (a *Leaser) Renew(
 	return lease, nil
 }
 
-// WithHeldLeaseMutation authenticates the exact live lease and keeps the
-// store's immediate write transaction open through one short host-filesystem
-// mutation. A successor therefore cannot acquire the expired generation in
-// the interval between authentication and the syscall it authorizes.
 func (a *Leaser) WithHeldLeaseMutation(
 	ctx context.Context, expected domain.AuthStoreMutationLease,
 	now func() time.Time, mutation func() error,
@@ -1247,8 +1158,6 @@ func (a *Leaser) WithHeldLeaseMutation(
 	})
 }
 
-// Release ends the exact held window. Store refusals that mean the recorded
-// window already ended map to ward's convergence sentinel.
 func (a *Leaser) Release(
 	ctx context.Context,
 	id domain.AuthIdentityID,
@@ -1265,7 +1174,6 @@ func (a *Leaser) Release(
 	return err
 }
 
-// AcquireRead opens holder's shared read window on the identity's store.
 func (a *Leaser) AcquireRead(
 	ctx context.Context,
 	id domain.AuthIdentityID,
@@ -1359,7 +1267,6 @@ func checkCLIHeldHome(
 	return nil
 }
 
-// GetRead reconstructs holder's current read hold row.
 func (a *Leaser) GetRead(
 	ctx context.Context, id domain.AuthIdentityID, holder domain.InvocationID,
 ) (domain.AuthStoreReadHold, error) {
@@ -1375,9 +1282,6 @@ func (a *Leaser) GetRead(
 	return hold, nil
 }
 
-// ReleaseRead ends the exact read window holder opened at acquiredAt. Store
-// refusals that mean the window already ended map to ward's convergence
-// sentinel, as Release does.
 func (a *Leaser) ReleaseRead(
 	ctx context.Context,
 	id domain.AuthIdentityID,
@@ -1393,7 +1297,6 @@ func (a *Leaser) ReleaseRead(
 	return err
 }
 
-// Begin opens an unleased journal record.
 func (a *Journal) Begin(ctx context.Context, rec ward.HandoffJournalRecord) error {
 	if err := rec.Validate(); err != nil {
 		return err
@@ -1403,8 +1306,6 @@ func (a *Journal) Begin(ctx context.Context, rec ward.HandoffJournalRecord) erro
 	})
 }
 
-// BeginLeased atomically acquires the mutation window and opens the journal
-// record carrying its exact reference.
 func (a *Journal) BeginLeased(
 	ctx context.Context,
 	rec ward.HandoffJournalRecord,
@@ -1428,8 +1329,6 @@ func (a *Journal) BeginLeased(
 	return lease, nil
 }
 
-// BeginReadHeld atomically takes a shared read hold and opens the journal
-// record carrying its exact reference.
 func (a *Journal) BeginReadHeld(
 	ctx context.Context,
 	rec ward.HandoffJournalRecord,
@@ -1453,7 +1352,6 @@ func (a *Journal) BeginReadHeld(
 	return hold, nil
 }
 
-// Get reconstructs one journal record and re-runs both store and ward gates.
 func (a *Journal) Get(
 	ctx context.Context, runID string,
 ) (ward.HandoffJournalRecord, error) {
@@ -1477,21 +1375,18 @@ func (a *Journal) Get(
 	return converted, nil
 }
 
-// MarkSeedObserved commits the pre-writer base proof.
 func (a *Journal) MarkSeedObserved(ctx context.Context, runID, observedBaseSHA string) error {
 	return a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.MarkHandoffSeedObserved(ctx, runID, observedBaseSHA)
 	})
 }
 
-// MarkCredentialObserved commits the pre-writer credential digest.
 func (a *Journal) MarkCredentialObserved(ctx context.Context, runID, preDigest string) error {
 	return a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.MarkHandoffCredentialObserved(ctx, runID, preDigest)
 	})
 }
 
-// MarkStatePrepared commits the lifecycle-scoped state-volume binding.
 func (a *Journal) MarkStatePrepared(
 	ctx context.Context,
 	runID string,
@@ -1502,7 +1397,6 @@ func (a *Journal) MarkStatePrepared(
 	})
 }
 
-// MarkInstructionsPrepared commits the explicit instruction-bundle binding.
 func (a *Journal) MarkInstructionsPrepared(
 	ctx context.Context,
 	runID string,
@@ -1513,49 +1407,42 @@ func (a *Journal) MarkInstructionsPrepared(
 	})
 }
 
-// MarkWriterComplete commits the writer-complete proof.
 func (a *Journal) MarkWriterComplete(ctx context.Context, runID string) error {
 	return a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.MarkHandoffWriterComplete(ctx, runID)
 	})
 }
 
-// MarkCancellationRequested commits daemon cancellation intent.
 func (a *Journal) MarkCancellationRequested(ctx context.Context, runID string) error {
 	return a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.MarkHandoffCancellationRequested(ctx, runID)
 	})
 }
 
-// MarkWriterMemoryLimitKill commits the stopped writer's memory-limit kill.
 func (a *Journal) MarkWriterMemoryLimitKill(ctx context.Context, runID string) error {
 	return a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.MarkHandoffWriterMemoryLimitKill(ctx, runID)
 	})
 }
 
-// MarkWriterFailed commits the authenticated nonzero launcher status.
 func (a *Journal) MarkWriterFailed(ctx context.Context, runID string, status int) error {
 	return a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.MarkHandoffWriterFailed(ctx, runID, status)
 	})
 }
 
-// MarkFailureEvidence records the immutable diagnostic disposition.
 func (a *Journal) MarkFailureEvidence(ctx context.Context, runID, digest string, unavailable bool) error {
 	return a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.MarkHandoffFailureEvidence(ctx, runID, digest, unavailable)
 	})
 }
 
-// MarkExportMaterialized commits the verified export's host location.
 func (a *Journal) MarkExportMaterialized(ctx context.Context, runID, exportDir string) error {
 	return a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.MarkHandoffExportMaterialized(ctx, runID, exportDir)
 	})
 }
 
-// Close commits the terminal journal outcome.
 func (a *Journal) Close(
 	ctx context.Context, runID string, outcome ward.HandoffJournalOutcome,
 ) error {

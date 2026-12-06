@@ -23,22 +23,18 @@ import (
 )
 
 const (
-	dsclPath        = "/usr/bin/dscl"
-	dseditgroupPath = "/usr/sbin/dseditgroup"
-	visudoPath      = "/usr/sbin/visudo"
-	pfctlPath       = "/sbin/pfctl"
-	launchctlPath   = "/bin/launchctl"
-	pkillPath       = "/usr/bin/pkill"
-	chflagsPath     = "/usr/bin/chflags"
-	// launchctlNotFound is launchctl print's status for an unknown service.
+	dsclPath          = "/usr/bin/dscl"
+	dseditgroupPath   = "/usr/sbin/dseditgroup"
+	visudoPath        = "/usr/sbin/visudo"
+	pfctlPath         = "/sbin/pfctl"
+	launchctlPath     = "/bin/launchctl"
+	pkillPath         = "/usr/bin/pkill"
+	chflagsPath       = "/usr/bin/chflags"
 	launchctlNotFound = 113
 )
 
-// systemHost acts on this Mac through the standard administration tools,
-// each by absolute path.
 type systemHost struct{}
 
-// NewSystemHost returns the Host that acts on this Mac.
 func NewSystemHost() (Host, error) { return systemHost{}, nil }
 
 func run(name string, args ...string) ([]byte, error) {
@@ -54,8 +50,6 @@ func run(name string, args ...string) ([]byte, error) {
 
 func (systemHost) Privileged() bool { return os.Geteuid() == 0 }
 
-// readRecord reads a local directory-service record's attributes. A missing
-// record reports false; any other failure is an error.
 func readRecord(path string, attrs ...string) (map[string][]string, bool, error) {
 	out, err := run(dsclPath, append([]string{"-plist", ".", "-read", path}, attrs...)...)
 	if err != nil {
@@ -68,10 +62,6 @@ func readRecord(path string, attrs ...string) (map[string][]string, bool, error)
 	return record, err == nil, err
 }
 
-// parseDSPlist reads dscl -plist output: a dict of attribute name to an array
-// of strings. dscl prefixes a name it maps to a standard attribute with
-// "dsAttrTypeStandard:" and any other with "dsAttrTypeNative:" (IsHidden is
-// native), so both prefixes are stripped and callers ask by the bare name.
 func parseDSPlist(data []byte) (map[string][]string, error) {
 	record := make(map[string][]string)
 	dec := xml.NewDecoder(bytes.NewReader(data))
@@ -115,7 +105,6 @@ func single(record map[string][]string, attr string) string {
 	return ""
 }
 
-// singleInt reads a numeric attribute, unsetID when the record has none.
 func singleInt(record map[string][]string, attr string) (int, error) {
 	if len(record[attr]) == 0 {
 		return unsetID, nil
@@ -137,7 +126,6 @@ func (systemHost) User(name string) (Account, bool, error) {
 	return a, err == nil, err
 }
 
-// accountFromRecord reads the attributes User asks dscl for.
 func accountFromRecord(name string, record map[string][]string) (Account, error) {
 	a := Account{
 		Name: name, Home: single(record, "NFSHomeDirectory"), Shell: single(record, "UserShell"),
@@ -153,8 +141,6 @@ func accountFromRecord(name string, record map[string][]string) (Account, error)
 	return a, nil
 }
 
-// listByAttribute reads `dscl . -list <dir> <attr>`: one record name and its
-// value per line.
 func listByAttribute(dir, attr string) ([][2]string, error) {
 	out, err := run(dsclPath, ".", "-list", dir, attr)
 	if err != nil {
@@ -254,8 +240,6 @@ func (systemHost) DeleteGroup(name string) error {
 	return err
 }
 
-// ReapUser kills by real and effective uid and boots out the uid's launchd
-// domain, which would otherwise respawn a job, as slot-run's reap does.
 func (systemHost) ReapUser(uid int) error {
 	id := strconv.Itoa(uid)
 	for range 50 {
@@ -274,9 +258,6 @@ func (systemHost) ReapUser(uid int) error {
 	return fmt.Errorf("uid %d still owns a process after reaping", uid)
 }
 
-// ClearUserFlags runs chflags as the account. A file the account does not own
-// keeps its flags, so chflags reporting failure is expected and ignored; the
-// deletion after it fails loudly if a flag remains.
 func (systemHost) ClearUserFlags(name, path string) error {
 	_, err := run(sudoPath, "-n", "-u", name, chflagsPath, "-R", "-P", "nouchg,nouappnd", path)
 	var exit *exec.ExitError
@@ -419,11 +400,6 @@ func (systemHost) ServiceRunState(label string) (ServiceRun, error) {
 	return parseLaunchctlPrint(out)
 }
 
-// parseLaunchctlPrint reads the job's own state, runs, and last exit code
-// from launchctl print. Those are the lines one tab deep: nested blocks such
-// as the coalitions carry their own state lines. launchctl's format is
-// undocumented, so anything missing or malformed is an error, except a
-// missing runs line, which reads as no run yet and so never as finished.
 func parseLaunchctlPrint(out []byte) (ServiceRun, error) {
 	var r ServiceRun
 	var state, lastExit string

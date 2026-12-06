@@ -10,10 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 )
 
-// admissionEncodingVersion tags the canonical serialization
-// ExecutionAdmission.ComputeID digests. A change to the encoding is a change
-// to every admission's identity, so it is versioned explicitly rather than
-// left implicit in the struct's field order.
 const (
 	admissionEncodingVersion                   = "freeside.execution.admission/v1"
 	admissionInputEncodingVersion              = "freeside.execution.admission/v2"
@@ -26,21 +22,11 @@ const (
 	admissionExecutionHostEncodingVersion      = "freeside.execution.admission/v9"
 )
 
-// SettingsRevisions names the stored instance and project settings revisions
-// a daemon was composed from. An admission records them so each attempt says
-// which settings it was admitted under: the record is per admission, not a
-// pin set once per task, because a task's attempts after a restart are
-// admitted under whatever revisions the new process loaded. A daemon
-// composed from a settings file (the deputy) has no revisions and records
-// none.
 type SettingsRevisions struct {
 	Instance int `json:"instance"`
 	Project  int `json:"project"`
 }
 
-// Validate reports whether both revisions are set. A half-set pair names
-// settings no store ever held together, so it is refused, not read as file
-// settings.
 func (r SettingsRevisions) Validate() error {
 	if r.Instance < 1 {
 		return fmt.Errorf("settings revisions instance %d: %w", r.Instance, ErrNonPositive)
@@ -51,9 +37,6 @@ func (r SettingsRevisions) Validate() error {
 	return nil
 }
 
-// AgentSelectionSource is which selection chose an admission's agent (plan
-// §5.4, admission step 5): the standing lineup, a task line, or the
-// alternate-agent card for one attempt.
 type AgentSelectionSource string
 
 const (
@@ -62,8 +45,6 @@ const (
 	AgentSelectionSourceCard     AgentSelectionSource = "card"
 )
 
-// AllAgentSelectionSources lists every valid AgentSelectionSource; it is the
-// single registration point.
 var AllAgentSelectionSources = []AgentSelectionSource{
 	AgentSelectionSourceLineup, AgentSelectionSourceTaskLine, AgentSelectionSourceCard,
 }
@@ -77,22 +58,10 @@ func (s AgentSelectionSource) valid() bool {
 	}
 }
 
-// WorkspaceHydration is an admission's recorded override of the driver's
-// workspace hydration. The zero value "" is unset and valid on an admission:
-// the start hydrates as the driver's composition says, which is every
-// admission written before the field existed. A set value is admitted and
-// content-addressed, so recovery replays the same choice and an edited row
-// fails the identity check.
 type WorkspaceHydration string
 
-// WorkspaceHydrationNone skips the project image's hydration helper for one
-// start: a repair task at a refused tip runs in an image whose baked manifests
-// disagree with the workspace, so the helper would fail the attempt before
-// the agent starts (#2336).
 const WorkspaceHydrationNone WorkspaceHydration = "none"
 
-// AllWorkspaceHydrations lists every valid set WorkspaceHydration; it is the
-// single registration point.
 var AllWorkspaceHydrations = []WorkspaceHydration{WorkspaceHydrationNone}
 
 func (h WorkspaceHydration) valid() bool {
@@ -104,16 +73,10 @@ func (h WorkspaceHydration) valid() bool {
 	}
 }
 
-// digestPinnedImage binds an image reference to one full lowercase sha256
-// digest, not a tag or a merely digest-shaped prefix.
 var digestPinnedImage = regexp.MustCompile(`^[^\s@]+@sha256:[0-9a-f]{64}$`)
 
-// ImageRef is a digest-pinned OCI image reference. The pin is the contract: a
-// tag is a moving target, so a record naming one would attest to an image
-// nobody can identify afterwards.
 type ImageRef string
 
-// Validate reports whether the reference is digest-pinned.
 func (r ImageRef) Validate() error {
 	if r == "" {
 		return fmt.Errorf("image ref: %w", ErrEmptyField)
@@ -124,27 +87,13 @@ func (r ImageRef) Validate() error {
 	return nil
 }
 
-// BaseRevision is the exact trusted base a stage ran against: the repository,
-// the ref the base was resolved from, and the commit that resolution landed
-// on. The vocabulary matches the publication intent's (plan §5.9 exact-base
-// binding), so the base a run was admitted under and the base publication
-// authors onto are stated in the same terms and can be compared.
 type BaseRevision struct {
-	Repo string `json:"repo"`
-	// RepositoryID is the forge's canonical numeric identity for Repo. A name
-	// can be transferred or reused, so a policy decision keyed on the name
-	// alone (the §5.7 waiver, most sharply) can silently follow the name onto
-	// a different repository; #261 established the same canonical binding for
-	// mint audits. The store re-checks it against the repository's trusted
-	// profile, so the pair cannot be self-asserted.
+	Repo         string `json:"repo"`
 	RepositoryID int64  `json:"repository_id"`
 	BaseRef      string `json:"base_ref"`
 	BaseSHA      string `json:"base_sha"`
 }
 
-// Validate reports whether the base revision is well-formed. The resolved
-// commit is required: a ref alone names whatever the ref points at now, which
-// is not a base a later audit can reconstruct.
 func (b BaseRevision) Validate() error {
 	if b.Repo == "" {
 		return fmt.Errorf("base revision repo: %w", ErrEmptyField)
@@ -161,18 +110,11 @@ func (b BaseRevision) Validate() error {
 	return nil
 }
 
-// BackupEncryptionWaiver records that an admission ran under the plan §5.7
-// Phase 1A.2 exception, naming the exact trusted numeric repository ID the
-// operator waived the encryption dimension for. §5.7 requires every admission
-// under the waiver to record it; the store re-gates the recorded value against
-// the operator's current configuration, so a record cannot claim a waiver the
-// running daemon does not hold.
 type BackupEncryptionWaiver struct {
 	RepositoryID int64  `json:"repository_id"`
 	Reason       string `json:"reason"`
 }
 
-// Validate reports whether the waiver record is well-formed.
 func (w BackupEncryptionWaiver) Validate() error {
 	if w.RepositoryID <= 0 {
 		return fmt.Errorf("backup encryption waiver repository_id %d: %w", w.RepositoryID, ErrNonPositive)
@@ -183,108 +125,37 @@ func (w BackupEncryptionWaiver) Validate() error {
 	return nil
 }
 
-// ExecutionAdmission is the durable, write-once record of what admitted one
-// stage attempt: the capability class the backend declared at spawn (§5.3
-// capabilities are fixed at spawn), the credential containment and egress
-// exposure the stage runs under (§5.4), the digest-pinned agent image, the
-// digests the run is bound to, and the exact base and workspace it started
-// from. It is the record #39 deferred the admitted snapshot to and the record
-// a restart reconstructs a stage's bindings from, rather than re-deriving them
-// from policy that may since have moved.
-//
-// It is written once, at the moment of admission, and never refined: an
-// attempt whose admission exists but whose ExecutionExport does not is
-// in flight, which is exactly the distinction restart recovery needs.
-//
-// ID is exported so the record serializes, but it is a content address
-// computed in NewExecutionAdmission and never taken from caller input;
-// Validate recomputes it, so a decoded row with a forged field fails closed at
-// every boundary that re-runs it.
 type ExecutionAdmission struct {
-	ID           Digest       `json:"id"`
-	InvocationID InvocationID `json:"invocation_id"`
-	RunID        RunID        `json:"run_id"`
-	StageID      StageID      `json:"stage_id"`
-	AttemptID    AttemptID    `json:"attempt_id"`
-	// Backend and Capabilities are the exec.Admission snapshot: the admitting
-	// backend's name and the capability set it declared at that decision, not
-	// its live declaration now.
-	Backend      string             `json:"backend"`
-	Capabilities CapabilitySnapshot `json:"capabilities"`
-	// BackendConfigurationDigest binds an unattended admission to the exact
-	// normalized backend configuration whose latest durable conformance proof
-	// authorizes it. An attended admission may omit it because §5.7 permits
-	// that mode to run on an unproven backend class.
-	BackendConfigurationDigest Digest         `json:"backend_configuration_digest,omitempty"`
-	OperatingMode              OperatingMode  `json:"operating_mode"`
-	CredentialMode             CredentialMode `json:"credential_mode"`
-	EgressProfile              EgressProfile  `json:"egress_profile"`
-	CapabilityManifestDigest   *Digest        `json:"capability_manifest_digest,omitempty"`
-	ImageRef                   ImageRef       `json:"image_ref"`
-	SpecDigest                 Digest         `json:"spec_digest"`
-	PolicyDigest               Digest         `json:"policy_digest"`
-	InputDigest                Digest         `json:"input_digest"`
-	// StageInputs is nil on historical pre-materialization admissions. A real
-	// Phase 1A driver requires it: the snapshot binds every content role to
-	// the digest the materializer must verify before process start.
-	StageInputs *StageInputSnapshot `json:"stage_inputs,omitempty"`
-	Base        BaseRevision        `json:"base"`
-	// Workspace is an opaque workspace reference; the ward lane defines its
-	// shape (§5.7). It is recorded, never interpreted here.
-	Workspace string `json:"workspace"`
-	// AuthIdentityID names the provider identity whose auth-store mutation
-	// lease and parallelism limit govern this stage (§5.4). It is nil exactly
-	// for a clean-verification stage, which reaches no provider at all.
-	AuthIdentityID *AuthIdentityID `json:"auth_identity_id"`
-	// TrustProfileDigest names the exact approved trust-profile revision this
-	// admission was granted under, for the modes that require one. The
-	// repository id alone cannot stand in for it: activating a revised profile
-	// for the same repository keeps that id, so without the digest a run
-	// admitted under a retired revision would keep passing after the operator
-	// replaced it. Nil exactly when no profile is required.
-	TrustProfileDigest *Digest `json:"trust_profile_digest"`
-	// BackupEncryptionWaiver is nil in the ordinary case; a non-nil value is
-	// re-gated against the operator's configured waiver at reconstruction.
-	BackupEncryptionWaiver *BackupEncryptionWaiver `json:"backup_encryption_waiver"`
-	// AgentBinding is the §5.4 admitted-agent snapshot (admission step 5):
-	// present exactly on an admission whose selection went through an
-	// admitted agent, and its presence selects the v4 encoding. Nil on every
-	// admission written before the #867 cutover. The permanent legacy rule:
-	// an admission carrying an AuthIdentityID but no agent binding keeps its
-	// admitted identity and credential mode and is never resolved against a
-	// current agent, however the tree has moved since.
-	AgentBinding *AdmissionAgentBinding `json:"agent_binding,omitempty"`
-	// WorkspaceHydration is unset on every admission but a start that must
-	// skip the driver's hydration; a set value selects the v6 encoding. Only
-	// #2336's repair path is meant to set it.
-	WorkspaceHydration WorkspaceHydration `json:"workspace_hydration,omitempty"`
-	// SettingsRevisions names the stored settings revisions the admitting
-	// daemon was composed from; a set value selects the v7 encoding. It is
-	// nil on an admission composed from a settings file and on every
-	// admission written before it existed, which keep their bytes and id.
-	// An edit to either record after admission doesn't change it.
-	SettingsRevisions *SettingsRevisions `json:"settings_revisions,omitempty"`
-	// RecipeBinding pins, by value, the recipe binding of a project with no
-	// project image (#3620); a set value selects the v8 encoding. It is nil
-	// on an image project's admission, which stays pinned to its recipe by
-	// ImageRef, and on every admission written before it existed, which keep
-	// their bytes and id. A later change to the project's recipe_binding
-	// doesn't change it. It vouches for no approval: each use re-checks its
-	// digest against the currently approved recipes.
-	RecipeBinding *RecipeBinding `json:"recipe_binding,omitempty"`
-	// ExecutionHostID names the host the launch runs on (plan §5.7
-	// Placement); a set value selects the v9 encoding. It is empty on every
-	// admission written before it existed, which keep their bytes and id.
-	// Read it through Host, never directly, so an empty value reads as the
-	// daemon's host.
-	ExecutionHostID ExecutionHostID `json:"execution_host_id,omitempty"`
-	AdmittedAt      time.Time       `json:"admitted_at"`
+	ID                         Digest                  `json:"id"`
+	InvocationID               InvocationID            `json:"invocation_id"`
+	RunID                      RunID                   `json:"run_id"`
+	StageID                    StageID                 `json:"stage_id"`
+	AttemptID                  AttemptID               `json:"attempt_id"`
+	Backend                    string                  `json:"backend"`
+	Capabilities               CapabilitySnapshot      `json:"capabilities"`
+	BackendConfigurationDigest Digest                  `json:"backend_configuration_digest,omitempty"`
+	OperatingMode              OperatingMode           `json:"operating_mode"`
+	CredentialMode             CredentialMode          `json:"credential_mode"`
+	EgressProfile              EgressProfile           `json:"egress_profile"`
+	CapabilityManifestDigest   *Digest                 `json:"capability_manifest_digest,omitempty"`
+	ImageRef                   ImageRef                `json:"image_ref"`
+	SpecDigest                 Digest                  `json:"spec_digest"`
+	PolicyDigest               Digest                  `json:"policy_digest"`
+	InputDigest                Digest                  `json:"input_digest"`
+	StageInputs                *StageInputSnapshot     `json:"stage_inputs,omitempty"`
+	Base                       BaseRevision            `json:"base"`
+	Workspace                  string                  `json:"workspace"`
+	AuthIdentityID             *AuthIdentityID         `json:"auth_identity_id"`
+	TrustProfileDigest         *Digest                 `json:"trust_profile_digest"`
+	BackupEncryptionWaiver     *BackupEncryptionWaiver `json:"backup_encryption_waiver"`
+	AgentBinding               *AdmissionAgentBinding  `json:"agent_binding,omitempty"`
+	WorkspaceHydration         WorkspaceHydration      `json:"workspace_hydration,omitempty"`
+	SettingsRevisions          *SettingsRevisions      `json:"settings_revisions,omitempty"`
+	RecipeBinding              *RecipeBinding          `json:"recipe_binding,omitempty"`
+	ExecutionHostID            ExecutionHostID         `json:"execution_host_id,omitempty"`
+	AdmittedAt                 time.Time               `json:"admitted_at"`
 }
 
-// Host returns the host the admission's launch runs on. An admission with no
-// recorded host reads as the daemon's: every launch admitted before admission
-// chose a host ran on the daemon's host, so the value is a fact about the
-// record, not a guess from current state.
 func (a ExecutionAdmission) Host() ExecutionHostID {
 	if a.ExecutionHostID == "" {
 		return DaemonHostID
@@ -292,81 +163,30 @@ func (a ExecutionAdmission) Host() ExecutionHostID {
 	return a.ExecutionHostID
 }
 
-// AdmissionAgentBinding is what §5.4 admission step 5 snapshots beyond the
-// existing fields: the exact agent, launch, lineup revision, enrollment
-// generation, store bytes, and egress the attempt was admitted with. The
-// existing fields (identity, credential mode, endpoints, instruction
-// delivery) become derivations of these; the ones the pure closure expresses
-// are rechecked by the admission that records them
-// (ValidateAdmissionSelectionDerivations; a binding admitted under an agent
-// document has no recheck since #2599 removed the documents), while
-// the image's build-to-image binding is the #867 resolver's, since no
-// closure fragment carries an image reference. This value is the authority
-// the derivations flow from.
 type AdmissionAgentBinding struct {
-	AgentDigest     Digest `json:"agent_digest"`
-	LaunchDigest    Digest `json:"launch_digest"`
-	TreatmentDigest Digest `json:"treatment_digest"`
-	// PricingRevision is the offer's pricing revision on a binding admitted
-	// under an agent, and absent on one admitted under a selection
-	// (SelectionAdmitted), which no offer prices. It is omitted when empty;
-	// every binding that carries one keeps its bytes and id.
-	PricingRevision string `json:"pricing_revision,omitempty"`
-	// LineupRevision is the control-plane revision whose lineup (or recorded
-	// alternate-agent card) named the agent digest for the role.
-	LineupRevision       Digest             `json:"lineup_revision"`
-	EnrollmentID         ClientEnrollmentID `json:"enrollment_id"`
-	EnrollmentGeneration int                `json:"enrollment_generation"`
-	StoreManifestDigest  *Digest            `json:"store_manifest_digest,omitempty"`
-	AuthStoreVolume      string             `json:"auth_store_volume,omitempty"`
-	// EffectiveEgress is the canonical (sorted, deduplicated) allowlist of
-	// authorities the writer's proxy admitted for this attempt.
-	EffectiveEgress []string `json:"effective_egress"`
-	// RouteModelID, RequestedEffort, and NativeEffort are the model and
-	// effort the launch passes (derived from the agent's offer under an
-	// agent, AgentSelection.LaunchValues under a selection), recorded so
-	// exec.StartSpecFromAdmission can carry them without a closure lookup.
-	// Each is omitted when empty, so a binding that passes neither keeps the
-	// bytes and id it had before these fields existed. Under an agent the two
-	// effort fields are present together or not at all; under a selection
-	// RequestedEffort is absent, because a selection names a harness effort
-	// string and no Freeside level.
-	RouteModelID    string      `json:"route_model_id,omitempty"`
-	RequestedEffort EffortLevel `json:"requested_effort,omitempty"`
-	NativeEffort    string      `json:"native_effort,omitempty"`
-	// SelectionSource is which selection chose the agent (§5.4 admission
-	// step 5), and SelectionRecordID is the task line or card record that
-	// chose it; the lineup has no record beyond LineupRevision. Both are
-	// omitted when empty, so a binding admitted before they existed keeps
-	// its bytes and id and reads as carrying no recorded source.
-	SelectionSource   AgentSelectionSource `json:"selection_source,omitempty"`
-	SelectionRecordID Digest               `json:"selection_record_id,omitempty"`
-	// SelectionDigest, SelectionModelID, and SelectionEffort are the
-	// AgentSelection admission resolved (issue #2596): its digest, its
-	// catalog model id, and its harness effort string. They are present
-	// together on every binding admitted since and absent together on one
-	// admitted before, each omitted when empty so that binding keeps its
-	// bytes and id. Since #2734 admission resolves the selection itself and
-	// records its digest as AgentDigest too (SelectionAdmitted); a binding
-	// whose AgentDigest names an agent keeps it and is never re-resolved.
-	SelectionDigest  Digest `json:"selection_digest,omitempty"`
-	SelectionModelID string `json:"selection_model_id,omitempty"`
-	SelectionEffort  string `json:"selection_effort,omitempty"`
-	// HarnessClient, LineageGroup, and CostOwner are the adapter's client,
-	// the lineage group (the offer's under an agent, LineageGroupOf's under a
-	// selection), and the identity's cost owner at admission
-	// (§5.4, §7), recorded so a run's facts are read from the admission and
-	// never re-derived from a tree or identity that has since moved. Each is
-	// omitted when empty, so a binding admitted before they existed keeps its
-	// bytes and id. HarnessClient is set on every binding admitted since; an
-	// empty LineageGroup or CostOwner beside it is the offer's unknown
-	// lineage or the identity's absent owner, not a missing record.
-	HarnessClient HarnessClientKind `json:"harness_client,omitempty"`
-	LineageGroup  string            `json:"lineage_group,omitempty"`
-	CostOwner     string            `json:"cost_owner,omitempty"`
+	AgentDigest          Digest               `json:"agent_digest"`
+	LaunchDigest         Digest               `json:"launch_digest"`
+	TreatmentDigest      Digest               `json:"treatment_digest"`
+	PricingRevision      string               `json:"pricing_revision,omitempty"`
+	LineupRevision       Digest               `json:"lineup_revision"`
+	EnrollmentID         ClientEnrollmentID   `json:"enrollment_id"`
+	EnrollmentGeneration int                  `json:"enrollment_generation"`
+	StoreManifestDigest  *Digest              `json:"store_manifest_digest,omitempty"`
+	AuthStoreVolume      string               `json:"auth_store_volume,omitempty"`
+	EffectiveEgress      []string             `json:"effective_egress"`
+	RouteModelID         string               `json:"route_model_id,omitempty"`
+	RequestedEffort      EffortLevel          `json:"requested_effort,omitempty"`
+	NativeEffort         string               `json:"native_effort,omitempty"`
+	SelectionSource      AgentSelectionSource `json:"selection_source,omitempty"`
+	SelectionRecordID    Digest               `json:"selection_record_id,omitempty"`
+	SelectionDigest      Digest               `json:"selection_digest,omitempty"`
+	SelectionModelID     string               `json:"selection_model_id,omitempty"`
+	SelectionEffort      string               `json:"selection_effort,omitempty"`
+	HarnessClient        HarnessClientKind    `json:"harness_client,omitempty"`
+	LineageGroup         string               `json:"lineage_group,omitempty"`
+	CostOwner            string               `json:"cost_owner,omitempty"`
 }
 
-// Validate reports whether the binding is well-formed.
 func (b AdmissionAgentBinding) Validate() error {
 	for field, digest := range map[string]Digest{
 		"agent_digest": b.AgentDigest, "launch_digest": b.LaunchDigest,
@@ -409,8 +229,6 @@ func (b AdmissionAgentBinding) Validate() error {
 				authority, ErrKeysNotCanonical)
 		}
 	}
-	// harness_default sends nothing, so it is recorded as the absence of
-	// both fields, never as a requested value.
 	if b.RequestedEffort != "" && (!b.RequestedEffort.valid() || b.RequestedEffort == EffortHarnessDefault) {
 		return fmt.Errorf("admission agent binding requested_effort %q: %w",
 			b.RequestedEffort, ErrInvalidEffortLevel)
@@ -428,19 +246,10 @@ func (b AdmissionAgentBinding) Validate() error {
 	return b.validateSelection()
 }
 
-// SelectionAdmitted reports whether admission resolved the binding's
-// selection itself (#2734), so its agent digest is the selection digest, as
-// opposed to a binding admitted under an agent document, whose agent digest
-// names that agent.
 func (b AdmissionAgentBinding) SelectionAdmitted() bool {
 	return b.SelectionDigest != "" && b.AgentDigest == b.SelectionDigest
 }
 
-// validateAdmittedUnder holds the fields that differ between the two kinds
-// of binding to their kind: one admitted under an agent carries the offer's
-// pricing revision and its two effort fields together, and one admitted
-// under a selection carries neither a pricing revision nor a requested
-// effort level.
 func (b AdmissionAgentBinding) validateAdmittedUnder() error {
 	if b.SelectionAdmitted() {
 		if b.PricingRevision != "" {
@@ -463,9 +272,6 @@ func (b AdmissionAgentBinding) validateAdmittedUnder() error {
 	return nil
 }
 
-// validateSelectionTuple reports whether the recorded selection is whole or
-// wholly absent. Whether it is the selection the closure derives is
-// validateBindingClosure's question.
 func (b AdmissionAgentBinding) validateSelectionTuple() error {
 	present := []bool{b.SelectionDigest != "", b.SelectionModelID != "", b.SelectionEffort != ""}
 	if !slices.Contains(present, true) {
@@ -482,13 +288,7 @@ func (b AdmissionAgentBinding) validateSelectionTuple() error {
 	return nil
 }
 
-// validateSelection reports whether the selection source and its record id
-// agree. The switch dispatches on the source and omits default, so a new
-// source's author decides whether it names a record.
 func (b AdmissionAgentBinding) validateSelection() error {
-	// An absent source is a binding admitted before the field existed. It
-	// names no record either: a record id with no source says nothing about
-	// what the record is.
 	if b.SelectionSource == "" {
 		if b.SelectionRecordID != "" {
 			return fmt.Errorf("admission agent binding selection_record_id %q without a selection_source: %w",
@@ -514,9 +314,6 @@ func (b AdmissionAgentBinding) validateSelection() error {
 		b.SelectionSource, ErrInvalidAgentSelectionSource)
 }
 
-// canonicalAgentBinding detaches the binding from the caller's pointer and
-// canonicalizes the egress allowlist (sorted, deduplicated), so one admitted
-// configuration has exactly one byte form under the content address.
 func canonicalAgentBinding(in *AdmissionAgentBinding) *AdmissionAgentBinding {
 	if in == nil {
 		return nil
@@ -530,9 +327,6 @@ func canonicalAgentBinding(in *AdmissionAgentBinding) *AdmissionAgentBinding {
 	return &cloned
 }
 
-// ExecutionAdmissionInput carries the caller-supplied fields of an
-// ExecutionAdmission. It has no ID field: the identity is a content address,
-// so no input path can set it.
 type ExecutionAdmissionInput struct {
 	InvocationID               InvocationID
 	RunID                      RunID
@@ -563,12 +357,6 @@ type ExecutionAdmissionInput struct {
 	AdmittedAt                 time.Time
 }
 
-// NewExecutionAdmission builds a validated admission in canonical byte-form:
-// the capability snapshot is canonicalized and detached from the caller's
-// slice, optional pointers are detached, the timestamp is normalized to UTC,
-// and the ID is computed last from the bound facts. Canonical form is what
-// makes a retried admission of the same facts converge on the stored body
-// instead of colliding under a false immutable conflict (the #33 lesson).
 func NewExecutionAdmission(in ExecutionAdmissionInput) (ExecutionAdmission, error) {
 	if in.BackendConfigurationDigest == UnboundBackendConfigurationDigest ||
 		(in.OperatingMode == ModeUnattended && in.BackendConfigurationDigest == "") {
@@ -616,10 +404,6 @@ func NewExecutionAdmission(in ExecutionAdmissionInput) (ExecutionAdmission, erro
 	return a, nil
 }
 
-// canonicalAdmission is the versioned serialization ComputeID digests: every
-// bound fact and nothing derived (ID is this value). It is a distinct type so
-// adding a field to the record without deciding whether it belongs in the
-// identity is a compile-visible choice, not an accident.
 type canonicalAdmission struct {
 	Version                    string                  `json:"version"`
 	InvocationID               InvocationID            `json:"invocation_id"`
@@ -651,10 +435,6 @@ type canonicalAdmission struct {
 	AdmittedAt                 time.Time               `json:"admitted_at"`
 }
 
-// ComputeID returns the content address of the admission: a sha256 over its
-// versioned canonical serialization. It canonicalizes the capability snapshot
-// defensively so it is a true content address for any input; a value that also
-// passes Validate is already canonical.
 func (a ExecutionAdmission) ComputeID() (Digest, error) {
 	version := admissionEncodingVersion
 	var stageInputs *StageInputSnapshot
@@ -672,23 +452,15 @@ func (a ExecutionAdmission) ComputeID() (Digest, error) {
 	if a.CapabilityManifestDigest != nil {
 		version = admissionCapabilityManifestEncodingVersion
 	}
-	// A skipping start carries the v6 label over every earlier one.
 	if a.WorkspaceHydration != "" {
 		version = admissionHydrationEncodingVersion
 	}
-	// Checked last so an admission that names its settings revisions always
-	// carries the v7 label, whatever else it binds, including a skipping
-	// start.
 	if a.SettingsRevisions != nil {
 		version = admissionSettingsEncodingVersion
 	}
-	// Checked after v7 so an admission that pins a recipe binding always
-	// carries the v8 label; one without keeps the label and id it had.
 	if a.RecipeBinding != nil {
 		version = admissionRecipeBindingEncodingVersion
 	}
-	// Checked after v8 so an admission that names its host always carries
-	// the v9 label; one without keeps the label and id it had.
 	if a.ExecutionHostID != "" {
 		version = admissionExecutionHostEncodingVersion
 	}
@@ -728,14 +500,6 @@ func (a ExecutionAdmission) ComputeID() (Digest, error) {
 	return Digest(contentaddr.Sum(body)), nil
 }
 
-// Validate reports whether the admission is well-formed and its identity
-// authentic. It is the reconstruction backstop the store's decode re-runs on
-// every read: a row whose body was edited resolves to a different content
-// address and fails here. It deliberately checks structure and identity only;
-// whether the recorded class still satisfies current policy is AdmittedUnder's
-// question, because that answer depends on state this value does not carry.
-// The one class rule it does check is structural: the egress profile and the
-// runner class agree (validateEgressClass).
 func (a ExecutionAdmission) Validate() error {
 	if a.InvocationID == "" {
 		return fmt.Errorf("execution admission invocation_id: %w", ErrEmptyID)
@@ -768,9 +532,6 @@ func (a ExecutionAdmission) Validate() error {
 		return fmt.Errorf("execution admission %s operating_mode %q: %w",
 			a.InvocationID, a.OperatingMode, ErrInvalidOperatingMode)
 	}
-	// The rule NewExecutionAdmission applies: an unattended admission names
-	// its backend configuration. One written before that binding is no
-	// longer read.
 	if a.OperatingMode == ModeUnattended && a.BackendConfigurationDigest == "" {
 		return fmt.Errorf("execution admission %s under mode %q backend configuration: %w",
 			a.InvocationID, a.OperatingMode, ErrConformanceConfigurationUnbound)
@@ -786,10 +547,6 @@ func (a ExecutionAdmission) Validate() error {
 	if err := a.validateEgressClass(); err != nil {
 		return err
 	}
-	// The daemon's host runs as the daemon owner, so it never honors the
-	// Simulator or desktop-control setting (§5.7, "How an uncordoned run is
-	// admitted"). The store checks a named host's run account against its
-	// record on write; this refuses the case the record alone decides.
 	if RunnerBackendClass(a.Backend).Uncordoned() && a.Host() == DaemonHostID {
 		return fmt.Errorf("execution admission %s backend %q: %w",
 			a.InvocationID, a.Backend, ErrUncordonedOnDaemonOwnerHost)
@@ -838,19 +595,10 @@ func (a ExecutionAdmission) Validate() error {
 		if err := a.AgentBinding.Validate(); err != nil {
 			return fmt.Errorf("execution admission %s: %w", a.InvocationID, err)
 		}
-		// An agent-admitted attempt always runs under some provider identity;
-		// a clean-verification stage never resolves an agent.
 		if a.AuthIdentityID == nil {
 			return fmt.Errorf("execution admission %s carries an agent binding with no identity: %w",
 				a.InvocationID, ErrAuthIdentityInconsistent)
 		}
-		// Unlike the historical nil shapes the legacy reader preserves, a v4
-		// admission is newly written and derives its instruction delivery
-		// from the adapter (§5.4 admission step 5): an agent-bound record
-		// with no vendor-instruction snapshot has lost the provenance of
-		// what the attempt received, so it is an incoherent record, not
-		// history. StageInputs.Validate above already refuses a snapshot
-		// with no explicit delivery.
 		if a.StageInputs == nil || a.StageInputs.VendorInstructions == nil {
 			return fmt.Errorf(
 				"execution admission %s carries an agent binding without an explicit vendor-instruction snapshot: %w",
@@ -879,9 +627,6 @@ func (a ExecutionAdmission) Validate() error {
 	if a.AdmittedAt.IsZero() {
 		return fmt.Errorf("execution admission %s admitted_at: %w", a.InvocationID, ErrMissingTimestamp)
 	}
-	// admitted_at is part of the canonical encoding the id addresses: the
-	// constructor normalizes to UTC and the decode path must hold the same
-	// form, or one instant would yield two valid identities.
 	if a.AdmittedAt.Location() != time.UTC {
 		return fmt.Errorf("execution admission %s admitted_at: %w", a.InvocationID, ErrTimestampNotUTC)
 	}
@@ -907,11 +652,6 @@ func cloneStageInputSnapshot(in *StageInputSnapshot) *StageInputSnapshot {
 	return &cloned
 }
 
-// validateEgressClass binds the egress profile to the runner class, in every
-// operating mode: a host_ profile is recorded only on a class that runs under
-// the cordon, and such an admission always records one, because a cordoned
-// or uncordoned writer has the host's network and the ward enforces none of
-// the host_ profiles (§5.4).
 func (a ExecutionAdmission) validateEgressClass() error {
 	underCordon := RunnerBackendClass(a.Backend).RunsUnderCordon()
 	if a.EgressProfile.hostNetwork() != underCordon {
@@ -921,12 +661,6 @@ func (a ExecutionAdmission) validateEgressClass() error {
 	return nil
 }
 
-// validateAuthIdentity binds the provider identity to the egress profile: a
-// stage that reaches the provider runs under some identity, and a
-// clean-verification stage reaches no network at all (§5.4), so naming one
-// there would record an identity that was never used. A host_open run is a
-// cordoned writer under an enrollment's credential, so it names one too. The
-// switch omits default, so a new profile has to decide its stance here.
 func (a ExecutionAdmission) validateAuthIdentity() error {
 	switch a.EgressProfile {
 	case EgressProviderOnly, EgressProviderRegistry, EgressProviderWebRead, EgressHostOpen:
@@ -946,19 +680,10 @@ func (a ExecutionAdmission) validateAuthIdentity() error {
 		a.InvocationID, a.EgressProfile, ErrInvalidEgressProfile)
 }
 
-// RequiresTrustProfile reports whether this admission must be anchored to an
-// approved trust-profile revision: §5.7 lists a trust profile among the
-// conformance an unattended run requires, and a waiver's whole meaning is
-// which repository it covers.
 func (a ExecutionAdmission) RequiresTrustProfile() bool {
 	return a.OperatingMode == ModeUnattended || a.BackupEncryptionWaiver != nil
 }
 
-// validateTrustBinding holds the waiver and the profile digest to the modes
-// they belong to. A waiver outside unattended running is a claim on an
-// exception §5.7 does not extend to that mode; a profile digest is required
-// exactly where a profile is, and naming one elsewhere would invite a
-// comparison against a revision the run never needed.
 func (a ExecutionAdmission) validateTrustBinding() error {
 	if a.BackupEncryptionWaiver != nil {
 		if err := a.BackupEncryptionWaiver.Validate(); err != nil {
@@ -980,45 +705,13 @@ func (a ExecutionAdmission) validateTrustBinding() error {
 	return nil
 }
 
-// AdmissionPolicy is the live authority a persisted admission is re-gated
-// against at reconstruction: the capability floor current policy states per
-// operating mode, and the backup-encryption waiver the operator has actually
-// configured. It is passed in rather than read here, because domain holds no
-// state; the store carries it on every transaction, as it does the approved
-// recipe set.
 type AdmissionPolicy struct {
-	// Floors is the minimum capability class each operating mode requires. A
-	// nil map admits nothing: an unconfigured floor is not an empty floor.
-	Floors map[OperatingMode]CapabilitySnapshot
-	// ApprovedCredentialModes is the set of credential containments policy has
-	// approved for unattended running (§5.7 lists an approved credential mode
-	// among its conformance). Enum validity is not authorization: a mode can
-	// be spelled correctly and still be one nobody approved, such as the
-	// Phase 2 api_key_isolated or the trusted-inputs-only local_trusted. An
-	// empty set approves nothing, so an unattended admission fails closed.
-	ApprovedCredentialModes []CredentialMode
-	// BackupEncryptionWaiverRepositoryID is retained only while reconstructing
-	// legacy waiver-posture notices. Encrypted-checkpoint builds reject new
-	// admissions that carry the waiver.
+	Floors                             map[OperatingMode]CapabilitySnapshot
+	ApprovedCredentialModes            []CredentialMode
 	BackupEncryptionWaiverRepositoryID *int64
-	// BackupHealth is the latest evaluation supplied by the configured health
-	// source. Nil is not an implicit pass: unattended admission fails closed
-	// when no source is configured or no signal is available.
-	BackupHealth *BackupHealth
+	BackupHealth                       *BackupHealth
 }
 
-// AdmittedUnder re-runs the trusted admission gate over a record against
-// current policy: the persisted snapshot is what the backend declared at
-// spawn, and this is the only thing that says the record still describes an
-// admissible run. It is the store's enforcement of the half
-// ExecutionAdmission.Validate cannot check (it holds no policy), and it fails
-// closed in every direction: an unconfigured floor, a class below the floor,
-// or a waiver the operator does not hold.
-//
-// It deliberately does not re-read the backend's live declaration. §5.3 fixes
-// capabilities at spawn and #39 froze the snapshot precisely so a later
-// backend change cannot retroactively rewrite the admitted class; re-gating
-// against a live declaration would turn an audit record into a liveness check.
 func AdmittedUnder(a ExecutionAdmission, policy AdmissionPolicy) error {
 	if err := a.Validate(); err != nil {
 		return err
@@ -1028,13 +721,6 @@ func AdmittedUnder(a ExecutionAdmission, policy AdmissionPolicy) error {
 		return fmt.Errorf("execution admission %s operating_mode %q: %w",
 			a.InvocationID, a.OperatingMode, ErrUnknownAdmissionFloor)
 	}
-	// This compares the recorded snapshot against the floor, not against what
-	// the named backend was ever proven to declare. The conformance half lives
-	// at the write boundary instead (the store's RequireBackendConformant,
-	// #320): a new unattended admission must sit within the backend's current
-	// durable BackendConformance record, while this re-gate keeps a snapshot
-	// honest about *policy drift* without turning recorded history unreadable
-	// when conformance later lapses.
 	required, err := RequiredCapabilities(a.OperatingMode, RunnerBackendClass(a.Backend), floor)
 	if err != nil {
 		return fmt.Errorf("execution admission %s: %w", a.InvocationID, err)
@@ -1042,19 +728,10 @@ func AdmittedUnder(a ExecutionAdmission, policy AdmissionPolicy) error {
 	if missing := MissingCapabilities(a.Capabilities, required); len(missing) > 0 {
 		return fmt.Errorf("execution admission %s lacks %v: %w", a.InvocationID, missing, ErrCapabilityBelowFloor)
 	}
-	// §5.7 requires an approved credential mode of an unattended run.
-	// attended_dev is deliberately not held to it: the plan admits the weaker
-	// class there, and the dev loop is where an unapproved containment is
-	// exercised on purpose.
 	if a.OperatingMode == ModeUnattended && !slices.Contains(policy.ApprovedCredentialModes, a.CredentialMode) {
 		return fmt.Errorf("execution admission %s runs unattended under credential mode %q: %w",
 			a.InvocationID, a.CredentialMode, ErrCredentialModeNotApproved)
 	}
-	// Historical records may still carry §5.7's Phase 1A.2 waiver. It is inert
-	// under the encrypted-checkpoint gate: RequireHealthy below includes
-	// encryption, while the record's own repository binding remains an
-	// internal-consistency check. The store write boundary rejects the field
-	// on every new admission.
 	if a.BackupEncryptionWaiver != nil {
 		waived := a.BackupEncryptionWaiver.RepositoryID
 		if a.Base.RepositoryID != waived {
@@ -1074,34 +751,11 @@ func AdmittedUnder(a ExecutionAdmission, policy AdmissionPolicy) error {
 	return nil
 }
 
-// waiverConfiguredFor reports whether current policy configures the retired
-// §5.7 backup-encryption waiver for exactly repositoryID. Only reconstruction
-// of a legacy degraded-posture notice consumes it.
 func waiverConfiguredFor(repositoryID int64, policy AdmissionPolicy) bool {
 	configured := policy.BackupEncryptionWaiverRepositoryID
 	return configured != nil && *configured == repositoryID
 }
 
-// RequiredCapabilities returns the floor a backend class must clear under a
-// mode: the configured floor plus the capabilities the plan itself requires.
-// The minimum is per class because §5.7 admits host-side classes under
-// unattended on their own declarations rather than the ward's proofs, which
-// they can never earn: the credential-free macOS verification executor, and
-// the cordoned host process.
-//
-// Under unattended the ward class must clear the configured floor plus the
-// networkless-export and enforced provider-egress proofs, so a misconfigured
-// floor cannot admit an unattended record without them; the executor class
-// must clear exactly its own declaration, the cordoned class exactly its
-// four, and each uncordoned class exactly its UncordonedCapabilities, since
-// the configured floor is the ward's; and any other class is
-// refused, so an unregistered backend can never run unattended. Under
-// attended_dev the configured floor applies as it always has, except that the
-// executor, cordoned, and uncordoned classes have none: §5.7 lets that mode use a weaker
-// class, and the admission records what was declared.
-//
-// The switches omit default so a new mode or a new class decides its own
-// minimum in each mode.
 func RequiredCapabilities(mode OperatingMode, class RunnerBackendClass, floor CapabilitySnapshot) ([]RunnerCapability, error) {
 	switch mode {
 	case ModeUnattended:
@@ -1118,9 +772,6 @@ func RequiredCapabilities(mode OperatingMode, class RunnerBackendClass, floor Ca
 		}
 		return nil, fmt.Errorf("unattended backend class %q: %w", class, ErrInvalidRunnerBackendClass)
 	case ModeAttendedDev:
-		// Attended records may name test backends outside the registered
-		// classes, which no conformance gate reads, so they keep the
-		// configured floor rather than failing.
 		switch class {
 		case BackendCredentialFreeHostVerification, BackendCordonedHostProcess,
 			BackendUncordonedSimulatorHostProcess, BackendUncordonedDesktopHostProcess,
@@ -1134,31 +785,17 @@ func RequiredCapabilities(mode OperatingMode, class RunnerBackendClass, floor Ca
 	return floor, nil
 }
 
-// ExecutionExport is the durable, write-once record of what one admitted
-// attempt handed back: the base the workspace was observed at, the candidate
-// head, and the digests of the manifests the ward gate verified before
-// releasing the export (§5.6). It is the link the publication chain joins on —
-// a publication intent's source head is checked against this record's head —
-// and its absence beside an admission is what marks an attempt still in
-// flight.
 type ExecutionExport struct {
-	InvocationID InvocationID `json:"invocation_id"`
-	AdmissionID  Digest       `json:"admission_id"`
-	// ObservedBaseSHA is the base the export was actually taken over, read
-	// from the workspace rather than from the request, so the store can hold
-	// it against the base the attempt was admitted under.
-	ObservedBaseSHA string `json:"observed_base_sha"`
-	HeadSHA         string `json:"head_sha"`
-	ManifestDigest  Digest `json:"manifest_digest"`
-	// EvidenceManifestDigest is nil when the workspace declared no evidence.
-	EvidenceManifestDigest *Digest   `json:"evidence_manifest_digest"`
-	CommitPlanPresent      bool      `json:"commit_plan_present"`
-	RecordedAt             time.Time `json:"recorded_at"`
+	InvocationID           InvocationID `json:"invocation_id"`
+	AdmissionID            Digest       `json:"admission_id"`
+	ObservedBaseSHA        string       `json:"observed_base_sha"`
+	HeadSHA                string       `json:"head_sha"`
+	ManifestDigest         Digest       `json:"manifest_digest"`
+	EvidenceManifestDigest *Digest      `json:"evidence_manifest_digest"`
+	CommitPlanPresent      bool         `json:"commit_plan_present"`
+	RecordedAt             time.Time    `json:"recorded_at"`
 }
 
-// ExecutionExportInput carries the caller-supplied fields of an
-// ExecutionExport; it exists for symmetry with the admission constructor and
-// to detach the optional digest from the caller's pointer.
 type ExecutionExportInput struct {
 	InvocationID           InvocationID
 	AdmissionID            Digest
@@ -1170,8 +807,6 @@ type ExecutionExportInput struct {
 	RecordedAt             time.Time
 }
 
-// NewExecutionExport builds a validated export record in canonical byte-form,
-// so a replayed record of the same handoff converges on the stored body.
 func NewExecutionExport(in ExecutionExportInput) (ExecutionExport, error) {
 	x := ExecutionExport{
 		InvocationID:           in.InvocationID,
@@ -1189,9 +824,6 @@ func NewExecutionExport(in ExecutionExportInput) (ExecutionExport, error) {
 	return x, nil
 }
 
-// Validate reports whether the export record is well-formed. It checks the
-// record alone; that it belongs to its admission is ValidateExportBinding's
-// question, since this value does not carry the admission.
 func (x ExecutionExport) Validate() error {
 	if x.InvocationID == "" {
 		return fmt.Errorf("execution export invocation_id: %w", ErrEmptyID)
@@ -1214,21 +846,12 @@ func (x ExecutionExport) Validate() error {
 	if x.RecordedAt.IsZero() {
 		return fmt.Errorf("execution export %s recorded_at: %w", x.InvocationID, ErrMissingTimestamp)
 	}
-	// One instant has one byte form, so a replayed record converges instead of
-	// colliding under a false immutable conflict.
 	if x.RecordedAt.Location() != time.UTC {
 		return fmt.Errorf("execution export %s recorded_at: %w", x.InvocationID, ErrTimestampNotUTC)
 	}
 	return nil
 }
 
-// ValidateExportBinding reports whether an export record belongs to the
-// admission it names: the same invocation, that admission's exact identity,
-// and the base the workspace was observed at equal to the base the attempt was
-// admitted under. A handoff that seeded a different commit than the one
-// admitted is not this attempt's export, and the mismatch is refused on the
-// write and again on every read, since a foreign export would let the
-// publication chain bind a head to an admission that never produced it.
 func ValidateExportBinding(a ExecutionAdmission, x ExecutionExport) error {
 	if x.InvocationID != a.InvocationID {
 		return fmt.Errorf("execution export %s under admission %s: %w",
@@ -1242,9 +865,6 @@ func ValidateExportBinding(a ExecutionAdmission, x ExecutionExport) error {
 		return fmt.Errorf("execution export %s observed base %s, admitted base %s: %w",
 			x.InvocationID, x.ObservedBaseSHA, a.Base.BaseSHA, ErrExportBaseMismatch)
 	}
-	// An export is what the attempt handed back, so it cannot predate the
-	// admission that let the attempt start. A record saying otherwise is not a
-	// clock skew to tolerate; it is an audit trail that reads backwards.
 	if x.RecordedAt.Before(a.AdmittedAt) {
 		return fmt.Errorf("execution export %s recorded %s, admitted %s: %w",
 			x.InvocationID, x.RecordedAt, a.AdmittedAt, ErrTimestampOutOfOrder)
@@ -1252,16 +872,11 @@ func ValidateExportBinding(a ExecutionAdmission, x ExecutionExport) error {
 	return nil
 }
 
-// CurrentImportStart is the trusted, write-once marker that a released export
-// crossed into the current-policy import lane. Private driver state can name
-// that lane for replay, but only this admission-bound record can require it.
 type CurrentImportStart struct {
 	InvocationID InvocationID `json:"invocation_id"`
 	AdmissionID  Digest       `json:"admission_id"`
 }
 
-// Validate reports whether the marker is well-formed. Its admission binding
-// is checked separately because the marker does not carry that record.
 func (x CurrentImportStart) Validate() error {
 	if x.InvocationID == "" {
 		return fmt.Errorf("current import start invocation_id: %w", ErrEmptyID)
@@ -1272,8 +887,6 @@ func (x CurrentImportStart) Validate() error {
 	return nil
 }
 
-// ValidateCurrentImportStartBinding requires the marker to name the exact
-// immutable admission that authorized its invocation.
 func ValidateCurrentImportStartBinding(a ExecutionAdmission, x CurrentImportStart) error {
 	if x.InvocationID != a.InvocationID || x.AdmissionID != a.ID {
 		return fmt.Errorf("current import start %s disagrees with admission %s: %w",
@@ -1282,23 +895,15 @@ func ValidateCurrentImportStartBinding(a ExecutionAdmission, x CurrentImportStar
 	return nil
 }
 
-// ExecutionOutcomeStatus is a non-export terminal class. Completed work is
-// authenticated by ExecutionExport instead; keeping it out of this vocabulary
-// makes the two authorities disjoint.
 type ExecutionOutcomeStatus string
 
 const (
 	ExecutionOutcomeFailed   ExecutionOutcomeStatus = "failed"
 	ExecutionOutcomeCanceled ExecutionOutcomeStatus = "canceled"
 	ExecutionOutcomeLost     ExecutionOutcomeStatus = "lost"
-	// ExecutionOutcomeBlocked records an implementer that stopped on a
-	// typed blocked outcome: no candidate exists, the decisions live in the
-	// invocation's agent claims, and the run waits on a human answer.
-	ExecutionOutcomeBlocked ExecutionOutcomeStatus = "blocked"
+	ExecutionOutcomeBlocked  ExecutionOutcomeStatus = "blocked"
 )
 
-// AllExecutionOutcomeStatuses is the single registration point for durable
-// non-export outcomes.
 var AllExecutionOutcomeStatuses = []ExecutionOutcomeStatus{
 	ExecutionOutcomeFailed,
 	ExecutionOutcomeCanceled,
@@ -1315,27 +920,14 @@ func (s ExecutionOutcomeStatus) valid() bool {
 	}
 }
 
-// ExecutionOutcome is the trusted, write-once authority for a failed,
-// canceled, or proven-lost attempt. Private driver state may replay it but
-// cannot mint one.
 type ExecutionOutcome struct {
 	InvocationID InvocationID           `json:"invocation_id"`
 	AdmissionID  Digest                 `json:"admission_id"`
 	Status       ExecutionOutcomeStatus `json:"status"`
 	Summary      string                 `json:"summary,omitempty"`
-	// Cause is present exactly on a failed outcome, where unknown means
-	// nothing classified the failure. omitempty rather than a pointer keeps
-	// the stored body of every other status byte-identical to the rows
-	// written before causes existed, which write-once convergence compares.
-	Cause FailureCause `json:"cause,omitempty"`
-	// HandoffCheck names the ward handoff check behind the outcome and its
-	// screened evidence. A failed outcome carries it exactly when its cause
-	// is handoff_check; a lost outcome may carry it, when the check's
-	// refusal is what lost the attempt, though a lost outcome still carries
-	// no summary and no cause. omitempty keeps every row written without one
-	// byte-identical to its stored body.
-	CheckFailure *HandoffCheckFailure `json:"handoff_check,omitempty"`
-	RecordedAt   time.Time            `json:"recorded_at"`
+	Cause        FailureCause           `json:"cause,omitempty"`
+	CheckFailure *HandoffCheckFailure   `json:"handoff_check,omitempty"`
+	RecordedAt   time.Time              `json:"recorded_at"`
 }
 
 func (x ExecutionOutcome) Validate() error {
@@ -1374,10 +966,6 @@ func (x ExecutionOutcome) Validate() error {
 	return nil
 }
 
-// validateOutcomeHandoffCheck holds the rule an outcome and the card facts
-// copied from it share: a failed outcome carries a handoff check exactly when
-// its cause is handoff_check, a lost outcome may carry one, and no other
-// status carries one.
 func validateOutcomeHandoffCheck(status ExecutionOutcomeStatus, cause FailureCause, check *HandoffCheckFailure) error {
 	switch {
 	case status == ExecutionOutcomeFailed && cause == FailureCauseHandoffCheck:
@@ -1393,14 +981,10 @@ func validateOutcomeHandoffCheck(status ExecutionOutcomeStatus, cause FailureCau
 	return check.Validate()
 }
 
-// CanonicalizeStoredRow gives a failed outcome stored before causes existed
-// the cause unknown, so it reconstructs and compares like one recorded now.
 func (x *ExecutionOutcome) CanonicalizeStoredRow() {
 	x.Cause = CanonicalFailureCause(x.Status, x.Cause)
 }
 
-// ValidateOutcomeBinding requires the same invocation and admission, and
-// forward-moving time, as the trusted admission that authorized the attempt.
 func ValidateOutcomeBinding(a ExecutionAdmission, x ExecutionOutcome) error {
 	if x.InvocationID != a.InvocationID || x.AdmissionID != a.ID {
 		return fmt.Errorf("execution outcome %s disagrees with admission %s: %w",
@@ -1413,18 +997,6 @@ func ValidateOutcomeBinding(a ExecutionAdmission, x ExecutionOutcome) error {
 	return nil
 }
 
-// ValidateAdmissionSelectionDerivations rechecks a v4 admission whose binding
-// was admitted under a selection (SelectionAdmitted) against the closure the
-// selection names: the selection, the adapter it pins, the route the
-// enrollment's route name resolved to, the stage's launch with the role the
-// admission's stage resolves to, and the enrollment, generation, and identity
-// records. Beyond the joins validateSelectionClosure shares with review
-// admission, the launch must require nothing beyond the adapter's declared
-// capabilities, the admitted identity and credential mode must be the
-// enrollment's, the egress must stay within the route's authorities, and the
-// instruction-delivery vendor must be the adapter's. The route fragment
-// carries no name, so that the route is the enrollment's is the resolver's
-// join (tree facts outside every digest).
 func ValidateAdmissionSelectionDerivations(
 	a ExecutionAdmission, selection AgentSelection, adapter AdapterFragment,
 	route RouteFragment, launch LaunchSpec, role StageName,
@@ -1468,19 +1040,6 @@ func ValidateAdmissionSelectionDerivations(
 	return nil
 }
 
-// validateSelectionClosure re-runs the joins a selection-admitted binding
-// shares between an execution admission and a review admission: the records
-// are well-formed and authentic, the binding names the selection as its
-// agent digest and records its model and effort, the selection pins the
-// adapter, which drives the enrollment's client and can send the effort, the
-// launch is the one the binding names and is for the role's stage, the model
-// and effort the launch passes are the selection's LaunchValues, the
-// treatment digest is the one the closure computes, the enrollment and
-// generation are the ones the binding names, and the recorded harness,
-// lineage group, and cost owner are the adapter's, LineageGroupOf's, and the
-// identity's. Whether the model is in the enrollment's catalog is
-// ResolveAgentSelection's question at admission: a record of a past
-// selection is not invalidated by a catalog that has since moved.
 func validateSelectionClosure(
 	fail func(format string, args ...any) error, binding AdmissionAgentBinding,
 	selection AgentSelection, adapter AdapterFragment, route RouteFragment,

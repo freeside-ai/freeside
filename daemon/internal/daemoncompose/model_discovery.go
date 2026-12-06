@@ -14,9 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
-// ClaudeModelDiscoverer runs one model discovery through an image under a
-// setup token. Production binds ward.DiscoverClaudeModels to the daemon's
-// runtime and rig authorizer; tests replace it.
 type ClaudeModelDiscoverer func(
 	ctx context.Context, image string, token ward.SetupToken,
 ) (ward.ModelReport, error)
@@ -29,9 +26,6 @@ func ProductionClaudeModelDiscoverer(
 	}
 }
 
-// CodexModelDiscoverer runs one model discovery through an image under a
-// Codex probe credential. Production binds ward.DiscoverCodexModels to the
-// daemon's runtime and rig authorizer; tests replace it.
 type CodexModelDiscoverer func(
 	ctx context.Context, image string, credential ward.LineupProbeCredential,
 ) (ward.ModelReport, error)
@@ -67,16 +61,10 @@ func ProductionAntigravityModelDiscoverer(
 }
 
 type modelCatalogRefresh struct {
-	store *store.Store
-	// readToken reads an enrollment generation's setup token under the
-	// identity's read hold: wardstore.CredentialReader.Read in production.
-	readToken func(ctx context.Context, id domain.ClientEnrollmentID, ordinal int) (ward.SetupToken, error)
-	discover  ClaudeModelDiscoverer
-	image     string
-	// codexImage is the review image Codex discovery runs in; empty skips
-	// Codex discovery. readCodex reads an enrollment's current probe
-	// credential under the identity's read hold:
-	// wardstore.CodexProbeCredentialReader.Read in production.
+	store               *store.Store
+	readToken           func(ctx context.Context, id domain.ClientEnrollmentID, ordinal int) (ward.SetupToken, error)
+	discover            ClaudeModelDiscoverer
+	image               string
 	codexImage          string
 	readCodex           func(ctx context.Context, id domain.ClientEnrollmentID) (ward.LineupProbeCredential, error)
 	discoverCodex       CodexModelDiscoverer
@@ -84,17 +72,9 @@ type modelCatalogRefresh struct {
 	discoverAntigravity AntigravityModelDiscoverer
 	now                 func() time.Time
 	logger              *slog.Logger
-	// running counts each discovery container as a running probe for the
-	// restart readiness read; nil counts nothing.
-	running *engine.RunningWork
-	// work reserves each target's memory (plan §5.4); its zero value
-	// reserves nothing.
-	work daemonWorkRunner
-	// settled closes the engine's dispatch hold (#3447); nil closes nothing.
-	// run calls it when its pass ends, or sooner when the pass first waits on
-	// an update drain or an execution pause, since no launch starts then
-	// either.
-	settled func()
+	running             *engine.RunningWork
+	work                daemonWorkRunner
+	settled             func()
 }
 
 func (r modelCatalogRefresh) settle() {
@@ -103,9 +83,6 @@ func (r modelCatalogRefresh) settle() {
 	}
 }
 
-// probeSize is the size of each probe container: the token reader and the
-// discovery container run at the review and conformance default, one at a
-// time.
 var probeSize = ward.DefaultLaunchSize(ward.LaunchConformance)
 
 func newModelCatalogRefresh(
@@ -125,8 +102,6 @@ func newModelCatalogRefresh(
 		Store: st, ReadSetupToken: ProductionSetupTokenReader(runtime, cfg.ExporterImage, authorize), Now: utcNow,
 	}
 	refresh := modelCatalogRefresh{
-		// The first served project's image stands for every project's: the
-		// probe runs the harness build, which is common to all of them.
 		store: st, readToken: reader.Read, discover: discover, image: string(cfg.wardImage()),
 		discoverCodex: discoverCodex, now: utcNow, logger: logger,
 	}
@@ -142,10 +117,6 @@ func newModelCatalogRefresh(
 	return refresh
 }
 
-// codexReviewerConfigured reports whether the daemon's reviewer is a Codex
-// subscription reviewer: an unattended review whose auth mode only the Codex
-// provider takes. Its input root holds the OAuth stores discovery reads; an
-// API-key reviewer's holds a key file, so it starts no Codex discovery.
 func codexReviewerConfigured(cfg ClaudeDriverConfig) bool {
 	return cfg.OperatingMode == domain.ModeUnattended && cfg.ReviewImage != "" && cfg.ReviewInputRoot != "" &&
 		cfg.ReviewAuthMode == ward.CodexAuthSubscription
@@ -199,9 +170,6 @@ func (r modelCatalogRefresh) run(ctx context.Context) {
 	}
 }
 
-// reserveProbe runs one target's discovery under a probe reservation,
-// waiting in the memory order: discovery runs in its own goroutine and holds
-// nothing a release needs.
 func (r modelCatalogRefresh) reserveProbe(ctx context.Context, fn func(context.Context) error) error {
 	id, err := engine.NewDaemonWorkID("model-discovery")
 	if err != nil {
@@ -212,21 +180,12 @@ func (r modelCatalogRefresh) reserveProbe(ctx context.Context, fn func(context.C
 	}, true, fn)
 }
 
-// beginProbe counts one discovery container as a running probe and reports
-// whether it may start. While an update drain or an execution pause is in
-// force it waits, rather than skip, because discovery runs once per start: a
-// skipped enrollment would keep a stale catalog until the next start. It
-// checks again at each sync revision change, which a drain's cancel or lift
-// makes, and gives up when ctx ends, as the restart that ends a pause ends
-// it, or when neither can be read (issue #3104).
 func (r modelCatalogRefresh) beginProbe(ctx context.Context, target modelCatalogTarget) (end func(), ok bool) {
 	waiting := false
 	for {
 		if ctx.Err() != nil {
 			return nil, false
 		}
-		// Taken before the check, so a lift that commits between the two
-		// still wakes the wait.
 		changed := r.store.RevisionChanged()
 		end, err := r.running.BeginUnlessDraining(ctx, r.store, domain.RestartBlockerProbe)
 		if err == nil {
@@ -237,8 +196,6 @@ func (r modelCatalogRefresh) beginProbe(ctx context.Context, target modelCatalog
 			return nil, false
 		}
 		if !waiting {
-			// The drain or pause holds every launch too, so dispatch need
-			// not wait out this one.
 			r.settle()
 			r.logger.Info("model discovery waits while an update drain or an execution pause is in force",
 				"enrollment", target.enrollment, "generation", target.generation)
@@ -314,7 +271,6 @@ func (r modelCatalogRefresh) discoverOne(ctx context.Context, target modelCatalo
 		return RecordModelCatalog(ctx, r.store, report, target.enrollment, r.now)
 	}
 	if target.harness == domain.HarnessClientCodexCLI {
-		// The reader resolves the current generation itself, under its hold.
 		credential, err := r.readCodex(ctx, target.enrollment)
 		if err != nil {
 			return domain.DiscoveredModelCatalog{}, err
@@ -332,8 +288,6 @@ func (r modelCatalogRefresh) discoverOne(ctx context.Context, target modelCatalo
 	return RecordClaudeModelCatalog(ctx, r.store, r.discover, r.image, token, target.enrollment, r.now)
 }
 
-// RecordClaudeModelCatalog discovers one enrollment's models under its token
-// and stores the catalog, replacing the last one only on success.
 func RecordClaudeModelCatalog(
 	ctx context.Context, st *store.Store, discover ClaudeModelDiscoverer, image string, token ward.SetupToken,
 	enrollment domain.ClientEnrollmentID, now func() time.Time,
@@ -345,8 +299,6 @@ func RecordClaudeModelCatalog(
 	return RecordModelCatalog(ctx, st, report, enrollment, now)
 }
 
-// RecordModelCatalog stores one enrollment's discovered catalog, replacing
-// the last one.
 func RecordModelCatalog(
 	ctx context.Context, st *store.Store, report ward.ModelReport, enrollment domain.ClientEnrollmentID,
 	now func() time.Time,

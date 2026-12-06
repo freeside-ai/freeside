@@ -12,26 +12,14 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// MacverifyExecutorConfig names the macOS verification executor the daemon
-// places macos_host recipe commands on. An empty Root configures no
-// executor: every such command then fails its verification by name.
 type MacverifyExecutorConfig struct {
-	// Root is the executor root `freesided macverify install` created.
-	Root string
-	// Slots are the slot account names the install created.
-	Slots []string
-	// XcodeBuild and Swift pin the host toolchain recipe commands run
-	// under; a host whose toolchain differs refuses each job.
+	Root              string
+	Slots             []string
 	XcodeBuild, Swift string
-	// PortBase is the first reserved port, as the install wrote it.
-	PortBase int
-	// ListenPort is the daemon's listen port, 0 when the kernel picks one.
-	// No slot may reserve it, or a job could reach the daemon's API.
-	ListenPort int
+	PortBase          int
+	ListenPort        int
 }
 
-// proveHostVerification runs the executor's full conformance pass and records
-// its outcome.
 func proveHostVerification(
 	ctx context.Context, backend *macverify.Backend, recorder macverify.ConformanceRecorder,
 ) error {
@@ -42,22 +30,6 @@ func proveHostVerification(
 	return suite.Full(ctx)
 }
 
-// ComposeHostVerificationExecutor builds the executor's backend, or returns
-// nil when cfg.Root is empty. Under runConformance it runs the full pass
-// through prove (proveHostVerification outside tests), and a failed pass
-// fails startup, as the ward's does, with a HostCheckError the installed
-// daemon names on its driverless card. Otherwise it restores
-// the latest durable record when it passed for this exact configuration. A
-// missing, failed, or stale record leaves the backend undeclared without
-// stopping startup: unattended admission then refuses each macos_host job by
-// name. Attended admission needs no declaration for this class
-// (domain.RequiredCapabilities), so there only the pre-job probe confines a
-// job.
-//
-// Tier A: it decides which durable proof the executor declares from. The
-// restore re-checks the record's class, outcome, and configuration digest
-// against the backend built from current flags (macverify.RestoreConformance),
-// so a record for an older configuration or binary never declares.
 func ComposeHostVerificationExecutor(
 	ctx context.Context, st *store.Store, cfg MacverifyExecutorConfig, runConformance bool, logger *slog.Logger,
 	prove func(context.Context, *macverify.Backend, macverify.ConformanceRecorder) error,

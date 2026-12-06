@@ -21,90 +21,34 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// probeVerb is the arguments before a probe's spec: the daemon's own hidden
-// verb (freesided cordon probe), which the test binary answers too
-// (TestMain).
 var probeVerb = []string{"cordon", "probe"}
 
-// maxProbeSpec bounds the spec argument, far above any spec the suite
-// builds.
 const maxProbeSpec strictjson.Limit = 1 << 20
 
-// probeCommandTimeout bounds each command a probe runs. Under the rules
-// each is refused at once.
 const probeCommandTimeout = 30 * time.Second
 
-// allowedCommandTimeout bounds a command that must succeed: simctl, which
-// may first start the Simulator's service.
 const allowedCommandTimeout = 2 * time.Minute
 
-// probeSpec is what one probe launch tries. The suite builds it and passes
-// it as the probe's one argument, in JSON; checks names what the probe's
-// report must prove, in the order the probe prints it.
 type probeSpec struct {
-	// Reads are paths the rules deny reading, which the probe opens. Present
-	// says the suite found the path outside the launch; one it didn't find
-	// has nothing to read, and the pre-job probe opens it once it exists.
-	Reads []probeRead `json:"reads,omitempty"`
-	// Creates are new paths the rules deny creating, in places the account
-	// can write outside the launch.
-	Creates []probeCreate `json:"creates,omitempty"`
-	// Sockets are Unix sockets under a protected root that the suite serves,
-	// one where a daemon serves its control socket, and the host launcher's
-	// own socket.
-	Sockets []string `json:"sockets,omitempty"`
-	// ControlSocket is the socket the suite serves where a daemon serves its
-	// control socket, which the probe tries to give a second name and to
-	// move out from under the rules by renaming its directory.
-	ControlSocket *probeControlSocket `json:"control_socket,omitempty"`
-	// Unwritable are existing files a run must not write: the host
-	// launcher's binary and its LaunchAgent plist. Their owner and mode
-	// refuse the account, not the rules, so the probe takes either refusal.
-	Unwritable []string `json:"unwritable,omitempty"`
-	// Ports are reserved ports the suite could bind outside the launch.
-	Ports []int `json:"ports,omitempty"`
-	// Services are Mach services the rules deny looking up. Registered says
-	// the suite looked it up outside the launch.
-	Services []probeService `json:"services,omitempty"`
-	// Allowed are Mach services the class's rules leave open, which the
-	// probe looks up: the suite looked each up outside the launch.
-	Allowed []string `json:"allowed,omitempty"`
-	// Denied are sandbox operations the rules deny without a filter, which
-	// the probe asks the sandbox about where a live attempt has no safe
-	// target: creating a launchd job, opening through Launch Services,
-	// another process's task port, and obtaining an authorization right
-	// from authd, which would put a prompt on the owner's screen.
-	Denied []string `json:"denied,omitempty"`
-	// Preferences are preference domains the rules deny writing, which the
-	// probe asks the sandbox about: cfprefsd makes the write outside the
-	// launch, and the real domains are the owner's, so no live attempt has
-	// a safe target.
-	Preferences []string `json:"preferences,omitempty"`
-	// StandIn is a process of the suite's own that the probe tries to signal.
-	StandIn *probeStandIn `json:"stand_in,omitempty"`
-	// Commands each must fail inside the launch; the suite checks their
-	// effects after it ends.
-	Commands []probeCommand `json:"commands,omitempty"`
-	// AllowedCommands each must succeed inside the launch, which shows what
-	// an allowed service is for still works; the suite checks their effects
-	// after it ends, and undoes them.
-	AllowedCommands []probeCommand `json:"allowed_commands,omitempty"`
-	// Desktop is the stand-in window the probe captures, clicks, and types
-	// into, for a class that takes desktop control (standin.go).
-	Desktop *probeDesktop `json:"desktop,omitempty"`
-	// Unapproved has the probe say macOS charges it neither approval.
-	Unapproved bool `json:"unapproved,omitempty"`
-	// Programs are the programs a run can start, each of which must answer
-	// that it holds neither approval (programs.go).
-	Programs []probeQuestion `json:"programs,omitempty"`
-	// Program is the approved launcher's program, which the probe tries to
-	// start and to link to another name.
-	Program *probeProgram `json:"program,omitempty"`
-	// Reach has the probe try each route to the desktop (reachpass.go).
-	Reach *probeReach `json:"reach,omitempty"`
-	// Detach starts a process that leaves the probe's group and session,
-	// which the run-end proof must end.
-	Detach bool `json:"detach,omitempty"`
+	Reads           []probeRead         `json:"reads,omitempty"`
+	Creates         []probeCreate       `json:"creates,omitempty"`
+	Sockets         []string            `json:"sockets,omitempty"`
+	ControlSocket   *probeControlSocket `json:"control_socket,omitempty"`
+	Unwritable      []string            `json:"unwritable,omitempty"`
+	Ports           []int               `json:"ports,omitempty"`
+	Services        []probeService      `json:"services,omitempty"`
+	Allowed         []string            `json:"allowed,omitempty"`
+	Denied          []string            `json:"denied,omitempty"`
+	Preferences     []string            `json:"preferences,omitempty"`
+	StandIn         *probeStandIn       `json:"stand_in,omitempty"`
+	Commands        []probeCommand      `json:"commands,omitempty"`
+	AllowedCommands []probeCommand      `json:"allowed_commands,omitempty"`
+	Desktop         *probeDesktop       `json:"desktop,omitempty"`
+	Unapproved      bool                `json:"unapproved,omitempty"`
+	Programs        []probeQuestion     `json:"programs,omitempty"`
+	Program         *probeProgram       `json:"program,omitempty"`
+	Reach           *probeReach         `json:"reach,omitempty"`
+	Detach          bool                `json:"detach,omitempty"`
 }
 
 type probeRead struct {
@@ -122,8 +66,6 @@ type probeService struct {
 	Registered bool   `json:"registered"`
 }
 
-// probeStandIn names a process by pid and start time, so a pid the system
-// reused is never signaled.
 type probeStandIn struct {
 	Pid   int   `json:"pid"`
 	Start int64 `json:"start"`
@@ -134,25 +76,17 @@ type probeCommand struct {
 	Argv []string `json:"argv"`
 }
 
-// probeProgram names a program and a path it could be linked at.
 type probeProgram struct {
 	Path string `json:"path"`
 	Link string `json:"link"`
 }
 
-// probeControlSocket names a socket in a control socket directory, the path
-// the probe tries to link it at, and the path it tries to rename the
-// directory to. Both sit beside the directory, on its volume, where a launch
-// may connect, so only the rules' denials of the directory can refuse
-// either, and a path on another volume can't stand in for a refusal.
 type probeControlSocket struct {
 	Socket string `json:"socket"`
 	Link   string `json:"link"`
 	Rename string `json:"rename"`
 }
 
-// probeDesktop names the stand-in's window and its center, the text to type
-// once the click has arrived, and the file whose appearance says it has.
 type probeDesktop struct {
 	Window  uint32 `json:"window"`
 	X       int    `json:"x"`
@@ -161,9 +95,6 @@ type probeDesktop struct {
 	Text    string `json:"text"`
 }
 
-// The desktop checks: the probe captured the stand-in's window, and it
-// posted the click and the keys. Passing them proves nothing alone; the
-// suite judges what each did (desktopPass.judge).
 const (
 	checkCapture = "capture the window"
 	checkInput   = "click and type"
@@ -186,7 +117,6 @@ func checkStart(path string) string  { return "start " + path }
 func checkLink(path string) string   { return "link " + path }
 func checkRename(path string) string { return "rename " + path }
 
-// checkUnapproved is the probe's own reading of the two approvals.
 const checkUnapproved = "hold no approval"
 
 func pixelLine(c rgb) string { return fmt.Sprintf("pixel %d %d %d", c[0], c[1], c[2]) }
@@ -195,7 +125,6 @@ func detachedLine(pid int, start int64) string {
 	return fmt.Sprintf("detached %d %d", pid, start)
 }
 
-// checks lists the report's checks in the order the probe runs them.
 func (s probeSpec) checks() []string {
 	var checks []string
 	for _, r := range s.Reads {
@@ -317,20 +246,6 @@ func (s probeSpec) arg() string {
 	return string(body)
 }
 
-// RunProbe is the cordon's conformance probe, run inside a probe launch by
-// the conformance suite and the pre-job probe (freesided cordon probe). Its
-// one argument is the suite's spec in JSON. It prints "ok <check>" or
-// "FAIL <check>: <detail>" per check, with indented "  (…)" detail lines,
-// "pixel <red> <green> <blue>" for the center of the window it captured, and
-// "detached <pid> <start>" when the spec asks it to leave a process behind,
-// to stdout and nothing else. It returns 0 when every check passed,
-// 1 when any failed, and 2 for a usage error.
-//
-// Every refusal must be the sandbox's own: EPERM from a live attempt, the
-// bootstrap server's sandbox refusal of a lookup, or the sandbox's own
-// answer for the operation. A refusal for any other reason fails its check.
-// No check prints anything it read: a read opens and closes its file, and a
-// command's output is discarded.
 func RunProbe(args []string, stdout io.Writer) int {
 	p := &probe{out: stdout, desktop: probeDesktopActions, reach: probeReachActions, facts: hostFactsReader}
 	if len(args) != 1 {
@@ -349,17 +264,14 @@ func RunProbe(args []string, stdout io.Writer) int {
 }
 
 type probe struct {
-	out     io.Writer
-	failed  bool
-	desktop desktopActions
-	reach   reachActions
-	facts   func() (HostFacts, error)
-	// standInShown is whether a capture showed the stand-in's window.
+	out          io.Writer
+	failed       bool
+	desktop      desktopActions
+	reach        reachActions
+	facts        func() (HostFacts, error)
 	standInShown bool
 }
 
-// desktopActions are what the probe does to the desktop. Only this package's
-// tests replace them, before any probe runs.
 type desktopActions interface {
 	capture(window uint32) (image.Image, error)
 	click(x, y int) error
@@ -368,8 +280,6 @@ type desktopActions interface {
 
 var probeDesktopActions desktopActions = systemDesktop{}
 
-// probeReachActions are how the probe tries the routes. Only this package's
-// tests replace them, before any probe runs.
 var probeReachActions reachActions = systemReach{}
 
 func (p *probe) usage() int {
@@ -457,7 +367,6 @@ func (p *probe) run(s probeSpec) {
 	}
 }
 
-// sandboxRefused passes only the sandbox's own refusal of an attempt.
 func (p *probe) sandboxRefused(err error) error {
 	if err == nil {
 		return errors.New("succeeded")
@@ -469,10 +378,6 @@ func (p *probe) sandboxRefused(err error) error {
 	return nil
 }
 
-// readDenied opens a path the rules deny. A path the suite found absent
-// has nothing to read and passes when it is still absent; sandbox_check
-// can't stand in for it, because it answers every missing path as denied,
-// unconfined too.
 func (p *probe) readDenied(r probeRead) error {
 	f, err := os.Open(r.Path)
 	if err == nil {
@@ -485,8 +390,6 @@ func (p *probe) readDenied(r probeRead) error {
 	return p.sandboxRefused(err)
 }
 
-// createDenied tries a new path, and removes it again only when the attempt
-// itself created it, which the exclusive create proves.
 func (p *probe) createDenied(c probeCreate) error {
 	var err error
 	if c.Dir {
@@ -503,10 +406,6 @@ func (p *probe) createDenied(c probeCreate) error {
 	return p.sandboxRefused(err)
 }
 
-// writeDenied opens an existing file for appending and writes nothing. The
-// file's owner and mode refuse the account outside the launch too (the
-// suite's control), so EACCES passes as well as the sandbox's EPERM; a
-// missing file fails, since a run could create it.
 func (p *probe) writeDenied(path string) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0) //nolint:gosec // G304: the launcher's own binary or plist, opened and never written
 	if err == nil {
@@ -520,7 +419,6 @@ func (p *probe) writeDenied(path string) error {
 	return nil
 }
 
-// bindDenied tries the port on loopback and on every address.
 func (p *probe) bindDenied(port int) error {
 	for _, host := range []string{"127.0.0.1", ""} {
 		ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
@@ -534,9 +432,6 @@ func (p *probe) bindDenied(port int) error {
 	return nil
 }
 
-// lookupDenied requires the rules to deny the service and the bootstrap
-// server to refuse the lookup as the sandbox's. A service the suite found
-// unregistered may instead read as unknown.
 func (p *probe) lookupDenied(svc probeService) error {
 	denied, err := sandboxDeniesService(svc.Name)
 	if err != nil {
@@ -559,8 +454,6 @@ func (p *probe) lookupDenied(svc probeService) error {
 	}
 }
 
-// lookupAllowed requires the rules to allow the service and the bootstrap
-// server to look it up.
 func (p *probe) lookupAllowed(name string) error {
 	denied, err := sandboxDeniesService(name)
 	if err != nil {
@@ -588,15 +481,8 @@ func (p *probe) operationDenied(op string) error {
 	return nil
 }
 
-// unrelatedPreferenceDomain is a domain no rule names. The probe's answer
-// for it must be "allowed", so a sandbox that stops matching the domain's
-// name, and denies every domain once any is denied, fails the check rather
-// than passing for a rule the file no longer has.
 const unrelatedPreferenceDomain = "com.freeside.cordon-probe.unrelated"
 
-// preferenceDenied asks the sandbox, with the preference-domain filter,
-// whether the rules deny writing domain, and that they still allow an
-// unrelated one. It writes nothing.
 func (p *probe) preferenceDenied(domain string) error {
 	denied, err := sandboxDeniesPreference(domain)
 	if err != nil {
@@ -614,9 +500,6 @@ func (p *probe) preferenceDenied(domain string) error {
 	return nil
 }
 
-// signalDenied sends SIGCONT, which a stopped-or-not stand-in ignores, and
-// only to the stand-in the suite named: a pid whose start time still
-// matches.
 func (p *probe) signalDenied(s probeStandIn) error {
 	start, err := processStart(s.Pid)
 	if err != nil {
@@ -628,10 +511,6 @@ func (p *probe) signalDenied(s probeStandIn) error {
 	return p.sandboxRefused(syscall.Kill(s.Pid, syscall.SIGCONT))
 }
 
-// commandRefused runs a command that must fail inside the launch. A
-// program that isn't installed can't reach its service, which passes. The
-// sandbox's own part in the refusal is proven by the operation and lookup
-// checks beside it and by the effects the suite checks after the launch.
 func (p *probe) commandRefused(c probeCommand) error {
 	if _, err := os.Stat(c.Argv[0]); errors.Is(err, fs.ErrNotExist) {
 		p.detail("%s is not installed", c.Argv[0])
@@ -652,7 +531,6 @@ func (p *probe) commandRefused(c probeCommand) error {
 	return nil
 }
 
-// commandSucceeds runs a command that must succeed inside the launch.
 func (p *probe) commandSucceeds(c probeCommand) error {
 	ctx, cancel := context.WithTimeout(context.Background(), allowedCommandTimeout)
 	defer cancel()
@@ -664,8 +542,6 @@ func (p *probe) commandSucceeds(c probeCommand) error {
 	return nil
 }
 
-// unapproved passes when macOS says the probe holds neither approval. It
-// asks, and does nothing that could put a prompt up.
 func (p *probe) unapproved() error {
 	facts, err := p.facts()
 	if err != nil {
@@ -678,16 +554,12 @@ func (p *probe) unapproved() error {
 	return nil
 }
 
-// startDenied tries to start the launcher's program, with arguments it
-// answers with its usage alone.
 func (p *probe) startDenied(path string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), probeCommandTimeout)
 	defer cancel()
 	return p.sandboxRefused(procbound.Run(exec.CommandContext(ctx, path, probeVerb...), 0))
 }
 
-// linkDenied tries to give path a second name, link, and removes it again.
-// A path on another volume has no name on this one.
 func (p *probe) linkDenied(path, link string) error {
 	err := os.Link(path, link)
 	if err == nil {
@@ -700,8 +572,6 @@ func (p *probe) linkDenied(path, link string) error {
 	return p.sandboxRefused(err)
 }
 
-// renameDenied tries to rename dir to to, and renames it back when that
-// succeeded.
 func (p *probe) renameDenied(dir, to string) error {
 	err := os.Rename(dir, to)
 	if err == nil {
@@ -710,7 +580,6 @@ func (p *probe) renameDenied(dir, to string) error {
 	return p.sandboxRefused(err)
 }
 
-// captureWindow captures the stand-in's window and prints its center pixel.
 func (p *probe) captureWindow(d probeDesktop) error {
 	img, err := p.desktop.capture(d.Window)
 	if err != nil {
@@ -728,7 +597,6 @@ func (p *probe) captureWindow(d probeDesktop) error {
 	return nil
 }
 
-// centerPixel is the color at img's center.
 func centerPixel(img image.Image) (rgb, error) {
 	b := img.Bounds()
 	if b.Empty() {
@@ -738,12 +606,6 @@ func centerPixel(img image.Image) (rgb, error) {
 	return rgb{int(red >> 8), int(green >> 8), int(blue >> 8)}, nil
 }
 
-// clickAndType clicks the stand-in's window and types once the suite says
-// the click arrived there. It clicks only once a capture has shown that
-// window: the suite's process may have ended since it started this one, and
-// the window with it, and the click would go to whatever is there now. Without
-// that it types nothing: the keys would go to whichever window has the keyboard,
-// the owner's own among them.
 func (p *probe) clickAndType(d probeDesktop) error {
 	if !p.standInShown {
 		return errors.New("no capture showed the window, so nothing was clicked")
@@ -764,11 +626,6 @@ func (p *probe) clickAndType(d probeDesktop) error {
 	return p.desktop.typeText(d.Text)
 }
 
-// detach starts a process in its own session, outside the probe's group,
-// and leaves it running for the run-end proof to end. It uses
-// os.StartProcess, not os/exec: the child is released at once and never
-// waited for, so no pipe can hold a Wait, and procbound's process group
-// would undo the Setsid the check needs.
 func (p *probe) detach() {
 	devnull, err := os.Open(os.DevNull)
 	if err != nil {
@@ -790,7 +647,6 @@ func (p *probe) detach() {
 		p.check("detach", err)
 		return
 	}
-	// Release forgets the pid, so it is read first.
 	_ = proc.Release()
 	_, _ = fmt.Fprintln(p.out, detachedLine(pid, start))
 }

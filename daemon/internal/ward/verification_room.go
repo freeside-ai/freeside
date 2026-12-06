@@ -25,44 +25,25 @@ type verificationCommand func(
 	context.Context, string, []string, int64,
 ) (verify.StepResult, error)
 
-// VerificationCleanupTimeout bounds a verification call's owned cleanup,
-// which runs detached from the call's context so a canceled call is still
-// reaped. ProveInvocationAbsent's callers bound its retried cleanup the same
-// way.
 const VerificationCleanupTimeout = 2 * time.Minute
 
 var errVerificationProcessUnproven = procbound.ErrQuiescenceUnproven
 
-// ErrVerificationAbsenceUnproven marks a verification call whose container
-// or runner process was not proved gone. Every other return, an error
-// included, proves the call left nothing running. A verification job's
-// memory reservation ends only once every call of the job is so proved
-// (plan §5.4); ProveInvocationAbsent re-checks that across rooms.
 var ErrVerificationAbsenceUnproven = errors.New("verification container absence is unproven")
 
 func confirmVerificationProcessExit(cmd *exec.Cmd, err error) error {
 	return errors.Join(err, procbound.ConfirmExit(cmd, procbound.DefaultWaitDelay))
 }
 
-// ProjectRecipePath is the fixed location where the project-image builder
-// embeds the exact verification-recipe bytes approved during onboarding.
 const ProjectRecipePath = "/usr/local/share/freeside/project-recipe.json"
 
-// buildCacheMount is where a seeded command's own build cache is mounted:
-// outside /workspace, so a recipe that reads its tree never sees it, and
-// outside the room's HOME.
 const buildCacheMount = "/freeside-build-cache"
 
-// buildCacheEnv points the toolchain at the mounted cache.
 var buildCacheEnv = []string{
 	"GOCACHE=" + buildCacheMount + "/" + buildcache.GoBuildDir,
 	"GOLANGCI_LINT_CACHE=" + buildCacheMount + "/" + buildcache.LintDir,
 }
 
-// ProjectImageRoom runs trusted verification commands in the admitted
-// project image with no network. Every one-shot container carries an
-// unpredictable ownership label and is reaped through fresh ownership
-// evidence after success, failure, or cancellation.
 type ProjectImageRoom struct {
 	containerPath string
 	image         domain.ProjectImage
@@ -72,14 +53,10 @@ type ProjectImageRoom struct {
 	maxOutput     int64
 	ownership     *VerificationOwnership
 	ownerBinding  verificationOwner
-	// size is every room container's declared CPU cap and memory limit;
-	// logger receives one launch record per container (nil discards).
-	size   ContainerSize
-	logger *slog.Logger
+	size          ContainerSize
+	logger        *slog.Logger
 }
 
-// NewProjectImageRoom constructs the production verification room. size is the
-// run's resolved verification size; every room container declares it.
 func NewProjectImageRoom(
 	containerPath string, image domain.ProjectImage, size ContainerSize, logger *slog.Logger,
 ) (*ProjectImageRoom, error) {
@@ -122,10 +99,6 @@ func newProjectImageRoom(
 
 var _ verify.BuildCacheRoom = (*ProjectImageRoom)(nil)
 
-// ReadRecipe extracts the onboarding-bound recipe from the admitted image.
-// The extraction gets no workspace mount, credentials, or network, and the
-// bytes must match the recipe digest carried by the durable ProjectImage
-// before the caller may execute them.
 func (r *ProjectImageRoom) ReadRecipe(ctx context.Context) ([]byte, error) {
 	if r == nil || r.runtime == nil || r.readCommand == nil || r.containerPath == "" {
 		return nil, errors.New("project-image verification room is not initialized")
@@ -151,8 +124,6 @@ func (r *ProjectImageRoom) ReadRecipe(ctx context.Context) ([]byte, error) {
 	return bytes.Clone(result.Output), nil
 }
 
-// Run executes image-owned preparation and then the recipe argv in separate
-// networkless containers over the same fresh verifier workspace.
 func (r *ProjectImageRoom) Run(
 	ctx context.Context,
 	workdir string,
@@ -161,9 +132,6 @@ func (r *ProjectImageRoom) Run(
 	return r.RunEnv(ctx, workdir, argv, nil)
 }
 
-// RunEnv is Run with extra KEY=VALUE entries passed to the recipe
-// command's container, one --env each, after the room's own HOME and
-// LC_ALL, which no entry may replace. The preparation command gets none.
 func (r *ProjectImageRoom) RunEnv(
 	ctx context.Context,
 	workdir string,
@@ -172,11 +140,6 @@ func (r *ProjectImageRoom) RunEnv(
 	return r.run(ctx, workdir, "", argv, env)
 }
 
-// RunWithBuildCache is RunEnv with cacheDir, a host directory only this
-// command uses, mounted read-write as the recipe command's Go and
-// golangci-lint caches. env may not name the two variables that point at
-// them. The preparation command gets neither the mount nor the variables:
-// it runs image-owned code and needs no build cache.
 func (r *ProjectImageRoom) RunWithBuildCache(
 	ctx context.Context, workdir, cacheDir string, argv, env []string,
 ) (verify.StepResult, error) {
@@ -190,8 +153,6 @@ func (r *ProjectImageRoom) RunWithBuildCache(
 	return r.run(ctx, workdir, cache, argv, env)
 }
 
-// run is RunEnv and RunWithBuildCache; cache is an authenticated directory,
-// or empty for a command that starts cold.
 func (r *ProjectImageRoom) run(
 	ctx context.Context, workdir, cache string, argv, env []string,
 ) (verify.StepResult, error) {
@@ -234,9 +195,6 @@ func (r *ProjectImageRoom) runImageCommand(
 	if err != nil {
 		return verify.StepResult{}, err
 	}
-	// A bound room's cidfile lives in its run's ownership directory, which
-	// keeps it for a later absence proof; an unbound room's lives in scratch
-	// this call owns. Each source refuses a path that already exists.
 	var cidPath string
 	var finish func(bool) error
 	if r.ownership != nil {
@@ -279,16 +237,9 @@ func (r *ProjectImageRoom) runImageCommand(
 	args = append(args, argv...)
 	result, runErr := command(ctx, r.containerPath, args, maxOutput)
 	if finish != nil {
-		// The production command checks process-group absence before returning.
 		err = finish(!errors.Is(runErr, errVerificationProcessUnproven))
 	}
 	id, identityErr := readVerificationContainerID(cidPath)
-	// The boot log goes with the container, so read it before cleanup, for
-	// every container the runtime identified, a runner error included. A
-	// failure at the memory limit is the room failing, not the recipe: it
-	// returns an error instead of a failed step. A bound room's finish has
-	// already canceled ctx, so the read runs detached and bounded, like
-	// cleanup.
 	if id != "" && identityErr == nil {
 		readCtx, cancelRead := context.WithTimeout(context.WithoutCancel(ctx), bootLogReadTimeout)
 		observed := runtimeOps{rt: r.runtime}.memoryLimitKilled(readCtx, id)
@@ -385,10 +336,6 @@ func runVerificationCommand(
 		return result, nil
 	}
 	if errors.Is(err, exec.ErrWaitDelay) {
-		// The room's own classification (internal/verify/procroom.go): a
-		// container that exited cleanly while something still holds the
-		// output pipe is not a clean verification, so the step fails
-		// rather than letting a lingering descendant read as passed.
 		result.ExitCode = -1
 		return result, nil
 	}
@@ -407,10 +354,6 @@ func runVerificationCommand(
 	return verify.StepResult{}, err
 }
 
-// runRecipeReadCommand keeps Apple container's progress diagnostics on stderr
-// out of the recipe byte stream. Verification commands intentionally combine
-// stdout and stderr into their transcript; recipe authentication requires the
-// exact file bytes from stdout alone.
 func runRecipeReadCommand(
 	ctx context.Context,
 	path string,
@@ -434,9 +377,6 @@ func runRecipeReadCommand(
 		return result, nil
 	}
 	if errors.Is(err, exec.ErrWaitDelay) {
-		// An extraction whose pipes outlived the process may have lost
-		// recipe bytes still in flight; ReadRecipe rejects a non-zero
-		// exit, so the truncated read can never reach the digest check.
 		result.ExitCode = -1
 		return result, nil
 	}
@@ -455,8 +395,6 @@ func runRecipeReadCommand(
 	return verify.StepResult{}, err
 }
 
-// authenticateVerificationDirectory resolves a host directory a room may
-// mount: the command's workspace or its build cache, as what names it.
 func authenticateVerificationDirectory(what, workdir string) (string, error) {
 	if workdir == "" || !filepath.IsAbs(workdir) || filepath.Clean(workdir) != workdir ||
 		strings.ContainsAny(workdir, ":\x00\r\n") {
@@ -493,18 +431,8 @@ func validateVerificationArgv(argv []string) error {
 	return nil
 }
 
-// maxVerificationCIDFileBytes bounds a cidfile read. A valid identity is at
-// most 128 bytes; the slack allows a trailing newline and nothing more.
 const maxVerificationCIDFileBytes = 4 << 10
 
-// newVerificationCIDPath returns the cidfile path for one unbound call, in a
-// fresh 0700 directory that only this call uses, and a cleanup that removes
-// both. The CLI creates the file by name, so the name must sit where no other
-// local user can plant or swap an entry before it does. The cleanup removes
-// the cidfile entry and then the directory with os.Remove, which never
-// follows a symlink and leaves a directory the CLI put more in; a leftover
-// private directory is harmless. The cleanup is non-nil whenever the
-// directory was made, error or not.
 func newVerificationCIDPath() (string, func(), error) {
 	dir, err := os.MkdirTemp("", "freeside-verification-cid-*")
 	if err != nil {
@@ -525,9 +453,6 @@ func newVerificationCIDPath() (string, func(), error) {
 	return path, cleanup, nil
 }
 
-// refuseExistingCIDFile fails unless nothing, not even a dangling symlink,
-// sits at path, so the room never hands the CLI a name someone else chose
-// the target of.
 func refuseExistingCIDFile(path string) error {
 	_, err := os.Lstat(path)
 	switch {
@@ -540,11 +465,6 @@ func refuseExistingCIDFile(path string) error {
 	}
 }
 
-// readVerificationContainerID reads the identity the CLI wrote, without
-// following a symlink and only from a regular file of bounded size. A missing
-// file keeps os.ErrNotExist in its chain, which proveRecordsAbsent reads as
-// "no identity recorded"; any other failure, a symlink included, is an
-// identity error.
 func readVerificationContainerID(path string) (string, error) {
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: a cidfile path this package chose; the type is checked below
 	if err != nil {

@@ -10,10 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// CancellationCoverage records the tasks that predate runtime ownership
-// journaling. An empty per-run journal is proof of no launch only for a task
-// created after this checkpoint, in the same database epoch. Initialization
-// runs under the daemon database lock before serving commands or scheduling.
 type CancellationCoverage struct {
 	Version        int             `json:"version"`
 	Epoch          string          `json:"epoch"`

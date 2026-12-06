@@ -7,10 +7,6 @@ import (
 	"path/filepath"
 )
 
-// codexReviewInputRoles names a review's input volume and the seeder and
-// observer that fill and prove it. They run the writer handoff's input
-// scripts (buildInputSeederSpec, buildInputObserverSpec) on the review's
-// pinned observer image, so both paths accept the same proof.
 func codexReviewInputRoles(cfg CodexReviewConfig, runID string) inputVolumeRoles {
 	names := codexReviewNames(runID)
 	return inputVolumeRoles{
@@ -19,16 +15,10 @@ func codexReviewInputRoles(cfg CodexReviewConfig, runID string) inputVolumeRoles
 	}
 }
 
-// codexReviewInputsStagePath is the run-keyed private stage under the trusted
-// ExportRoot, so recovery re-derives it from the same config and wipes what a
-// crash left behind.
 func codexReviewInputsStagePath(exportRoot, runID string) string {
 	return filepath.Join(exportRoot, ".codex-review-inputs-stage-"+runID)
 }
 
-// prepareCodexReviewInputs creates, seeds, and proves the review's input
-// volume before the review container can exist. claim lets the caller's
-// deferred cleanup delete the volume when a later step fails.
 func (b *CodexReviewLifecycle) prepareCodexReviewInputs(
 	ctx context.Context, cfg CodexReviewConfig, launch CodexReviewLaunchSpec,
 	roles inputVolumeRoles, owner Label, claim *objectClaim,
@@ -62,10 +52,6 @@ func (b *CodexReviewLifecycle) prepareCodexReviewInputs(
 	return b.observeCodexReviewInputs(ctx, cfg, roles, launch.Inputs, owner, report)
 }
 
-// seedCodexReviewInputs writes the admitted files into one archive from the
-// trusted blob store and extracts it onto the volume in a networkless seeder
-// that is proven absent afterward. A blob that does not match its admitted
-// digest or size is a contradiction; other staging failures are transient.
 func (b *CodexReviewLifecycle) seedCodexReviewInputs(
 	ctx context.Context, cfg CodexReviewConfig, launch CodexReviewLaunchSpec, roles inputVolumeRoles, owner Label,
 ) (retErr error) {
@@ -134,10 +120,6 @@ func (b *CodexReviewLifecycle) seedCodexReviewInputs(
 	})
 }
 
-// observeCodexReviewInputs runs a fresh read-only observer over the input
-// volume and accepts it only when its nonce-bound listing digest matches the
-// admitted files. Every call mints a new observer owner, so the pre-start
-// re-observation is distinguishable from the first.
 func (b *CodexReviewLifecycle) observeCodexReviewInputs(
 	ctx context.Context, cfg CodexReviewConfig, roles inputVolumeRoles, files []InputFile,
 	volumeOwner Label, volumeReport VolumeSummary,

@@ -14,30 +14,14 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/atomicfile"
 )
 
-// How a Simulator run ends (#3630). Once the run-end proof has passed, every
-// path that records an end first takes the device step: it shuts down,
-// deletes, and shows gone each device that is the run's, and it holds the
-// end while any other device that wasn't running before the program started
-// is running. The hold has no timeout, because the only thing that could end
-// it early is exporting a run whose device may still be writing.
-
-// HoldReason is why a Simulator run's end waits.
 type HoldReason string
 
 const (
-	// HoldUnreadable means the devices, their processes, or the run's own
-	// device records couldn't be read or written.
-	HoldUnreadable HoldReason = "unreadable"
-	// HoldDeleteFailed means one of the run's own devices, or a process of
-	// it, is still there.
-	HoldDeleteFailed HoldReason = "delete_failed"
-	// HoldRunningDevice means a device that isn't the run's, and wasn't
-	// running before its program started, is running.
+	HoldUnreadable    HoldReason = "unreadable"
+	HoldDeleteFailed  HoldReason = "delete_failed"
 	HoldRunningDevice HoldReason = "running_device"
 )
 
-// AllHoldReasons lists every valid HoldReason; it is the single registration
-// point.
 var AllHoldReasons = []HoldReason{HoldUnreadable, HoldDeleteFailed, HoldRunningDevice}
 
 func (r HoldReason) valid() bool {
@@ -49,20 +33,13 @@ func (r HoldReason) valid() bool {
 	}
 }
 
-// DeviceHold is what holds a Simulator run's end. Devices are identifiers,
-// never names, since the run writes those. It is empty when nothing that
-// holds the run names its device.
 type DeviceHold struct {
 	Reason  HoldReason
 	Devices []string
 }
 
-// maxHeldDevices bounds what a hold names, so its record and its notice stay
-// readable; the first ones, stopped, make room for the rest.
 const maxHeldDevices = 32
 
-// Valid reports whether h is well formed: a known reason and a bounded list
-// of device identifiers. The launcher's client checks what a host sent.
 func (h DeviceHold) Valid() bool {
 	return h.Reason.valid() && len(h.Devices) <= maxHeldDevices && !slices.ContainsFunc(h.Devices, func(id string) bool {
 		return !deviceID.MatchString(id)
@@ -71,8 +48,6 @@ func (h DeviceHold) Valid() bool {
 
 const holdVersion = "freeside.cordon.simulator-hold/v1"
 
-// holdRecord is ctl/device-hold.json, the one record of a launch that is
-// replaced: what holds the end now. Nothing is decided from it.
 type holdRecord struct {
 	Version string     `json:"version"`
 	RunID   string     `json:"run_id"`
@@ -80,8 +55,6 @@ type holdRecord struct {
 	Devices []string   `json:"devices"`
 }
 
-// DeviceHold returns what holds runID's end, or nil when nothing does: the
-// run hasn't ended, its end is recorded, or it has no directory.
 func (b *Backend) DeviceHold(ctx context.Context, runID string) (*DeviceHold, error) {
 	l, err := b.existingRun(ctx, runID)
 	if errors.Is(err, ErrNoRun) {
@@ -91,7 +64,6 @@ func (b *Backend) DeviceHold(ctx context.Context, runID string) (*DeviceHold, er
 		return nil, err
 	}
 	if _, err := os.Lstat(l.ended); !errors.Is(err, os.ErrNotExist) {
-		// Recorded, so a hold file left beside it holds nothing.
 		return nil, err
 	}
 	var rec holdRecord
@@ -110,11 +82,6 @@ func (b *Backend) DeviceHold(ctx context.Context, runID string) (*DeviceHold, er
 
 const deviceRecordVersion = "freeside.cordon.simulator-device/v1"
 
-// deviceRecord is <device>.json, written before a device of the run's is
-// shut down: that the run owns it, and every process of its tree a step has
-// seen, which must be gone before the run ends. A step that sees more
-// rewrites it, so a later step that knows only the records waits for them
-// too.
 type deviceRecord struct {
 	Version   string           `json:"version"`
 	RunID     string           `json:"run_id"`
@@ -124,10 +91,6 @@ type deviceRecord struct {
 
 const simulatorEndVersion = "freeside.cordon.simulator-end/v1"
 
-// simulatorEnd is a Simulator run's ended.json, the last record of its
-// device step: the devices it deleted, and each device created during the
-// run, without the run's prefix, that is stopped and stays. The run may
-// have created one of those and left data in it (plan §5.7).
 type simulatorEnd struct {
 	Version string   `json:"version"`
 	RunID   string   `json:"run_id"`
@@ -135,34 +98,23 @@ type simulatorEnd struct {
 	Left    []string `json:"left"`
 }
 
-// deviceEnd is one run's device step. base decides which devices it may
-// touch, so the supervisor gives it the one it took, which nothing of the
-// run could have rewritten, and recovery the record of it.
 type deviceEnd struct {
-	sim   simulatorHost
-	l     layout
-	runID string
-	base  simBaseline
-	// tracked holds each deleted device's processes as this step saw them,
-	// over the ones its record names.
-	tracked map[string][]claimedProcess
-	// said gets why a step couldn't read or write, once for as long as it
-	// stays the same, and may be nil.
+	sim      simulatorHost
+	l        layout
+	runID    string
+	base     simBaseline
+	tracked  map[string][]claimedProcess
 	said     func(error)
 	lastSaid string
 }
 
-// simulatorPollInterval paces the checks of a held end.
 const simulatorPollInterval = 5 * time.Second
 
-// await takes the device step until nothing holds the run's end, and shows
-// what does meanwhile. Only ctx's end stops it short.
 func (d *deviceEnd) await(ctx context.Context) error {
 	var shown *DeviceHold
 	for {
 		hold, err := d.pass(ctx)
 		if hold == nil && err == nil {
-			// Stale once the end is recorded, so a failed removal is nothing.
 			_ = os.Remove(d.l.deviceHold)
 			return nil
 		}
@@ -177,7 +129,6 @@ func (d *deviceEnd) await(ctx context.Context) error {
 			if err := replaceRecord(d.l.deviceHold, holdRecord{
 				Version: holdVersion, RunID: d.runID, Reason: hold.Reason, Devices: hold.Devices,
 			}); err != nil {
-				// Retried at the next check: a hold that can't be shown still holds.
 				d.say(err)
 				shown = nil
 			} else {
@@ -199,16 +150,11 @@ func (d *deviceEnd) say(err error) {
 	}
 }
 
-// pass takes the device step once. It returns nil once the step's end
-// record is written, which makes every later step on the run a no-op, and
-// otherwise what holds the end, or why that can't be told.
 func (d *deviceEnd) pass(ctx context.Context) (*DeviceHold, error) {
 	done, err := d.recorded()
 	if err != nil || done {
 		return nil, err
 	}
-	// The processes are read here too, so a step that can't read them runs
-	// no command.
 	devices, _, err := d.read(ctx)
 	if err != nil {
 		return nil, err
@@ -220,7 +166,6 @@ func (d *deviceEnd) pass(ctx context.Context) (*DeviceHold, error) {
 			}
 		}
 	}
-	// Whatever the commands said, what is there now decides.
 	devices, procs, err := d.read(ctx)
 	if err != nil {
 		return nil, err
@@ -257,7 +202,6 @@ func heldBy(reason HoldReason, devices []string) *DeviceHold {
 	return &DeviceHold{Reason: reason, Devices: append([]string{}, devices[:min(len(devices), maxHeldDevices)]...)}
 }
 
-// recorded reports whether the step's end record exists.
 func (d *deviceEnd) recorded() (bool, error) {
 	var end simulatorEnd
 	err := readRecordUpTo(d.l.simulatorEnd, &end, maxSimulatorRecordBytes)
@@ -282,32 +226,19 @@ func (d *deviceEnd) read(ctx context.Context) ([]simDevice, []simProcess, error)
 	return devices, procs, nil
 }
 
-// existed reports whether a device was there before the run's program
-// started.
 func (d *deviceEnd) existed(id string) bool {
 	return slices.ContainsFunc(d.base.Devices, func(b baselineDevice) bool { return b.ID == id })
 }
 
-// owned reports whether a device is the run's to delete: it wasn't there
-// before the program started, and its name starts with the run's prefix.
-// Tier A: it is the one gate on a delete, re-checked on a fresh read right
-// before each one (remove).
 func (d *deviceEnd) owned(dev simDevice) bool {
 	return !d.existed(dev.id) && strings.HasPrefix(dev.name, simulatorPrefix(d.runID))
 }
 
-// ranBefore reports whether a device was running before the program started,
-// in any set.
 func (d *deviceEnd) ranBefore(id string) bool {
 	return slices.ContainsFunc(d.base.Devices, func(b baselineDevice) bool { return b.ID == id && b.Running }) ||
 		slices.ContainsFunc(d.base.Simulators, func(s baselineSimulator) bool { return s.Device != nil && *s.Device == id })
 }
 
-// track records an owned device and the processes it has now, read here
-// rather than with the device list, since another device's shutdown may have
-// taken minutes since. It reads only what is in the device's process tree: a
-// process the run moved out of it can't be told from any other of the
-// account's, which is what plan §14 accepts of an uncordoned run.
 func (d *deviceEnd) track(id string) error {
 	procs, err := d.sim.processes()
 	if err != nil {
@@ -334,8 +265,6 @@ func (d *deviceEnd) track(id string) error {
 	}, maxSimulatorRecordBytes)
 }
 
-// deviceRecord reads a device's record. A missing one's error matches
-// os.ErrNotExist.
 func (d *deviceEnd) deviceRecord(id string) (deviceRecord, error) {
 	var rec deviceRecord
 	if err := readRecordUpTo(filepath.Join(d.l.simulator, id+".json"), &rec, maxSimulatorRecordBytes); err != nil {
@@ -347,9 +276,6 @@ func (d *deviceEnd) deviceRecord(id string) (deviceRecord, error) {
 	return rec, nil
 }
 
-// remove records an owned device, shuts it down, and deletes it, each by its
-// identifier. A command that failed isn't an error: what the caller reads
-// next decides.
 func (d *deviceEnd) remove(ctx context.Context, dev simDevice) error {
 	if err := d.track(dev.id); err != nil {
 		return err
@@ -373,8 +299,6 @@ func (d *deviceEnd) remove(ctx context.Context, dev simDevice) error {
 	return nil
 }
 
-// deviceRecords reads the processes of each device the step has begun to
-// delete, in this process or an earlier one.
 func (d *deviceEnd) deviceRecords() (map[string][]claimedProcess, error) {
 	entries, err := os.ReadDir(d.l.simulator)
 	if err != nil {
@@ -395,11 +319,6 @@ func (d *deviceEnd) deviceRecords() (map[string][]claimedProcess, error) {
 	return records, nil
 }
 
-// remaining lists the run's own devices that aren't shown gone: still
-// listed, or with a process of their tree alive. lingering reports a helper
-// that started during the run and may be a deleted device's: it names no
-// device, so it counts only while no device from before the run, which may
-// own it, is running.
 func (d *deviceEnd) remaining(devices []simDevice, procs []simProcess, deleted map[string][]claimedProcess) (failed []string, lingering bool) {
 	ranBefore := false
 	for _, dev := range devices {
@@ -424,10 +343,6 @@ func (d *deviceEnd) remaining(devices []simDevice, procs []simProcess, deleted m
 	return failed, lingering
 }
 
-// newlyRunning lists each device, beside those in failed, that is running
-// now and wasn't before the program started, whether simctl lists it or only
-// its launchd_sim shows it. unnamed reports a new launchd_sim whose device
-// can't be told.
 func (d *deviceEnd) newlyRunning(devices []simDevice, procs []simProcess, failed []string) (running []string, unnamed bool) {
 	for _, dev := range devices {
 		if dev.running && !d.ranBefore(dev.id) && !slices.Contains(failed, dev.id) {
@@ -446,13 +361,10 @@ func (d *deviceEnd) newlyRunning(devices []simDevice, procs []simProcess, failed
 	return running, unnamed
 }
 
-// simulatorBefore reports whether p is a launchd_sim the baseline saw.
 func (d *deviceEnd) simulatorBefore(p simProcess) bool {
 	return slices.ContainsFunc(d.base.Simulators, func(s baselineSimulator) bool { return s.claimedProcess == p.claimed() })
 }
 
-// recoveredDeviceEnd is runID's device step from its baseline record, or nil
-// when it has none, which means its program never started.
 func (b *Backend) recoveredDeviceEnd(l layout, runID string) (*deviceEnd, error) {
 	base, err := readBaseline(l.baseline, runID)
 	if errors.Is(err, os.ErrNotExist) {
@@ -464,8 +376,6 @@ func (b *Backend) recoveredDeviceEnd(l layout, runID string) (*deviceEnd, error)
 	return &deviceEnd{sim: b.newSimulator(simctlEnv(b.cfg)), l: l, runID: runID, base: base, tracked: map[string][]claimedProcess{}}, nil
 }
 
-// endDevices takes a run's device step for recovery, waiting while something
-// holds it, until ctx ends or Detach runs.
 func (b *Backend) endDevices(ctx context.Context, d *deviceEnd) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -483,8 +393,6 @@ func (b *Backend) endDevices(ctx context.Context, d *deviceEnd) error {
 	return err
 }
 
-// readHeld reads the end a supervisor was about to record when it began its
-// run's device step, or nil when there is none.
 func readHeld(l layout, runID string) (*endRecord, error) {
 	var rec endRecord
 	if err := readRecord(l.held, &rec); err != nil {
@@ -499,10 +407,8 @@ func readHeld(l layout, runID string) (*endRecord, error) {
 	return &rec, nil
 }
 
-// replaceRecord writes rec over what path holds.
 func replaceRecord(path string, rec any) error { return replaceRecordUpTo(path, rec, maxRecordBytes) }
 
-// replaceRecordUpTo is replaceRecord with a limit of its own.
 func replaceRecordUpTo(path string, rec any, limit int) error {
 	body, err := encodeRecord(path, rec, limit)
 	if err != nil {

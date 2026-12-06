@@ -42,9 +42,6 @@ import "C"
 
 import "fmt"
 
-// readHostFacts asks TCC about the two approvals, the security server about
-// this process's session, and the window server whether that session holds
-// the console.
 func readHostFacts() (HostFacts, error) {
 	var gui C.int
 	if status := C.cordon_desktop_session(&gui); status != 0 {

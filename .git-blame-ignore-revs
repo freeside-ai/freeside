@@ -151,3 +151,18 @@ e8aece1ca9e72d57bc6a7a6283b693c83e6fb60b
 
 # Strip comments from engine and freesided (#4079)
 289a4e97fe319f0617881028044f7a56329631a3
+
+# Strip comments from ward, antigravity to handoff (#4075)
+8e7ae58d722562434cd6bad780042e40ea49445a
+
+# Strip comments from ward, handoff_roles to the end (#4075)
+15241c7650f68098618c1a553bb8892c1b9e2eef
+
+# Strip comments from cordon and runner containment (#4075)
+3ade0b504495632b690f77227dba9ddab5569f35
+
+# Strip comments from credential admission (#4075)
+31d7b21d780c9a9407315d90f40b1ed98ba0d3df
+
+# Strip comments from credential hosts, settings, and bases (#4075)
+241a8d8add52ddc4627a1a0f4523939b6d532585

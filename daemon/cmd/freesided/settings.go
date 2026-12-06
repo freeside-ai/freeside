@@ -21,52 +21,25 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// settingsRoute carries every settings verb: the args it forwards name the
-// verb, so the running daemon runs the same dispatch.
 const settingsRoute = "/settings"
 
-// settingsTakeEffect is when a section the installed daemon composes from at
-// start applies: every instance section but the retired cordoned launch cap
-// and the agent-base source, and the project's agent_image and enabled.
 const settingsTakeEffect = "at the daemon's next start"
 
-// nextAdmissionTakeEffect is when a value the admitting transaction reads
-// applies: the project's writer class, Simulator, and desktop-control
-// settings, which each admission resolves from the project's current record
-// (#3209, #3629), and a host's cordoned count (execution-host-count).
 const nextAdmissionTakeEffect = "at the next admission"
 
-// nextVerificationTakeEffect is when the slot_verification setting applies:
-// each verification reads the project's current record when it picks where a
-// candidate's commands run (#3628).
 const nextVerificationTakeEffect = "at the next verification"
 
-// retiredTakeEffect is when a clear of the retired cordoned_launches section
-// applies: nothing reads it since each host's cordoned count replaced it
-// (#2166), so a clear only removes a stale value from the record.
 const retiredTakeEffect = "never: nothing reads this retired section"
 
-// nextGateTakeEffect is when a section the path, publish, recipe, and
-// hand-back gates read per task applies (#3209).
 const nextGateTakeEffect = "at each task's next gate"
 
-// repositoryTakeEffect is nextGateTakeEffect for the repository, whose tip
-// watch and readiness still follow the composed project until a restart, so
-// until then an edit holds new admissions with a repository mismatch.
 const repositoryTakeEffect = nextGateTakeEffect + "; the tip watch and readiness follow at the daemon's next start"
 
-// recipeTakeEffect is nextGateTakeEffect for the approved recipe. Readiness
-// and the writer-image check still read the composed project's recipe until
-// a restart, so until then new work still starts on the old recipe's image,
-// and the recipe gate blocks it at publication.
 const recipeTakeEffect = nextGateTakeEffect + "; work on an image built from the old recipe blocks at publication, " +
 	"and readiness follows at the daemon's next start"
 
-// nextUpkeepTakeEffect is when the agent-base source applies: image upkeep
-// reads it from the stored record on each pass (#2338).
 const nextUpkeepTakeEffect = "at the next image upkeep pass"
 
-// settingsSetTakesEffect is when a set of the named section applies.
 func settingsSetTakesEffect(project domain.ProjectID, section string) string {
 	if project == "" {
 		switch section {
@@ -80,7 +53,6 @@ func settingsSetTakesEffect(project domain.ProjectID, section string) string {
 	return projectSectionTakesEffect(domain.ProjectSettingsSection(section))
 }
 
-// projectSectionTakesEffect is when a change to a project section applies.
 func projectSectionTakesEffect(section domain.ProjectSettingsSection) string {
 	switch section {
 	case domain.ProjectSectionAllowedPaths, domain.ProjectSectionHandBackLabel:
@@ -96,14 +68,9 @@ func projectSectionTakesEffect(section domain.ProjectSettingsSection) string {
 	case domain.ProjectSectionAgentImage, domain.ProjectSectionRecipeBinding, domain.ProjectSectionEnabled:
 		return settingsTakeEffect
 	}
-	// An unknown section is refused before its revision is written.
 	return settingsTakeEffect
 }
 
-// runSettingsMain is the stored run settings verb (issue #2082): `settings
-// show` prints a scope's record, `settings set` records a revision of one
-// section, and `settings import` turns a deputy settings file into the
-// records once.
 func runSettingsMain(args []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -128,8 +95,6 @@ func runSettingsCommand(ctx context.Context, args []string, stdout, stderr io.Wr
 	return errors.New("unknown settings command (want show, set, or import)")
 }
 
-// openSettingsStore opens the store named by -db, or returns the running
-// daemon's control client, which the caller forwards its args to.
 func openSettingsStore(ctx context.Context, dbPath string) (*commandStoreHandle, *controlClient, error) {
 	if dbPath == "" {
 		return nil, nil, errors.New("-db is required")
@@ -151,10 +116,6 @@ func parseSettingsFlags(flags *flag.FlagSet, args []string) error {
 	return nil
 }
 
-// runSettingsShowCommand prints the instance record, or one project's with
-// -project: the head revision and, for each set section, its value, who set
-// it, and when. It prints what is stored, which is not a grant; the run
-// settings loader re-checks it at start.
 func runSettingsShowCommand(ctx context.Context, args []string, stdout, stderr io.Writer) (err error) {
 	flags := flag.NewFlagSet("freesided settings show", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -191,17 +152,11 @@ func runSettingsShowCommand(ctx context.Context, args []string, stdout, stderr i
 	return nil
 }
 
-// settingsSetResult is the revision a set recorded and when it applies.
 type settingsSetResult struct {
 	Revision    any    `json:"revision"`
 	TakesEffect string `json:"takes_effect"`
 }
 
-// runSettingsSetCommand records one revision of one section: -value sets it
-// to a JSON value, -clear clears an optional section. The value passes the
-// section's rules and the settings gate against current policy before the
-// store appends it; a project's repository must also agree with the
-// project's projects binding.
 func runSettingsSetCommand(ctx context.Context, args []string, stdout, stderr io.Writer) (err error) {
 	flags := flag.NewFlagSet("freesided settings set", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -256,10 +211,6 @@ func runSettingsSetCommand(ctx context.Context, args []string, stdout, stderr io
 
 type settingsWrite func(ctx context.Context, tx *store.WriteTx, setBy string, at time.Time) (any, error)
 
-// settingsSetWrite checks a set before any store opens, so a refused value
-// is refused the same way whether or not the daemon runs: the section's
-// name, its value against the section's rules, and the settings gate. A
-// clear is checked by the store's append, which refuses a required section.
 func settingsSetWrite(project domain.ProjectID, name string, value json.RawMessage) (settingsWrite, error) {
 	cleared := value == nil
 	if project == "" {
@@ -268,16 +219,10 @@ func settingsSetWrite(project domain.ProjectID, name string, value json.RawMessa
 			return nil, err
 		}
 		if section == domain.InstanceSectionExecutionPause {
-			// The pause is not run configuration: it is written only with
-			// the card that closes admission, and cleared only with that
-			// card's conclusion, so no settings edit can split them.
 			return nil, errors.New("settings set does not write execution_pause; " +
 				"use freesided execution pause and freesided execution resume")
 		}
 		if section == domain.InstanceSectionCordonedLaunches && !cleared {
-			// Each host's cordoned count replaced the one cap (#2166), and
-			// admission reads none of this section, so a set would record a
-			// value that bounds nothing. A clear still removes a stale one.
 			return nil, errors.New("settings set no longer writes cordoned_launches, which nothing reads; " +
 				"set a host's cordoned count with freesided execution-host-count set -host <id> -count <n>")
 		}
@@ -316,7 +261,6 @@ func settingsSetWrite(project domain.ProjectID, name string, value json.RawMessa
 	}, nil
 }
 
-// settingsSetBy is who an operator command records as setting a value.
 func settingsSetBy() (string, error) {
 	account, err := user.Current()
 	if err != nil {
@@ -325,8 +269,6 @@ func settingsSetBy() (string, error) {
 	return "cli:" + account.Username, nil
 }
 
-// settingsImportResult reports the revisions an import wrote and the file's
-// keys that have no stored section.
 type settingsImportResult struct {
 	InstanceRevision int                   `json:"instance_revision"`
 	Project          domain.ProjectID      `json:"project"`
@@ -335,9 +277,6 @@ type settingsImportResult struct {
 	TakesEffect      settingsImportEffects `json:"takes_effect"`
 }
 
-// settingsImportEffects is when an import's sections apply: every instance
-// section the file carries at the daemon's next start, and each project
-// section as a set of it would.
 type settingsImportEffects struct {
 	Instance string                  `json:"instance"`
 	Project  []settingsSectionEffect `json:"project"`
@@ -348,8 +287,6 @@ type settingsSectionEffect struct {
 	TakesEffect string                        `json:"takes_effect"`
 }
 
-// importEffects lists, in section order, when each project section project
-// sets applies.
 func importEffects(project domain.ProjectSettings) (settingsImportEffects, error) {
 	effects := settingsImportEffects{Instance: settingsTakeEffect, Project: []settingsSectionEffect{}}
 	for _, section := range domain.AllProjectSettingsSections {
@@ -366,13 +303,6 @@ func importEffects(project domain.ProjectSettings) (settingsImportEffects, error
 	return effects, nil
 }
 
-// runSettingsImportCommand turns a deputy settings file into the instance
-// record and its project's record, one revision per set section, in one
-// transaction. It refuses when either scope already has a revision, so an
-// import never mixes with values set since. The file's container tool is a
-// bare name, so the import needs it as an absolute path: -container-bin, or
-// the PATH lookup of the name the deputy runs. The lookup runs where the
-// operator runs the command, and a running daemon gets its result.
 func runSettingsImportCommand(ctx context.Context, args []string, stdout, stderr io.Writer) (err error) {
 	flags := flag.NewFlagSet("freesided settings import", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -383,7 +313,6 @@ func runSettingsImportCommand(ctx context.Context, args []string, stdout, stderr
 	if err := parseSettingsFlags(flags, args); err != nil {
 		return err
 	}
-	// A running daemon reads the file, from its own working directory.
 	if !filepath.IsAbs(*settingsPath) {
 		return errors.New("-settings must be an absolute path")
 	}
@@ -396,8 +325,6 @@ func runSettingsImportCommand(ctx context.Context, args []string, stdout, stderr
 		return err
 	}
 	if client != nil {
-		// The daemon's launchd PATH need not hold the tool, so it gets the
-		// path this command resolved.
 		if *containerBin == "" {
 			args = append(slices.Clone(args), "-container-bin", container)
 		}
@@ -439,9 +366,6 @@ func runSettingsImportCommand(ctx context.Context, args []string, stdout, stderr
 	return nil
 }
 
-// importContainerBin is the container tool path an import stores: the
-// operator's, or the PATH lookup of the deputy's bare name. Either must be
-// absolute, because the installed daemon's launchd PATH need not hold it.
 func importContainerBin(flagValue string) (string, error) {
 	path := flagValue
 	if path == "" {
@@ -457,8 +381,6 @@ func importContainerBin(flagValue string) (string, error) {
 	return path, nil
 }
 
-// importRunSettings appends one revision per set section of both scopes,
-// refusing when either already has one.
 func importRunSettings(
 	ctx context.Context, tx *store.WriteTx, run daemoncompose.RunSettings, setBy string, at time.Time,
 ) (instanceRevision, projectRevision int, err error) {
@@ -466,11 +388,6 @@ func importRunSettings(
 	if err != nil {
 		return 0, 0, err
 	}
-	// An execution pause, a retired cordoned launch cap, the execution
-	// switch, or an image build limit, set or cleared, is not configuration the
-	// deputy's file carries, so a store that only ever held them still
-	// takes an import. The file carries no switch either, so an import
-	// never turns execution on.
 	for _, revision := range instanceRevisions {
 		if revision.Section != domain.InstanceSectionExecutionPause &&
 			revision.Section != domain.InstanceSectionCordonedLaunches &&

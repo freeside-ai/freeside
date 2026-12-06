@@ -10,13 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Cordoned check admissions and verification commands (migration 0156,
-// issue #3627). A verification that runs its recipe as check launches is
-// admitted once, before any command runs, and the admission holds one place
-// in its host's cordoned count, beside the cordoned writers there, until the
-// engine records that every check it ran has a proven end. The rows are
-// daemon-internal.
-
 const (
 	selectCordonedCheckSQL = `
 SELECT invocation_id, run_id, isolation_class, execution_host_id, backend_configuration_digest,
@@ -44,17 +37,11 @@ SELECT invocation_id, ordinal, run_id, room, isolation_class, execution_host_id
 FROM verification_commands WHERE run_id = ? ORDER BY rowid`
 )
 
-// CordonedCheckOffer is one host a verification's checks can run on: the
-// admission built for it, and the live declaration of the backend there.
 type CordonedCheckOffer struct {
 	Admission    domain.CordonedCheckAdmission
 	Capabilities domain.CapabilitySnapshot
 }
 
-// CordonedCheckOffers is what a caller hands the admitting write for a
-// verification's checks, as AdmissionOffers is for a writer: one offer for
-// each host they can run on, which differ only in the host and its
-// configuration digest, and the hosts the caller found closed.
 type CordonedCheckOffers struct {
 	Offers []CordonedCheckOffer
 	Closed map[domain.ExecutionHostID][]domain.ExecutionHostCondition
@@ -99,20 +86,10 @@ func (o CordonedCheckOffers) offerOn(host domain.ExecutionHostID) (CordonedCheck
 	return CordonedCheckOffer{}, false
 }
 
-// ErrCordonedCheckClassChanged refuses a verification whose open check
-// admission names another class than the one it now needs. The caller
-// releases that admission once its checks have proven ends, then asks again.
 var ErrCordonedCheckClassChanged = errors.New("the verification holds its place under another class")
 
-// ErrCordonedCheckProofLost refuses a verification whose open check admission
-// names a configuration that no longer passes its host's proof, joined to the
-// proof's own refusal. That configuration may never be proven again, so
-// waiting may not help. The caller releases that admission once its checks
-// have proven ends, then asks again.
 var ErrCordonedCheckProofLost = errors.New("the configuration the verification holds its place under lost its proof")
 
-// AdmitCordonedCheck admits a verification's checks on the one host that
-// admission names. AdmitCheckOffers is the gate.
 func (tx *WriteTx) AdmitCordonedCheck(
 	ctx context.Context, admission domain.CordonedCheckAdmission, capabilities domain.CapabilitySnapshot,
 ) (domain.CordonedCheckAdmission, error) {
@@ -121,40 +98,6 @@ func (tx *WriteTx) AdmitCordonedCheck(
 	})
 }
 
-// AdmitCheckOffers admits a verification's checks on one of the hosts offers
-// names, or returns the admission that already holds the verification's
-// place. Tier A: it is where a check is granted its class and host. What it
-// re-checks, in the admitting transaction, of the admission it returns:
-//
-//   - each offer validates, names no end, and is of one class that runs under
-//     the cordon;
-//   - for an uncordoned class, the host's current record names a run account
-//     that isn't the daemon owner's (requireUncordonedHost);
-//   - under unattended operation, the host's current durable proof of the
-//     class passes for the admission's configuration digest and
-//     covers capabilities, the backend's live declaration (the mint gate a
-//     writer's admission passes). A held place meets it when either its
-//     stored mode or the offer for its host is unattended, so a place
-//     admitted under attended_dev doesn't escape the proof once the daemon
-//     runs unattended;
-//   - for a new admission, or one whose earlier place has ended, the host is
-//     open, under no memory pressure, and has room in its cordoned count, and
-//     no older cordoned launch waits ahead (chooseLaunchHost, the writer's
-//     rule), or it returns *domain.CordonedLaunchCapError;
-//   - for a new admission of a class that needs the Simulator or the desktop,
-//     no other run holds it there (RequireSimulatorFree,
-//     RequireDesktopControlFree).
-//
-// An open admission for the verification is the restart case: it keeps its
-// place, its recorded host, and its class whatever the count and the memory
-// pressure are now, as a writer's held place does, and the stored record is
-// returned in place of an offer. One of another class than offers names is
-// refused with ErrCordonedCheckClassChanged, and one whose host isn't offered
-// waits for that host. One whose own configuration the proof refuses is
-// refused with ErrCordonedCheckProofLost too, and no offer's proof stands in
-// for it. A refusal never changes an open admission. An ended one is reopened
-// under the new admission's fields. A grant ends the verification's
-// cordoned_launch wait.
 func (tx *WriteTx) AdmitCheckOffers(
 	ctx context.Context, offers CordonedCheckOffers,
 ) (domain.CordonedCheckAdmission, error) {
@@ -209,8 +152,6 @@ func (tx *WriteTx) AdmitCheckOffers(
 		return fail(err)
 	}
 	if held {
-		// The stored row names no proved configuration when it was admitted
-		// attended, so an unattended caller's own offer is what must pass.
 		if stored.OperatingMode != domain.ModeUnattended {
 			if err := tx.requireCordonedCheckConformant(ctx, offer.Admission, offer.Capabilities); err != nil {
 				return fail(err)
@@ -242,9 +183,6 @@ func (tx *WriteTx) AdmitCheckOffers(
 	return admission, nil
 }
 
-// placeCheck chooses the host a new check admission runs on, by the writer's
-// rule (chooseLaunchHost). When no offer passes its host's proof it is the
-// first offer, which the conformance gate then refuses as not proven.
 func (tx *WriteTx) placeCheck(
 	ctx context.Context, offers CordonedCheckOffers,
 ) (domain.CordonedCheckAdmission, error, error) {
@@ -271,10 +209,6 @@ func (tx *WriteTx) placeCheck(
 	return offer.Admission, choice.refusal, nil
 }
 
-// EndCordonedCheck ends the verification's admission, so its place frees.
-// The caller records it only once every check the verification ran has a
-// proven end. Ending an admission that has none, or one already ended, is
-// a no-op.
 func (tx *WriteTx) EndCordonedCheck(ctx context.Context, invocation domain.InvocationID, at time.Time) error {
 	if _, err := tx.tx.ExecContext(ctx, endCordonedCheckSQL, invocation, formatTime(at)); err != nil {
 		return fmt.Errorf("end cordoned check %q: %w", invocation, err)
@@ -282,8 +216,6 @@ func (tx *WriteTx) EndCordonedCheck(ctx context.Context, invocation domain.Invoc
 	return nil
 }
 
-// CordonedCheckAdmission returns the verification's admission, if any. A
-// stored row that fails validation fails the read.
 func (tx *ReadTx) CordonedCheckAdmission(
 	ctx context.Context, invocation domain.InvocationID,
 ) (domain.CordonedCheckAdmission, bool, error) {
@@ -297,13 +229,10 @@ func (tx *ReadTx) CordonedCheckAdmission(
 	return admission, true, nil
 }
 
-// ListOpenCordonedChecks returns every check admission that holds a place,
-// for the end-of-task release.
 func (tx *ReadTx) ListOpenCordonedChecks(ctx context.Context) ([]domain.CordonedCheckAdmission, error) {
 	return tx.openCordonedChecks(ctx)
 }
 
-// openCordonedChecks returns every check admission that holds a place.
 func (tx *ReadTx) openCordonedChecks(ctx context.Context) ([]domain.CordonedCheckAdmission, error) {
 	rows, err := tx.tx.QueryContext(ctx, selectCordonedCheckSQL+` WHERE ended_at IS NULL ORDER BY rowid`)
 	if err != nil {
@@ -355,10 +284,6 @@ func scanCordonedCheck(row interface{ Scan(...any) error }) (domain.CordonedChec
 	return admission, nil
 }
 
-// RecordVerificationCommands records where each command of a verification
-// ran. The engine derives commands from the verifier's report in the
-// transaction that stores the report's verdict. A verification's rows are
-// written once: a replay of the same verdict writes nothing new.
 func (tx *WriteTx) RecordVerificationCommands(ctx context.Context, commands []domain.VerificationCommand) error {
 	for _, command := range commands {
 		if err := command.Validate(); err != nil {
@@ -374,9 +299,6 @@ func (tx *WriteTx) RecordVerificationCommands(ctx context.Context, commands []do
 	return nil
 }
 
-// ListRunVerificationCommands returns the commands of every verification of
-// run, in the order they were recorded. A stored row that fails validation
-// fails the read.
 func (tx *ReadTx) ListRunVerificationCommands(
 	ctx context.Context, run domain.RunID,
 ) ([]domain.VerificationCommand, error) {

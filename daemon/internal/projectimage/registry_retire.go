@@ -12,24 +12,12 @@ import (
 )
 
 var (
-	// ErrRegistryLeaseHeld marks a retirement refused because another build
-	// holds the port's host lease.
-	ErrRegistryLeaseHeld = errors.New("local registry port lease is held by a build")
-	// ErrRegistryBuildRecord marks a retirement refused because the port has no
-	// readable build record whose owner matches the inspected registry's label.
-	ErrRegistryBuildRecord = errors.New("local registry has no matching build record")
-	// ErrRegistryDatabaseUncheckable marks a retirement refused because a
-	// listed database could not be inspected.
+	ErrRegistryLeaseHeld           = errors.New("local registry port lease is held by a build")
+	ErrRegistryBuildRecord         = errors.New("local registry has no matching build record")
 	ErrRegistryDatabaseUncheckable = errors.New("listed database could not be checked")
-	// ErrRegistryStillReferenced marks a retirement refused because a listed
-	// database still references an image on the port.
-	ErrRegistryStillReferenced = errors.New("listed database still references the registry")
+	ErrRegistryStillReferenced     = errors.New("listed database still references the registry")
 )
 
-// RetireRefusedError explains why RetireRegistry kept a retained loopback
-// registry. Err is one of the ErrRegistry* sentinel reasons; Database and
-// References identify the database and references or settings that kept the
-// registry when a listed database caused the refusal.
 type RetireRefusedError struct {
 	Port       int
 	Err        error
@@ -39,8 +27,6 @@ type RetireRefusedError struct {
 	Cause      error
 }
 
-// Error formats the refusal reason, including the blocking database and its
-// references or cause when present.
 func (e *RetireRefusedError) Error() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "refuse to retire registry on port %d: %v", e.Port, e.Err)
@@ -63,7 +49,6 @@ func (e *RetireRefusedError) Error() string {
 	return b.String()
 }
 
-// Unwrap exposes the sentinel refusal reason and any underlying cause.
 func (e *RetireRefusedError) Unwrap() []error {
 	var errs []error
 	if e.Err != nil {
@@ -75,22 +60,14 @@ func (e *RetireRefusedError) Unwrap() []error {
 	return errs
 }
 
-// RetireOptions configures RetireRegistry.
 type RetireOptions struct {
 	ContainerPath string
 	Port          int
 	DryRun        bool
-	// References reports every recorded image reference or current stored
-	// setting in databasePath that relies on registry (for example
-	// "127.0.0.1:5216"). A non-empty result or an error keeps the registry.
-	References func(ctx context.Context, databasePath, registry string) ([]string, error)
-	// UndoPending reports whether an interrupted update undo left a set-aside
-	// or staged database file beside databasePath, whether or not databasePath
-	// currently exists. A true result or an error keeps the registry.
-	UndoPending func(databasePath string) (bool, error)
+	References    func(ctx context.Context, databasePath, registry string) ([]string, error)
+	UndoPending   func(databasePath string) (bool, error)
 }
 
-// RetireResult reports what RetireRegistry observed and did for Port.
 type RetireResult struct {
 	Port          int
 	ContainerID   string
@@ -98,29 +75,6 @@ type RetireResult struct {
 	GoneDatabases []string
 }
 
-// RetireRegistry deletes the retained loopback project-image registry on
-// opts.Port only after proving nothing still relies on it. It fails closed
-// toward retention on every ambiguity and re-checks each gate in order:
-//
-//  1. Acquires the port's exclusive host lease without waiting; a held lease
-//     is refused before running any container command.
-//  2. Lists and re-inspects the single container carrying the port label
-//     (ai.freeside.project-image.registry-port), verifying a non-empty owner
-//     label (ai.freeside.project-image.owner), the pinned registry image
-//     digest, and state running or stopped, without starting a stopped
-//     registry or reserving memory.
-//  3. Reads and strictly decodes <port>.builds.json under the lease and
-//     verifies its version, clean absolute database paths, and that its owner
-//     equals the inspected registry's owner label.
-//  4. Lstats each listed database and then checks opts.UndoPending on every
-//     listed path (present or absent, refusing an interrupted update undo or
-//     check error), treats a clean absence as gone, refuses any other stat
-//     error, symlink, or non-regular file, and calls opts.References on every
-//     existing database (refusing any error or non-empty reference list).
-//  5. Unless DryRun is set, deletes the container only through
-//     deleteOwnedContainer (which re-inspects the container and re-checks its
-//     owner label before force-deleting), removes <port>.builds.json only
-//     after deletion succeeds, and releases the port lease last.
 func RetireRegistry(ctx context.Context, opts RetireOptions) (RetireResult, error) {
 	path, err := resolveExecutable(opts.ContainerPath, "container")
 	if err != nil {
@@ -236,9 +190,6 @@ func (a appleBackend) retireRegistry(
 		return RetireResult{Port: opts.Port}, fmt.Errorf(
 			"delete retained project-image registry %q on port %d: %w", reg.id, opts.Port, err)
 	}
-	// Delete the container before removing the build record: a crash between
-	// the two leaves a stale record that the next starting build replaces,
-	// never a running registry without a record.
 	if removeErr := os.Remove(registryBuildRecordPath(lockDir, opts.Port)); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 		return result, fmt.Errorf("remove registry build record after deleting %s: %w", reg.id, removeErr)
 	}

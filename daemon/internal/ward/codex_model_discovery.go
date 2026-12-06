@@ -10,19 +10,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Codex model discovery (issue #2595) asks an enrollment's pinned Codex CLI
-// which models and reasoning efforts it lists, through the app-server's
-// model/list method: the list a picker shows (includeHidden unset), paged by
-// nextCursor. It runs as a Codex initialize lineup probe, under the same
-// containment and access-only credential as the Codex prompt probe, and the
-// answer feeds a picker and the selection check only.
-
-// ErrModelReportIncomplete is a model list with a page missing, or whose last
-// page still points at another.
 var ErrModelReportIncomplete = errors.New("the CLI's model list is incomplete")
 
-// DiscoverCodexModels runs one Codex initialize probe through image under
-// credential and decodes its answer.
 func DiscoverCodexModels(
 	ctx context.Context, rt Runtime, image string, credential LineupProbeCredential, authorize RuntimeResourceAuthorizer,
 ) (ModelReport, error) {
@@ -35,8 +24,6 @@ func DiscoverCodexModels(
 	return DecodeCodexModelReport(out, credential)
 }
 
-// codexRPCMessage is one app-server stdout line. An answer carries an id and
-// no method; a notification or a server-sent request carries a method.
 type codexRPCMessage struct {
 	ID     json.RawMessage `json:"id"`
 	Method *string         `json:"method"`
@@ -57,18 +44,6 @@ type codexReportedModel struct {
 	} `json:"supportedReasoningEfforts"`
 }
 
-// DecodeCodexModelReport reads a Codex initialize probe's output, run under
-// credential. It refuses output that carries a run of any of the
-// credential's secrets, in the raw bytes or a decoded string, as
-// DecodeClaudeModelReport does. It then requires a successful
-// answer to initialize (id 1) and model/list answers numbered from 2 with no
-// gap, where every page but the last carries a cursor and the last carries
-// none; an error answer, a repeated id, an id the probe never sent, or a
-// nonzero exit is refused. Each model's id is its model field, the value a
-// launch passes as -m, and its effort levels are its supported reasoning
-// efforts in the CLI's order. Ids and efforts must be values a launch can
-// pass as an option, and the models must form a valid catalog. No error
-// quotes the CLI's output.
 func DecodeCodexModelReport(out LineupProbeOutput, credential LineupProbeCredential) (ModelReport, error) {
 	secrets, err := codexProbeSecrets(credential)
 	if err != nil {
@@ -85,7 +60,6 @@ func DecodeCodexModelReport(out LineupProbeOutput, credential LineupProbeCredent
 		if len(line) == 0 {
 			continue
 		}
-		// The parser's own errors can quote the input, so they are replaced.
 		if RejectDuplicateJSONKeys(line) != nil {
 			return ModelReport{}, fmt.Errorf("%w: line %d is not one JSON value with unique keys",
 				ErrModelReportMalformed, lineNumber)
@@ -161,8 +135,6 @@ func DecodeCodexModelReport(out LineupProbeOutput, credential LineupProbeCredent
 	return report, nil
 }
 
-// codexDiscoveredModel maps one listed model, refusing one whose strings are
-// not safe to record as selectable. Codex names no resolved model.
 func codexDiscoveredModel(reported codexReportedModel) (domain.DiscoveredModel, bool) {
 	efforts := make([]string, 0, len(reported.SupportedReasoningEfforts))
 	for _, effort := range reported.SupportedReasoningEfforts {
@@ -174,10 +146,6 @@ func codexDiscoveredModel(reported codexReportedModel) (domain.DiscoveredModel, 
 	return domain.DiscoveredModel{ID: reported.Model, DisplayName: reported.DisplayName, EffortLevels: efforts}, true
 }
 
-// codexProbeSecrets are the secrets a Codex probe credential carries, the
-// bearer first: the access token of a subscription credential, with the id
-// token and any exchanged API key beside it, or the API key. A credential
-// without its bearer is refused.
 func codexProbeSecrets(credential LineupProbeCredential) ([][]byte, error) {
 	var auth codexAuthFile
 	if json.Unmarshal(credential.body, &auth) != nil {
@@ -200,7 +168,6 @@ func codexProbeSecrets(credential LineupProbeCredential) ([][]byte, error) {
 	return secrets, nil
 }
 
-// isJSONPresent reports whether a raw member was present and not null.
 func isJSONPresent(raw json.RawMessage) bool {
 	return len(raw) != 0 && !bytes.Equal(raw, []byte("null"))
 }

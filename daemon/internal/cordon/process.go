@@ -14,59 +14,31 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
 )
 
-// processSpec is one process a launch starts.
 type processSpec struct {
-	argv []string
-	dir  string
-	env  []string
-	// stdin is copied to the process until it ends or the process stops
-	// reading. Nil gives it /dev/null.
-	stdin io.Reader
-	// secret, when set, is the read end of a pipe holding the secret,
-	// whose write end is already closed (secretPipe): the process gets it
-	// on tokenFD, so its read reaches end of file. The caller keeps and
-	// closes its own copy.
-	secret *os.File
-	// stdout and stderr receive the process's two output streams. Nil
-	// sends a stream to /dev/null.
+	argv           []string
+	dir            string
+	env            []string
+	stdin          io.Reader
+	secret         *os.File
 	stdout, stderr io.Writer
-	// mergeStderr gives the process stdout's pipe as its stderr too, so
-	// its two streams arrive at stdout in the order it wrote them; stderr
-	// is then unused.
-	mergeStderr bool
+	mergeStderr    bool
 }
 
-// process is a started process. Tests substitute their own (Backend.start).
 type process interface {
 	pid() int
-	// wait blocks until the process exits and returns its exit status, -1
-	// when a signal ended it. It is called once. Output from descendants
-	// that kept the pipe may still be arriving.
 	wait() (int, error)
-	// signalGroup signals the process's group. A group that is gone is not
-	// an error.
 	signalGroup(sig syscall.Signal) error
-	// closeIO waits up to d for both output streams to reach EOF, then
-	// closes the process's pipes.
 	closeIO(d time.Duration)
 }
 
-// execProcess is a real process. Its stdio are pipes the backend owns and
-// copies itself, so wait returns when the process exits instead of when the
-// last descendant holding its output does: those are the proof's to end.
 type execProcess struct {
-	cmd    *exec.Cmd
-	cancel context.CancelFunc
-	stdinW *os.File
-	// outputs are the read ends of the stdout and stderr pipes the
-	// backend copies; outputDone closes once every copy has finished.
+	cmd        *exec.Cmd
+	cancel     context.CancelFunc
+	stdinW     *os.File
 	outputs    []*os.File
 	outputDone chan struct{}
 }
 
-// startExec starts spec in its own process group. procbound.Bind sets the
-// group and, as a backstop, kills it when closeIO cancels the command's
-// context.
 func startExec(spec processSpec) (process, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, spec.argv[0], spec.argv[1:]...) //nolint:gosec // G204: sandbox-exec with the backend's own rule file and the configured program
@@ -126,8 +98,6 @@ func startExec(spec processSpec) (process, error) {
 	}
 	if spec.stdin != nil {
 		go func() {
-			// A write to a pipe nobody reads fails with EPIPE once the
-			// readers are dead; Go doesn't die of SIGPIPE on it.
 			_, _ = io.Copy(p.stdinW, spec.stdin)
 			_ = p.stdinW.Close()
 		}()
@@ -143,12 +113,6 @@ func startExec(spec processSpec) (process, error) {
 	return p, nil
 }
 
-// secretPipe returns the read end of a pipe that holds secret and whose
-// write end is already closed. Writing before the reader starts can't
-// block: a setup token is at most ward.MaxSetupTokenBytes, 4096, and a
-// macOS pipe buffers at least 16 KiB. os.Pipe sets close-on-exec on both
-// ends, so only the process that gets the read end in ExtraFiles inherits
-// it.
 func secretPipe(secret []byte) (*os.File, error) {
 	r, w, err := os.Pipe()
 	if err != nil {

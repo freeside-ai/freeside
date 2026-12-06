@@ -10,18 +10,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// The host snapshot arrives with host numeric ownership. Codex's user
-// namespace maps only container uid 0, so host uid 501 becomes unmapped and
-// cannot be traversed at mode 0700. Align this private review copy with the
-// image's root identity before the separate read-only observer runs. Content
-// and permission bits are unchanged; other stage seeders keep their behavior.
 func codexReviewSeederCommand(cfg Config) []string {
 	return []string{"sh", "-c", seederScript(cfg) + "; chown -R 0:0 " + shellQuote(cfg.WorkspaceTarget) + "; sync"}
 }
 
-// PrepareCodexReviewWorkspace snapshots one exact candidate checkout into a
-// ward-owned volume, proves its HEAD and tree from a separate read-only VM,
-// and durably binds the resulting runtime identity before returning it.
 func (b *CodexReviewLifecycle) PrepareCodexReviewWorkspace(
 	ctx context.Context,
 	journal CodexReviewJournal,
@@ -82,9 +74,6 @@ func (b *CodexReviewLifecycle) prepareReviewWorkspace(
 		return CodexReviewWorkspaceBinding{}, err
 	}
 	owner := Label{Key: ownershipLabelKey, Value: binding.OwnershipToken}
-	// A crash may leave a partially seeded volume after the pending binding
-	// committed. Its unpredictable owner makes deletion safe; reconstruction
-	// always starts from a new empty volume rather than adopting partial data.
 	if err := b.deleteCodexReviewVolume(ctx, names.Workspace,
 		objectClaim{attempted: true, owned: true}, owner); err != nil {
 		return CodexReviewWorkspaceBinding{}, err
@@ -147,9 +136,6 @@ func (b *CodexReviewLifecycle) prepareReviewWorkspace(
 	return binding, nil
 }
 
-// CleanupCodexReviewWorkspace removes one prepared candidate volume by its
-// durable unpredictable owner. It is used when launch fails before
-// ReviewSource receives the started-container handoff.
 func (b *CodexReviewLifecycle) CleanupCodexReviewWorkspace(
 	ctx context.Context, journal CodexReviewJournal, sourceRunID string,
 ) error {
@@ -169,9 +155,6 @@ func (b *CodexReviewLifecycle) cleanupCodexReviewWorkspace(
 	if err != nil {
 		return err
 	}
-	// Re-pin the stored row to this invocation's deterministic identity
-	// before acting on it: a rewritten binding must not be able to redirect
-	// this deletion at another invocation's volume.
 	if binding.SourceRunID != sourceRunID || binding.Volume != namesFor(sourceRunID).Workspace ||
 		binding.OwnershipToken == "" {
 		return failf(CheckTeardown, "stored Codex review workspace ownership is invalid")

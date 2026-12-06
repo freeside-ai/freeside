@@ -11,25 +11,6 @@ import (
 	"syscall"
 )
 
-// hostPortHolders reports what on the host holds port, on TCP or UDP, on any
-// local address: one entry such as "tcp 127.0.0.1:47000" for each listener
-// or bound UDP socket it finds. It asks the kernel rather than reading
-// netstat, whose inet listing comes back empty when a Go process runs it
-// (#3155).
-//
-// A finished job leaves its connections in TIME_WAIT on the reserved port,
-// on the loopback address it used, and xnu refuses another user's bind of
-// that address and port, or of the wildcard, even with SO_REUSEADDR, though
-// such a socket accepts nothing. So TCP on loopback is checked by
-// connecting: a listener there or on a wildcard accepts, and a refused
-// connection means none. TCP on every other interface address is checked by
-// binding, which a TIME_WAIT on another address does not refuse; connecting
-// there can hang, as on a tunnel's address. UDP, which has no such state, is
-// bound on the wildcard addresses, loopback, and every interface address, so
-// any socket bound to the port refuses one of them. An address that vanished
-// during the check, or a family the host lacks, is skipped; any other error,
-// a loopback connection that times out included, is returned, so the check
-// fails closed.
 func hostPortHolders(ctx context.Context, port int) ([]string, error) {
 	addrs, err := localAddrs()
 	if err != nil {
@@ -46,7 +27,6 @@ func hostPortHolders(ctx context.Context, port int) ([]string, error) {
 		}
 		switch {
 		case addr.IsUnspecified():
-			// A wildcard listener accepts the loopback connection.
 		case addr.IsLoopback():
 			conn, err := dialer.DialContext(ctx, "tcp"+family, ap)
 			switch {
@@ -77,9 +57,6 @@ func hostPortHolders(ctx context.Context, port int) ([]string, error) {
 	return holders, nil
 }
 
-// bindRefused reads a probe bind: it closes a socket that bound and reports
-// false, reports true when the port is in use, and false when the address is
-// gone. Any other error is returned.
 func bindRefused[S io.Closer](sock S, err error) (bool, error) {
 	switch {
 	case err == nil:
@@ -92,15 +69,10 @@ func bindRefused[S io.Closer](sock S, err error) (bool, error) {
 	return false, err
 }
 
-// addrGone reports an error meaning the address went away, or the host has
-// no such family: nothing can hold the port there.
 func addrGone(err error) bool {
 	return errors.Is(err, syscall.EADDRNOTAVAIL) || errors.Is(err, syscall.EAFNOSUPPORT)
 }
 
-// localAddrs lists the wildcard and loopback addresses, then every address
-// on the host's interfaces, each once. An IPv6 link-local address carries
-// its interface as its zone, which binding it needs.
 func localAddrs() ([]netip.Addr, error) {
 	addrs := []netip.Addr{netip.IPv4Unspecified(), netip.IPv6Unspecified(), netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback()}
 	seen := make(map[netip.Addr]bool)
@@ -134,9 +106,6 @@ func localAddrs() ([]netip.Addr, error) {
 	return addrs, nil
 }
 
-// checkReservedPortsFree refuses with ErrReservedPortBusy when anything on
-// the host holds one of set's ports, naming each holder. A probe that fails
-// is an error too: the check fails closed.
 func checkReservedPortsFree(
 	ctx context.Context, holders func(context.Context, int) ([]string, error), slot string, set slotPortSet,
 ) error {

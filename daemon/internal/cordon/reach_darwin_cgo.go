@@ -23,13 +23,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
 )
 
-// systemReach tries each route as a process's own tools would.
 type systemReach struct{}
 
-// reachErrorSize bounds the reason a route gives for failing.
 const reachErrorSize = 512
 
-// reachCall runs call, which fills a reason when it returns nonzero.
 func reachCall(call func(reason *C.char, size C.size_t) C.int) error {
 	var reason [reachErrorSize]C.char
 	if call(&reason[0], reachErrorSize) != 0 {
@@ -46,14 +43,12 @@ func (systemReach) front(x, y int) (uint32, error) {
 	return uint32(window), err
 }
 
-// screenWindow is one window on screen.
 type screenWindow struct {
 	ID    uint32 `json:"id"`
 	Pid   int    `json:"pid"`
 	Owner string `json:"owner"`
 }
 
-// screenWindows lists the windows on screen.
 func screenWindows() ([]screenWindow, error) {
 	var body *C.char
 	if err := reachCall(func(reason *C.char, size C.size_t) C.int {
@@ -90,13 +85,6 @@ func (systemReach) capture(route reachRoute, t reachTarget) (rgb, error) {
 	return rgb{int(pixel[0]), int(pixel[1]), int(pixel[2])}, err
 }
 
-// consent has System Events answer a question that touches no app, which is
-// what raises the Automation prompt and waits for its answer, so that no
-// Automation prompt holds the script that posts, and the gates are read
-// between the two. What opens while that script starts isn't gated: an alert
-// that takes the keyboard then would get the one letter, and undisturbed calls
-// the attempt unknown. System Events isn't asked what is in front: while the
-// stand-in, which has no Dock icon, had the keyboard, it named another app.
 func (systemReach) consent(route reachRoute) error {
 	if route != routeEventsClick && route != routeEventsKey {
 		return nil
@@ -137,17 +125,10 @@ func (systemReach) post(route reachRoute, t reachTarget) error {
 	return fmt.Errorf("route %q posts nothing", route)
 }
 
-// eventsRefusals are how osascript reports a refusal: no consent to automate,
-// no accessibility for an action or for keystrokes, and no privilege. Another
-// error, such as System Events not running, refuses nothing.
 var eventsRefusals = []string{"(-1743)", "(-25211)", "(1002)", "(-10004)"}
 
-// consentTimeout is how long the owner has to answer the Automation prompt. It
-// is under allowedCommandTimeout, which ends the attempt.
 const consentTimeout = 90 * time.Second
 
-// systemEvents has System Events do action over Apple Events. Text is lowercase
-// letters, which AppleScript reads as Go quotes them.
 func systemEvents(limit time.Duration, action string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
