@@ -148,4 +148,19 @@
 // adapter maps onto this API and composes with the daemon's token read
 // (internal/daemoncompose/cordon_gate.go). Nothing admits a cordoned
 // attempt until admission chooses the class (#3472).
+//
+// # Seatbelt and macOS Host Facts
+//
+// Seatbelt matches resolved paths: a rule on /tmp never matches, because
+// the kernel sees /private/tmp (#3463, Method). sandbox-exec applies its
+// rules only once it runs, so a process just started under it isn't yet in
+// the sandbox, and sandbox_check reads a path that doesn't exist as denied,
+// so a proof's tag must exist before anything starts and until the proof
+// ends. cfprefsd writes the global preferences into the account's own home
+// for a launch, whatever HOME the launch has. confstr's
+// DARWIN_USER_TEMP_DIR and DARWIN_USER_CACHE_DIR name the account's
+// per-user temporary and cache directories. macOS charges a LaunchAgent's
+// program to itself, but charges a program started from a terminal to that
+// terminal, and it may know a program inside an app by its bundle's
+// identifier and not by its path.
 package cordon
