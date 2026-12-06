@@ -776,3 +776,65 @@ func TestTaskCancellationDuringStartDoesNotFailSharedReconcile(t *testing.T) {
 		t.Fatalf("subsequent reconciliation failed: %v", err)
 	}
 }
+
+func TestCancelUnlaunchedAttemptKeepsARefusedStartAndRecordsAtTheAdmission(t *testing.T) {
+	t.Parallel()
+	for _, refused := range []bool{false, true} {
+		t.Run(map[bool]string{false: "clock behind the admission", true: "refused start recorded"}[refused], func(t *testing.T) {
+			t.Parallel()
+			f := newAgentAdmissionFixture(t)
+			admission, _, admitted, err := f.engine.admitAttempt(t.Context(), f.binding, f.stage, f.binding.invocation.ID)
+			if err != nil || !admitted {
+				t.Fatalf("admitAttempt = %t, %v", admitted, err)
+			}
+			admission.AdmittedAt = time.Now().UTC().Add(time.Hour)
+			if admission.ID, err = admission.ComputeID(); err != nil {
+				t.Fatal(err)
+			}
+			f.record(t, admission)
+			want := domain.ExecutionOutcomeCanceled
+			if refused {
+				want = domain.ExecutionOutcomeFailed
+				if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
+					return tx.RecordExecutionOutcome(t.Context(), domain.ExecutionOutcome{
+						InvocationID: admission.InvocationID, AdmissionID: admission.ID, Status: want,
+						Cause: domain.FailureCauseInvalidConfiguration, Summary: "The prompt was refused.",
+						RecordedAt: admission.AdmittedAt,
+					})
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
+				return cancelUnlaunchedAttempt(t.Context(), tx, admission)
+			}); err != nil {
+				t.Fatalf("cancelUnlaunchedAttempt = %v", err)
+			}
+			if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
+				outcome, err := tx.GetExecutionOutcomeRecord(t.Context(), admission.InvocationID)
+				if err == nil && (outcome.Status != want || !outcome.RecordedAt.Equal(admission.AdmittedAt)) {
+					t.Fatalf("outcome = %+v, want %s at the admission instant %v", outcome, want, admission.AdmittedAt)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestTaskStopFailureKeyAndReasonsIgnoreChildOrder(t *testing.T) {
+	t.Parallel()
+	first, second := errors.New("stop review: refused"), errors.New("stop stage: timed out")
+	if a, b := taskStopFailureKey(errors.Join(first, second)), taskStopFailureKey(errors.Join(second, first)); a != b {
+		t.Errorf("failure keys differ by child order: %q, %q", a, b)
+	}
+	var forward, backward taskStopAttempt
+	forward.record([]string{"stage gone"}, nil)
+	forward.record([]string{"review gone", "stage gone"}, nil)
+	backward.record([]string{"review gone"}, nil)
+	backward.record([]string{"stage gone"}, nil)
+	if a, b := forward.reasons(), backward.reasons(); a != b || a != "review gone; stage gone" {
+		t.Errorf("reasons = %q and %q, want both %q", a, b, "review gone; stage gone")
+	}
+}

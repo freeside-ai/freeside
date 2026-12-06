@@ -846,3 +846,19 @@ func batchEntries(
 	}
 	return entries
 }
+
+func TestDriftAuditFailureRecordsAgainWithoutTrippingTheImmutableRow(t *testing.T) {
+	t.Parallel()
+	f := newDriftAuditFixture(t, driftAuditFixtureOptions{})
+	if err := f.workflow.recordDriftAuditFailure(f.ctx, f.task, f.current, driftAuditFailureAudit); err != nil {
+		t.Fatal(err)
+	}
+	earlier := f.workflow.now()
+	f.workflow.now = func() time.Time { return earlier.Add(time.Hour) }
+	if err := f.workflow.recordDriftAuditFailure(f.ctx, f.task, f.current, driftAuditFailureAudit); err != nil {
+		t.Fatalf("second failure record = %v, want the existing fact kept", err)
+	}
+	if !f.state(t).failure {
+		t.Fatal("the round's failure fact is missing")
+	}
+}

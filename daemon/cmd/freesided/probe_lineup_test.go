@@ -634,3 +634,29 @@ func TestProbeLineupReviewCredentialOnly(t *testing.T) {
 		})
 	}
 }
+
+func TestProbeLineupPassesACallWhoseObservedBuildDiffersFromThePin(t *testing.T) {
+	t.Parallel()
+	settings := probeLineupSettings(t, false)
+	calls, err := lineupCalls(&settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prober := passingLineupProber()
+	const newer = "2.1.999 (Claude Code)"
+	for key, out := range prober.outputs {
+		if strings.HasPrefix(key, string(lineupSurfaceAgentImage)+"/") {
+			out.Version = []byte(newer + "\n")
+			prober.outputs[key] = out
+		}
+	}
+	record := probeLineup(t.Context(), calls, prober, settings.Digest, "test", probeLineupTime)
+	if !record.Passed {
+		t.Fatalf("record = %+v; want a build mismatch to pass", record)
+	}
+	for _, call := range record.Calls {
+		if call.Surface == lineupSurfaceAgentImage && (call.ObservedBuild == nil || *call.ObservedBuild != newer) {
+			t.Fatalf("call = %+v; want the observed build %q recorded beside the pin", call, newer)
+		}
+	}
+}

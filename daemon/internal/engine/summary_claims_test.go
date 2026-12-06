@@ -74,3 +74,26 @@ func TestNormalizeSummaryClaimsRequiresOneInvocationBoundMarkdownClaim(t *testin
 		t.Fatalf("duplicate summaries retained inline authority: %+v", got)
 	}
 }
+
+func TestSummaryClaimForInvocationRefusesPlainArtifactOnlyAndMalformedClaims(t *testing.T) {
+	t.Parallel()
+	invocationID := domain.InvocationID("inv-summary")
+	plainText := domain.ClaimText{MediaType: domain.MediaTypeTextPlain, Content: "A plain summary."}
+	plain := summaryClaimFixture(invocationID, "")
+	plain.Text, plain.Digest, plain.Metadata = &plainText, plainText.ComputeDigest(), claimTextMeta(plainText)
+	artifactOnly := summaryClaimFixture(invocationID, "An artifact summary.")
+	artifactOnly.Text = nil
+	artifactOnly.Metadata = claimMeta(domain.EvidenceMediaTextMarkdown)
+	malformed := summaryClaimFixture(invocationID, "A summary whose digest is wrong.")
+	malformed.Digest = plainText.ComputeDigest()
+	for name, claim := range map[string]domain.AgentClaim{
+		"plain text": plain, "artifact only": artifactOnly, "malformed": malformed,
+	} {
+		if _, ok := summaryClaimForInvocation([]domain.AgentClaim{claim}, invocationID); ok {
+			t.Errorf("%s claim held the summary role", name)
+		}
+	}
+	if _, ok := summaryClaimForInvocation([]domain.AgentClaim{summaryClaimFixture(invocationID, "A summary.")}, invocationID); !ok {
+		t.Fatal("a valid summary claim lost the summary role")
+	}
+}

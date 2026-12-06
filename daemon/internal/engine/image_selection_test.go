@@ -172,3 +172,26 @@ func TestSelectProjectImageReadsTheBaseOnlyWhenItMust(t *testing.T) {
 		t.Fatalf("inputs read at another commit = (%t, %v), want an error", found, err)
 	}
 }
+
+func TestSelectProjectImageReadsNoBaseForACandidateThatKeepsNothingPointedBinds(t *testing.T) {
+	t.Parallel()
+	base := strings.Repeat("b", 40)
+	pointed := selectionImage(t, strings.Repeat("a", 40), "2", "d", func(input *domain.ProjectImageInput) {
+		input.Environment.PreparationDigest = domain.Digest("sha256:" + strings.Repeat("6", 64))
+	})
+	other := selectionImage(t, base, "2", "1", func(input *domain.ProjectImageInput) {
+		input.RecipeDigest = domain.Digest("sha256:" + strings.Repeat("7", 64))
+	})
+	reads := 0
+	got, found, err := SelectProjectImage(ProjectImageSelection{
+		Proved: []domain.ImageRef{other.ImageRef}, Pointed: pointed, Images: []domain.ProjectImage{other},
+		BaseSHA: base, BaseInputs: selectionBase(base, "2", &reads),
+		Preparation: projectimage.PreparationDigest(),
+	})
+	if err != nil || found {
+		t.Fatalf("SelectProjectImage = (%s, %t, %v), want nothing", got.ImageRef, found, err)
+	}
+	if reads != 0 {
+		t.Fatalf("the base was read %d times for candidates that could not qualify", reads)
+	}
+}

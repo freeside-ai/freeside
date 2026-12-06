@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -179,5 +180,28 @@ func TestTaskConversationsReportsAnUnreadableConversation(t *testing.T) {
 	if got.ItemID != goldenOfferItemID || got.ConversationID == nil || got.Error == nil ||
 		got.Status != nil || got.Messages != nil {
 		t.Fatalf("conversation = %+v, want ids and an error only", got)
+	}
+}
+
+func TestTaskConversationsListsARefusedItemWithItsErrorOnly(t *testing.T) {
+	t.Parallel()
+	st, dbPath := openSeededStore(t)
+	id := taskOfRun(t, st, fixtureActiveRunID)
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+		return addRecordV15Facts(t.Context(), tx, id)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	items := readRecord(t, st, id).Items
+	execStoreSQL(t, dbPath, `DELETE FROM production_attempts`)
+	conversations := readConversations(t, st, id)
+	if conversations.ItemsError != nil || len(items) == 0 || len(conversations.Conversations) != len(items) {
+		t.Fatalf("conversations = %+v, items_error = %+v; want one entry for each of %d refused items",
+			conversations.Conversations, conversations.ItemsError, len(items))
+	}
+	for index, got := range conversations.Conversations {
+		if want := (taskConversation{ItemID: items[index].ID, Error: got.Error}); got.Error == nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("conversation %d = %+v, want only item id %q and an error", index, got, items[index].ID)
+		}
 	}
 }

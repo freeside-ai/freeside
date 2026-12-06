@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -232,5 +233,36 @@ func TestAdmissionRefusesAnImageTheBackendDoesNotProve(t *testing.T) {
 	}
 	if _, err := h.admission(t); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("admission = %v, want none recorded", err)
+	}
+}
+
+func TestReplayedStartClearsAStoredIdentityParallelismHold(t *testing.T) {
+	t.Parallel()
+	h := newSelectionHoldFixture(t)
+	observed := h.fixture.now.Add(-time.Minute).UTC()
+	invocation := h.invocationID
+	if err := h.fixture.store.Write(t.Context(), func(tx *store.WriteTx) error {
+		for _, kind := range []domain.RunMilestoneKind{
+			domain.MilestoneInvocationAdmitted, domain.MilestoneInvocationStarted,
+		} {
+			if err := tx.AppendRunMilestone(t.Context(), domain.RunMilestone{
+				RunID: "specification-run", Kind: kind, InvocationID: &invocation, RecordedAt: observed,
+			}); err != nil {
+				return err
+			}
+		}
+		return tx.RecordRunHold(t.Context(), domain.RunHoldObservation{
+			RunID: "specification-run", Reason: domain.HoldIdentityParallelism,
+			FirstObservedAt: observed, LastObservedAt: observed,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.selected = selectionTestImage
+	if started := h.dispatch(t); started != 1 {
+		t.Fatalf("started %d, want the attempt", started)
+	}
+	if hold, found := h.hold(t); found {
+		t.Fatalf("hold = %+v after dispatch, want the stored identity_parallelism hold cleared", hold)
 	}
 }

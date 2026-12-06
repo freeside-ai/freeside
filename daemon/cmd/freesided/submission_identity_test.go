@@ -208,3 +208,18 @@ func TestSubmissionIdentityReplaysAcceptedInvalidUTF8(t *testing.T) {
 		t.Fatal("identical accepted input changed replay result")
 	}
 }
+
+func TestSameSubmissionInputsComparesTypedValues(t *testing.T) {
+	t.Parallel()
+	publication := func(botUserID string) []byte {
+		return []byte(`{"title":"T","body":"B","commit_author":{"app_slug":"freeside-test","bot_user_id":` + botUserID + `}}`)
+	}
+	saved := map[string][]byte{"publication": publication("9007199254740993")}
+	reformatted := map[string][]byte{"publication": []byte(`{ "commit_author": {"bot_user_id": 9007199254740993, "app_slug": "freeside-test"}, "body": "B", "title": "T" }`)}
+	if !sameSubmissionInputs(saved, reformatted) {
+		t.Fatal("formatting and key order changed the submission's identity")
+	}
+	if sameSubmissionInputs(saved, map[string][]byte{"publication": publication("9007199254740992")}) {
+		t.Fatal("integers beyond float64 precision compared equal")
+	}
+}

@@ -21,6 +21,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
+	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func writeSubmissionInputs(t *testing.T, root string) (taskPath, policyPath, publicationPath string) {
@@ -1039,5 +1040,59 @@ func TestValidateWriterStopBudget(t *testing.T) {
 				t.Fatalf("validateWriterStopBudget(%s, %s) = %v, want nil", tc.writer, tc.supervision, err)
 			}
 		})
+	}
+}
+
+func TestSubmitRefusesAnUnrunnablePolicyBeforeSaving(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		policy string
+		want   error
+	}{
+		"path boundary not an explicit allowlist": {
+			policy: submissionPolicyBody("**/*", strings.Repeat("ab", 32)),
+			want:   domain.ErrPathBoundaryMismatch,
+		},
+		"launch size that cannot resolve": {
+			policy: strings.TrimSuffix(submissionPolicyBody("daemon/**", strings.Repeat("ab", 32)), "]") +
+				`,{"key":"` + ward.PolicyWriterMemoryMiB + `","value":"2G","provenance":{"source":"override","digest":"sha256:` +
+				strings.Repeat("ab", 32) + `"}}]`,
+			want: ward.ErrLaunchSizePolicy,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			taskPath, policyPath, publicationPath := writeSubmissionInputs(t, root)
+			if err := os.WriteFile(policyPath, []byte(tc.policy), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg := submitCommandConfig{
+				SubmissionID: "unrunnable", DBPath: filepath.Join(root, "freeside.db"),
+				TaskPath: taskPath, PolicyPath: policyPath, WorkUnitPath: declaredWorkUnit(t), PublicationPath: publicationPath,
+				ProjectID: "proj-submit",
+			}
+			if _, err := runSubmitCommand(t.Context(), cfg); !errors.Is(err, tc.want) {
+				t.Fatalf("submit = %v, want %v", err, tc.want)
+			}
+			for _, path := range []string{submissionJournalPath(cfg.DBPath, cfg.SubmissionID), cfg.DBPath} {
+				if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("refused submission left %s: %v", path, err)
+				}
+			}
+		})
+	}
+}
+
+func TestSubmitApplyRequestOmitsUnsetOptionalFields(t *testing.T) {
+	t.Parallel()
+	body, err := json.Marshal(submitApplyRequest{SubmissionID: "plain"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{`"TaskLines"`, `"Attachments"`, `"ReplaceTaskID"`} {
+		if bytes.Contains(body, []byte(field)) {
+			t.Errorf("request without %s carries it: %s", field, body)
+		}
 	}
 }

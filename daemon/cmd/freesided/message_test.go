@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
@@ -74,5 +75,22 @@ func TestParseMessageReadsTextFromFlagOrStdin(t *testing.T) {
 	oversized := strings.NewReader(strings.Repeat("a", domain.MaxOperatorMessageBytes+1))
 	if _, err := parseMessageCommand(base, oversized, &bytes.Buffer{}); !errors.Is(err, domain.ErrInvalidOperatorMessageText) {
 		t.Fatalf("oversized stdin error = %v, want %v", err, domain.ErrInvalidOperatorMessageText)
+	}
+}
+
+func TestMessageRefusesWithoutARunningDaemonAndReleasesTheLock(t *testing.T) {
+	t.Parallel()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	seedTemplateStore(t, dbPath)
+	_, err := runMessageCommand(t.Context(), messageCommandConfig{DBPath: dbPath, RunID: "run-1", InvocationID: "writer-1", Text: "steer"})
+	if err == nil || !strings.Contains(err.Error(), "no daemon is running") {
+		t.Fatalf("message error = %v, want the no-daemon refusal", err)
+	}
+	lock, err := daemonlock.Acquire(dbPath)
+	if err != nil {
+		t.Fatalf("the refused message kept the daemon lock: %v", err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
 	}
 }

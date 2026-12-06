@@ -744,3 +744,30 @@ func TestOpenStoreOrControlSaysAHeldLockMayBeAStartingDaemon(t *testing.T) {
 		t.Fatalf("invalid address error = %v", err)
 	}
 }
+
+func TestOnlyProdServesTheExecutionPauseAndOnboardRoutes(t *testing.T) {
+	t.Parallel()
+	for _, env := range []environment{environmentProd, environmentEphemeral} {
+		t.Run(string(env), func(t *testing.T) {
+			t.Parallel()
+			stateDir := t.TempDir()
+			control, err := newPairingControl(filepath.Join(stateDir, "freeside.db"), stateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = control.Close() })
+			socket := pairingControlSocket{pairing: control, environment: env}
+			socket.Configure("http://127.0.0.1:7331", nil)
+			socket.RegisterRoutes(daemoncompose.ControlRouteInputs{})
+			for _, route := range []string{executionPauseRoute, onboardRoute} {
+				req, err := http.NewRequest(http.MethodPost, "http://daemon-control"+route, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, pattern := control.mux.Handler(req); (pattern != "") != (env == environmentProd) {
+					t.Fatalf("%s serves %s: pattern %q", env, route, pattern)
+				}
+			}
+		})
+	}
+}

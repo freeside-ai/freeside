@@ -2670,3 +2670,53 @@ func TestProductionStageNameResolvesToCanonicalRole(t *testing.T) {
 			productionStageName, role, err, domain.StageNameImplementation)
 	}
 }
+
+func fakeRunSpecForTest() FakeRunSpec {
+	return FakeRunSpec{
+		RunID: "run-fake-start", ProjectID: "project-1",
+		SpecDigest:   domain.Digest("sha256:" + strings.Repeat("a", 64)),
+		PolicyDigest: domain.Digest("sha256:" + strings.Repeat("b", 64)),
+	}
+}
+
+func TestStartFakeRunRefusesARetryThatChangesItsBindings(t *testing.T) {
+	t.Parallel()
+	engine, _ := newQuarantineEngine(t, t.Context())
+	spec := fakeRunSpecForTest()
+	if _, err := engine.StartFakeRun(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.StartFakeRun(t.Context(), spec); err != nil {
+		t.Fatalf("identical retry = %v, want nil", err)
+	}
+	for name, edit := range map[string]func(*FakeRunSpec){
+		"project": func(s *FakeRunSpec) { s.ProjectID = "project-2" },
+		"spec":    func(s *FakeRunSpec) { s.SpecDigest = domain.Digest("sha256:" + strings.Repeat("c", 64)) },
+		"policy":  func(s *FakeRunSpec) { s.PolicyDigest = domain.Digest("sha256:" + strings.Repeat("d", 64)) },
+	} {
+		changed := spec
+		edit(&changed)
+		if _, err := engine.StartFakeRun(t.Context(), changed); !errors.Is(err, domain.ErrImmutableTransition) {
+			t.Errorf("retry with another %s = %v, want ErrImmutableTransition", name, err)
+		}
+	}
+}
+
+func TestStartFakeRunApprovalItemOffersOnlyApprove(t *testing.T) {
+	t.Parallel()
+	engine, st := newQuarantineEngine(t, t.Context())
+	run, err := engine.StartFakeRun(t.Context(), fakeRunSpecForTest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var item domain.AttentionItem
+	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+		item, err = tx.GetAttentionItem(t.Context(), initialItemID(run.ID))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(item.RequestedDecision, []domain.Action{domain.ActionApprove}) {
+		t.Fatalf("approval item offers %v, want approve alone", item.RequestedDecision)
+	}
+}

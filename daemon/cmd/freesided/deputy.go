@@ -146,11 +146,11 @@ func runDeputy(
 	}
 	// The settings file exists, so the state root does; the lease records
 	// the canonical path, and the stale-lease match compares against it.
-	stateRoot, err := filepath.EvalSymlinks(filepath.Join(*root, "daemon"))
+	canonicalStateRoot, err := filepath.EvalSymlinks(filepath.Join(*root, "daemon"))
 	if err != nil {
 		return err
 	}
-	paths := newDeputyPaths(stateRoot)
+	paths := newDeputyPaths(canonicalStateRoot)
 	_, _ = fmt.Fprintf(stderr, "freesided deputy: settings %s; publishes to %s (repository %d), base %s\n",
 		settings.Digest, settings.Repository.Repo, settings.Repository.RepositoryID, settings.Repository.BaseRef)
 	homes, err := deputyPreLeaseChecks(settings, paths, host.tailscaleIPs)
@@ -248,7 +248,7 @@ func runDeputy(
 		stop()
 		return errors.Join(err, h.Close())
 	}
-	reportDeputyPairing(stderr, stateRoot, h.Readiness())
+	reportDeputyPairing(stderr, canonicalStateRoot, h.Readiness())
 	// The watch only reads the gate, so nothing above or in serving waits
 	// on it. Serve calls its stop before it closes the store, so stopping
 	// the watch there keeps it from reading a closed store.

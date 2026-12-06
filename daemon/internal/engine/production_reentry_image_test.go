@@ -205,3 +205,54 @@ func TestRetryableImageWaitsHoldUnderImageUpkeep(t *testing.T) {
 		t.Fatal("clearing the upkeep hold removed a publication_environment hold")
 	}
 }
+
+func TestRetryableHoldWaitsOnANotReadyProjectUnderBlockingSystemHealth(t *testing.T) {
+	t.Parallel()
+	h := newSelectionHoldFixture(t)
+	now := time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
+	lane := &productionPublicationWorkflow{store: h.fixture.store, now: func() time.Time { return now }}
+	task := productionPublicationTask{RunID: "specification-run", PublicationID: h.invocationID}
+	notReady := productionPublicationRetryableError(fmt.Errorf("re-entry: %w", domain.ErrProjectNotReady))
+	if err := lane.recordRetryableHold(t.Context(), task, notReady); err != nil {
+		t.Fatal(err)
+	}
+	if hold, found := h.hold(t); !found || hold.Reason != domain.HoldBlockingSystemHealth {
+		t.Fatalf("not-ready re-entry hold = %+v, %t; want blocking_system_health", hold, found)
+	}
+}
+
+func TestPublicationEnvironmentHoldRecordsNothingOnceTheDaemonStops(t *testing.T) {
+	t.Parallel()
+	h := newSelectionHoldFixture(t)
+	now := time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
+	lane := &productionPublicationWorkflow{store: h.fixture.store, now: func() time.Time { return now }}
+	task := productionPublicationTask{RunID: "specification-run", PublicationID: h.invocationID}
+	stopping, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := lane.recordPublicationEnvironmentHold(stopping, task); err != nil {
+		t.Fatalf("hold on a cancelled context = %v, want nil", err)
+	}
+	if hold, found := h.hold(t); found {
+		t.Fatalf("hold = %+v on a cancelled context, want none", hold)
+	}
+}
+
+func TestImageUpkeepHoldRecordedAgainIsClearedWithinThePacingWindow(t *testing.T) {
+	t.Parallel()
+	h := newSelectionHoldFixture(t)
+	now := time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
+	lane := &productionPublicationWorkflow{store: h.fixture.store, now: func() time.Time { return now }}
+	task := productionPublicationTask{RunID: "specification-run", PublicationID: h.invocationID}
+	busy := productionPublicationRetryableError(ErrProjectImageBuilderBusy)
+	for round := 1; round <= 2; round++ {
+		if err := lane.recordRetryableHold(t.Context(), task, busy); err != nil {
+			t.Fatal(err)
+		}
+		if err := lane.clearImageUpkeepHold(t.Context(), task); err != nil {
+			t.Fatal(err)
+		}
+		if hold, found := h.hold(t); found {
+			t.Fatalf("round %d: hold = %+v after a clear in the same window, want it cleared", round, hold)
+		}
+	}
+}

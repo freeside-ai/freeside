@@ -650,3 +650,30 @@ func TestLoadDeputySettingsPassesTheEscalatedSpecifierToAdoption(t *testing.T) {
 		})
 	}
 }
+
+func TestKeysNotImportedNamesOptionalKeysOnlyWhenTheFileSetsThem(t *testing.T) {
+	t.Parallel()
+	optional := []string{"agent_tree.review_harness", "agent_tree.second_writer", "retained_recipes"}
+	for name, set := range map[string]bool{"absent": false, "set": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			settings := deputySettingsFixture(t)
+			if set {
+				settings["agent_tree"].(map[string]any)["review_harness"] = "codex_cli"
+				settings["agent_tree"].(map[string]any)["second_writer"] = secondWriterFixture()
+				settings["retained_recipes"] = []string{"sha256:" + strings.Repeat("e", 64)}
+			}
+			path, _ := writeDeputySettings(t, settings, 0o600)
+			loaded, err := loadDeputySettings(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			keys := loaded.keysNotImported()
+			for _, key := range optional {
+				if slices.Contains(keys, key) != set {
+					t.Errorf("keysNotImported names %s = %t, want %t: %v", key, !set, set, keys)
+				}
+			}
+		})
+	}
+}

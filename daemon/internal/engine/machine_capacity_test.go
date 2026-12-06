@@ -393,3 +393,55 @@ func TestTheKeepaliveStopsWithTheLastTask(t *testing.T) {
 		}
 	})
 }
+
+func TestUpdateDrainKeepsALaunchsPlaceInTheLaunchOrder(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newSpecificationFixture(t, false, 4)
+	f.submit(t)
+	runID := domain.RunID("specification-run")
+	id := specificationInvocationID(runID, 1)
+	start := time.Date(2026, 11, 3, 10, 0, 0, 0, time.UTC)
+	if err := recordLaunchOrder(ctx, f.store, f.signet, runID, id, memoryRefusal(0), start); err != nil {
+		t.Fatal(err)
+	}
+	drained := fmt.Errorf("admit: %w", store.ErrUpdateDrainInForce)
+	if err := recordLaunchOrder(ctx, f.store, f.signet, runID, id, drained, start.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if !launchWaiting(t, f.store, id) {
+		t.Fatal("a drain refusal took the launch out of the memory order")
+	}
+}
+
+func TestRepeatedLaunchMemoryRefusalWritesNothing(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newSpecificationFixture(t, false, 4)
+	f.submit(t)
+	runID := domain.RunID("specification-run")
+	id := specificationInvocationID(runID, 1)
+	var run domain.Run
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		run, err = tx.GetRun(ctx, runID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	never := &domain.LaunchNeverFitsError{SizeMiB: 8192, OverheadMiB: 256, BudgetMiB: 4096}
+	refuse := func() {
+		t.Helper()
+		if err := noticeLaunchMemoryRefusal(
+			ctx, f.store, f.signet, &observationPace{}, runID, id, run.ProjectID, never,
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refuse()
+	before := serverRevision(t, f.store)
+	refuse()
+	if after := serverRevision(t, f.store); after != before {
+		t.Fatalf("a repeated refusal moved the revision from %d to %d", before, after)
+	}
+}

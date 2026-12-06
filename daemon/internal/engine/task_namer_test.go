@@ -956,3 +956,27 @@ func TestIssueTaskName(t *testing.T) {
 		}
 	}
 }
+
+func TestTruncateForSiteKeepsRuneBoundariesAndSharesTheBoundInOrder(t *testing.T) {
+	t.Parallel()
+	const maxInputBytes = 6 * (1024 + 11)
+	first := strings.Repeat("é", 4)
+	second := strings.Repeat("é", 8)
+	third := "dropped"
+	truncateForSite(maxInputBytes, &first, &second, &third)
+	if first != strings.Repeat("é", 4) || second != "é" || third != "d" {
+		t.Fatalf("truncated = %q, %q, %q; want the first field whole, then the remaining bytes cut to a rune boundary", first, second, third)
+	}
+	for _, field := range []string{first, second, third} {
+		if !utf8.ValidString(field) {
+			t.Fatalf("field %q is not valid UTF-8", field)
+		}
+	}
+	encoded, err := json.Marshal([]string{first, second, third})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(encoded) > maxInputBytes {
+		t.Fatalf("encoded %d bytes over the %d bound", len(encoded), maxInputBytes)
+	}
+}

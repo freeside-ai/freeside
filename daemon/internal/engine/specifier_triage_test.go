@@ -442,3 +442,55 @@ func withoutLineupLine(t *testing.T, tree agenttree.Tree, key string) agenttree.
 	tree.Lineup = slices.Delete(slices.Clone(tree.Lineup), i, i+1)
 	return tree
 }
+
+func TestRecordSpecifierTriageYieldsToWhatWasWrittenMeanwhile(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		write func(*testing.T, *agentAdmissionFixture, domain.TaskID)
+	}{
+		{
+			name: "a triage record",
+			write: func(t *testing.T, f *agentAdmissionFixture, task domain.TaskID) {
+				f.recordTriage(t, domain.TaskTriage{
+					TaskID: task, Outcome: domain.TriageOutcomeAnswered, Tier: new(domain.TriageTierStandard),
+					RecordedAt: agentTestAt,
+				})
+			},
+		},
+		{
+			name: "a specifier line",
+			write: func(t *testing.T, f *agentAdmissionFixture, _ domain.TaskID) {
+				f.submitLine(t, domain.RoleSpecifier, agentTestSpecifierAgent)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f, _ := triageFixture(t, `{"tier":"escalated","reason":"Changes the API schema."}`)
+			task := f.task(t, f.run.ID)
+			tc.write(t, f, task.ID)
+			recordBefore, linesBefore := f.triageState(t)
+			lineup, err := f.selection.Tree.ResolveLineup()
+			if err != nil {
+				t.Fatal(err)
+			}
+			specifier, _ := lineup.Line(domain.RoleSpecifier)
+			counterpart, ok := lineup.EscalatedCounterpart(domain.RoleSpecifier, specifier.Names.Enrollment)
+			if !ok {
+				t.Fatal("the lineup has no escalated counterpart")
+			}
+			run := f.run
+			run.TaskID = task.ID
+			if err := f.engine.recordSpecifierTriage(t.Context(), run, lineup, counterpart.TaskLineSelection(),
+				func() time.Time { return agentTestAt.Add(time.Minute) }); err != nil {
+				t.Fatalf("recordSpecifierTriage after %s landed = %v, want nil", tc.name, err)
+			}
+			record, lines := f.triageState(t)
+			if (record == nil) != (recordBefore == nil) || (record != nil && !record.RecordedAt.Equal(recordBefore.RecordedAt)) ||
+				len(lines) != len(linesBefore) {
+				t.Fatalf("triage record = %+v, lines = %+v; want what was written meanwhile", record, lines)
+			}
+		})
+	}
+}

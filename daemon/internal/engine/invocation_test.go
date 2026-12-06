@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
@@ -93,5 +94,63 @@ func TestMutableAdmissionPolicyRefusalIsAHold(t *testing.T) {
 		if MutableAdmissionPolicyRefusal(err) {
 			t.Errorf("%v was classified as mutable policy drift", err)
 		}
+	}
+}
+
+func TestCompletionAcceptedByItsOwnMessageWhileAwaitingAgain(t *testing.T) {
+	t.Parallel()
+	conversation := domain.Conversation{
+		Status: domain.ConversationAwaitingAgent,
+		Messages: []domain.Message{
+			{ID: "msg-agent-inv-1", Author: domain.AuthorAgent},
+		},
+	}
+	if accepted, err := completionAlreadyAccepted(conversation, "inv-1"); err != nil || !accepted {
+		t.Fatalf("older attempt with its message = %t, %v; want accepted", accepted, err)
+	}
+	if accepted, err := completionAlreadyAccepted(conversation, "inv-2"); err != nil || accepted {
+		t.Fatalf("newer attempt without its message = %t, %v; want not yet accepted", accepted, err)
+	}
+}
+
+func TestUnknownInvocationWaitsOnlyWhileItsIntentIsPending(t *testing.T) {
+	t.Parallel()
+	h := newDrainDispatchFixture(t, func(driver exec.StageDriver) exec.StageDriver {
+		return &failFirstStart{StageDriver: driver}
+	})
+	h.fixture.submit(t)
+	if _, err := h.engine.dispatchPendingInvocations(t.Context()); err == nil {
+		t.Fatal("the injected start failure did not surface")
+	}
+	attempt := func() domain.Attempt {
+		t.Helper()
+		var found domain.Attempt
+		if err := h.fixture.store.Read(t.Context(), func(tx *store.ReadTx) error {
+			run, err := tx.GetRun(t.Context(), "specification-run")
+			for _, stage := range run.Stages {
+				for _, a := range stage.Attempts {
+					if a.InvocationID == h.invocationID {
+						found = a
+					}
+				}
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	started := h.engine.driver
+	h.engine.driver = inspectDriver{started, exec.ErrUnknownInvocation}
+	if _, ready, err := h.engine.collectTerminal(t.Context(), "specification-run", attempt()); ready || err != nil {
+		t.Fatalf("unknown with its intent pending = %t, %v; want a wait", ready, err)
+	}
+	h.engine.driver = started
+	if got := h.dispatch(t); got != 1 {
+		t.Fatalf("started %d, want the recorded attempt", got)
+	}
+	h.engine.driver = inspectDriver{started, exec.ErrUnknownInvocation}
+	if _, _, err := h.engine.collectTerminal(t.Context(), "specification-run", attempt()); !errors.Is(err, exec.ErrUnknownInvocation) {
+		t.Fatalf("unknown after dispatch = %v, want the invocation lost", err)
 	}
 }

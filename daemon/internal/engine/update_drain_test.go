@@ -6,10 +6,12 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
@@ -452,4 +454,51 @@ func TestForcedDrainSurvivesACrashOnEitherSide(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRunningWorkCountsReturnsACopy(t *testing.T) {
+	t.Parallel()
+	running := NewRunningWork()
+	end := running.Begin(domain.RestartBlockerProbe)
+	defer end()
+	counts := running.Counts()
+	counts[domain.RestartBlockerProbe] = 9
+	delete(counts, domain.RestartBlockerProbe)
+	if got := running.Counts(); got[domain.RestartBlockerProbe] != 1 {
+		t.Fatalf("counts after editing a returned copy = %v, want one probe", got)
+	}
+}
+
+type unknownCancelDriver struct{ exec.StageDriver }
+
+func (unknownCancelDriver) Cancel(context.Context, domain.InvocationID) error {
+	return exec.ErrUnknownInvocation
+}
+
+func TestCancelRootImplementationsSkipsAnInvocationWithNoStageIntent(t *testing.T) {
+	t.Parallel()
+	f := newRunningCampaignFixture(t)
+	f.engine.driver = unknownCancelDriver{f.engine.driver}
+	if err := f.engine.CancelRootImplementations(t.Context()); err != nil {
+		t.Fatalf("cancel of an invocation with no stage intent = %v, want it skipped", err)
+	}
+}
+
+func TestCancelRootImplementationsCancelsPastAnUndecodableMarker(t *testing.T) {
+	t.Parallel()
+	f := newRunningCampaignFixture(t)
+	const undecodable = "inv-undecodable-root"
+	if err := f.store.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+		if _, _, err := tx.EnqueueOutbox(t.Context(), undecodable, KindProductionInvocationRequested, []byte(`{}`)); err != nil {
+			return err
+		}
+		return tx.MarkOutboxDispatched(t.Context(), undecodable)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.engine.CancelRootImplementations(t.Context()); err == nil || !strings.Contains(err.Error(), undecodable) {
+		t.Fatalf("cancel past an undecodable marker = %v, want an error naming %s", err, undecodable)
+	}
+	f.collect(t, f.run, f.attempt)
+	f.wantRerun(t, 2, f.run, daemonCancelRerunReason)
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -289,5 +290,34 @@ func TestProposalAdmissionEvidenceBackupClosure(t *testing.T) {
 	}
 	if got := closure(); got == domain.BackupHealthHealthy {
 		t.Fatal("artifact closure over a truncated proposal body is healthy")
+	}
+}
+
+func TestProposalAdmissionOffersTheFullTaskProposalSetUnlessNarrowed(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "store.db"), store.Options{})
+	engine := newProposalAdmissionEngine(t, st)
+	at := time.Date(2026, 8, 11, 12, 0, 0, 0, time.UTC)
+	full := proposalAdmissionFixture(t, "command-full")
+	seedProposalAdmissionPolicy(t, ctx, st, full)
+	admitted, err := engine.admitProposalAt(ctx, full, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []domain.Action{
+		domain.ActionStart, domain.ActionStartWithChanges, domain.ActionDecline, domain.ActionSnooze,
+	}
+	if !slices.Equal(admitted.Item.RequestedDecision, want) {
+		t.Fatalf("default offered set = %v, want %v", admitted.Item.RequestedDecision, want)
+	}
+	narrowed := proposalAdmissionFixture(t, "command-narrowed")
+	narrowed.RequestedDecision = []domain.Action{domain.ActionStart, domain.ActionDecline}
+	admitted, err = engine.admitProposalAt(ctx, narrowed, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(admitted.Item.RequestedDecision, narrowed.RequestedDecision) {
+		t.Fatalf("narrowed offered set = %v, want %v", admitted.Item.RequestedDecision, narrowed.RequestedDecision)
 	}
 }

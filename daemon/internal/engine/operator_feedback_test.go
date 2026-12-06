@@ -1932,3 +1932,56 @@ func TestOfferOperatorFeedbackRetrySkipsStoppedTask(t *testing.T) {
 		})
 	}
 }
+
+func TestPutArtifactIdempotentKeepsTheFirstRowAndRefusesADivergentDigest(t *testing.T) {
+	t.Parallel()
+	f := newSpecificationFixture(t, false, 4)
+	ctx := t.Context()
+	producer := operatorFeedbackInvocationID("replayed")
+	original := testSpecificationArtifact(t, "replayed-feedback", domain.ArtifactKindEvidence,
+		domain.Digest(contentaddr.Sum([]byte("feedback"))), domain.ProducerDaemon, producer)
+	replay := original
+	replay.Metadata.CreatedAt = original.Metadata.CreatedAt.Add(time.Hour)
+	divergent := testSpecificationArtifact(t, original.ID, domain.ArtifactKindEvidence,
+		domain.Digest(contentaddr.Sum([]byte("other feedback"))), domain.ProducerDaemon, producer)
+	put := func(artifact domain.Artifact) error {
+		return f.store.Write(ctx, func(tx *store.WriteTx) error { return putArtifactIdempotent(ctx, tx, artifact) })
+	}
+	if err := put(original); err != nil {
+		t.Fatal(err)
+	}
+	if err := put(replay); err != nil {
+		t.Fatalf("replay with a later created_at = %v, want nil", err)
+	}
+	var stored domain.Artifact
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		stored, err = tx.GetArtifact(ctx, original.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !stored.Metadata.CreatedAt.Equal(original.Metadata.CreatedAt) {
+		t.Fatalf("stored created_at = %s, want the first %s", stored.Metadata.CreatedAt, original.Metadata.CreatedAt)
+	}
+	if err := put(divergent); !errors.Is(err, store.ErrImmutableConflict) {
+		t.Fatalf("divergent digest = %v, want ErrImmutableConflict", err)
+	}
+}
+
+func TestUndeliverableNoticeKeepsTheFirstReason(t *testing.T) {
+	t.Parallel()
+	s := newOversizedFeedbackScenario(t)
+	created, err := s.engine.recordOperatorFeedbackFailure(t.Context(), s.concluded, s.command, "first reason")
+	if err != nil || !created {
+		t.Fatalf("first notice = %t, %v", created, err)
+	}
+	created, err = s.engine.recordOperatorFeedbackFailure(t.Context(), s.concluded, s.command, "second reason")
+	if err != nil || created {
+		t.Fatalf("second notice = %t, %v; want the first kept", created, err)
+	}
+	notice, err := s.f.signet.GetAttentionItem(t.Context(), operatorFeedbackUndeliverableItemID(s.command.CommandID))
+	if err != nil || notice.Item.Reason != "first reason" {
+		t.Fatalf("notice = %+v, %v; want the first reason", notice.Item, err)
+	}
+}

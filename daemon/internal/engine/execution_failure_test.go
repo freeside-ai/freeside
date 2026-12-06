@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 func TestFailedWriterCardLinksSensitiveTranscriptAndReplays(t *testing.T) {
@@ -306,5 +308,26 @@ func TestSameProductionTerminalComparesCanonicalCause(t *testing.T) {
 				t.Fatalf("sameProductionTerminal = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestFailureFactsWithoutAnExportRejectionRecordCarryNoFindings(t *testing.T) {
+	t.Parallel()
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "state.db"), store.Options{})
+	outcome := domain.ExecutionOutcome{
+		InvocationID: "inv-rejected", Status: domain.ExecutionOutcomeFailed,
+		Cause: domain.FailureCauseExportRejected,
+	}
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+		facts, err := failureFactsOf(t.Context(), tx, outcome, domain.StageNameImplementation, nil)
+		if err != nil {
+			return err
+		}
+		if facts.ExportRejection != nil {
+			return fmt.Errorf("export rejection facts = %+v, want none", facts.ExportRejection)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
