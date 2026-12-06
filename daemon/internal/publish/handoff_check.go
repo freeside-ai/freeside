@@ -10,10 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// AuditHandoffTip runs the workflow audit a publication's handoff resolves
-// its target tip from (plan §6, revision 110). The caller records the audit
-// in the transaction that seals the tip and names the recorded row on the
-// check, so the store can prove the tip came from an audit of this ref.
 func (p *Publisher) AuditHandoffTip(ctx context.Context, repo, baseRef string) (domain.WorkflowAudit, error) {
 	if p.auditor == nil {
 		return domain.WorkflowAudit{}, errors.New("handoff audit: no workflow auditor")
@@ -29,25 +25,6 @@ func (p *Publisher) AuditHandoffTip(ctx context.Context, repo, baseRef string) (
 	return audit, nil
 }
 
-// validateHandoffCheck is the handoff gate of a new execution publication.
-// It re-checks, inside the decision transaction, the sealed handoff check of
-// the candidate's own run and publication, never the candidate's copy:
-//
-//   - the copy equals the sealed row, whose head is the candidate's, whose
-//     tip is the candidate's BaseSHA, and whose evidence base is the
-//     authorization's base;
-//   - the sealed row names the workflow audit its tip came from, and that
-//     recorded audit observed the tip on the candidate's repository and
-//     BaseRef, so the tip is the store's observation of the run's own
-//     target, not a value the engine copied (#2073); a row sealed before
-//     the binding existed names none and is refused;
-//   - every readiness proof binds the head at that evidence base, or the tip
-//     counts as moved (plan §7, revision 110);
-//   - a moved tip has a recorded merge whose CheckProof proves the merge of
-//     the head into the tip under the readiness's own clean-verification
-//     resolution and the candidate's recipe.
-//
-// Any miss is ErrHandoffCheckUnsatisfied.
 func validateHandoffCheck(
 	ctx context.Context, tx *store.ReadTx, c Candidate, auth domain.CandidateAuthorization,
 ) error {

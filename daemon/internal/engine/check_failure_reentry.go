@@ -16,28 +16,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// checkFailureReentryPlan is the check_failure cycle one trigger pass
-// decided to start, derived from reads alone. successor names no failure
-// record yet: the caller reads the failed jobs' logs only once a cycle is
-// due, and StartCheckFailureReentry records it.
 type checkFailureReentryPlan struct {
 	item      domain.AttentionItem
 	binding   domain.ReadyItemPRBinding
 	successor domain.PublicationSuccessor
 }
 
-// planCheckFailureReentry decides, from reads, whether a ready item's failed
-// required check starts a cycle that reworks the head (issue #3598), and
-// returns nil when none should. The probe and the writer both run it.
-//
-// A cycle starts only when the item is the run's open, current ready item;
-// its required-check reading is a code failure on its own head; the pull
-// request's last recorded fact is open and unmerged on that head; the task
-// that wrote the item has ended; the item's latest review covers that head;
-// the head is one Freeside pushed; an earlier check_failure cycle that ended
-// on a person has had that person's item closed; and the review round limit
-// leaves room for the cycle's review and the review of its fix. Every fact
-// the authority carries is proved again by the store when it seals it.
 func planCheckFailureReentry(
 	ctx context.Context, tx *store.ReadTx, itemID domain.ItemID,
 ) (*checkFailureReentryPlan, error) {
@@ -48,7 +32,6 @@ func planCheckFailureReentry(
 	if err != nil {
 		return nil, err
 	}
-	// Most passes end here: the check did not fail on code.
 	check := item.RequiredCheck
 	if item.Type != domain.AttentionReadyForFinalReview || item.Status != domain.StatusOpen ||
 		item.Subject.Type != domain.SubjectRun || item.Subject.RunID == nil || check == nil ||
@@ -104,8 +87,6 @@ func planCheckFailureReentry(
 	if current != item.ID {
 		return nil, nil
 	}
-	// The task that wrote the item still acts for the run until it ends
-	// (planExternalReviewReentry).
 	owner, err := tx.GetOutbox(ctx, taskKey)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, err
@@ -113,8 +94,6 @@ func planCheckFailureReentry(
 	if err == nil && !owner.Dispatched() {
 		return nil, nil
 	}
-	// The store refuses a new cycle over an earlier one's open ending.
-	// Decided here, the refusal costs no write transaction on every pass.
 	if reworked {
 		open, err := tx.ListOpenAttentionItemRecordsForRun(ctx, runID)
 		if err != nil {
@@ -131,8 +110,6 @@ func planCheckFailureReentry(
 	if err != nil {
 		return nil, err
 	}
-	// The cycle reviews the published head against the base its last review
-	// used. A record from before reviews carried a base has none to reuse.
 	if latest.HeadSHA != binding.HeadSHA || latest.BaseSHA == "" {
 		return nil, nil
 	}
@@ -143,9 +120,6 @@ func planCheckFailureReentry(
 	if err == nil && failure.Round > latest.Round {
 		return nil, nil
 	}
-	// The cycle reviews the head on the next round and its fix on the round
-	// after. Without room for both, the card shows the failure and a person
-	// decides.
 	policy, err := tx.ReviewConvergencePolicy(ctx, runID)
 	if err != nil {
 		return nil, err
@@ -171,10 +145,6 @@ func planCheckFailureReentry(
 	return &checkFailureReentryPlan{item: item, binding: binding, successor: successor}, nil
 }
 
-// CheckFailureReentryDue reports whether StartCheckFailureReentry would start
-// a cycle for the item now, so a caller that runs on every pass reads the
-// failed jobs' logs and opens a write transaction only when one is due. A
-// project gate refuses here as it would there, before any log is read.
 func CheckFailureReentryDue(
 	ctx context.Context, tx *store.ReadTx, itemID domain.ItemID, gate ProjectReadinessGate,
 ) (bool, error) {
@@ -188,9 +158,6 @@ func CheckFailureReentryDue(
 	return true, nil
 }
 
-// RequiredCheckFailureBackupPayloadDigests returns the log excerpts a
-// failure record names, which the remediation's input is rebuilt from, so a
-// checkpoint that keeps the record keeps them too.
 func RequiredCheckFailureBackupPayloadDigests(entry store.QueueEntry) ([]domain.Digest, error) {
 	failure, err := domain.DecodeRequiredCheckFailure(entry.Payload)
 	if err != nil {
@@ -199,21 +166,6 @@ func RequiredCheckFailureBackupPayloadDigests(entry store.QueueEntry) ([]domain.
 	return failure.ExcerptDigests(), nil
 }
 
-// StartCheckFailureReentry starts the cycle that reworks a published head
-// whose required check failed on code (issue #3598): it records failure,
-// supersedes the ready item, seals the check_failure authority over the
-// record, and queues the cycle's task, all in the caller's transaction. It
-// reports whether a cycle started. The decision is made again from this
-// transaction's reads before its first write; any failure after that write
-// must fail the caller's transaction.
-//
-// failure is the record the caller built from the check's failed jobs, whose
-// log excerpts it already stored. It must name the item's run, pull request,
-// and head, and jobs the card names; any other record is an error.
-//
-// gate is the project readiness gate. A project that is not ready returns
-// its refusal before any write; the item stays open and the caller offers
-// the cycle again on its next pass.
 func StartCheckFailureReentry(
 	ctx context.Context, tx *store.WriteTx, itemID domain.ItemID, failure domain.RequiredCheckFailure,
 	gate ProjectReadinessGate,
@@ -267,9 +219,6 @@ func StartCheckFailureReentry(
 	return true, nil
 }
 
-// namesCardJobs reports whether the record's jobs are the first jobs the
-// card names, in its order: the record keeps at most MaxCheckFailureJobs of
-// them.
 func namesCardJobs(failure domain.RequiredCheckFailure, card []string) bool {
 	if len(failure.Jobs) == 0 || len(failure.Jobs) > len(card) {
 		return false
@@ -282,17 +231,6 @@ func namesCardJobs(failure domain.RequiredCheckFailure, card []string) bool {
 	return true
 }
 
-// remediateCheckFailure starts the remediation a check_failure cycle exists
-// for, once the cycle's review of its head came back clean and the head
-// handed off cleanly onto the target's tip (issue #3598). It leaves the
-// cycle's task pending: the remediation's export replaces that task with the
-// one that verifies, reviews, hands off, and publishes the fix. A later pass
-// that finds the remediation already committed waits for that export.
-//
-// No remediation starts, and the cycle stops on its blocked item naming the
-// check's failed jobs, when the review bound has no room for the fix's
-// review or the input would pass the delivery cap. A review record that is
-// not the cycle's clean review of its head is a daemon fault, returned.
 func (w *productionPublicationWorkflow) remediateCheckFailure(
 	ctx context.Context, task productionPublicationTask, checkoutDir string,
 ) (productionTaskOutcome, error) {
@@ -365,10 +303,6 @@ func (w *productionPublicationWorkflow) remediateCheckFailure(
 	return productionTaskOutcome{}, nil
 }
 
-// prepareCheckFailureRemediation builds the cycle's remediation: on the
-// cycle's round, answering its clean review, at the base the authority names
-// with the published head's patch against it, and carrying the failure's
-// account rebuilt from the record the authority sealed.
 func (w *productionPublicationWorkflow) prepareCheckFailureRemediation(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -409,10 +343,6 @@ func (w *productionPublicationWorkflow) prepareCheckFailureRemediation(
 	return intent, nil
 }
 
-// persistCheckFailure commits the cycle's remediation. The cycle's task
-// must be the pending row the intent was prepared from, and the review it
-// answers must still be the run's latest; the task stays pending for the
-// remediation's export to replace.
 func (intent *preparedRemediationIntent) persistCheckFailure(
 	ctx context.Context, tx *store.WriteTx, task productionPublicationTask,
 ) error {
@@ -438,9 +368,6 @@ func (intent *preparedRemediationIntent) persistCheckFailure(
 	return intent.commitFirstRound(ctx, tx)
 }
 
-// checkFailureStopReason names the failed check's jobs on the item a
-// check_failure cycle stops on, and why no fix started. Job names were
-// screened when the record was written.
 func checkFailureStopReason(record domain.RequiredCheckFailure, why string) string {
 	names := make([]string, 0, len(record.Jobs))
 	for _, job := range record.Jobs {

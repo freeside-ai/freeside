@@ -9,11 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// RecordRequiredCheckFailure stores the daemon's record of a published
-// head's failed required check under its key and returns the digest a
-// check_failure authority names (issue #3598). Replaying the same record is
-// a no-op; another record under the same key is refused, because one
-// failure of one head is recorded once.
 func (tx *WriteTx) RecordRequiredCheckFailure(
 	ctx context.Context, failure domain.RequiredCheckFailure,
 ) (domain.Digest, error) {
@@ -35,9 +30,6 @@ func (tx *WriteTx) RecordRequiredCheckFailure(
 	return digest, nil
 }
 
-// GetRequiredCheckFailure returns the run's failure record whose content
-// address is digest. The record is decoded strictly and checked against its
-// own key and run, so a row stored under another key does not answer.
 func (tx *ReadTx) GetRequiredCheckFailure(
 	ctx context.Context, run domain.RunID, digest domain.Digest,
 ) (domain.RequiredCheckFailure, error) {

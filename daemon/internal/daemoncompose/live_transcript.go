@@ -10,10 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 )
 
-// liveTranscriptReader adapts the stage driver's tailer to the transcript
-// read, so signet needs no import of the driver. It only translates: which
-// invocations are read live is signet's rule, and what is served is the
-// tailer's.
 type liveTranscriptReader struct{ driver *stage.Driver }
 
 func (r liveTranscriptReader) LiveTranscript(ctx context.Context, id domain.InvocationID, after int64) (

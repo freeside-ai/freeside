@@ -83,8 +83,6 @@ func runSetupCommand(
 	if err != nil {
 		return err
 	}
-	// Setup writes the App authority, so it refuses while an executing prod
-	// or a deputy run holds it, and holds the lock until it returns.
 	authorityLock, err := acquireAppAuthority(layout.StateDir)
 	if err != nil {
 		return err
@@ -148,9 +146,6 @@ func runSetupCommand(
 				return errors.New(
 					"existing GitHub App credentials have no matching owner authority; refusing unmarked credentials")
 			}
-			// The marker was atomically persisted with the one-time key, so
-			// setup can finish only that exact interrupted conversion into
-			// its matching authority registration.
 			if err := authority.InitializeRegistration(ctx, registration); err != nil {
 				return err
 			}
@@ -214,8 +209,6 @@ func readRegistrationCode(stdin io.Reader) (publish.Secret, error) {
 	}
 	payload, err := io.ReadAll(io.LimitReader(stdin, maxRegistrationCodeBytes+1))
 	if err != nil {
-		// Reader errors are untrusted: some implementations include recently
-		// read bytes in the error, which would turn diagnostics into a leak.
 		return "", errors.New("read registration code from standard input")
 	}
 	if len(payload) > maxRegistrationCodeBytes {

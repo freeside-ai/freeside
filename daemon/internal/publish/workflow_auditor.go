@@ -24,22 +24,14 @@ const (
 
 var errAuditFeatureUnavailable = errors.New("audit feature unavailable on repository plan")
 
-// Keep unavailable capabilities distinct from absent settings in the digest.
-// This marker contains no provider response text or inferred security facts.
 type auditUnavailableFeature struct {
 	PlanUnavailable bool `json:"plan_unavailable"`
 }
 
-// WorkflowAuditor reads the live automation authority for a repository and
-// returns a fresh trusted observation. Reads are external but non-mutating;
-// the publication decision recorder persists and gates the returned value.
 type WorkflowAuditor interface {
 	Audit(ctx context.Context, repo, baseRef string) (domain.WorkflowAudit, error)
 }
 
-// GitHubWorkflowAuditor derives a WorkflowAudit from GitHub's live workflow
-// and repository settings APIs. It uses the publisher's credential-contained
-// forge client and never retains response bodies or tokens in errors.
 type GitHubWorkflowAuditor struct {
 	forge *forge
 	now   func() time.Time
@@ -65,15 +57,6 @@ type auditedFile struct {
 	Content []byte `json:"content"`
 }
 
-// auditDynamicWorkflow is a platform-managed synthetic workflow row (path
-// prefix "dynamic/", e.g. Dependabot version updates or CodeQL default
-// setup). It has no definition fetchable as repository content at the
-// audited commit, so no authority facts can be derived from it; instead its
-// identity and state are digest-bound in the evidence, which makes its
-// appearance, disappearance, or state change a workflow_audit_digest drift
-// that fails closed until a human re-reviews the profile (plan §5.5). The
-// human profile review, not content analysis, accounts for the authority of
-// platform automation.
 type auditDynamicWorkflow struct {
 	Path  string `json:"path"`
 	State string `json:"state"`
@@ -343,9 +326,6 @@ func (a *GitHubWorkflowAuditor) workflows(ctx context.Context, repo repoRef, sha
 				}
 				states[clean] = item.State
 			case strings.HasPrefix(clean, "dynamic/"):
-				// Platform-managed synthetic row: digest-bound but never
-				// content-analyzed (see auditDynamicWorkflow). A repo path
-				// shape outside these two families stays fail-closed below.
 				if _, exists := dynamicStates[clean]; exists {
 					return nil, nil, fmt.Errorf("list workflows: duplicate path %q", clean)
 				}
@@ -414,9 +394,6 @@ func (a *GitHubWorkflowAuditor) workflows(ctx context.Context, repo repoRef, sha
 		}
 		state := states[entry.Path]
 		if state == "" {
-			// The workflow registry follows the default branch and can omit a
-			// file that exists on a non-default audited base. Treat it as active
-			// so the authority derivation fails high rather than skipping it.
 			state = "active"
 		}
 		all = append(all, auditedWorkflow{Path: entry.Path, SHA: blobSHA, State: state, Content: content})
@@ -683,8 +660,6 @@ func (a *GitHubWorkflowAuditor) rulesetPage(ctx context.Context, repo repoRef, p
 		return nil, err
 	}
 	defer drainAndClose(resp.Body)
-	// A failure after collecting summaries is incomplete evidence, even if
-	// GitHub reports a plan restriction partway through the audit.
 	if page == 1 && auditFeatureUnavailable(resp) {
 		return nil, errAuditFeatureUnavailable
 	}
@@ -698,8 +673,6 @@ func (a *GitHubWorkflowAuditor) rulesetPage(ctx context.Context, repo repoRef, p
 	return decoded, nil
 }
 
-// Only the two optional governance endpoints use this classification. All
-// effective-authority reads retain the ordinary fatal API error behavior.
 func auditFeatureUnavailable(resp *http.Response) bool {
 	if resp.StatusCode != http.StatusForbidden {
 		return false

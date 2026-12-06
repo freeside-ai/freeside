@@ -9,28 +9,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// ErrHostLossStale refuses a declare_host_lost whose item no longer
-// describes the host: it answers again on the daemon's build, is already
-// lost or gone, or holds launches the item doesn't name. The refused command changes nothing, and
-// the notice is rewritten or resolved by the daemon's next host pass.
 var ErrHostLossStale = errors.New("the host loss this item offers no longer matches the host")
 
-// applyDeclareHostLost records the operator's word that an execution host is
-// lost (plan §5.7, Host states): it sets the host's lost condition and
-// concludes the item, which keeps its binding as the record of the
-// enrollments the host had. Setting lost ends attempts nobody can ask the
-// host about, so this is a Tier A gate, and the accepting write trusts no
-// part of the stored offer. It re-checks, against the store it writes:
-//
-//   - the item carries a binding;
-//   - the host exists, carries unreachable or other_build, and doesn't carry
-//     lost. Either state means the daemon can't ask the host about its
-//     launches, and which of the two the item was raised for decides nothing;
-//   - the launches the host holds, and the enrollment of each, are exactly
-//     those the binding names, so the operator decided about every one.
-//
-// The attempts end afterward, when the driver next reads each one on a lost
-// host, so a restart between the two loses nothing.
 func (s *Service) applyDeclareHostLost(
 	ctx context.Context, tx *store.WriteTx,
 	command domain.Command, item domain.AttentionItem, status domain.ItemStatus,

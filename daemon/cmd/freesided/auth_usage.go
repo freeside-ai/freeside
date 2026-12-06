@@ -20,11 +20,6 @@ type authUsageConfig struct {
 	Enrollment domain.ClientEnrollmentID
 }
 
-// runAuthRefreshUsageCommand refreshes one pool's usage record through the
-// running daemon (plan §10, usage collection rules): it joins the collection
-// in flight or starts one, then prints the record with each window's
-// freshness. Collection runs only in the daemon, so with none running it
-// fails rather than collect on its own.
 func runAuthRefreshUsageCommand(ctx context.Context, args []string, stdout, stderr io.Writer) (err error) {
 	cfg, err := parseAuthUsageConfig("refresh-usage", args, stderr, false)
 	if err != nil {
@@ -63,10 +58,6 @@ func runAuthRefreshUsageCommand(ctx context.Context, args []string, stdout, stde
 	return fmt.Errorf("usage collection for %s ended with outcome %q", cfg.Pool, report.Outcome)
 }
 
-// runAuthSetCollectorCommand makes an enrollment on the pool its collector,
-// as a new record revision: the explicit operator action that is the only way
-// the collector changes. Through the running daemon it also starts a
-// collection under the new collector.
 func runAuthSetCollectorCommand(ctx context.Context, args []string, stdout, stderr io.Writer) (err error) {
 	cfg, err := parseAuthUsageConfig("set-collector", args, stderr, true)
 	if err != nil {
@@ -95,8 +86,6 @@ func runAuthSetCollectorCommand(ctx context.Context, args []string, stdout, stde
 	return nil
 }
 
-// runningUsageCollection is the running daemon's coordinator, nil when the
-// command opened the store itself.
 func runningUsageCollection(ctx context.Context) *usagecollect.Coordinator {
 	daemon, ok := ctx.Value(daemonStoreContextKey{}).(daemonStoreContext)
 	if !ok {

@@ -18,10 +18,6 @@ UPDATE attention_decision_surfaces
 SET epoch = ?, digest = ?, body = ?
 WHERE item_id = ?`
 
-// prepareDecisionSurface derives the identity PutAttentionItem will copy into
-// the item body. It performs the read-modify-write re-gate before any item row
-// changes, including the item-side epoch-and-digest comparison that prevents a
-// surfaces-table-only writer from choosing an epoch.
 func (tx *WriteTx) prepareDecisionSurface(
 	ctx context.Context, item domain.AttentionItem, old *domain.AttentionItem,
 ) (domain.DecisionSurface, bool, bool, error) {
@@ -54,9 +50,6 @@ func (tx *WriteTx) prepareDecisionSurface(
 	return next, false, true, nil
 }
 
-// persistDecisionSurface writes the identity prepared before the item body was
-// encoded. Creation runs after the item insert because of the foreign key;
-// advancement updates the existing row in the same transaction.
 func (tx *WriteTx) persistDecisionSurface(
 	ctx context.Context, surface domain.DecisionSurface, created, changed bool,
 ) error {
@@ -77,11 +70,6 @@ func (tx *WriteTx) persistDecisionSurface(
 	return err
 }
 
-// gateDecisionSurface is the reconstruction re-gate: the persisted record is
-// authority, so an item whose record is missing, fails its own digest
-// recomputation, or disagrees with the item's structural fields or presented
-// set fails closed as row-inconsistent (plan §4). It runs on every gated read
-// so restart and raw-row tampering reject alike.
 func (tx *ReadTx) gateDecisionSurface(ctx context.Context, item domain.AttentionItem) error {
 	surface, err := tx.DecisionSurface(ctx, item.ID)
 	if errors.Is(err, ErrNotFound) {
@@ -98,18 +86,6 @@ func (tx *ReadTx) gateDecisionSurface(ctx context.Context, item domain.Attention
 	return nil
 }
 
-// DecisionSurface returns the item's current decision-surface identity. The
-// decoded body re-validates (its digest must recompute) and must agree with
-// the row's key columns; a divergent row is refused. The recommendation
-// source-record checks (#917) and producers pre-committing to a prospective
-// epoch read the current record here.
-//
-// The row is authenticated against itself only, never against the item it is
-// stored for: that comparison is gateDecisionSurface's, and this accessor is
-// not a reconstruction. A caller authenticating a source record against the
-// current surface must therefore hold an item obtained through a gated read
-// (GetAttentionItem or GetAttentionItemRecord), or it authenticates against a
-// record no gate has tied to an item.
 func (tx *ReadTx) DecisionSurface(ctx context.Context, itemID domain.ItemID) (domain.DecisionSurface, error) {
 	var (
 		epoch  int

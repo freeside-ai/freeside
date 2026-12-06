@@ -13,20 +13,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// authMigrateTreeReport is the command's result. Patch is where the patch
-// went, and Changed is false when the revision was already in the current
-// layout, so the patch is empty and there is nothing to commit.
 type authMigrateTreeReport struct {
 	Patch          string        `json:"patch"`
 	Changed        bool          `json:"changed"`
 	LineupRevision domain.Digest `json:"lineup_revision"`
 }
 
-// runAuthMigrateTreeCommand prints the patch that moves a committed tree in
-// the layout before #2599 (agent and offer documents) to the current one
-// (agenttree.Migrate). Like adoption, it changes no tree: a human reviews and
-// commits the patch, then hands the daemon the new commit. It reads only the
-// checkout's object store, so it runs beside a running daemon.
 func runAuthMigrateTreeCommand(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("freesided auth migrate-tree", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -70,8 +62,6 @@ func runAuthMigrateTreeCommand(ctx context.Context, args []string, stdout, stder
 		return err
 	}
 
-	// The patch owns stdout when it goes there, so it pipes into git apply;
-	// the report then goes to stderr.
 	reportOut := stdout
 	if *patchPath == "-" {
 		reportOut = stderr

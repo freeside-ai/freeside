@@ -8,16 +8,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// pullRequestChecks reports whether the audited repository has CI that would
-// check a pull request: an active workflow a pull request or a push to its
-// branch starts, or a check that branch protection or a ruleset requires. It
-// decides only whether the Verification section says no independent check ran
-// (#3628); it grants nothing.
-//
-// It is a pure function of the evidence WorkflowAuditDigest addresses, so
-// every audit with one digest carries one answer. A platform-managed
-// (dynamic/) workflow never reaches it, and protection the plan doesn't offer
-// requires nothing, so the workflows decide there.
 func pullRequestChecks(sources []workflowSource, branchProtection, rulesets any) (bool, error) {
 	if protectionRequiresCheck(branchProtection) || rulesetRequiresCheck(rulesets) {
 		return true, nil
@@ -42,12 +32,6 @@ func pullRequestChecks(sources []workflowSource, branchProtection, rulesets any)
 	return false, nil
 }
 
-// pushReachesBranches reports whether a workflow's push trigger can start on
-// a pull request's branch. A branches list of plain names names long-lived
-// branches, so only a list with a pattern counts, whatever it matches: the
-// answer is read once for the repository, and a project with CI must not be
-// told it has none. A tag filter alone means no branch starts it. Excluding
-// some branches, paths, or nothing leaves the pull request's branch in.
 func pushReachesBranches(on yaml.Node) bool {
 	if on.Kind != yaml.MappingNode {
 		return true
@@ -75,8 +59,6 @@ func pushReachesBranches(on yaml.Node) bool {
 	return true
 }
 
-// branchPattern reports whether an entry of a branches list includes branches
-// by a pattern: it isn't an exclusion and holds one of GitHub's wildcards.
 func branchPattern(entry *yaml.Node) bool {
 	name := resolveAlias(entry).Value
 	return !strings.HasPrefix(name, "!") && strings.ContainsAny(name, "*?+[")
@@ -89,8 +71,6 @@ func resolveAlias(n *yaml.Node) *yaml.Node {
 	return n
 }
 
-// protectionRequiresCheck reads GitHub's branch protection, whose required
-// status checks list their names under contexts and, newer, checks.
 func protectionRequiresCheck(protection any) bool {
 	row, _ := protection.(map[string]any)
 	required, _ := row["required_status_checks"].(map[string]any)
@@ -99,8 +79,6 @@ func protectionRequiresCheck(protection any) bool {
 	return len(contexts) > 0 || len(checks) > 0
 }
 
-// rulesetRequiresCheck reports whether any ruleset being enforced requires a
-// status check or a workflow run.
 func rulesetRequiresCheck(rulesets any) bool {
 	rows, _ := rulesets.([]any)
 	for _, row := range rows {

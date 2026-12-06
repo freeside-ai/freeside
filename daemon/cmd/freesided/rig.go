@@ -49,19 +49,10 @@ type rigHost interface {
 	ReapLineupProbeNetworks(ctx context.Context, executable string, networks []string) error
 }
 
-// ReapLineupProbeNetworks deletes the recorded lineup probe networks that a
-// killed probe left, each only once its labels bind it to its recorded name
-// (ward.RecoverLineupProbeNetworks). No journal owns them, so without this
-// they would hold the rig until a person deleted them (#3447).
 func (productionRigHost) ReapLineupProbeNetworks(ctx context.Context, executable string, networks []string) error {
 	return ward.RecoverLineupProbeNetworks(ctx, ward.NewCLIRuntime(executable), networks)
 }
 
-// RecoverReviewResources tears down the recorded review volumes and networks
-// through their journal. It reads the journal only at this build's schema:
-// with migrate it first migrates an older database forward, as the daemon's
-// next start on that root would; without it an older database is refused
-// with the ways out. Neither mode creates a missing database.
 func (productionRigHost) RecoverReviewResources(
 	ctx context.Context, executable string, manifest daemonlock.RigManifest, migrate bool,
 ) (retErr error) {
@@ -88,9 +79,6 @@ func (productionRigHost) RecoverReviewResources(
 		})
 }
 
-// olderSchemaRecovery names the two ways past a review journal an older
-// build left: migrate it forward, which that build can then no longer open,
-// or recover with a build at its schema, identified by its newest migration.
 func olderSchemaRecovery(mismatch *store.SchemaMismatchError) string {
 	newest := "none"
 	if names, err := fs.Glob(migrations.FS, fmt.Sprintf("%04d_*.sql", mismatch.Database)); err == nil && len(names) == 1 {
@@ -155,9 +143,6 @@ func (h productionRigHost) ProbeDaemon(
 		Version        string    `json:"version"`
 		StartedAt      time.Time `json:"started_at"`
 	}
-	// /health tolerates added fields (api/README.md, Response Tolerance), and
-	// the daemon answering may be another build, so a field this build
-	// doesn't name never hides the occupant's version.
 	if err := strictjson.DecodeReaderAllowingUnknownFields(
 		response.Body, &health, strictjson.RejectInvalidUTF8, strictjson.Limit(16<<10),
 	); err != nil || health.Status != "ok" || health.Version == "" || health.StartedAt.IsZero() {
@@ -167,13 +152,6 @@ func (h productionRigHost) ProbeDaemon(
 		health.Version, health.StartedAt.UTC().Format(time.RFC3339)), true, nil
 }
 
-// probeListenAddressByBinding answers the occupancy question locally when a
-// dial got no answer at all. A host firewall can drop a machine's traffic to
-// its own non-loopback address instead of refusing it: Mullvad does this to
-// the Tailscale range, so a dial to the daemon's own Tailscale listen address
-// times out whether or not anything listens there. Binding sends no packets,
-// so no filter can hide the result, and the daemon binds this exact address,
-// so a live one always surfaces as EADDRINUSE.
 func probeListenAddressByBinding(ctx context.Context, address string) (string, bool, error) {
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", address)
 	if err != nil {
@@ -188,26 +166,11 @@ func probeListenAddressByBinding(ctx context.Context, address string) (string, b
 	return "", false, nil
 }
 
-// prodExecutionProbeTimeout bounds the control-socket read of a loaded prod,
-// so a socket that accepts but never answers fails the check instead of
-// stalling the run's start.
 const prodExecutionProbeTimeout = 5 * time.Second
 
-// errProdExecutionUnanswered marks a probe that ran out its own
-// prodExecutionProbeTimeout, so prelaunch can tell an overloaded machine from
-// a refused or malformed read (#3337). It is the probe context's cause, which
-// net/http returns in place of ctx.Err(), so it wraps
-// context.DeadlineExceeded to keep a timed-out read in that class.
 var errProdExecutionUnanswered = fmt.Errorf("prod did not answer the execution read within %s: %w",
 	prodExecutionProbeTimeout, context.DeadlineExceeded)
 
-// ProdExecution reads what the prod daemon serving dbPath may run, through
-// the control socket it advertises beside that database. No advertisement
-// means no prod daemon runs: a daemon publishes it once it serves and removes
-// it when it stops. An advertisement whose socket does not answer, or a
-// daemon that does not serve the read, is an error and never "not running",
-// because a live prod with a driver behind an unanswering socket must not
-// pass (#2080).
 func (productionRigHost) ProdExecution(ctx context.Context, dbPath string) (executionMode, bool, error) {
 	canonical, err := canonicalDatabasePath(dbPath)
 	if err != nil {
@@ -234,11 +197,6 @@ func (productionRigHost) ProdExecution(ctx context.Context, dbPath string) (exec
 	return report.Execution, true, nil
 }
 
-// prodExecutionReadError wraps a failed execution read. When probeCtx ended
-// on its own budget it makes sure the chain holds errProdExecutionUnanswered,
-// which net/http already reports but need not; a caller's own deadline or
-// cancellation keeps today's error. The read's error stays in the chain
-// either way.
 func prodExecutionReadError(probeCtx context.Context, canonical string, err error) error {
 	if errors.Is(context.Cause(probeCtx), errProdExecutionUnanswered) && !errors.Is(err, errProdExecutionUnanswered) {
 		err = fmt.Errorf("%w: %w", errProdExecutionUnanswered, err)
@@ -515,11 +473,6 @@ func runRigHoldWithLeaseRoot(
 	return nil
 }
 
-// proveRigIdle checks that nothing else uses a newly acquired lease's
-// resources: the database is unlocked and the listener and its loopback twin
-// are free. rig hold and deputy share it. A loaded prod is not a conflict: it
-// serves its own database and listener, and the deputy's composition preflight
-// proves it runs without a driver (#2080).
 func proveRigIdle(ctx context.Context, host rigHost, resources daemonlock.RigResources) error {
 	databaseLock, err := daemonlock.Acquire(resources.DatabasePath)
 	if errors.Is(err, daemonlock.ErrAlreadyRunning) {
@@ -537,9 +490,6 @@ func proveRigIdle(ctx context.Context, host rigHost, resources daemonlock.RigRes
 	} else if live {
 		return fmt.Errorf("listen address %q is already occupied by %s", canonicalListen, description)
 	}
-	// A Tailscale-bound daemon also serves the loopback twin (#1449), so a
-	// process squatting that loopback port would collide at startup: refuse the
-	// lease now, naming the loopback address.
 	if twin, ok, err := daemonshell.LoopbackTwinListenAddress(canonicalListen); err != nil {
 		return err
 	} else if ok {
@@ -610,8 +560,6 @@ func runRigResource(args []string, stdout, stderr io.Writer) error {
 	if flags.NArg() != 0 || *tokenFile == "" || *name == "" {
 		return fmt.Errorf("%w: -token-file and -name are required", errRigUsage)
 	}
-	// The acquisition manifest supplies only the canonical lookup root. The
-	// live manifest authenticated by the secret is the resource authority.
 	body, err := os.ReadFile(*tokenFile) // #nosec G304 -- operator-supplied private acquisition file.
 	if err != nil {
 		return fmt.Errorf("read rig token file: %w", err)
@@ -714,22 +662,14 @@ func cleanupRigContainers(
 	return host.DeleteContainers(ctx, containerBin, names)
 }
 
-// rigResidue is the recorded resources a rig absence proof found present.
 type rigResidue struct{ containers, volumes, networks []string }
 
-// clearWithRigRecover is the refusal advice where rig recover clears what
-// remains: it reaps recorded containers and lineup probe networks and hands
-// the rest to their review journal. when says when the lease is recoverable.
 func clearWithRigRecover(when, stateRoot string) func(rigResidue) string {
 	return func(rigResidue) string {
 		return when + "clear them with `freesided rig recover -state-root " + stateRoot + " -confirm`"
 	}
 }
 
-// clearByHand is rig recover's own refusal advice: recovery already ran and
-// could not clear what is left, which may belong to someone else, so it names
-// the runtime command that deletes each remaining name, as ward.CLIRuntime
-// spells it, for a person who has checked first.
 func clearByHand(containerBin string) func(rigResidue) string {
 	return func(residue rigResidue) string {
 		var commands []string
@@ -747,8 +687,6 @@ func clearByHand(containerBin string) func(rigResidue) string {
 	}
 }
 
-// requireRigResourcesAbsent proves every recorded resource gone. A refusal
-// names what remains and ends with clear's advice for the caller's path.
 func requireRigResourcesAbsent(
 	ctx context.Context, host rigHost, containerBin string, resources daemonlock.RigResources,
 	clear func(rigResidue) string,
@@ -798,13 +736,6 @@ func runRigRecover(
 	return recoverStaleRig(ctx, stdout, host, *stateRoot, *containerBin, *confirm, *migrate)
 }
 
-// recoverStaleRig is rig recover after its flags. Without confirm it prints
-// what it would clean up and refuses; deputy confirms for the lease its own
-// root recorded, because that lease is the one its previous start left.
-// Confirmed, it deletes the recorded containers, reaps the recorded lineup
-// probe networks, and hands any other remaining volume or network to its
-// review journal. Migrate reaches only the review journal
-// (rigHost.RecoverReviewResources).
 func recoverStaleRig(
 	ctx context.Context, stdout io.Writer, host rigHost,
 	stateRoot, containerBin string, confirm, migrate bool,
@@ -875,13 +806,9 @@ func recoverStaleRig(
 		if active {
 			return errors.New("runtime CLI process is still active; wait before recovering review journals")
 		}
-		// A refused reap leaves its networks for the absence proof below to
-		// name, and holds back no review's own recovery.
 		if err := host.ReapLineupProbeNetworks(ctx, containerBin, networks); err != nil {
 			reapErr = fmt.Errorf("reap recorded lineup probe networks: %w", err)
 		}
-		// Only a journal-owned name opens the journal, so probe networks
-		// alone never need this build's schema.
 		volumes, networks, err = host.PresentPersistentResources(ctx, containerBin,
 			manifest.Resources.Volumes, manifest.Resources.Networks)
 		if err != nil {

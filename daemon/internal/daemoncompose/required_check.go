@@ -12,22 +12,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// requiredCheckObserver reads a head's required check against its base
-// branch's rules (publish.Reconciler.ReconcileRequiredCheck).
 type requiredCheckObserver func(ctx context.Context, repo, baseRef, head string) (publish.RequiredCheckObservation, error)
 
-// convergeRequiredCheck writes the pass's required-check reading onto the
-// open ready item, at its next version, when the reading differs from the
-// one the card shows (#3598). Every write advances the client-visible
-// revision and stales a command prepared against the old version, so an
-// unchanged reading writes nothing. The transaction re-reads the item and
-// writes only while it is still open on the head the pass read.
-//
-// An infrastructure failure under MaxRequiredCheckReruns also enqueues one
-// rerun intent per failed run attempt, in the same transaction that raises
-// the card's rerun count, unless the pull request carries the hand-back
-// label (the lander owns it then) or an intent for one of those attempts
-// already exists (it was rerun, or the rerun is pending).
 func (r *ActiveResourceReconciler) convergeRequiredCheck(
 	ctx context.Context, itemID domain.ItemID, binding domain.ReadyItemPRBinding,
 	check publish.RequiredCheckObservation, handBack bool, observedAt time.Time,
@@ -68,9 +54,6 @@ func rerunAllowed(reading domain.RequiredCheck) bool {
 		reading.Reruns < domain.MaxRequiredCheckReruns
 }
 
-// enqueueCheckReruns enqueues a rerun intent for each failed run attempt and
-// reports whether it did. An existing intent for any of them means this
-// failure was already handled, so it enqueues none.
 func enqueueCheckReruns(
 	ctx context.Context, tx *store.WriteTx, itemID domain.ItemID, binding domain.ReadyItemPRBinding,
 	runs []publish.CheckRun,
@@ -102,9 +85,6 @@ func enqueueCheckReruns(
 	return len(intents) > 0, nil
 }
 
-// requiredCheckReading is the card's reading of an observation on head. The
-// rerun count carries over from the stored reading, which is always on the
-// same head: a moved head invalidates the item before it is read.
 func requiredCheckReading(
 	check publish.RequiredCheckObservation, head string, stored *domain.RequiredCheck, observedAt time.Time,
 ) domain.RequiredCheck {
@@ -120,8 +100,6 @@ func requiredCheckReading(
 	return reading
 }
 
-// sameRequiredCheckReading compares what the card shows, ignoring when it
-// was read.
 func sameRequiredCheckReading(stored *domain.RequiredCheck, next domain.RequiredCheck) bool {
 	if stored == nil {
 		return false

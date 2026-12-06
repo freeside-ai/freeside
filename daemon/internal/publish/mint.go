@@ -15,9 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Permissions is the GitHub App repository-permission set a mint requests and
-// a grant reports. It is closed rather than map-shaped so tokens cannot carry
-// authority the live audit and publication paths do not declare.
 type Permissions struct {
 	Actions        string `json:"actions,omitempty"`
 	Administration string `json:"administration,omitempty"`
@@ -29,12 +26,6 @@ type Permissions struct {
 	Workflows      string `json:"workflows,omitempty"`
 }
 
-// PublishPermissions is the minimum combined publish-and-live-audit set:
-// contents:write and pull_requests:write perform publication; actions:read,
-// administration:read, environments:read, contents access, and metadata:read
-// inspect workflows, repository automation policy, environment secret names,
-// local automation files, branch protection, and rulesets (#80, #182). The
-// mint audit records both requested and granted values losslessly.
 var PublishPermissions = Permissions{
 	Actions:        "read",
 	Administration: "read",
@@ -44,10 +35,6 @@ var PublishPermissions = Permissions{
 	Metadata:       "read",
 }
 
-// PublishWorkflowPermissions is PublishPermissions plus workflows:write, the
-// publication set under a trust profile whose candidate_automation_changes is
-// advisory (plan §5.5): GitHub refuses a push that changes a workflow file
-// without it. A block profile never requests it (publicationPermissions).
 var PublishWorkflowPermissions = func() Permissions {
 	permissions := PublishPermissions
 	permissions.Workflows = "write"
@@ -60,13 +47,6 @@ var publishWorkflowPermissionScopes = func() map[string]string {
 	return scopes
 }()
 
-// publicationPermissions picks the publication mint's permission set from
-// the stance of the current, re-validated trust profile resolveTrusted read:
-// workflows:write only under the advisory opt-in, so a block profile's token
-// cannot push a workflow edit even if one reached publication. The stance is
-// never taken from the candidate. The switch omits default so a new stance
-// must choose its set; the trailing return keeps the narrower set for the
-// invalid zero value.
 func publicationPermissions(stance domain.AutomationChangePolicy) (Permissions, map[string]string) {
 	switch stance {
 	case domain.AutomationChangesAdvisory:
@@ -77,8 +57,6 @@ func publicationPermissions(stance domain.AutomationChangePolicy) (Permissions, 
 	return PublishPermissions, publishPermissionScopes
 }
 
-// FollowUpFilingPermissions grants only issue filing on one repository.
-// Publication uses its own permission set even when this grant is unavailable.
 var FollowUpFilingPermissions = Permissions{Issues: "write", Metadata: "read"}
 
 var followUpFilingPermissionScopes = map[string]string{
@@ -86,12 +64,6 @@ var followUpFilingPermissionScopes = map[string]string{
 	"metadata": FollowUpFilingPermissions.Metadata,
 }
 
-// IssueReadPermissions grants only reading one repository's issues and pull
-// requests, so the specification research fetch can read a private source
-// issue (#748) or an earlier pull request (#2311) without holding a
-// credential that can write anything. The registration already declares
-// pull_requests:write for publication, so this mint narrows an existing
-// grant and needs no App change.
 var IssueReadPermissions = Permissions{Issues: "read", PullRequests: "read", Metadata: "read"}
 
 var issueReadPermissionScopes = map[string]string{
@@ -100,11 +72,6 @@ var issueReadPermissionScopes = map[string]string{
 	"metadata":      IssueReadPermissions.Metadata,
 }
 
-// IssueInspectionPermissions grants only reading one repository's issues, for
-// prelaunch's read of the run's target issue. It is separate from
-// IssueReadPermissions because the research grant widened to pull requests
-// for #2311, and prelaunch reads only the target issue, so it keeps the
-// narrower grant (owner decision, #2269).
 var IssueInspectionPermissions = Permissions{Issues: "read", Metadata: "read"}
 
 var issueInspectionPermissionScopes = map[string]string{
@@ -112,12 +79,6 @@ var issueInspectionPermissionScopes = map[string]string{
 	"metadata": IssueInspectionPermissions.Metadata,
 }
 
-// HandBackLabelPermissions grants only what removing the hand-back label
-// from a pull request needs (issue #3160): GitHub's label endpoints accept
-// pull_requests:write for a pull request, so the mint holds no issues grant
-// and no contents grant. The registration already declares
-// pull_requests:write for publication, so this mint narrows an existing
-// grant and needs no App change.
 var HandBackLabelPermissions = Permissions{PullRequests: "write", Metadata: "read"}
 
 var handBackLabelPermissionScopes = map[string]string{
@@ -125,10 +86,6 @@ var handBackLabelPermissionScopes = map[string]string{
 	"metadata":      HandBackLabelPermissions.Metadata,
 }
 
-// CheckRerunPermissions grants only rerunning a workflow run's failed jobs
-// (#3598): GitHub's rerun endpoints need actions:write, and the rerunner's
-// read of the run before it sends needs nothing more. Publication keeps
-// actions:read.
 var CheckRerunPermissions = Permissions{Actions: "write", Metadata: "read"}
 
 var checkRerunPermissionScopes = map[string]string{
@@ -136,10 +93,6 @@ var checkRerunPermissionScopes = map[string]string{
 	"metadata": CheckRerunPermissions.Metadata,
 }
 
-// RegistrationPermissions declares all capabilities the App may need; each
-// token source narrows its mint to the effect it performs. workflows:write
-// serves only publication under an advisory profile (PublishWorkflowPermissions),
-// and actions:write only the check rerun (CheckRerunPermissions).
 var RegistrationPermissions = func() Permissions {
 	permissions := PublishWorkflowPermissions
 	permissions.Issues = "write"
@@ -154,9 +107,6 @@ var registrationPermissionScopes = func() map[string]string {
 	return scopes
 }()
 
-// WorkflowAuditPermissions is the read-only subset used before onboarding has
-// activated repository trust. The App registration can publish, but the
-// bootstrap token cannot: it exists only to observe the review payload.
 var WorkflowAuditPermissions = Permissions{
 	Actions:        "read",
 	Administration: "read",
@@ -165,10 +115,6 @@ var WorkflowAuditPermissions = Permissions{
 	Metadata:       "read",
 }
 
-// publishPermissionScopes is the lossless form the mint validates
-// grants against: the response's permission object decodes into a map,
-// so a grant carrying an unknown key (broader authority) cannot be
-// silently dropped by a fixed struct before the comparison.
 var publishPermissionScopes = map[string]string{
 	"actions":        PublishPermissions.Actions,
 	"administration": PublishPermissions.Administration,
@@ -178,9 +124,6 @@ var publishPermissionScopes = map[string]string{
 	"metadata":       PublishPermissions.Metadata,
 }
 
-// InstallationToken is a short-lived, per-repository credential minted
-// from the App JWT. Token is a Secret; Permissions is what GitHub
-// actually granted.
 type InstallationToken struct {
 	Token          Secret
 	ExpiresAt      time.Time
@@ -191,9 +134,6 @@ type InstallationToken struct {
 	Permissions    Permissions
 }
 
-// Minter mints installation tokens against the GitHub API. The HTTP
-// client, API base URL, audit recorder, and clock are all injected;
-// the keystore is the only credential source.
 type Minter struct {
 	keystore *Keystore
 	resolver *InstallationResolver
@@ -204,13 +144,7 @@ type Minter struct {
 	now      func() time.Time
 }
 
-// NewMinter wires a Minter. baseURL is the GitHub API root (real:
-// https://api.github.com; tests: an httptest server). The injected
-// client is wrapped to never follow redirects (see noRedirect), so a
-// caller-supplied CheckRedirect cannot carry the App JWT anywhere.
 func NewMinter(ks *Keystore, client *http.Client, baseURL string, rec Recorder, trust TrustSource, now func() time.Time) *Minter {
-	// Normalize once: the mint path (m.baseURL+"/…") concatenates a leading-slash
-	// path, so a raw trailing slash would double the separator.
 	baseURL = strings.TrimRight(baseURL, "/")
 	return &Minter{
 		keystore: ks,
@@ -223,8 +157,6 @@ func NewMinter(ks *Keystore, client *http.Client, baseURL string, rec Recorder, 
 	}
 }
 
-// NewMinterWithJanitor wires minting to the always-on janitor required by
-// every registration. NewMinter is the explicit fail-closed path.
 func NewMinterWithJanitor(
 	ks *Keystore,
 	client *http.Client,
@@ -246,12 +178,6 @@ func NewMinterWithJanitor(
 	}
 }
 
-// noRedirect copies a client and disables redirect-following: the
-// GitHub API endpoints this package calls never legitimately redirect,
-// and following one would re-send a request whose URL, Referer, or
-// same-host Authorization header can carry credential material to the
-// target (a misconfigured base URL or interposed proxy). A 3xx
-// surfaces as its status through the ordinary redacted APIError path.
 func noRedirect(c *http.Client) *http.Client {
 	if c == nil {
 		return nil
@@ -261,18 +187,11 @@ func noRedirect(c *http.Client) *http.Client {
 	return &nc
 }
 
-// mintRequest is the API request body; field order is pinned by the
-// request golden test, which is the durable statement of the minimum
-// scope set.
 type mintRequest struct {
 	RepositoryIDs []int64     `json:"repository_ids"`
 	Permissions   Permissions `json:"permissions"`
 }
 
-// mintResponse decodes the 201 body: the token lands directly in a
-// Secret, never in a plain string, and the grant's scope fields decode
-// losslessly (a permission map plus the repository selection) so the
-// validation below sees exactly what GitHub granted, not a projection.
 type mintResponse struct {
 	Token               Secret            `json:"token"`
 	ExpiresAt           Secret            `json:"expires_at"`
@@ -284,11 +203,6 @@ type mintResponse struct {
 	} `json:"repositories"`
 }
 
-// MintInstallationToken resolves repo's owner to a known registration and
-// installation, re-gates repo against the existing trusted-repository source,
-// mints a token with the minimum publish permission set for the current
-// profile's stance (publicationPermissions), and records the mint before
-// returning it. No caller-supplied installation ID can bypass either gate.
 func (m *Minter) MintInstallationToken(ctx context.Context, repo string) (InstallationToken, error) {
 	binding, parsed, repositoryID, stance, err := m.resolveTrusted(ctx, repo)
 	if err != nil {
@@ -298,10 +212,6 @@ func (m *Minter) MintInstallationToken(ctx context.Context, repo string) (Instal
 	return m.mintResolved(ctx, binding, parsed, repositoryID, permissions, scopes)
 }
 
-// resolveTrusted resolves repo to its trusted installation binding and
-// returns the current, re-validated trust profile's repository ID and
-// automation-change stance, which the publication mint uses to pick its
-// permission set.
 func (m *Minter) resolveTrusted(
 	ctx context.Context, repo string,
 ) (InstallationBinding, repoRef, int64, domain.AutomationChangePolicy, error) {
@@ -396,13 +306,6 @@ func (m *Minter) mintResolved(
 	if err := decodeResponse(resp.Body, &minted); err != nil {
 		return InstallationToken{}, fmt.Errorf("mint: decode response: %w", err)
 	}
-	// Fail closed on any grant that differs from the request, in either
-	// direction: a narrower grant (an installation whose App
-	// permissions were narrowed) would fail the publish path halfway,
-	// and a broader one — an extra permission key, an all-repositories
-	// selection, or a different repository set — would circulate more
-	// authority than the audit row records. Scope names are not secret,
-	// so the errors may carry them.
 	if !maps.Equal(minted.Permissions, permissionScopes) {
 		return InstallationToken{}, fmt.Errorf("mint: granted permissions differ from the request: %w", ErrGrantMismatch)
 	}
@@ -410,31 +313,15 @@ func (m *Minter) mintResolved(
 		minted.Repositories[0].ID != repositoryID || minted.Repositories[0].Name != repo.name {
 		return InstallationToken{}, fmt.Errorf("mint: granted repository scope differs from the request: %w", ErrGrantMismatch)
 	}
-	// Returned-object trust boundary: a syntactically valid 201 that
-	// omits the token, or names an expiry the request could not have
-	// produced, must not advance the durable audit barrier or circulate
-	// as a credential.
 	if minted.Token.Reveal() == "" {
 		return InstallationToken{}, errors.New("mint: response carries no token")
 	}
-	// The expiry is part of the returned grant, not a hint: missing,
-	// garbled, lapsed, or longer than GitHub's declared lifetime allows
-	// is discarded here, before the token is audited, cached, returned,
-	// or handed to git. checkInstallationTokenExpiry renders no response
-	// content, since a proxy can place credential material in any string
-	// field. It runs after the scope comparisons so a grant that is both
-	// over-broad and over-long still surfaces as ErrGrantMismatch, which
-	// is what callers classify on. The clock is read once, so the audit
-	// row below is stamped at the instant the expiry was judged against.
 	mintedAt := m.now()
 	expiresAt, err := checkInstallationTokenExpiry(minted.ExpiresAt, mintedAt)
 	if err != nil {
 		return InstallationToken{}, fmt.Errorf("mint: %w", err)
 	}
 
-	// The validation above proved the grant identical to the request,
-	// so the typed record and token carry the requested permissions as both
-	// requested and granted; any other grant never reaches this point.
 	if err := m.recorder.RecordMint(MintRecord{
 		MintedAt:       mintedAt.UTC(),
 		RegistrationID: binding.RegistrationID,
@@ -459,9 +346,6 @@ func (m *Minter) mintResolved(
 	}, nil
 }
 
-// drainAndClose discards at most a small remainder so the connection
-// can be reused, then closes. Response bodies are never retained or
-// surfaced: an error body can echo credential material.
 func drainAndClose(body io.ReadCloser) {
 	_, _ = io.Copy(io.Discard, io.LimitReader(body, 4096))
 	_ = body.Close()

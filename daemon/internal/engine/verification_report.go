@@ -9,9 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// loadVerificationReport reads the immutable verifier bytes, never a reconstructed
-// copy of the execution result. A read failure can retry; contradictory evidence
-// is a durable state failure even if wrapped by the production retry classifier.
 func loadVerificationReport(artifacts ArtifactStore, records []domain.Artifact, invocation domain.InvocationID) ([]byte, error) {
 	var report *domain.Artifact
 	for i := range records {

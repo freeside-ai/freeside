@@ -10,29 +10,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// reentryRebaseSubject is what a head_changed cycle may prove a rebase
-// against: the reviewed pair and the work unit the proof belongs to.
 type reentryRebaseSubject struct {
 	unit         domain.WorkUnitPRBinding
 	reviewedBase string
 	reviewedHead string
 }
 
-// proveReentryRebase is the first step of a head_changed cycle (issue #2129).
-// A lander that requires up-to-date branches rebases the reviewed head and
-// force-pushes before it merges, so the head this cycle was started for is
-// often the reviewed candidate on the reviewed base, which needs no new
-// review. When the transport proves that, the cycle records the proof and
-// ends quietly: no review, no ready item, no hold. Completion then accepts a
-// merge of the proven head through the store's effective binding, and
-// readiness stays bound to the reviewed head.
-//
-// done is false when the cycle continues to review the head as before: the
-// head_changed reason does not apply, the run declares no work unit, the
-// reviewed pair is not the latest clean review's, the transport has no proof
-// seam or could not fetch either head, or the proof was refused. A refusal is
-// recorded so a merge of that head forecloses instead of waiting on a proof;
-// a failed fetch records nothing, because it is not a verdict.
 func (w *productionPublicationWorkflow) proveReentryRebase(
 	ctx context.Context, task productionPublicationTask, checkout PublicationCheckout,
 	predecessor domain.ReadyItemPRBinding,
@@ -56,9 +39,6 @@ func (w *productionPublicationWorkflow) proveReentryRebase(
 	})
 	switch {
 	case readErr == nil:
-		// A pass that recorded the verdict and lost its process before
-		// retiring the task finishes from the record, never from a second
-		// proof that could disagree with it.
 		if recorded.ReviewedHeadSHA != subject.reviewedHead || recorded.ReviewedBaseSHA != subject.reviewedBase {
 			return false, nil
 		}
@@ -95,12 +75,6 @@ func (w *productionPublicationWorkflow) proveReentryRebase(
 	return true, w.endReentryCycleQuietly(ctx, task, reentryRebaseProvenReason(task, subject), record)
 }
 
-// reentryRebaseSubject loads the reviewed pair a proof compares against and
-// the unit it is recorded for. found is false when the run declares no work
-// unit or the reviewed pair is not one the store's effective binding would
-// honor a proof for: the latest review must be clean and cover exactly the
-// predecessor's published head on this cycle's base, on the unit's pull
-// request. predecessor is the cycle's, which its loader already proved.
 func (w *productionPublicationWorkflow) reentryRebaseSubject(
 	ctx context.Context, task productionPublicationTask, predecessor domain.ReadyItemPRBinding,
 ) (subject reentryRebaseSubject, found bool, err error) {
@@ -131,9 +105,6 @@ func (w *productionPublicationWorkflow) reentryRebaseSubject(
 	return subject, found, err
 }
 
-// unprovable reports a transport failure that leaves the head unproven
-// rather than failing the pass: the cycle then reviews the head as before,
-// and that path fetches and classifies the same remote itself.
 func unprovable(err error) bool {
 	return errors.Is(err, publish.ErrGitTransport) || errors.Is(err, publish.ErrReviewedHeadUnavailable) ||
 		errors.Is(err, publish.ErrRemoteMissingHead) || errors.Is(err, publish.ErrRemoteMissingBase)
@@ -145,11 +116,6 @@ func reentryRebaseProvenReason(task productionPublicationTask, subject reentryRe
 		task.HeadSHA, subject.reviewedHead, subject.reviewedBase)
 }
 
-// reentryPullMerged reports whether the latest observation of the cycle's
-// pull request saw it merged. A merged pull request has nothing left for a
-// re-entry to make ready, so the cycle ends instead of raising a hold the
-// merge already answered; completion and foreclosure belong to the
-// reconciler.
 func (w *productionPublicationWorkflow) reentryPullMerged(
 	ctx context.Context, task productionPublicationTask,
 ) (bool, error) {
@@ -174,11 +140,6 @@ func (w *productionPublicationWorkflow) reentryPullMerged(
 
 const reentryPullMergedReason = "Superseded because the pull request merged while readiness was re-entering; the merge decides completion."
 
-// endReentryCycleQuietly retires a re-entered cycle that has nothing left to
-// raise: it supersedes the cycle's open hold, concludes a ready item an
-// earlier pass of this cycle wrote, clears the run hold, and finishes the
-// task. record, when set, commits in the same transaction, so the verdict
-// that ended the cycle and the cleared hold land together.
 func (w *productionPublicationWorkflow) endReentryCycleQuietly(
 	ctx context.Context, task productionPublicationTask, reason string, record func(*store.InternalTx) error,
 ) error {

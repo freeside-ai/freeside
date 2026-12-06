@@ -11,25 +11,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// This file ends the attempts of an execution host the operator declared
-// lost (#2167; plan §5.7, Host states), without asking the host. The driver
-// answers as well as the host's gate, because after a restart a lost host
-// has no proof its starts can pass, so current policy refuses its intents,
-// and it may have no gate at all. Neither may keep the attempt open.
-//
-// It is a Tier A gate. It ends an attempt only when the store says its host
-// carries lost, and re-checks the intent against its admission first
-// (loadIntentAdmission, regateAdmission). It skips current policy, which
-// decides whether work may start or be imported: nothing here launches,
-// exports, or imports. A released export is the daemon's own by then, so an
-// exported or importing intent takes its ordinary path.
-
-// onLostHost reports whether spec's run belongs to a host declared lost. The
-// daemon's own host never is, and no warded run has another.
 func (d *Driver) onLostHost(ctx context.Context, spec exec.StartSpec) (bool, error) {
 	cordoned, err := runnerClassOf(spec)
 	if err != nil || !cordoned {
-		// The caller's own class check refuses an unknown one.
 		return false, nil //nolint:nilerr // see above
 	}
 	host := cordonHost(spec)
@@ -43,8 +27,6 @@ func (d *Driver) onLostHost(ctx context.Context, spec exec.StartSpec) (bool, err
 	return lost, nil
 }
 
-// lostHostEnds reports whether the intent's attempt is one endOnLostHost
-// ends: its host is lost and the host released nothing.
 func (d *Driver) lostHostEnds(ctx context.Context, in intent) (bool, error) {
 	switch in.Phase {
 	case phaseSeeding, phaseRunning:
@@ -54,12 +36,6 @@ func (d *Driver) lostHostEnds(ctx context.Context, in intent) (bool, error) {
 	return false, nil
 }
 
-// endOnLostHost ends an attempt whose host was declared lost: lost if its
-// launch was ever handed to the host, and failed as refused before it
-// started if not. Every error is retryable, so the attempt ends on a later
-// pass instead of being quarantined or failed for another reason. The
-// caller registered the invocation as recovering, so no pipeline of this
-// process is driving it.
 func (d *Driver) endOnLostHost(ctx context.Context, id domain.InvocationID) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -90,11 +66,8 @@ func (d *Driver) endOnLostHost(ctx context.Context, id domain.InvocationID) erro
 	return nil
 }
 
-// handedOver reports whether the intent's launch may have reached its host.
 func (i intent) handedOver() bool { return i.HandedOver || i.Phase == phaseRunning }
 
-// cordonRefusedResult is the failed result of a launch that started
-// nothing.
 func (d *Driver) cordonRefusedResult(id domain.InvocationID) exec.StageResult {
 	return exec.StageResult{
 		InvocationID: id, Status: exec.StatusFailed,
@@ -102,11 +75,6 @@ func (d *Driver) cordonRefusedResult(id domain.InvocationID) exec.StageResult {
 	}
 }
 
-// refuseLostHostStart is StartWithInputs for a host declared lost: it
-// commits the attempt's terminal, failed as refused before it started, and
-// launches nothing. It checks everything that binds the attempt to its
-// admission, and leaves out what decides whether it may run: current
-// policy, the host's gate, and the protected paths import would need.
 func (d *Driver) refuseLostHostStart(
 	ctx context.Context, id domain.InvocationID, spec exec.StartSpec, load exec.StageInputLoader,
 ) error {
@@ -155,8 +123,6 @@ func (d *Driver) refuseLostHostStart(
 		if !errors.Is(promptErr, ErrUnsupportedStart) {
 			return promptErr
 		}
-		// Reconstruction holds a prompt refusal's terminal to its own text,
-		// and authenticates it without the outcome.
 		result.Summary = truncateFailureSummary(promptErr.Error())
 		in.Phase, in.Prompt, in.Result = phaseCommitted, "", &result
 	}
@@ -169,9 +135,6 @@ func (d *Driver) refuseLostHostStart(
 		}
 		return d.saveIntent(in)
 	}
-	// The intent comes before the outcome. The outcome releases the host, so
-	// lost may clear, and an outcome whose intent a crash kept from being
-	// saved would let this invocation start.
 	if err := d.saveIntent(in); err != nil {
 		return err
 	}

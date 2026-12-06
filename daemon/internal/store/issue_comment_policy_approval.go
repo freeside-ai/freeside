@@ -10,39 +10,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Policy approval of an issue comment (issue #3150, plan §5.17). When
-// gates.issue_comment resolves off in a run's resolved policy, the engine
-// records this approval in place of the comment's effect_proposal card, and
-// the issue comment dispatcher posts the comment. It is the policy actor's
-// counterpart of a human decision, so an instance carries one recorder or the
-// other, never both.
-//
-// What it re-checks: the writer re-gates the instance and its source as a
-// human approve does (gateIssueCommentApproval), reads the gate from the
-// run's resolved policy, and refuses when it is on, when a decision exists, or
-// when the instance has a card. The reader (issueCommentPolicyApproval) re-derives
-// the proposal digest and the policy digest from the instance and the run and
-// re-reads the gate and the card. Every row it reads is write-once (the
-// instance, the run's pinned policy, the card binding), so a comment the
-// ledger posted stays readable; it never reads the trust profile or the
-// Workflow layers, which change. The dispatcher rechecks the profile's
-// issue_comment set at the default-branch tip before each post.
-
-// ErrIssueCommentApprovalActorConflict is returned when an issue comment
-// instance would carry approvals from both recorders: a human decision and a
-// policy approval. The gate picks exactly one when the comment is proposed.
 var ErrIssueCommentApprovalActorConflict = errors.New("issue comment approval already recorded by the other actor")
 
-// ErrIssueCommentGateOn is returned when a policy approval is asked for a
-// comment whose run's resolved policy turns gates.issue_comment on, or does
-// not parse it: a person must decide that comment's card.
 var ErrIssueCommentGateOn = errors.New("issue comment gate is on in the run's resolved policy")
 
-// RecordPolicyIssueCommentApproval records the policy actor's approval of an
-// issue comment instance. It re-gates the instance and refuses when its
-// source no longer backs it, the run's resolved policy turns the gate on, a
-// decision is recorded, or the instance has a card. A repeat for an instance
-// already approved this way writes nothing.
 func (tx *WriteTx) RecordPolicyIssueCommentApproval(
 	ctx context.Context, instanceID domain.ProposalInstanceID, approvedAt time.Time,
 ) error {
@@ -59,8 +30,6 @@ func (tx *WriteTx) RecordPolicyIssueCommentApproval(
 	if err != nil {
 		return fail(err)
 	}
-	// As a human approve does (gateIssueCommentApproval): a comment whose
-	// source stopped backing it gains no authority.
 	if err := tx.gateIssueCommentSourceCurrent(ctx, declaration, instance.Proposal.CommentProposal.Source); err != nil {
 		return fail(err)
 	}
@@ -96,9 +65,6 @@ func (tx *WriteTx) RecordPolicyIssueCommentApproval(
 	return nil
 }
 
-// issueCommentPolicyBinding reads what a comment's policy approval binds: the
-// instance, through the registry gate, and the work unit and resolved policy
-// of the run its subject names.
 func (tx *ReadTx) issueCommentPolicyBinding(
 	ctx context.Context, instanceID domain.ProposalInstanceID,
 ) (domain.ProposalInstance, domain.WorkUnitDeclaration, domain.ResolvedPolicy, error) {
@@ -141,11 +107,6 @@ func (tx *ReadTx) storedIssueCommentPolicyApproval(
 	return row, true, nil
 }
 
-// issueCommentPolicyApproval checks a stored policy approval against the
-// instance and the run's resolved policy it was read with: the digests must
-// be the ones they derive, the gate must be off, and the instance must have
-// no card. The writer refuses each of these, so a row that fails one is
-// corruption, not a stale approval.
 func (tx *ReadTx) issueCommentPolicyApproval(
 	ctx context.Context, instance domain.ProposalInstance, policy domain.ResolvedPolicy,
 ) error {
@@ -193,13 +154,6 @@ func (tx *ReadTx) countProposalItems(ctx context.Context, instanceID domain.Prop
 	return n, nil
 }
 
-// PolicyApprovedIssueComment locates one policy-approved comment for the
-// dispatcher's discovery. It is a pre-filter, not an authority: the
-// dispatcher reads the approval through ApprovedIssueComment before it opens
-// an intent or posts. ProjectID and ProposalBatchID are where the comment's
-// notices go, the project and subject its card would have had. Err is set
-// when the row's creation time or subject does not read; ProjectID and
-// CreatedAt are then unset.
 type PolicyApprovedIssueComment struct {
 	InstanceID      domain.ProposalInstanceID
 	ProposalBatchID domain.ProposalBatchID
@@ -208,9 +162,6 @@ type PolicyApprovedIssueComment struct {
 	Err             error
 }
 
-// ListPolicyApprovedIssueComments lists every comment instance with a policy
-// approval, oldest instance first. A row that does not read is listed with
-// its Err, so one bad row cannot hide the others.
 func (tx *ReadTx) ListPolicyApprovedIssueComments(ctx context.Context) ([]PolicyApprovedIssueComment, error) {
 	rows, err := tx.tx.QueryContext(ctx, `
 SELECT a.instance_id, i.proposal_batch_id, i.subject_handle, i.created_at
@@ -225,7 +176,6 @@ ORDER BY i.created_at, a.instance_id`)
 		handle    domain.OpaqueSubjectHandle
 		createdAt string
 	}
-	// Collect before resolving each subject, on the store's one connection.
 	var found []listed
 	for rows.Next() {
 		var l listed

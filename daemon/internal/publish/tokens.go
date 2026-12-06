@@ -13,51 +13,25 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// TokenSource supplies a usable installation token for an owner/name
-// repository.
-// The publisher and reconciler depend on this rather than on Minter so
-// tests can inject tokens without a keystore, and so token reuse
-// policy lives in one place.
 type TokenSource interface {
 	Token(ctx context.Context, repo string) (InstallationToken, error)
 }
 
-// tokenExpirySkew is how long before expiry a cached token stops being
-// handed out: a token about to lapse mid-publication would fail the
-// path halfway through its external effects.
 const tokenExpirySkew = 2 * time.Minute
 
-// CachedTokenSource reuses a minted installation token per resolved
-// registration, installation, and canonical repository ID until
-// tokenExpirySkew before its expiry, then mints a fresh one.
-// Minting stays the audited slow path (one audit row per mint, not per
-// request); the cache only bounds how often it runs.
 type CachedTokenSource struct {
 	minter *Minter
 	now    func() time.Time
-	// cache holds no lock across the authority resolution or the mint, and
-	// lets one caller per key mint, so concurrent callers converge on one
-	// minted token (and one audit row) without one repository's mint
-	// delaying another's.
-	cache *tokenCache
+	cache  *tokenCache
 }
 
 type tokenCacheKey struct {
 	registrationID int64
 	installationID int64
 	repositoryID   int64
-	// stance is the current profile's automation-change stance, which picks
-	// the publication token's permission set, so a token minted under block
-	// is never reused once the profile turns advisory, or the reverse.
-	// Sources that mint one fixed set leave it empty.
-	stance domain.AutomationChangePolicy
+	stance         domain.AutomationChangePolicy
 }
 
-// AuthorityInspectionTokenSource mints one repository-scoped, read-only token
-// from an exact durable installation-authority binding. It exists for
-// preflight observations that must authenticate private repositories while no
-// publication janitor is running. Every token still passes the ordinary grant
-// validation and durable mint recorder before it can reach the git transport.
 type AuthorityInspectionTokenSource struct {
 	minter         *Minter
 	authority      InstallationAuthoritySource
@@ -72,7 +46,6 @@ var authorityInspectionPermissionScopes = map[string]string{
 	"metadata": authorityInspectionPermissions.Metadata,
 }
 
-// NewAuthorityInspectionTokenSource wires the narrow preflight token source.
 func NewAuthorityInspectionTokenSource(
 	minter *Minter,
 	authority InstallationAuthoritySource,
@@ -84,9 +57,6 @@ func NewAuthorityInspectionTokenSource(
 	}
 }
 
-// Token revalidates the selected App and durable trusted installation on every
-// call, then mints the minimum repository-read grant. Pending installation
-// envelopes never authorize this source.
 func (s *AuthorityInspectionTokenSource) Token(
 	ctx context.Context,
 	repo string,
@@ -106,12 +76,6 @@ func (s *AuthorityInspectionTokenSource) Token(
 	)
 }
 
-// resolveDurableBinding is the janitor-free resolution every durable-binding
-// source shares, so their fail-closed rules cannot drift: the selected
-// registration must appear exactly once in the keystore, the durable authority
-// must validate against it, and exactly one trusted installation must hold
-// repositoryID under the repository's owner. Pending envelopes never count.
-// label prefixes every error so a refusal names the source that refused.
 func resolveDurableBinding(
 	ctx context.Context,
 	label string,
@@ -177,7 +141,6 @@ func resolveDurableBinding(
 	return *binding, parsed, nil
 }
 
-// NewCachedTokenSource wires a CachedTokenSource over a resolving minter.
 func NewCachedTokenSource(m *Minter, now func() time.Time) *CachedTokenSource {
 	return &CachedTokenSource{
 		minter: m,
@@ -186,15 +149,10 @@ func NewCachedTokenSource(m *Minter, now func() time.Time) *CachedTokenSource {
 	}
 }
 
-// Format renders the source without its cache. fmt prints values reached
-// through an unexported field raw, without calling Secret's Formatter, so
-// a default rendering of the cache would print every cached token.
 func (*CachedTokenSource) Format(f fmt.State, _ rune) {
 	io.WriteString(f, "publish.CachedTokenSource") //nolint:errcheck,gosec // fmt.State writes cannot be usefully handled
 }
 
-// Token returns a cached token still comfortably inside its lifetime,
-// or mints, caches, and returns a fresh one.
 func (s *CachedTokenSource) Token(ctx context.Context, repo string) (InstallationToken, error) {
 	if s == nil || s.minter == nil || s.now == nil {
 		return InstallationToken{}, errors.New("token: nil dependency")
@@ -215,8 +173,6 @@ func (s *CachedTokenSource) Token(ctx context.Context, repo string) (Installatio
 	})
 }
 
-// FollowUpFilingTokenSource caches only the issue-filing grant, separately from
-// publication credentials. Each read revalidates trust and the App binding.
 type FollowUpFilingTokenSource struct {
 	minter *Minter
 	now    func() time.Time
@@ -227,15 +183,10 @@ func NewFollowUpFilingTokenSource(m *Minter, now func() time.Time) *FollowUpFili
 	return &FollowUpFilingTokenSource{minter: m, now: now, cache: newTokenCache(now)}
 }
 
-// Format renders the source without its cache. fmt prints values reached
-// through an unexported field raw, without calling Secret's Formatter, so
-// a default rendering of the cache would print every cached token.
 func (*FollowUpFilingTokenSource) Format(f fmt.State, _ rune) {
 	io.WriteString(f, "publish.FollowUpFilingTokenSource") //nolint:errcheck,gosec // fmt.State writes cannot be usefully handled
 }
 
-// Token resolves the current trusted installation before looking in the cache,
-// so a registration change cannot be hidden by an unexpired filing token.
 func (s *FollowUpFilingTokenSource) Token(ctx context.Context, repo string) (InstallationToken, error) {
 	if s == nil || s.minter == nil || s.now == nil {
 		return InstallationToken{}, errors.New("filing token: nil dependency")
@@ -255,9 +206,6 @@ func (s *FollowUpFilingTokenSource) Token(ctx context.Context, repo string) (Ins
 	})
 }
 
-// IssueReadTokenSource caches only the read-only issue and pull request
-// grant the research fetcher authenticates with, separately from publication and filing
-// credentials. Each read revalidates trust and the App binding.
 type IssueReadTokenSource struct {
 	minter *Minter
 	now    func() time.Time
@@ -268,15 +216,10 @@ func NewIssueReadTokenSource(m *Minter, now func() time.Time) *IssueReadTokenSou
 	return &IssueReadTokenSource{minter: m, now: now, cache: newTokenCache(now)}
 }
 
-// Format renders the source without its cache. fmt prints values reached
-// through an unexported field raw, without calling Secret's Formatter, so
-// a default rendering of the cache would print every cached token.
 func (*IssueReadTokenSource) Format(f fmt.State, _ rune) {
 	io.WriteString(f, "publish.IssueReadTokenSource") //nolint:errcheck,gosec // fmt.State writes cannot be usefully handled
 }
 
-// Token resolves the current trusted installation before looking in the cache,
-// so a registration change cannot be hidden by an unexpired read token.
 func (s *IssueReadTokenSource) Token(ctx context.Context, repo string) (InstallationToken, error) {
 	if s == nil || s.minter == nil || s.now == nil {
 		return InstallationToken{}, errors.New("issue read token: nil dependency")
@@ -296,17 +239,11 @@ func (s *IssueReadTokenSource) Token(ctx context.Context, repo string) (Installa
 	})
 }
 
-// OnboardingGate exposes the janitor's two distinct reconciliation signals:
-// trusted bindings may operate, while a pending binding may only mint the
-// read-only audit token used to construct its one-time review.
 type OnboardingGate interface {
 	AllowsRepository(registrationID, installationID, repositoryID int64) bool
 	PendingReady(PendingInstallationEnvelope) (int64, bool)
 }
 
-// OnboardingTokenSource mints only the read-only token needed to audit one
-// repository during onboarding. It revalidates local authority and the
-// janitor's current exact grant observation before every cache hit.
 type OnboardingTokenSource struct {
 	minter         *Minter
 	authority      InstallationAuthoritySource
@@ -317,13 +254,6 @@ type OnboardingTokenSource struct {
 
 	mu sync.Mutex
 
-	// tokens holds pointers so a holder that keeps this source in an
-	// unexported field cannot print a cached token. Under a verb a
-	// pointer does not support (%s, %q, %t), fmt cannot call Format
-	// through that field; it reprints the source pointer under %v, which
-	// prints a pointer below the top level as an address, so each entry
-	// shows only its address. Format still guards direct rendering.
-	// Token returns a copy, so no caller can mutate an entry.
 	tokens map[tokenCacheKey]*InstallationToken
 }
 
@@ -341,9 +271,6 @@ func NewOnboardingTokenSource(
 	}
 }
 
-// Format renders the source without its cache. fmt prints values reached
-// through an unexported field raw, without calling Secret's Formatter, so
-// a default rendering of the cache would print every cached token.
 func (*OnboardingTokenSource) Format(f fmt.State, _ rune) {
 	io.WriteString(f, "publish.OnboardingTokenSource") //nolint:errcheck,gosec // fmt.State writes cannot be usefully handled
 }

@@ -14,27 +14,14 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// jobLogReader reads the tail of a GitHub Actions job's log
-// (publish.Reconciler.ReadJobLogTail).
 type jobLogReader func(ctx context.Context, repo string, jobID int64) ([]byte, error)
 
-// These stand in for a log the remediator can't be given, so it still
-// learns which job failed. Recording them rather than retrying keeps a log
-// the candidate made unreadable from holding the cycle back forever.
 const (
 	unavailableJobLog = "GitHub no longer keeps this job's log."
 	tooLongJobLog     = "This job's log was too long to read."
 	emptyJobLog       = "This job's log is empty."
 )
 
-// startCheckFailure starts the check_failure cycle for an open ready item
-// whose required check failed on code (issue #3598). The probe runs first
-// and reads only the store, so the failed jobs' logs are read and a write
-// transaction is opened only when a cycle is due. The logs are untrusted
-// candidate output: each is screened by domain.ScreenCheckFailureExcerpt
-// before any of it is stored, and the engine re-proves every condition in
-// the write transaction before it seals the authority. A log read that
-// fails writes nothing, and the next pass offers the cycle again.
 func (r *ActiveResourceReconciler) startCheckFailure(
 	ctx context.Context, itemID domain.ItemID, binding domain.ReadyItemPRBinding,
 	check publish.RequiredCheckObservation, observedAt time.Time,
@@ -59,14 +46,10 @@ func (r *ActiveResourceReconciler) startCheckFailure(
 		if err != nil || !started {
 			return err
 		}
-		// The item is no longer ready, so its watches end with it.
 		return concludePublicationSchedules(ctx, tx, itemID, observedAt)
 	})
 }
 
-// checkFailureRecord reads, screens, and stores the log excerpts of the
-// first domain.MaxCheckFailureJobs failed jobs, in the order the card names
-// them, and returns the record that names them.
 func (r *ActiveResourceReconciler) checkFailureRecord(
 	ctx context.Context, binding domain.ReadyItemPRBinding, jobs []publish.FailedCheckJob,
 ) (domain.RequiredCheckFailure, error) {

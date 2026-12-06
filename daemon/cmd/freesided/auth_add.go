@@ -19,10 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
-// authAddDeps are the side-effecting collaborators a test replaces: the Codex
-// token endpoint, the container runtime, the model discoveries that run on
-// it, and, for Antigravity, the runtime that attaches a terminal and the
-// terminal itself.
 type authAddDeps struct {
 	codexRefresher      ward.CodexAuthRefresher
 	runtime             func(containerBin string) ward.Runtime
@@ -36,7 +32,6 @@ func productionAuthAddDeps() authAddDeps {
 	return authAddDeps{
 		codexRefresher: ward.NewCodexAuthHTTPRefresher(),
 		runtime:        func(bin string) ward.Runtime { return ward.NewCLIRuntime(bin) },
-		// auth add authorizes no rig resources, as its enrollment probe doesn't.
 		modelDiscovery: func(runtime ward.Runtime) daemoncompose.ClaudeModelDiscoverer {
 			return daemoncompose.ProductionClaudeModelDiscoverer(runtime, nil)
 		},
@@ -57,24 +52,14 @@ type authAddConfig struct {
 	CostOwner       string
 	ApprovedRecipes digestSetFlag
 
-	// Codex: the enroll-codex input and live-store flags.
 	InputRoot, InputFile, AuthStoreRoot, AuthStorePath string
 
-	// Claude: the attested account, the volume to author, and the images
-	// that author it and probe the token. Codex takes AgentImage and
-	// ContainerBin too, optionally, for model discovery. Antigravity takes
-	// Account, ContainerBin, and AgentImage (the agy image its guests run).
 	Account, AuthVolume, ContainerBin, ExporterImage, AgentImage string
 
-	// Antigravity: the home volume to create, and the standing call
-	// approval the owner gives with the sign-in.
 	HomeVolume   string
 	CallApproval []domain.AntigravityCallKind
 }
 
-// runAuthAddCommand enrolls one harness client for a new or existing
-// identity. It refuses a running daemon like enroll-codex: both paths take
-// the identity's mutation lease and write a store the daemon may be reading.
 func runAuthAddCommand(
 	ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, deps authAddDeps,
 ) (err error) {
@@ -84,16 +69,12 @@ func runAuthAddCommand(
 	}
 	var token ward.SetupToken
 	if cfg.Client == domain.HarnessClientClaudeCode {
-		// Read the token before opening anything, so a bad paste costs no
-		// lock and no store write.
 		if token, err = readSetupToken(stdin, stderr); err != nil {
 			return err
 		}
 	}
 	var terminal ward.AntigravityTerminal
 	if cfg.Client == domain.HarnessClientAntigravityCLI {
-		// Claim the terminal before opening anything, so a run without one
-		// costs no lock and no store write.
 		var restore func() error
 		if terminal, restore, err = deps.terminal(stdin, stdout, stderr); err != nil {
 			return err
@@ -115,9 +96,6 @@ func runAuthAddCommand(
 		return err
 	}
 	identityID := domain.AuthIdentityID(cfg.AuthIdentityID)
-	// The shape plan §5.4's lineup example uses: one enrollment per identity
-	// and client. A second route on one client for one identity would collide
-	// and refuse as an existing enrollment.
 	enrollmentID := domain.ClientEnrollmentID(cfg.AuthIdentityID + "/" + string(cfg.Client))
 	var result any
 	switch cfg.Client {
@@ -179,12 +157,6 @@ func runAuthAddCommand(
 	return nil
 }
 
-// adoptEnrolledCodexStore records the Codex client enrollment over the live
-// store of an identity whose first enrollment already finished (an
-// enroll-codex run, or an earlier auth add), as auth adopt does. That store is verified and its login is spent, so the input
-// login is never read: writing it over the store would break the reviewer.
-// Adoption binds the account the store's own tokens name, and reuses the
-// enrollment when an earlier auth add already recorded it.
 func adoptEnrolledCodexStore(
 	ctx context.Context, adapters *wardstore.Adapters, cfg authAddConfig,
 	identityID domain.AuthIdentityID, enrollmentID domain.ClientEnrollmentID, stderr io.Writer,
@@ -193,8 +165,6 @@ func adoptEnrolledCodexStore(
 	if err != nil {
 		return ward.CodexAuthEnrollmentResult{}, err
 	}
-	// auth add keeps an owned identity's cost owner when none is given;
-	// adoption takes it explicitly.
 	costOwner := cfg.CostOwner
 	if costOwner == "" {
 		costOwner = stored.CostOwner
@@ -219,8 +189,6 @@ func adoptEnrolledCodexStore(
 	}
 	verb := "recorded"
 	if adopted.Reused {
-		// Reuse records nothing, so a different route would be reported as
-		// enrolled without being so.
 		if adopted.Enrollment.Route != cfg.Route {
 			return ward.CodexAuthEnrollmentResult{}, fmt.Errorf(
 				"auth identity %s is already enrolled as %s on route %q, not %q",
@@ -336,11 +304,6 @@ func parseAuthAddConfig(args []string, stderr io.Writer) (authAddConfig, error) 
 	return cfg, nil
 }
 
-// readSetupToken takes the Claude setup token from standard input, never
-// argv, so it stays out of the process table and shell history. At a
-// terminal it prompts on stderr and reads without echo; otherwise it reads
-// one line, as setup -registration-code-stdin does. Errors are fixed strings:
-// a reader error may carry recently read bytes.
 func readSetupToken(stdin io.Reader, stderr io.Writer) (ward.SetupToken, error) {
 	if stdin == nil {
 		return ward.SetupToken{}, errors.New("setup token standard input is unavailable")
@@ -370,9 +333,6 @@ func readSetupToken(stdin io.Reader, stderr io.Writer) (ward.SetupToken, error) 
 	return ward.NewSetupToken(payload)
 }
 
-// discoverAfterEnrollment records a new enrollment's model catalog. It never
-// fails the enrollment: a failed discovery prints one warning and the next
-// daemon start tries again.
 func discoverAfterEnrollment(
 	ctx context.Context, st *store.Store, discover daemoncompose.ClaudeModelDiscoverer, image string, token ward.SetupToken,
 	enrollment domain.ClientEnrollmentID, stderr io.Writer,
@@ -384,12 +344,6 @@ func discoverAfterEnrollment(
 	}
 }
 
-// discoverCodexAfterAuthChange records the model catalog of each Codex
-// enrollment an auth command just enrolled or renewed, under the live store
-// it wrote. It never fails the command: without an image it prints how the
-// catalog will be discovered, and a failed discovery prints one warning. The
-// command holds the daemon lock and has released its mutation lease, so no
-// mutation runs beside the read and no read hold is taken.
 func discoverCodexAfterAuthChange(
 	ctx context.Context, st *store.Store, runtime func(string) ward.Runtime,
 	discovery func(ward.Runtime) daemoncompose.CodexModelDiscoverer, containerBin, image, storeRoot, storePath string,

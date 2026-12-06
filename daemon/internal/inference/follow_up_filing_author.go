@@ -15,30 +15,14 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 )
 
-// FollowUpFilingAuthorSiteID is the finding adjudicator's follow-up authoring
-// site (plan §5.17). It drafts the work-unit form's fields for a finding the
-// duplicate search answered "new", and the filing's work kind.
 const FollowUpFilingAuthorSiteID = "follow_up_filing_author"
 
-// ErrFollowUpFilingAuthorNotAvailable is the typed result for a missing,
-// malformed, over-budget, or otherwise unavailable answer. No answer means no
-// draft, and the caller composes the filing as it did before the site.
 var ErrFollowUpFilingAuthorNotAvailable = errors.New("follow-up filing author unavailable")
 
-// followUpFilingAuthorFailSafe names no kind and omits every text field, so
-// it fails the site's own output schema: an unavailable site is never a
-// draft.
 const followUpFilingAuthorFailSafe = `{"kind":null}`
 
-// maxFollowUpFilingAuthorOutputBytes bounds the whole answer: the seven
-// fields at their caps, about 7 KiB, with room for JSON escaping.
 const maxFollowUpFilingAuthorOutputBytes = 32 << 10
 
-// FollowUpFilingAuthorInput is the allowlisted input to one draft. Finding is
-// the JSON the duplicate search reads, composed from daemon records: the
-// finding as the adjudicator saw it and the adjudication's rationale.
-// DeclaredPaths is the run's work-unit declaration, so the scope field can
-// name real paths.
 type FollowUpFilingAuthorInput struct {
 	RunID         domain.RunID
 	Repository    string
@@ -46,9 +30,6 @@ type FollowUpFilingAuthorInput struct {
 	DeclaredPaths []string
 }
 
-// FollowUpFilingDraft is a schema-valid answer: every text field non-blank
-// and within its cap, and a kind from the enum. The text is untrusted: the
-// caller screens each field before any of it reaches a proposal.
 type FollowUpFilingDraft struct {
 	Title             string
 	Objective         string
@@ -59,8 +40,6 @@ type FollowUpFilingDraft struct {
 	Kind              domain.FollowUpFilingKind
 }
 
-// followUpFilingAuthorOutput is the whole model response. Pointers
-// distinguish an omitted field from an empty one.
 type followUpFilingAuthorOutput struct {
 	Title             *string `json:"title"`
 	Objective         *string `json:"objective"`
@@ -71,10 +50,6 @@ type followUpFilingAuthorOutput struct {
 	Kind              *string `json:"kind"`
 }
 
-// decodeFollowUpFilingAuthorOutput is the site's whole output schema, with
-// the drift auditor's exact-key check against case-folded duplicate keys. A
-// kind outside the enum refuses the whole answer, so a filing's kind label
-// only ever comes from the enum's table.
 func decodeFollowUpFilingAuthorOutput(data []byte) (FollowUpFilingDraft, error) {
 	var output followUpFilingAuthorOutput
 	if err := decodeStrictObject(data, &output, maxFollowUpFilingAuthorOutputBytes); err != nil {
@@ -105,7 +80,6 @@ func decodeFollowUpFilingAuthorOutput(data []byte) (FollowUpFilingDraft, error) 
 	}
 	for _, field := range fields {
 		if field.value == nil || !validFollowUpFilingAuthorText(*field.value, field.max, field.singleLine) {
-			// The error names the field only; the text is never interpolated.
 			return FollowUpFilingDraft{}, fmt.Errorf("invalid follow-up filing author %s", field.name)
 		}
 	}
@@ -116,9 +90,6 @@ func decodeFollowUpFilingAuthorOutput(data []byte) (FollowUpFilingDraft, error) 
 	}, nil
 }
 
-// validFollowUpFilingAuthorText accepts non-blank, bounded, valid UTF-8 text
-// with no control character but a line feed (none at all in a one-line
-// field) and nothing that looks like a secret.
 func validFollowUpFilingAuthorText(text string, maxBytes int, singleLine bool) bool {
 	if strings.TrimSpace(text) == "" || len(text) > maxBytes || !utf8.ValidString(text) {
 		return false
@@ -131,10 +102,6 @@ func validFollowUpFilingAuthorText(text string, maxBytes int, singleLine bool) b
 	return !importer.ContainsSecret([]byte(text))
 }
 
-// FollowUpFilingAuthorSite declares the finding adjudicator's third site. It
-// is a propose site: its answer is a draft the engine screens field by field
-// and a person approves or declines on the filing's card. Its kind picks one
-// label from a fixed table; nothing else it returns reaches the filing target.
 func FollowUpFilingAuthorSite(budget Budget) Site {
 	return Site{
 		ID: FollowUpFilingAuthorSiteID, Authority: AuthorityPropose,
@@ -156,10 +123,6 @@ func FollowUpFilingAuthorSite(budget Budget) Site {
 	}
 }
 
-// AuthorFollowUpFiling asks the site to draft a finding's follow-up issue.
-// The caller passes the run id as root, which charges the call to the run's
-// lineage. Every failure returns ErrFollowUpFilingAuthorNotAvailable; the
-// site makes one call and never retries.
 func (c *Client) AuthorFollowUpFiling(
 	ctx context.Context, project, root string, input FollowUpFilingAuthorInput,
 ) (FollowUpFilingDraft, error) {
@@ -180,7 +143,6 @@ func (c *Client) AuthorFollowUpFiling(
 	if result.Fallback {
 		return FollowUpFilingDraft{}, fmt.Errorf("%w: %s", ErrFollowUpFilingAuthorNotAvailable, result.Reason)
 	}
-	// Re-run the schema check instead of trusting that the caller did.
 	draft, err := decodeFollowUpFilingAuthorOutput(result.Output)
 	if err != nil {
 		return FollowUpFilingDraft{}, errors.Join(ErrFollowUpFilingAuthorNotAvailable, err)

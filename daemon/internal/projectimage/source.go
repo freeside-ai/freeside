@@ -16,19 +16,12 @@ import (
 )
 
 type gitSource struct {
-	gitPath string
-	runner  commandRunner
-	tokens  publish.TokenSource
-	// credentialDir holds an authenticated clone's header file
-	// (writeCredentialConfig).
+	gitPath       string
+	runner        commandRunner
+	tokens        publish.TokenSource
 	credentialDir string
 }
 
-// Fetch clones repository bare into destination. An authenticated clone
-// hands git its token only in a header file that the clone's
-// GIT_CONFIG_GLOBAL names and that Fetch removes when git returns: never
-// argv, and never the environment, which any process on the account can
-// read (plan §5.7, Cordoned Runs).
 func (g gitSource) Fetch(
 	ctx context.Context,
 	repository string,
@@ -63,11 +56,7 @@ func (g gitSource) Fetch(
 		if configErr != nil {
 			return configErr
 		}
-		// The deferred removal joins into Fetch's named result, so nothing
-		// in this block may shadow err.
 		defer func() {
-			// A file left behind still holds a live token, so failing to
-			// remove it fails the clone.
 			if removeErr := os.Remove(config); removeErr != nil {
 				err = errors.Join(err, fmt.Errorf("remove clone credential config: %w", removeErr))
 			}
@@ -93,11 +82,6 @@ func (g gitSource) Fetch(
 	return nil
 }
 
-// writeCredentialConfig writes the installation token as an
-// http.extraHeader line to a new config file in dir, mode 0600, and
-// returns its path; the caller removes it once git returns. It is this
-// lane's copy of the publish transport's: GitHub's git-over-HTTPS form
-// for an installation token is basic auth with the x-access-token user.
 func writeCredentialConfig(dir string, token publish.InstallationToken) (string, error) {
 	if dir == "" {
 		return "", fmt.Errorf("authenticated clone has no credential directory: %w", ErrInvalidRequest)
@@ -118,8 +102,6 @@ func writeCredentialConfig(dir string, token publish.InstallationToken) (string,
 	return path, nil
 }
 
-// credentialEnv is env with GIT_CONFIG_GLOBAL pointed at config, in a
-// fresh slice; the -c hardening still outranks the file.
 func credentialEnv(env []string, config string) []string {
 	out := make([]string, 0, len(env))
 	for _, e := range env {
@@ -131,8 +113,6 @@ func credentialEnv(env []string, config string) []string {
 	return out
 }
 
-// privateCredentialDir creates dir 0700 when it is missing and refuses it
-// unless it is a directory, not a link, that only its owner can enter.
 func privateCredentialDir(dir string) error {
 	if dir == "" {
 		return fmt.Errorf("credential directory is required with tokens: %w", ErrInvalidRequest)

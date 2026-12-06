@@ -14,10 +14,6 @@ INSERT INTO duplicate_searches (run_id, adjudication_digest, finding_id, content
 VALUES (?, ?, ?, ?, ?, ?)
 ON CONFLICT (adjudication_digest, finding_id) DO NOTHING`
 
-// validateDuplicateSearchBinding re-runs the joins the record's copied values
-// claim (plan §7 Finding Adjudication): the adjudication artifact exists, is
-// the run's, and routes the finding the way the record's kind says. Each row
-// it reads is immutable, so a record that bound once keeps binding.
 func (tx *ReadTx) validateDuplicateSearchBinding(ctx context.Context, search domain.DuplicateSearch) error {
 	artifact, err := tx.GetFindingAdjudication(ctx, search.AdjudicationDigest)
 	if errors.Is(err, ErrNotFound) {
@@ -41,16 +37,11 @@ func (tx *ReadTx) validateDuplicateSearchBinding(ctx context.Context, search dom
 	return nil
 }
 
-// PutDuplicateSearch records one finding's duplicate search under one
-// adjudication artifact. A byte-identical replay converges; a different
-// record for the same entry is an immutable conflict.
 func (tx *WriteTx) PutDuplicateSearch(ctx context.Context, search domain.DuplicateSearch) error {
 	body, err := encode(search)
 	if err != nil {
 		return fmt.Errorf("put duplicate search %q finding %q: %w", search.AdjudicationDigest, search.FindingID, err)
 	}
-	// Decode what is about to be stored through the read path's decoder, so a
-	// body the reads would refuse (over the size bound) is never written.
 	if _, err := domain.DecodeDuplicateSearch([]byte(body)); err != nil {
 		return fmt.Errorf("put duplicate search %q finding %q: %w", search.AdjudicationDigest, search.FindingID, err)
 	}
@@ -58,8 +49,6 @@ func (tx *WriteTx) PutDuplicateSearch(ctx context.Context, search domain.Duplica
 		return fmt.Errorf("put duplicate search %q finding %q binding: %w",
 			search.AdjudicationDigest, search.FindingID, err)
 	}
-	// Reconstruct an existing row before the replay comparison, so corruption
-	// in a copied lookup column cannot hide behind an unchanged body.
 	if _, err := tx.GetDuplicateSearch(ctx, search.AdjudicationDigest, search.FindingID); err != nil &&
 		!errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("put duplicate search %q finding %q existing row: %w",
@@ -74,14 +63,6 @@ func (tx *WriteTx) PutDuplicateSearch(ctx context.Context, search domain.Duplica
 	return nil
 }
 
-// GetDuplicateSearch reconstructs the search for one finding under one
-// adjudication artifact. ErrNotFound means the finding was never searched
-// under it.
-//
-// Reconstruction re-runs the body integrity digest, the strict decode with
-// the handle rule (so a stored duplicate_of outside the record's own
-// candidates is refused), the agreement of the copied keys with the decoded
-// body, and the binding to the adjudication. No copied column is trusted.
 func (tx *ReadTx) GetDuplicateSearch(
 	ctx context.Context, adjudicationDigest domain.Digest, findingID domain.FindingID,
 ) (domain.DuplicateSearch, error) {

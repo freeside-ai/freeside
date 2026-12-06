@@ -28,78 +28,31 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// A re-entered cycle (plan §7, issue #502) re-earns readiness for a pull
-// request that is already published, after its ready item was superseded
-// because the base advanced or the head changed. It imports nothing, pushes
-// nothing, and publishes nothing: it fetches the base its authority names,
-// fetches the pull request's head, verifies and reviews that pair (through
-// the prospective merge for a base advance), and writes a fresh ready item
-// bound in place to the same pull request.
-
 const (
-	// v2 added TreeSHA, and v3 added ReusedInvocationID. The cycle still
-	// accepts a v1 or v2 checkpoint, neither of which reuses a
-	// verification: the inbox never replaces a row, so refusing one would
-	// stall a cycle verified before the upgrade on every pass. Only a
-	// remediation needs the tree, and loadReentryRemediationSourceTree
-	// refuses a checkpoint without one.
 	productionReentryCheckpointVersion   = "freeside.production-reentry-verification/v3"
 	productionReentryCheckpointVersionV2 = "freeside.production-reentry-verification/v2"
 	productionReentryCheckpointVersionV1 = "freeside.production-reentry-verification/v1"
-	// A re-entered cycle's checkpoint has its own kind because it carries no
-	// import account and no stored authorization, so a reader of the original
-	// kind can never decode one as a publishable candidate.
-	productionReentryCheckpointKind = "production_reentry_verification_checkpoint"
-	// reentryQuotedTextLimit bounds, in bytes, one piece of quoted
-	// tree-derived text in a stop item's reason.
-	reentryQuotedTextLimit = 256
+	productionReentryCheckpointKind      = "production_reentry_verification_checkpoint"
+	reentryQuotedTextLimit               = 256
 )
 
-// reentryStopActions are the decisions on the item that ends a re-entered
-// cycle. Rerunning trust evaluation is not offered: the cycle has no stored
-// candidate authorization to re-evaluate.
 var reentryStopActions = []domain.Action{
 	domain.ActionInspectTrustFailure, domain.ActionOpenPR, domain.ActionStop,
 }
 
-// reentryCycle is the store-proven context of one re-entered cycle.
 type reentryCycle struct {
-	// predecessor is the superseded ready item's pull-request binding. The
-	// cycle's own bindings restate its repository, pull request, producing
-	// invocation, and publication identity.
-	predecessor domain.ReadyItemPRBinding
-	// branch is the pull request's head branch, from the publication record.
-	branch string
-	// createdAt is when the cycle's task row was recorded. It stands in for
-	// the export time a first cycle stamps its evidence with, so a re-run
-	// reproduces the same evidence bytes.
-	createdAt time.Time
-	// admittedBaseSHA is the base the predecessor's producer was admitted at.
-	// The cycle reviews its own base, which a base advance moves past this
-	// one; an external review cycle adjudicates only while the two agree.
+	predecessor     domain.ReadyItemPRBinding
+	branch          string
+	createdAt       time.Time
 	admittedBaseSHA string
 }
 
-// productionReentryCheckpoint is the durable verification result of one
-// re-entered cycle. It is engine-private and carries what the review gate and
-// the ready item read from a first cycle's candidate authorization, which a
-// re-entered cycle does not record: the store keeps one authorization per
-// repository, head, and trust profile, and a base-advance re-entry keeps its
-// predecessor's head.
 type productionReentryCheckpoint struct {
-	Version string `json:"version"`
-	TaskKey string `json:"task_key"`
-	BaseSHA string `json:"base_sha"`
-	HeadSHA string `json:"head_sha"`
-	// TreeSHA is the tree of the commit the cycle verified, resolved in the
-	// cycle's checkout: the head's, or the prospective merge's for a base
-	// advance (issue #2058). The remediation an external review cycle starts
-	// compares the remediator's imported tree with it, as an ordinary round
-	// compares with the tree its importer recorded (issue #1767); that cycle
-	// verifies its head.
-	TreeSHA string `json:"tree_sha"`
-	// EvaluatedSHA is the prospective merge a base advance verified in place
-	// of its head, and empty for a head change.
+	Version                string                     `json:"version"`
+	TaskKey                string                     `json:"task_key"`
+	BaseSHA                string                     `json:"base_sha"`
+	HeadSHA                string                     `json:"head_sha"`
+	TreeSHA                string                     `json:"tree_sha"`
 	EvaluatedSHA           string                     `json:"evaluated_sha"`
 	ProjectImage           domain.Digest              `json:"project_image"`
 	Outcome                domain.VerificationOutcome `json:"outcome"`
@@ -108,16 +61,9 @@ type productionReentryCheckpoint struct {
 	Findings               []domain.CandidateFinding  `json:"findings"`
 	Artifacts              []domain.Artifact          `json:"artifacts"`
 	DiffStats              *domain.DiffStats          `json:"diff_stats"`
-	// ReusedInvocationID names the verification whose report the cycle
-	// reused from its predecessor's ready item instead of verifying again,
-	// and is empty when the cycle verified under its own invocation. Every
-	// reader reads the report under it.
-	ReusedInvocationID domain.InvocationID `json:"reused_invocation_id,omitempty"`
+	ReusedInvocationID     domain.InvocationID        `json:"reused_invocation_id,omitempty"`
 }
 
-// reportInvocation is the invocation whose verification report the
-// checkpoint's artifacts hold: the reused one, or else own, the invocation
-// the reader's cycle verifies under.
 func (c productionReentryCheckpoint) reportInvocation(own domain.InvocationID) domain.InvocationID {
 	if c.ReusedInvocationID != "" {
 		return c.ReusedInvocationID
@@ -125,16 +71,10 @@ func (c productionReentryCheckpoint) reportInvocation(own domain.InvocationID) d
 	return own
 }
 
-// clean reports whether verification passed with nothing flagged, the same
-// rule a candidate authorization applies before it authorizes publication.
 func (c productionReentryCheckpoint) clean() bool {
 	return c.Outcome == domain.VerificationPassed && len(c.Findings) == 0
 }
 
-// view presents the checkpoint in the shape the shared review gate and ready
-// item read. It exists only in memory: the authorization it carries has no ID
-// and is never stored, compared with a stored one, or offered to the
-// publication gate.
 func (c productionReentryCheckpoint) view(repo string) productionVerificationCheckpoint {
 	return productionVerificationCheckpoint{
 		Version: c.Version, TaskKey: c.TaskKey, HeadSHA: c.HeadSHA,
@@ -150,18 +90,10 @@ func (c productionReentryCheckpoint) view(repo string) productionVerificationChe
 	}
 }
 
-// reentersInPlace reports whether the task re-earns readiness for an already
-// published pull request. Such a task has no producing invocation: nothing
-// was exported for it.
 func (t productionPublicationTask) reentersInPlace() bool {
 	return t.Successor != nil && t.Successor.Reentry != nil && t.ProducingInvocationID == ""
 }
 
-// handoffID names the record a task's handoff check, verification, and stop
-// are keyed by. A hand-back cycle hands its adopted head off in place, before
-// it re-earns readiness, under an ID of its own: a fix the cycle starts
-// publishes under the cycle's publication ID and needs its own handoff check
-// there (issue #3160).
 func (t productionPublicationTask) handoffID() domain.InvocationID {
 	if t.reentersInPlace() && t.Successor.HandsOffInPlace() {
 		return t.Successor.InPlaceHandoffID()
@@ -169,12 +101,6 @@ func (t productionPublicationTask) handoffID() domain.InvocationID {
 	return t.PublicationID
 }
 
-// admittedBaseSHA is the base the task's candidate was admitted at: the
-// replay's observed base, and for a cycle that re-enters in place, which has
-// no replay, the base its sealed authority names. A remediation an in-place
-// cycle starts is admitted at that base; externalReviewMayAdjudicate lets
-// the cycle start one only while it is the base the predecessor's producer
-// was admitted at.
 func (t productionPublicationTask) admittedBaseSHA() string {
 	if t.reentersInPlace() {
 		return t.Successor.Reentry.BaseSHA
@@ -187,17 +113,11 @@ func reentryVerificationInvocationID(successor domain.PublicationSuccessor) doma
 		"verify-" + strings.TrimPrefix(string(successor.PublicationID()), "publish-"))
 }
 
-// A re-entry needs its own exhaustion identity: an earlier cycle may have
-// resolved a different item at the hard-limit round. The predecessor key
-// distinguishes cycles even when they start at the same review round.
 func readinessReentryExhaustionItemID(successor domain.PublicationSuccessor) domain.ItemID {
 	return domain.ItemID("production-readiness-review-exhaustion-" +
 		strings.TrimPrefix(string(successor.PublicationID()), "publish-reentry-"))
 }
 
-// newReentryTask builds the task row of one re-entered cycle from its sealed
-// authority. Every coordinate derives from the authority, so validateReentry
-// can re-derive and compare each one on decode.
 func newReentryTask(
 	projectID domain.ProjectID, successor domain.PublicationSuccessor,
 ) productionPublicationTask {
@@ -229,10 +149,6 @@ func (t productionPublicationTask) validateReentry() error {
 	return nil
 }
 
-// loadReentryBinding rebuilds a re-entered cycle's authority from the store.
-// The image, trust profile, and policy are the predecessor producer's; the
-// base is the one the sealed authority names, which is why the returned
-// admission carries it in place of the base the producer was admitted at.
 func (w *productionPublicationWorkflow) loadReentryBinding(
 	ctx context.Context, task productionPublicationTask,
 ) (productionBinding, error) {
@@ -330,17 +246,11 @@ func (w *productionPublicationWorkflow) loadReentryBinding(
 		return productionBinding{}, profileErr
 	}
 	cycle.admittedBaseSHA = base.BaseSHA
-	// The cycle keeps its producer's image and runs it on the re-entry base,
-	// so that is the base the image must serve. verifyReentry checks it before
-	// it builds a room; the predecessor's base decides nothing about the newer
-	// one.
 	binding.admission.Base.BaseSHA = task.Successor.Reentry.BaseSHA
 	binding.reentry = &cycle
 	return binding, nil
 }
 
-// reentryPullRequest is the pull request a re-entered cycle's holds carry: the
-// one its predecessor's ready binding already proves.
 func (w *productionPublicationWorkflow) reentryPullRequest(
 	ctx context.Context, task productionPublicationTask,
 ) (*recordedPullRequest, error) {
@@ -386,8 +296,6 @@ func (w *productionPublicationWorkflow) reconcileReentryTask(
 	if err != nil {
 		return productionTaskOutcome{}, err
 	}
-	// A proof needs neither the branch, which a lander may have deleted, nor
-	// the merge fact, so it runs before both are consulted.
 	if done, err := w.proveReentryRebase(ctx, task, checkout, cycle.predecessor); err != nil || done {
 		return productionTaskOutcome{}, err
 	}
@@ -397,26 +305,15 @@ func (w *productionPublicationWorkflow) reconcileReentryTask(
 		}
 		return productionTaskOutcome{}, w.endReentryCycleQuietly(ctx, task, reentryPullMergedReason, nil)
 	}
-	// The head is a commit Freeside did not produce. The transport proves the
-	// branch holds exactly the commit the authority names, and nothing below
-	// evaluates any other commit of that branch.
 	fetched, err := w.transport.FetchHead(ctx, checkout, cycle.branch, task.HeadSHA)
 	if err != nil {
-		// A missing head also matches the transport class, so it is read first.
 		if errors.Is(err, publish.ErrRemoteMissingHead) {
 			return w.stopReentryCycle(ctx, task, reentryMissingHeadReason(task, cycle.branch), nil)
 		}
 		return w.publicationTransportFailure(ctx, task, "fetch pull request head", err)
 	}
-	// A cycle evaluates its head and nothing else. A base_advanced authority
-	// sealed before plan revision 110 once evaluated the head's merge into the
-	// advanced base; one still in flight now evaluates its head like any
-	// other, so a head built on the old base stops below for a person.
 	if !fetched.DescendsFromBase {
 		if task.answersExternalReview() && !task.Successor.HandsBack() {
-			// The last review covered the head's merge into an advanced base.
-			// The external review authority admits no prospective merge, so
-			// this cycle has nothing it may review.
 			return w.stopReentryCycle(ctx, task, fmt.Sprintf(
 				"Freeside did not review pull request head %s again because it does not descend from the reviewed base %s. That is expected after the base advanced: the last review covered their merge, and this cycle reviews only the head.",
 				task.HeadSHA, base.BaseSHA), nil)
@@ -431,8 +328,6 @@ func (w *productionPublicationWorkflow) reconcileReentryTask(
 		}
 		return productionTaskOutcome{}, err
 	}
-	// The commit this cycle verifies is known only now, so its image binding
-	// is resolved here and not in the loader, as a first cycle's is.
 	if err := w.resolveVerificationImage(ctx, &binding, reentryWorkspaceSHA(task, binding)); err != nil {
 		return productionTaskOutcome{}, err
 	}
@@ -449,8 +344,6 @@ func (w *productionPublicationWorkflow) reconcileReentryTask(
 			"ready item %q has no verification checkpoint: %w",
 			task.readyItemID(), domain.ErrParentKeyMismatch)
 	}
-	// New readiness needs a still-approved recipe; an item that is already
-	// durably ready finishes without re-deriving its proofs (issue #527).
 	recipes, err := w.recipes(ctx, task.RunID)
 	if err != nil {
 		return productionTaskOutcome{}, err
@@ -461,9 +354,6 @@ func (w *productionPublicationWorkflow) reconcileReentryTask(
 			domain.HoldRecipeRevoked)
 	}
 	if !found {
-		// A cycle whose predecessor already verified exactly this input
-		// reuses that verification; the tree and diff it still resolves in
-		// its own checkout stop the cycle on the same causes as a fresh one.
 		var reused bool
 		stored, reused, err = w.reuseReentryVerification(ctx, task, binding, checkoutDir)
 		if err == nil && !reused {
@@ -499,10 +389,6 @@ func (w *productionPublicationWorkflow) reconcileReentryTask(
 	case productionReviewPending:
 		return productionTaskOutcome{}, nil
 	case productionReviewEscalated:
-		// The review item is the durable surface for a person. No terminal is
-		// recorded: the run already published, and a re-entered cycle starts no
-		// remediation. A hold an earlier pass recorded describes a retry that
-		// will not happen, so it ends with the task.
 		if err := w.supersedeBlockedHold(ctx, task,
 			"Superseded when the re-entered review went to a person; the retry this hold described will not run.", nil); err != nil {
 			return productionTaskOutcome{}, err
@@ -521,9 +407,6 @@ func (w *productionPublicationWorkflow) reconcileReentryTask(
 	return w.completeReentryTask(ctx, task, binding, checkpoint, checkout, checkoutDir, reviewInstructions)
 }
 
-// publicationTransportFailure classifies a failed transport call on any
-// publication path (forward, reentry, and handoff): a definitive refusal
-// holds the run, and anything else is retried or surfaced under step.
 func (w *productionPublicationWorkflow) publicationTransportFailure(
 	ctx context.Context, task productionPublicationTask, step string, err error,
 ) (productionTaskOutcome, error) {
@@ -540,11 +423,6 @@ func (w *productionPublicationWorkflow) publicationTransportFailure(
 	return productionTaskOutcome{}, fmt.Errorf("%s: %w", step, err)
 }
 
-// reentryUndescendedHeadReason names why a cycle stops on a head that does
-// not descend from the cycle's base. A base_advanced cycle sealed before plan
-// revision 110 carries the advanced tip as its base and the unchanged
-// reviewed head, so its reason says the advance alone stopped it rather than
-// asking a person to look for a problem in the pull request.
 func reentryUndescendedHeadReason(task productionPublicationTask, baseSHA string) string {
 	if task.Successor.Reentry.Reason == domain.ReadinessInvalidationBaseAdvanced {
 		return fmt.Sprintf(
@@ -562,15 +440,10 @@ func reentryMissingHeadReason(task productionPublicationTask, branch string) str
 		strconv.Quote(branch), task.HeadSHA)
 }
 
-// reentryQuoted quotes text that carries tree paths from a branch anyone with
-// push access can write, cut to a bounded length first: a stop item's reason
-// is stored and synced, and git bounds neither a path nor a tree's size.
 func reentryQuoted(text string) string {
 	return quotedWithin(text, reentryQuotedTextLimit)
 }
 
-// quotedWithin quotes text nobody at Freeside wrote, cut to limit bytes first.
-// The cut can split a character, so the tail is repaired before quoting.
 func quotedWithin(text string, limit int) string {
 	if len(text) > limit {
 		text = strings.ToValidUTF8(text[:limit], "") + "..."
@@ -578,15 +451,6 @@ func quotedWithin(text string, limit int) string {
 	return strconv.Quote(text)
 }
 
-// reentryUnverifiableTreeReason reports a verification refusal that the
-// evaluated tree itself causes, with the reason the cycle stops on. On a
-// first cycle the importer refuses such a tree before verification and builds
-// the candidate on its admitted base, so there these classes contradict stored
-// state and stop the lane. A re-entry evaluates a commit the importer never
-// saw: returned, the error would stop the lane for every run, on every pass,
-// for as long as the push stands.
-// reentryVerificationStopReason is the reason a re-entry verification error
-// stops the cycle, from the first of the stop classifiers that matches.
 func reentryVerificationStopReason(task productionPublicationTask, baseSHA string, err error) (string, bool) {
 	for _, classify := range []func(productionPublicationTask, string, error) (string, bool){
 		reentryUnverifiableTreeReason, reentryRebuildRefusedReason,
@@ -612,14 +476,6 @@ func reentryUnverifiableTreeReason(
 		task.HeadSHA, baseSHA, cause, reentryQuoted(err.Error())), true
 }
 
-// unverifiableTreeCause names a verification refusal the evaluated tree
-// itself causes, as a person reads it. Any other refusal is not one.
-//
-// A history request refused because the head and the base share more than one
-// merge base counts: the pushed head's history causes it. The malformed-tree
-// case comes first because the verifier's .git path refusal wraps both
-// sentinels and is about the tree. A refusal that also wraps ErrGitPlumbing is
-// a failed git merge-base, not the head's history, so it stays a lane error.
 func unverifiableTreeCause(err error) (string, bool) {
 	switch {
 	case errors.Is(err, verify.ErrSymlinkEntrypoint):
@@ -635,11 +491,6 @@ func unverifiableTreeCause(err error) (string, bool) {
 	}
 }
 
-// reentryUnservedBaseReason reports the stop for a cycle whose base neither
-// its producer's image nor any recorded image serves, with nothing pending in
-// image upkeep (bindBaseServingImage, unservedReentryBase). A base advance is
-// ordinary, so this ends the one cycle on an item a person can read. As a lane
-// error it would stop publication for every run on each pass.
 func reentryUnservedBaseReason(
 	task productionPublicationTask, baseSHA string, err error,
 ) (string, bool) {
@@ -651,10 +502,6 @@ func reentryUnservedBaseReason(
 		baseSHA, task.HeadSHA, reentryQuoted(err.Error())), true
 }
 
-// reentryMemoryLimitReason reports the stop for a cycle whose verification
-// room was killed at its declared memory limit. A retry runs at the same
-// size and meets the same limit, so this ends the cycle on an item a person
-// can read instead of holding it.
 func reentryMemoryLimitReason(
 	task productionPublicationTask, baseSHA string, err error,
 ) (string, bool) {
@@ -666,17 +513,12 @@ func reentryMemoryLimitReason(
 		task.HeadSHA, baseSHA), true
 }
 
-// stopReentryCycle ends a re-entered cycle on a condition no retry can clear:
-// it raises a durable item that carries the pull request and retires the task.
-// Unlike a hold it records no run hold and is not retried.
 func (w *productionPublicationWorkflow) stopReentryCycle(
 	ctx context.Context,
 	task productionPublicationTask,
 	reason string,
 	artifacts []domain.Artifact,
 ) (productionTaskOutcome, error) {
-	// A merge observed mid-cycle answers whatever stopped it, and the branch
-	// a lander deletes after merging is the usual cause of the stop.
 	if merged, err := w.reentryPullMerged(ctx, task); err != nil || merged {
 		if err != nil {
 			return productionTaskOutcome{}, err
@@ -714,8 +556,6 @@ func (w *productionPublicationWorkflow) stopReentryCycle(
 	}
 	found := currentErr == nil
 	if found {
-		// An earlier hold of this cycle owns the identity. The stop is its
-		// next version, never a second item.
 		if current.ProjectID != item.ProjectID || current.Subject.Type != item.Subject.Type ||
 			current.Subject.ID != item.Subject.ID || current.Subject.RunID == nil ||
 			*current.Subject.RunID != task.RunID || current.Type != item.Type ||
@@ -747,9 +587,6 @@ func (w *productionPublicationWorkflow) stopReentryCycle(
 		return productionTaskOutcome{}, err
 	}
 	if err := w.store.Write(ctx, func(tx *store.WriteTx) error {
-		// A pass that lost its process after writing the cycle's ready item
-		// can reach a stop only because the pull request changed before the
-		// next pass. The item then claims a readiness the stop denies.
 		ready, err := tx.GetAttentionItem(ctx, task.readyItemID())
 		switch {
 		case errors.Is(err, store.ErrNotFound):
@@ -766,7 +603,6 @@ func (w *productionPublicationWorkflow) stopReentryCycle(
 				return err
 			}
 		}
-		// A hold an earlier pass recorded describes a retry that will not happen.
 		return tx.ClearRunHold(ctx, task.RunID)
 	}); err != nil {
 		return productionTaskOutcome{}, err
@@ -777,10 +613,6 @@ func (w *productionPublicationWorkflow) stopReentryCycle(
 	return productionTaskOutcome{blocked: !found}, nil
 }
 
-// escalateReentryFindings sends a re-entered cycle's blocking findings to a
-// person (issue #502, decision 3). No adjudicator or remediation runs, so the
-// item is the review-dispute escalation the gate already raises when no
-// automatic path remains, and the cycle ends there.
 func (w *productionPublicationWorkflow) escalateReentryFindings(
 	ctx context.Context, task productionPublicationTask, record domain.ReviewRecord,
 ) (productionReviewGateState, error) {
@@ -798,8 +630,6 @@ func (w *productionPublicationWorkflow) escalateReentryFindings(
 	return productionReviewEscalated, nil
 }
 
-// reentryWorkspaceSHA is the commit a cycle verifies: the prospective merge
-// a handoff verifies (production_handoff.go), the head otherwise.
 func reentryWorkspaceSHA(task productionPublicationTask, binding productionBinding) string {
 	if binding.evaluatedSHA != "" {
 		return binding.evaluatedSHA
@@ -807,9 +637,6 @@ func reentryWorkspaceSHA(task productionPublicationTask, binding productionBindi
 	return task.HeadSHA
 }
 
-// bindReentryImage binds the image a re-entry or handoff verifies
-// workspaceSHA in, after the gates that admit it. A run with no project image
-// has no image to bind and no gate to take: it returns the binding as it is.
 func (w *productionPublicationWorkflow) bindReentryImage(
 	ctx context.Context, task productionPublicationTask, binding productionBinding,
 	checkoutDir, workspaceSHA string,
@@ -822,12 +649,6 @@ func (w *productionPublicationWorkflow) bindReentryImage(
 	if err != nil {
 		return productionBinding{}, err
 	}
-	// The cycle's own base, not the one its producer was admitted at. When
-	// the admitted image cannot serve it, a recorded image that does
-	// verifies the cycle instead; with none, the caller turns the refusal
-	// into this cycle's stop, or the lane holds it while image upkeep has a
-	// resolution pending. A maintenance task's cycle still at its refusal's
-	// tip takes the first cycle's repair gate instead.
 	if repair {
 		bound, refusal, err := w.bindRepairVerificationImage(ctx, task, binding, checkoutDir, workspaceSHA)
 		if err != nil {
@@ -840,10 +661,6 @@ func (w *productionPublicationWorkflow) bindReentryImage(
 	} else if refused := requireProjectImageServesBase(
 		ctx, binding.image, checkoutDir, baseSHA, w.preparationDigest,
 	); refused != nil {
-		// A cycle that verifies the head itself shares the rebuild row key
-		// (run, head) with the run's first cycle, so binding another image
-		// there would rebind that cycle's checkpoint. Only a prospective
-		// merge, a commit of this cycle's own, takes the fallback.
 		if !errors.Is(refused, domain.ErrProjectImageIncompatible) || workspaceSHA == task.HeadSHA {
 			return productionBinding{}, refused
 		}
@@ -857,7 +674,6 @@ func (w *productionPublicationWorkflow) bindReentryImage(
 		}
 		binding = served
 	} else {
-		// The same gate a first cycle takes, at the commit this cycle verifies.
 		bound, refusal, err := w.bindVerificationImage(ctx, task, binding, checkoutDir, baseSHA, workspaceSHA)
 		if err != nil {
 			return productionBinding{}, err
@@ -870,9 +686,6 @@ func (w *productionPublicationWorkflow) bindReentryImage(
 	return binding, nil
 }
 
-// verifyReentry verifies the cycle's workspace commit in the networkless room
-// and persists the result under checkpointKey. The checkout already holds
-// every commit involved. A handoff verifies its merge with it too.
 func (w *productionPublicationWorkflow) verifyReentry(
 	ctx context.Context,
 	checkpointKey string,
@@ -898,8 +711,6 @@ func (w *productionPublicationWorkflow) verifyReentry(
 	if err != nil {
 		return productionReentryCheckpoint{}, err
 	}
-	// The room reserves its memory as a first cycle's does, under this
-	// task's verification invocation: the cycle's own, or a handoff's.
 	end, err := w.reserveVerification(ctx, task, binding)
 	if err != nil {
 		return productionReentryCheckpoint{}, err
@@ -909,10 +720,6 @@ func (w *productionPublicationWorkflow) verifyReentry(
 	if err != nil {
 		return productionReentryCheckpoint{}, errors.Join(err, w.releaseVerification(ctx, task, binding.run, err))
 	}
-	// A refused host executor returns *hostVerificationUnavailable, and a
-	// no-image recipe that asks for history *selfCheckHistoryRefused, which
-	// the caller stops the cycle on: nothing ran, and a re-entry records no
-	// failed checkpoint without a verifier report.
 	rooms, err := w.verificationRooms(ctx, task, binding, room, recipe, changes, workspaceSHA)
 	if err != nil {
 		return productionReentryCheckpoint{}, errors.Join(err, w.releaseVerification(ctx, task, binding.run, nil))
@@ -929,9 +736,7 @@ func (w *productionPublicationWorkflow) verifyReentry(
 		ScratchParent:   w.verifyScratchDir,
 		ApprovedRecipes: recipes, Changes: changes,
 		BuildCache: w.verificationBuildCache(ctx, binding, checkoutDir, baseSHA),
-		// A stable per-cycle time, as on a first cycle: the evidence is
-		// content-addressed and write-once, so a re-run must reproduce it.
-		Now: binding.reentry.createdAt,
+		Now:        binding.reentry.createdAt,
 		Policy: verify.Policy{ExtraVerificationControlPatterns: slices.Clone(
 			binding.profile.ProtectedPaths.ExtraVerificationControlPatterns,
 		)},
@@ -990,39 +795,6 @@ func (w *productionPublicationWorkflow) verifyReentry(
 	return checkpoint, nil
 }
 
-// reuseReentryVerification records the cycle's checkpoint from the
-// verification its predecessor's ready item already holds, when that
-// verification covers exactly the input this cycle would verify, and reports
-// whether it did. A cycle that answers an external review on an unchanged
-// pull request otherwise verifies the same head on the same base again
-// (issue #3445). A mismatch is no reuse, never an error; a read failure is
-// an error, so a flaky disk is never mistaken for different input.
-//
-// It re-checks, against the predecessor item's evidence and the verifier's
-// own report in it: the item is the cycle's predecessor ready item for the
-// cycle's head; the evidence holds exactly one verification report, and
-// every artifact's bytes match its digest; and the report names the cycle's
-// head and base, no prospective merge, the recipe the cycle's image binds,
-// and a pass with no findings. The predecessor item is read through the
-// store's current-policy evidence gate, and the caller has already held the
-// cycle when current trust no longer approves that recipe.
-//
-// The image needs no comparison of its own. A cycle that verifies its head
-// binds the image from the run's write-once rebuild row for that head, or
-// else the admitted image of the predecessor's producer
-// (resolveVerificationImage), so a verification of the same head in the
-// same run resolved the same image. The repair path binds its image by
-// upkeep's gate instead, so it is excluded, as is a cycle that verifies a
-// prospective merge. The verifier's control patterns come from the trust
-// profile, which is the same only while the admission pins it; a legacy
-// admission that reads the latest profile is excluded too. A hand-back is
-// excluded because its predecessor binding is the latest published ready
-// item at or before its admission, which need not be the cycle's own
-// predecessor, and it adopts a head no Freeside invocation produced.
-//
-// The checkpoint is the cycle's own, under its own key: the tree and diff
-// are resolved in this cycle's checkout, never copied, and the reused
-// report's invocation is recorded so every reader reads that report.
 func (w *productionPublicationWorkflow) reuseReentryVerification(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -1128,20 +900,6 @@ func (w *productionPublicationWorkflow) reuseReentryVerification(
 	return checkpoint, true, nil
 }
 
-// bindBaseServingImage binds a cycle whose admitted image cannot serve its
-// base to the first recorded image that can (plan §5.7, Project-image
-// upkeep): one that keeps what the admitted image binds and serves both the
-// base and the commit the cycle verifies. Serving both means the candidate
-// changed no dependency manifest the base holds, so the image verifies no
-// change the run's rebuild policy would have to judge; a candidate that did
-// change one is left unserved.
-//
-// The choice is recorded as the run's rebuild binding for verifiedSHA, the
-// row every later reader of this cycle's checkpoint resolves
-// (resolveVerificationImage). The row is write-once, so first-recorded order
-// keeps a retry choosing the same image, and a binding a previous pass
-// recorded is kept only while it still serves. found is false when nothing
-// serves.
 func (w *productionPublicationWorkflow) bindBaseServingImage(
 	ctx context.Context, binding productionBinding, checkoutDir, baseSHA, verifiedSHA string,
 ) (productionBinding, bool, error) {
@@ -1149,7 +907,6 @@ func (w *productionPublicationWorkflow) bindBaseServingImage(
 	observe := func(commit string) (domain.ProjectImageBaseInputs, bool, error) {
 		inputs, err := projectimage.ObserveBaseInputs(ctx, "git", checkoutDir, commit, layout)
 		if errors.Is(err, verify.ErrCommitFileUnreadable) {
-			// A manifest no image can have baked: nothing serves the commit.
 			return domain.ProjectImageBaseInputs{}, false, nil
 		}
 		if err != nil {
@@ -1197,13 +954,6 @@ func (w *productionPublicationWorkflow) bindBaseServingImage(
 	return binding, false, nil
 }
 
-// unservedReentryBase is a re-entry's answer when no recorded image serves
-// its base. It asks the upkeep of repositoryID, the run's admitted
-// repository. While image upkeep has a resolution pending, which may record an
-// image that does, it is a retryable ImageUpkeepPendingError the lane holds
-// the task under. Otherwise it is the refusal itself, which stops the cycle
-// as it always has. The pending error does not wrap the refusal, so the
-// caller's stop never matches it.
 func (w *productionPublicationWorkflow) unservedReentryBase(
 	ctx context.Context, repositoryID int64, baseSHA string, refusal error,
 ) error {
@@ -1230,8 +980,6 @@ func reentryOutcome(outcome verify.Outcome) domain.VerificationOutcome {
 	return domain.VerificationFailed
 }
 
-// reentryTreeSHA resolves the tree of the cycle's workspace commit in its
-// checkout, which already holds that commit.
 func (w *productionPublicationWorkflow) reentryTreeSHA(
 	ctx context.Context, checkoutDir, commitSHA string,
 ) (string, error) {
@@ -1258,12 +1006,6 @@ func (w *productionPublicationWorkflow) reentryTreeSHA(
 	return tree, nil
 }
 
-// reentryDiff derives what the workspace commit changes against the cycle's
-// base: the change list the verification-control check reads, and the diff
-// stats the ready item shows. For a base advance the workspace is the merge,
-// so the count is what the pull request would change on the new base; the
-// stats still name the pull request's head, which is the commit a person
-// sees.
 func (w *productionPublicationWorkflow) reentryDiff(
 	ctx context.Context, checkoutDir, baseSHA, workspaceSHA, headSHA string,
 ) ([]importer.Change, *domain.DiffStats, error) {
@@ -1301,10 +1043,6 @@ func (w *productionPublicationWorkflow) reentryDiff(
 	return changes, stats, nil
 }
 
-// parseNameStatus reads `git diff --name-status --no-renames -z` output: a
-// status and a path per change, each NUL-terminated. Without rename
-// detection only added, modified, type-changed, and deleted appear; anything
-// else is refused rather than guessed at.
 func parseNameStatus(out []byte) ([]importer.Change, error) {
 	fields := bytes.Split(out, []byte{0})
 	if len(fields) > 0 && len(fields[len(fields)-1]) == 0 {
@@ -1342,9 +1080,6 @@ func parseNameStatus(out []byte) ([]importer.Change, error) {
 	return changes, nil
 }
 
-// persistReentryCheckpoint stores a cycle's checkpoint, its evidence, and
-// where each of its commands ran (verificationCommands), in one transaction.
-// A reused verification passes no commands: its predecessor recorded them.
 func (w *productionPublicationWorkflow) persistReentryCheckpoint(
 	ctx context.Context,
 	checkpointKey string,
@@ -1374,8 +1109,6 @@ func (w *productionPublicationWorkflow) persistReentryCheckpoint(
 			return fmt.Errorf("production re-entry checkpoint disagrees with stored row: %w",
 				domain.ErrImmutableTransition)
 		}
-		// A reused verification ran no verifier in this cycle, so it records
-		// no result; the predecessor's verifier recorded its own.
 		if checkpoint.ReusedInvocationID != "" {
 			return nil
 		}
@@ -1383,10 +1116,6 @@ func (w *productionPublicationWorkflow) persistReentryCheckpoint(
 	})
 }
 
-// loadReentryCheckpoint reads the cycle's checkpoint at checkpointKey and
-// re-binds it to the task and to the commits this pass resolved. The evaluated commit is the
-// merge the caller just rebuilt, so a recorded merge that the same base and
-// head no longer reproduce is a contradiction, never reused evidence.
 func (w *productionPublicationWorkflow) loadReentryCheckpoint(
 	ctx context.Context,
 	checkpointKey string,
@@ -1460,12 +1189,6 @@ func (w *productionPublicationWorkflow) loadReentryCheckpoint(
 				retryableOrTerminal(ctx, err, domain.ErrParentKeyMismatch))
 		}
 	}
-	// The outcome and findings decide readiness, so they are read back from
-	// the verifier's own report, never trusted as the row decoded them. A
-	// first cycle compares its checkpoint with the stored candidate
-	// authorization; this cycle records none, so the report is its witness.
-	// A reused verification's report is read under the invocation that
-	// produced it, and is held to this cycle's commits like its own.
 	raw, err := loadVerificationReport(w.artifacts, checkpoint.Artifacts,
 		checkpoint.reportInvocation(task.verificationInvocationID()))
 	if err != nil {
@@ -1484,10 +1207,6 @@ func (w *productionPublicationWorkflow) loadReentryCheckpoint(
 	return checkpoint, true, nil
 }
 
-// reportAgrees reports whether the verifier's own report names the commits
-// the reader holds and gives the recipe, outcome, and findings the checkpoint
-// records. Every reader of a re-entry checkpoint asks it: the row has no
-// stored authorization to witness what it decoded.
 func (c productionReentryCheckpoint) reportAgrees(
 	report verify.Report, baseSHA, headSHA, evaluatedSHA string,
 ) bool {
@@ -1501,9 +1220,6 @@ func (c productionReentryCheckpoint) reportAgrees(
 			})
 }
 
-// completeReentryTask re-earns readiness in place. It mirrors the tail of a
-// first cycle's completion, without a terminal record or a publication: the
-// run already published, and this cycle's durable result is the ready item.
 func (w *productionPublicationWorkflow) completeReentryTask(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -1538,12 +1254,6 @@ func (w *productionPublicationWorkflow) completeReentryTask(
 		return productionTaskOutcome{}, err
 	}
 	if task.Successor.HandsOffInPlace() {
-		// A hand-back cycle adopted a head no Freeside handoff checked, so
-		// it hands that head off onto the target's tip before it is ready
-		// (issue #3160). A check_failure cycle hands its head off before it
-		// fixes it, so the fix is never asked to answer a conflict as well
-		// (issue #3598). A conflict there starts the conflict's remediation,
-		// and a failed merge stops the cycle.
 		if _, outcome, err := w.reconcileHandoff(
 			ctx, task, binding, checkout, checkoutDir, checkpoint); err != nil || outcome != nil {
 			if outcome == nil {
@@ -1556,9 +1266,6 @@ func (w *productionPublicationWorkflow) completeReentryTask(
 		}
 		readiness, _, err = w.withPublishedHandoff(ctx, task, binding, readiness)
 	} else {
-		// The cycle verified the head on the base its authority names, and
-		// ran no handoff of its own: the sealed check under this publication
-		// ID is the original publication's and names the old head.
 		readiness, err = readiness.withHandoff(binding.admission.Base.BaseSHA, "")
 	}
 	if err != nil {
@@ -1582,8 +1289,6 @@ func (w *productionPublicationWorkflow) completeReentryTask(
 		if err != nil {
 			return productionTaskOutcome{}, err
 		}
-		// The cycle evaluated the head its authority sealed. A head pushed
-		// while it ran makes that evidence stale before the item exists.
 		live, err := w.transport.FetchHead(ctx, checkout, cycle.branch, task.HeadSHA)
 		if err != nil {
 			if errors.Is(err, publish.ErrRemoteMissingHead) {
@@ -1609,13 +1314,9 @@ func (w *productionPublicationWorkflow) completeReentryTask(
 			return productionTaskOutcome{}, err
 		}
 		if moved {
-			// The cycle produced no readiness, and its task row is already
-			// retired with the item.
 			return productionTaskOutcome{}, nil
 		}
 	}
-	// Everything below converges on every pass through here, so a crash
-	// between the item and any later record heals on the next pass.
 	if err := w.store.Write(ctx, func(tx *store.WriteTx) error {
 		return w.recordReentryReadyBinding(ctx, tx, task, cycle)
 	}); err != nil {
@@ -1649,9 +1350,6 @@ func (w *productionPublicationWorkflow) completeReentryTask(
 	}, nil
 }
 
-// recordReentryReadyBinding binds the cycle's ready item in place to the pull
-// request its predecessor published. It is write-once like every ready
-// binding: a repeated pass restates the same record.
 func (w *productionPublicationWorkflow) recordReentryReadyBinding(
 	ctx context.Context,
 	tx *store.WriteTx,
@@ -1688,19 +1386,6 @@ func (w *productionPublicationWorkflow) recordReentryReadyBinding(
 	}
 }
 
-// supersedeMovedReentry ends a cycle whose head moved while it ran. The
-// cycle's evidence is for a head the pull request no longer has, so its ready
-// item must never be open; but the store seals the next re-entry only from a
-// superseded ready item whose head the latest review covered. So one
-// transaction writes the item already superseded with the head_changed fact
-// (its only version; it is never open), records its binding, starts the next
-// cycle, and retires this task, so no later pass re-runs this cycle beside
-// the next one.
-//
-// While the project is not ready the next cycle is refused, so the
-// transaction writes nothing and the refusal is retryable: the task is held
-// under blocking_system_health and the first pass after the project is
-// ready supersedes the item and starts the cycle (#3205).
 func (w *productionPublicationWorkflow) supersedeMovedReentry(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -1735,8 +1420,6 @@ func (w *productionPublicationWorkflow) supersedeMovedReentry(
 		if err := supersedeOpenBlockedHold(ctx, tx, task, now); err != nil {
 			return err
 		}
-		// No ready milestone is appended for an item that was never open, so
-		// the hold that milestone would clear is cleared here.
 		if err := tx.ClearRunHold(ctx, task.RunID); err != nil {
 			return err
 		}
@@ -1748,8 +1431,6 @@ func (w *productionPublicationWorkflow) supersedeMovedReentry(
 	return err
 }
 
-// supersedeOpenBlockedHold is supersedeBlockedHold inside the caller's
-// transaction.
 func supersedeOpenBlockedHold(
 	ctx context.Context, tx *store.WriteTx, task productionPublicationTask, now time.Time,
 ) error {

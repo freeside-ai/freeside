@@ -40,8 +40,6 @@ func renderScopeDecision(f domain.ScopeDecisionFacts) (string, error) {
 }
 
 func screenedScopeCommandClaim(value string, limit int) string {
-	// Commands are local conversation input. Screen the complete value before
-	// truncation can split a credential that would otherwise reach the forge.
 	if importer.ContainsSecret([]byte(value)) {
 		return "[redacted: credential detected]"
 	}
@@ -60,8 +58,6 @@ func validateCurrentScopeDecision(ctx context.Context, tx *store.ReadTx, c Candi
 }
 
 func validatePublicationScopeHistory(ctx context.Context, tx *store.ReadTx, c Candidate, identity Identity) error {
-	// Publication identity is shared across attempts. An earlier intent owns
-	// the scope statement even when the live PR's text has been edited away.
 	for _, list := range []func(context.Context, string) ([]store.QueueEntry, error){
 		tx.ListPendingOutbox, tx.ListDispatchedOutbox, tx.ListQuarantinedOutbox,
 	} {
@@ -123,8 +119,6 @@ func validatePublicationScopeHistory(ctx context.Context, tx *store.ReadTx, c Ca
 	return nil
 }
 
-// Repair must recover the original run binding before checking optional body
-// facts. Publication identity alone does not include the run or those facts.
 func validateRepairIntent(ctx context.Context, tx *store.ReadTx, c Candidate, identity Identity) error {
 	if err := validatePublicationScopeHistory(ctx, tx, c, identity); err != nil {
 		return err

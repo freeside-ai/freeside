@@ -15,13 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// loadRemediationSourceTree reconstructs the prior reviewed candidate's tree
-// identity from the daemon-authored verification checkpoint. Commit identity
-// is deliberately insufficient here: every stage invocation receives a fresh
-// commit date, so identical content normally reconstructs a different commit.
-//
-// checkoutDir is a checkout holding the request's base. Only the re-entry
-// branch reads it, to rebuild the tree its checkpoint must name.
 func (w *productionPublicationWorkflow) loadRemediationSourceTree(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -41,9 +34,6 @@ func (w *productionPublicationWorkflow) loadRemediationSourceTree(
 		return w.loadReentryRemediationSourceTree(ctx, task, binding, request, checkoutDir)
 	}
 	if task.Successor != nil && task.Successor.AdmitsHandoffConflictRemediation(domain.RemediationInvocationIntent(request)) {
-		// A handoff conflict's first remediation rebuilt the candidate on the
-		// sealed tip, which the checkout holds as its base. It changed nothing
-		// when its tree is the tip's: the head would propose no change.
 		return w.reentryTreeSHA(ctx, checkoutDir, request.BaseSHA)
 	}
 	var entry store.QueueEntry
@@ -105,8 +95,6 @@ func (w *productionPublicationWorkflow) loadRemediationSourceTree(
 		return "", errors.Join(errRemediationSourceIdentity, err)
 	}
 	authorization := checkpoint.Authorization
-	// A run with no project image verifies under its recipe binding, so its
-	// checkpoint names no image to look up.
 	noImage := binding.recipeBinding != nil
 	var (
 		storedAuthorization domain.CandidateAuthorization
@@ -136,9 +124,6 @@ func (w *productionPublicationWorkflow) loadRemediationSourceTree(
 	if task.Successor != nil && authorization.InvocationID == productionVerificationInvocationIDForProducer(task.RunID, task.Successor.FeedbackInvocationID) {
 		sourceVerificationValid = true
 	}
-	// The source verified under the image its checkpoint names, a record of
-	// the admitted repository that binds the recipe the authorization names;
-	// with no project image, under no image and the run's bound recipe.
 	sourceRecipeValid := checkpoint.ProjectImage == "" &&
 		authorization.VerificationRecipeDigest == binding.boundRecipe()
 	if !noImage {
@@ -164,10 +149,6 @@ func (w *productionPublicationWorkflow) loadRemediationSourceTree(
 	}
 	for _, artifact := range checkpoint.Artifacts {
 		if err := verifyArtifactBlob(w.artifacts, artifact); err != nil {
-			// A transient open/read/close fault on a checkpoint blob is
-			// operational and must stay retryable; only a digest mismatch or an
-			// absent blob is a durable source-identity contradiction. Classify
-			// like the adjacent checkpoint/authorization/image reads above.
 			return "", fmt.Errorf("verify remediation source checkpoint artifact: %w",
 				retryableOrTerminal(ctx, err, errRemediationSourceIdentity))
 		}
@@ -175,20 +156,6 @@ func (w *productionPublicationWorkflow) loadRemediationSourceTree(
 	return checkpoint.Imported.TreeSHA, nil
 }
 
-// loadReentryRemediationSourceTree is loadRemediationSourceTree for the
-// remediation an external review cycle's first round started. That cycle
-// verified its head as a re-entered cycle: under its own checkpoint kind,
-// with no import account and no stored authorization. The tree the
-// remediator's import is compared with is the one that checkpoint recorded,
-// re-bound to the request and the run the way the ordinary checkpoint is.
-//
-// The ordinary checkpoint's outcome and tree are bound through its stored
-// authorization. This one has none, so the row is trusted for neither. The
-// outcome is read back from the cycle's verification report. The tree is held
-// to the remediation input the request authenticates: it carries the
-// base-to-head patch the remediator starts from, derived apart from the
-// checkpoint, and the tree that patch rebuilds on the base in checkoutDir
-// must be the recorded one.
 func (w *productionPublicationWorkflow) loadReentryRemediationSourceTree(
 	ctx context.Context,
 	task productionPublicationTask,
@@ -196,8 +163,6 @@ func (w *productionPublicationWorkflow) loadReentryRemediationSourceTree(
 	request remediationInvocationRequest,
 	checkoutDir string,
 ) (string, error) {
-	// The re-entered task's key: the cycle's head under the cycle's
-	// publication, which the remediated task shares.
 	key := reentryCheckpointKey(task.RunID, request.HeadSHA, task.Successor.PublicationID())
 	var entry store.QueueEntry
 	err := w.store.Read(ctx, func(tx *store.ReadTx) error {
@@ -225,10 +190,6 @@ func (w *productionPublicationWorkflow) loadReentryRemediationSourceTree(
 	if err != nil {
 		return "", errors.Join(errRemediationSourceIdentity, err)
 	}
-	// An external review cycle evaluates its head itself, never a merge, so
-	// the recorded tree is the head's. A checkpoint from before the tree was
-	// recorded has no source identity to offer, and only the current
-	// version may reuse an earlier cycle's verification.
 	versionAgrees := checkpoint.Version == productionReentryCheckpointVersion ||
 		(checkpoint.Version == productionReentryCheckpointVersionV2 && checkpoint.ReusedInvocationID == "")
 	if !versionAgrees ||
@@ -239,12 +200,6 @@ func (w *productionPublicationWorkflow) loadReentryRemediationSourceTree(
 		checkpoint.EvidenceSnapshotDigest != evidenceDigest {
 		return "", errors.Join(errRemediationSourceIdentity, domain.ErrParentKeyMismatch)
 	}
-	// The checkpoint is held to the image the cycle verified its head under,
-	// as loadReentryCheckpoint holds it: the admitted image, or the rebuild
-	// the run bound to that head (production_rebuild.go), which keeps the
-	// admitted recipe. It is never held to an image it names itself: another
-	// registered image of the same repository, with its own recipe, is
-	// self-consistent and still not the one the cycle verified under.
 	source := binding
 	if err := w.resolveVerificationImage(ctx, &source, request.HeadSHA); err != nil {
 		if errors.Is(err, domain.ErrParentKeyMismatch) {
@@ -262,9 +217,6 @@ func (w *productionPublicationWorkflow) loadReentryRemediationSourceTree(
 				retryableOrTerminal(ctx, err, errRemediationSourceIdentity))
 		}
 	}
-	// The clean outcome is the verifier's to state, as loadReentryCheckpoint
-	// holds it: read back from the report the cycle verified or reused, not
-	// from the row.
 	raw, err := loadVerificationReport(w.artifacts, checkpoint.Artifacts,
 		checkpoint.reportInvocation(reentryVerificationInvocationID(*task.Successor)))
 	if err != nil {
@@ -299,12 +251,6 @@ func (w *productionPublicationWorkflow) loadReentryRemediationSourceTree(
 	return checkpoint.TreeSHA, nil
 }
 
-// retryableOrTerminal keeps a transient open/read/close fault on a
-// daemon-authored checkpoint blob retryable, while a deterministic contradiction
-// (a digest mismatch, or an absent blob the store reports non-operationally) is
-// terminalized with the caller's durable sentinel. Context cancellation stays
-// the context error. Callers must not force every blob fault to a permanent
-// dispute: a transient I/O blip would otherwise stop an otherwise valid run.
 func retryableOrTerminal(ctx context.Context, err error, sentinel error) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr

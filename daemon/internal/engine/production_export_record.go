@@ -15,15 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// RecordExecutionExport selects the persistence boundary from the immutable
-// admission that owns the export, not from the daemon's current mode. A
-// recovered unattended attempt therefore cannot be downgraded to an
-// export-only write after an attended-mode restart.
-//
-// A production-arm export mints its publication task and is never
-// collected, so once that write commits, replay.ClaudeUsage goes to usage
-// (nil drops it with a warning on logger). Export-only arms report nothing
-// here: their terminal is collected later and reports the capture then.
 func RecordExecutionExport(
 	ctx context.Context,
 	st *store.Store,
@@ -65,33 +56,17 @@ func RecordExecutionExport(
 		if publishedParent && admission.OperatingMode == domain.ModeUnattended {
 			return recordProductionExportAndReportUsage(ctx, st, executionExport, replay, usage, logger)
 		}
-		// A feedback invocation resumes implementation from durable input, but
-		// its first export is not itself a publication candidate. Recording it
-		// export-only lets the attempt close without minting a task that would
-		// incorrectly reuse the original production invocation's identity.
 		return recordExportOnly(ctx, st, executionExport, replay.Usage)
 	}
 	switch admission.OperatingMode {
 	case domain.ModeAttendedDev:
 		return recordExportOnly(ctx, st, executionExport, replay.Usage)
 	case domain.ModeUnattended:
-		// An unattended specification run produces an export the same way, but its
-		// output is a typed specification published outside the repo channel, and
-		// it mints no publication task: it is a separate run whose ownership
-		// marker is inv-specify-<run>-<iter>, not the inv-implement-<run> marker
-		// loadProductionRequest authenticates below, so that call would fail
-		// before any legacy fallback. Record it export-only, mirroring the
-		// attended branch. Without this arm a debris-tolerant specification import
-		// succeeds and then retries the export-record step forever (issue #768).
 		if IsSpecificationInvocationIdentity(
 			executionExport.InvocationID, admission.RunID, admission.StageID,
 		) {
 			return recordExportOnly(ctx, st, executionExport, replay.Usage)
 		}
-		// A discussion on a specification card runs under the same
-		// specification run and stage and has the same shape: an export with no
-		// publication task. Its ID names a command, not the run, so the arm
-		// above cannot see it; its marker decides instead (issue #2991).
 		var discussion bool
 		if err := st.Read(ctx, func(tx *store.ReadTx) error {
 			var err error
@@ -122,15 +97,6 @@ func RecordExecutionExport(
 		admission.InvocationID, admission.OperatingMode, domain.ErrInvalidOperatingMode)
 }
 
-// authenticateSpecificationDiscussionExport reports whether invocationID is a
-// specification discussion, whose unattended export records export-only. It
-// decides from the invocation's own outbox marker, never the ID prefix: a
-// discussion ID names a command, not a run, so only the marker binds it to
-// the admitted run. A KindSpecificationDiscussionRequested marker is
-// re-checked with AuthenticateSpecificationDiscussionTransition against the
-// admitted run and stage, the check admission ran, and one that fails it
-// returns true with the error, so the caller records nothing and never falls
-// through to another arm. An absent marker or another kind returns false.
 func authenticateSpecificationDiscussionExport(
 	ctx context.Context,
 	tx *store.ReadTx,
@@ -151,11 +117,6 @@ func authenticateSpecificationDiscussionExport(
 	return true, AuthenticateSpecificationDiscussionTransition(ctx, tx, entry, runID, stageID)
 }
 
-// recordProductionExportAndReportUsage commits the production export and
-// then reports the writer turn's capture. Reporting waits for the commit,
-// outside the write, because the sink reads the store; a failed write
-// reports nothing. A convergent re-record reports the same capture again,
-// which the sink drops as no newer than the one it holds.
 func recordProductionExportAndReportUsage(
 	ctx context.Context,
 	st *store.Store,
@@ -171,10 +132,6 @@ func recordProductionExportAndReportUsage(
 	return nil
 }
 
-// recordExportOnly records an export that mints no publication task, with
-// its usage in the same write. The attended, specification, and discussion
-// invocations it serves are collected later and append the same measurements
-// again, which converges on the rows written here.
 func recordExportOnly(
 	ctx context.Context,
 	st *store.Store,
@@ -190,10 +147,6 @@ func recordExportOnly(
 	})
 }
 
-// RecordProductionExecutionExport atomically commits an unattended export and
-// the publication task that owns every byte needed to replay it. A crash can
-// therefore expose neither row or both rows, never an ExecutionExport whose
-// completion still depends on the Claude driver's private state directory.
 func RecordProductionExecutionExport(
 	ctx context.Context,
 	st *store.Store,
@@ -274,9 +227,6 @@ func RecordProductionExecutionExport(
 				if readErr != nil {
 					return readErr
 				}
-				// A remediation continuation and a handoff conflict each start
-				// their cycle with a remediation on the round before it, which
-				// creates the cycle's task.
 				starts := cycle.EffectiveOrigin() == domain.PublicationSuccessorRemediation || cycle.RemediatesHandoffConflict()
 				if starts && request.Round == cycle.ReviewRound-1 && cycle.AllowsRemediation(domain.RemediationInvocationIntent(request)) {
 					publication, successor, continuationFirst = verified.publication, &cycle, true
@@ -291,11 +241,6 @@ func RecordProductionExecutionExport(
 				return err
 			}
 			if current.reentersInPlace() {
-				// A re-entered cycle has no publication of its own and no
-				// producer. The one remediation it starts is its external
-				// review first round's, or its check_failure fix on its own
-				// round; the new row inherits the producer's publication the
-				// request already proved.
 				if !remediatesExternalFindings(*current.Successor, round) &&
 					!current.Successor.AdmitsCheckFailureRemediation(domain.RemediationInvocationIntent(request)) {
 					return domain.ErrImmutableTransition
@@ -429,9 +374,6 @@ func RecordProductionExecutionExport(
 		if err := tx.RecordExecutionExportRecord(ctx, executionExport); err != nil {
 			return err
 		}
-		// An unattended export is never collected, so this write is the only
-		// one that records its usage. It precedes the open-execution fence
-		// because a late export's spend was still incurred.
 		if _, err := tx.AppendUsageObservations(
 			ctx, executionExport.InvocationID, replay.Usage,
 		); err != nil {
@@ -439,7 +381,7 @@ func RecordProductionExecutionExport(
 		}
 		if err := requireTaskExecutionOpen(ctx, &tx.ReadTx, task.RunID); err != nil {
 			if workflowAdvancementFenced(err) {
-				return nil // Retain the late export without publication authority.
+				return nil
 			}
 			return err
 		}

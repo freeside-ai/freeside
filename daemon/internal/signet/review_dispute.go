@@ -33,25 +33,17 @@ func validateReviewDisputeDecision(command domain.Command, item domain.Attention
 		if index < 0 || !slices.Contains(item.ReviewDispute.Findings[index].OfferedRoutes, choice.Route) {
 			return ErrFindingRouteNotOffered
 		}
-		// A decline or defer of an external finding posts a reply in the
-		// reviewer's thread, so the person says why; nothing else posts one.
 		repliesExternally := item.ReviewDispute.Findings[index].External != nil &&
 			(choice.Route == domain.RouteDecline || choice.Route == domain.RouteDefer)
 		if repliesExternally != (choice.Reason != "") {
 			return ErrFindingRouteReasonInvalid
 		}
-		// The reply screens the reason with this ruleset and, on failure,
-		// refuses the reply for good. Screen it here too, while the person
-		// can still rewrite it, so an accepted reason is one that posts.
 		if repliesExternally {
 			if err := publicationtext.ScreenIssueBody(domain.IssueTextRulesetGitHubIssue1, choice.Reason, domain.MaxHumanAdjudicationReasonBytes); err != nil {
 				return fmt.Errorf("%w: %w", ErrFindingRouteReasonUnpublishable, err)
 			}
 		}
 	}
-	// A row with a settled route may go unanswered, which keeps that route;
-	// an answer with any offered route overrides it. Every other row needs an
-	// answer. decodeFindingRoutes already refused a finding answered twice.
 	for _, row := range item.ReviewDispute.Findings {
 		answered := slices.ContainsFunc(choices, func(choice FindingRouteChoice) bool { return choice.FindingID == row.FindingID })
 		if row.SettledRoute == nil && !answered {

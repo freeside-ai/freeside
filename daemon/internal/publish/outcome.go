@@ -11,51 +11,20 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// IntentKindOutcome is the inbox kind under which a converged
-// publication's outcome is recorded: the durable "one recorded outcome"
-// the effectively-once matrix converges to (issue #82 acceptance 3).
 const IntentKindOutcome = publicationrecord.IntentKindOutcome
 
-// Outcome is the recorded result of one converged publication: the
-// identity it converged to, the branch and PR that now carry it, the
-// candidate head, and the evidence-eligibility state the publisher gated
-// at publication time. It is written to the store inbox keyed by
-// OutcomeKey, so a re-drive of the same publication converges on the one
-// recorded row rather than recording a second.
-//
-// The identity, its frozen branch, and the one PR it converges to make the
-// outcome deterministic per identity. The attempt axis (which invocation
-// published) lives on the outbox intent, not here, so two invocations
-// publishing the same content (a §5.9 operator re-run or crash recovery)
-// produce a byte-identical outcome and converge on the one row instead
-// of conflicting on it.
 type Outcome = publicationrecord.Outcome
 
-// DecodeOutcome deserializes and validates an inbox payload. Unknown
-// fields and trailing data fail closed: an outcome this package cannot
-// fully interpret must not be trusted as a recorded result.
 func DecodeOutcome(payload []byte) (Outcome, error) {
 	return publicationrecord.DecodeOutcome(payload)
 }
 
-// OutcomeVerifier independently verifies the persisted outcome before
-// LoadOutcome returns it. Ordinary recovery checks live forge state; recovery
-// after a terminal attention item committed may instead authenticate that
-// immutable lifecycle record, which was written only after live verification.
 type OutcomeVerifier func(context.Context, Candidate, Identity, Outcome) error
 
-// OutcomeKey returns the inbox idempotency key for a publication's
-// outcome: the kind prefix plus the full identity digest — the full
-// digest, not the 16-hex branch prefix, so two identities sharing a
-// branch-name prefix can never alias one outcome row (the same reason
-// the PR marker carries the full digest).
 func OutcomeKey(id Identity) string {
 	return publicationrecord.OutcomeKey(id.Digest())
 }
 
-// LoadOutcome reconstructs and validates the durable result for one
-// publication identity. A missing row is a normal cache miss; any foreign
-// kind, key, or malformed payload fails closed.
 func LoadOutcome(
 	ctx context.Context,
 	st *store.Store,

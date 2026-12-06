@@ -14,52 +14,31 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// The duplicate search's open-issue listing (plan §7 Finding Adjudication,
-// issue #3146). It reads with the issue-read token source only: listing open
-// issues needs no write scope, and the lister never holds a source that
-// could mint one.
-
 const (
-	// MaxOpenIssueTitleBytes and MaxOpenIssueExcerptBytes bound the text each
-	// listed issue carries. The title bound matches the duplicate-search
-	// record's (domain.MaxDuplicateSearchTitleBytes); the excerpt is only
-	// shown to the site and never stored.
 	MaxOpenIssueTitleBytes   = 256
 	MaxOpenIssueExcerptBytes = 1024
-	// MaxOpenIssueListing is the largest page GitHub serves, and so the most
-	// one listing returns.
-	MaxOpenIssueListing = 100
+	MaxOpenIssueListing      = 100
 )
 
-// OpenIssue is one open issue as the duplicate search sees it. Title is cut
-// to MaxOpenIssueTitleBytes with control characters replaced by spaces;
-// BodyExcerpt is the body's start, cut to MaxOpenIssueExcerptBytes.
 type OpenIssue struct {
 	Number      int
 	Title       string
 	BodyExcerpt string
 }
 
-// OpenIssueListing is one listing's result. Truncated says the repository
-// has more open issues than the listing returned.
 type OpenIssueListing struct {
 	Issues    []OpenIssue
 	Truncated bool
 }
 
-// OpenIssueLister lists a repository's most recently updated open issues.
 type OpenIssueLister struct {
 	forge *forge
 }
 
-// NewOpenIssueLister builds a lister over tokens, which the caller sets to
-// the issue-read source. The client follows no redirect.
 func NewOpenIssueLister(tokens TokenSource, client *http.Client, baseURL string) *OpenIssueLister {
 	return &OpenIssueLister{forge: newForge(tokens, client, baseURL)}
 }
 
-// openIssueWire is one list element. Pointers distinguish an absent field
-// from a zero one, so an element that cannot be judged fails the read.
 type openIssueWire struct {
 	RepositoryURL string  `json:"repository_url"`
 	URL           string  `json:"url"`
@@ -71,15 +50,6 @@ type openIssueWire struct {
 	} `json:"pull_request"`
 }
 
-// ListOpenIssues makes one GET of the repository's open issues, most
-// recently updated first, at most limit of them. It drops pull requests and
-// the exclude number (zero excludes nothing), and never follows a next page:
-// a next link sets Truncated instead.
-//
-// Every element must prove membership of repo, by its repository_url and
-// url, or the whole listing fails: an element from another repository must
-// never become a candidate a duplicate verdict can name. Issue text never
-// enters an error.
 func (l *OpenIssueLister) ListOpenIssues(
 	ctx context.Context, repo string, repositoryID int64, exclude, limit int,
 ) (OpenIssueListing, error) {
@@ -155,9 +125,6 @@ func (l *OpenIssueLister) ListOpenIssues(
 	return listing, nil
 }
 
-// controlToSpace replaces a control character with a space, so a title
-// keeps its words but stays one line, as the duplicate-search record
-// requires.
 func controlToSpace(r rune) rune {
 	if unicode.IsControl(r) {
 		return ' '
@@ -165,8 +132,6 @@ func controlToSpace(r rune) rune {
 	return r
 }
 
-// cutAtRune returns s cut to at most limit bytes without splitting a rune.
-// s is valid UTF-8: the decoder rejected anything else.
 func cutAtRune(s string, limit int) string {
 	if len(s) <= limit {
 		return s

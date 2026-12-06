@@ -13,50 +13,22 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Trust bookkeeping (plan §5.5, §5.6; issue #172): automation trust
-// profiles, workflow audits, and candidate authorizations. All three are
-// daemon-internal like the mint audit — never synchronized, so writes live
-// on InternalTx with non-Put names (the #38 invariant) and rows carry no
-// entity_version/as_of_revision.
-//
-// The re-gate at these boundaries needs no store-side policy parameter:
-// the domain shapes are self-certifying (Validate recomputes the profile
-// digest, the authorization id, and authorizes_publication from the body's
-// own bound facts), so encode rejects a forged write and decode rejects a
-// tampered row. Reads additionally cross-check the extracted key columns
-// against the decoded body per the scanner convention.
-
-// TrustProfileRecord pairs a stored profile with the bookkeeping instant it
-// was recorded. recorded_at is not profile content (the digest does not
-// cover it): it exists so a consumer selecting the current profile can
-// order revisions.
 type TrustProfileRecord struct {
 	Profile    domain.AutomationTrustProfile
 	RecordedAt time.Time
 }
 
-// CurrentTrustProfileInspection is one latest activation reconstructed for an
-// ambient health check. ReconstructionError is limited to deterministic body
-// decoding, validation, and key-column consistency failures. Query and scan
-// failures are returned by InspectLatestTrustProfiles instead.
 type CurrentTrustProfileInspection struct {
 	Repo                string
 	Profile             domain.AutomationTrustProfile
 	ReconstructionError error
 }
 
-// WorkflowAuditRecord pairs a stored audit observation with its assigned
-// insertion id.
 type WorkflowAuditRecord struct {
 	ID    int64                `json:"id"`
 	Audit domain.WorkflowAudit `json:"audit"`
 }
 
-// WorkflowAuditReview is the daemon-internal projection consumed by the
-// one-time profile review and later drift review. Approved is selected by the
-// active profile's bound audit digest; Observed is the latest audit row.
-// ChangedFields names the deterministic top-level evidence sections that
-// differ, while each side carries the exact digest-bound body.
 type WorkflowAuditReview struct {
 	Profile       domain.AutomationTrustProfile `json:"profile"`
 	Approved      WorkflowAuditReviewSide       `json:"approved"`
@@ -79,11 +51,7 @@ INSERT INTO trust_profile_activations (
     repo, profile_digest, workflow_audit_digest, activated_at
 )
 VALUES (?, ?, ?, ?)`
-	getTrustProfileSQL = `SELECT repo, recorded_at, body FROM trust_profiles WHERE profile_digest = ?`
-	// Lists order by rowid (insertion order), never by the RFC3339Nano text
-	// columns: trailing zeros are trimmed, so sub-second instants misorder
-	// lexicographically ("...05Z" sorts after "...05.5Z"), and the profile
-	// list is what a consumer selecting the current binding orders by.
+	getTrustProfileSQL   = `SELECT repo, recorded_at, body FROM trust_profiles WHERE profile_digest = ?`
 	listTrustProfilesSQL = `
 SELECT profile_digest, repo, recorded_at, body FROM trust_profiles
 WHERE repo = ? ORDER BY rowid`
@@ -137,8 +105,6 @@ FROM workflow_audits WHERE repo = ? ORDER BY id DESC LIMIT 1`
 SELECT id, repo, audited_commit_sha, audited_ref, workflow_audit_digest, body
 FROM workflow_audits
 WHERE repo = ? AND workflow_audit_digest = ? ORDER BY id DESC LIMIT 1`
-	// The activation names the audit digest a profile was approved against, so
-	// this read needs no profile body and survives an encoding-version bump.
 	listWorkflowAuditsForProfileSQL = `
 SELECT id, repo, audited_commit_sha, audited_ref, workflow_audit_digest, body
 FROM workflow_audits
@@ -162,11 +128,6 @@ FROM candidate_authorizations WHERE repo = ? AND head_sha = ?
 ORDER BY rowid`
 )
 
-// RecordTrustProfile persists and activates one new human-approved profile
-// revision, write-once per content digest. A byte-identical replay converges
-// without recording another activation: otherwise a stale retry of profile A
-// after profile B could silently reactivate A. ActivateTrustProfile is the
-// explicit A -> B -> A owner-decision path.
 func (tx *InternalTx) RecordTrustProfile(ctx context.Context, profile domain.AutomationTrustProfile, recordedAt time.Time) error {
 	body, err := encode(profile)
 	if err != nil {
@@ -202,10 +163,6 @@ func (tx *InternalTx) RecordTrustProfile(ctx context.Context, profile domain.Aut
 	return nil
 }
 
-// RecordInactiveTrustProfile persists one reviewed profile revision without
-// making it current. Operational onboarding uses this as the recoverable first
-// phase before it promotes an installation binding; ActivateTrustProfile is
-// the explicit final commit. A byte-identical replay converges.
 func (tx *InternalTx) RecordInactiveTrustProfile(
 	ctx context.Context,
 	profile domain.AutomationTrustProfile,
@@ -243,12 +200,6 @@ func (tx *InternalTx) RecordInactiveTrustProfile(
 	return nil
 }
 
-// ActivateTrustProfile explicitly selects a previously recorded profile as
-// current. It validates the addressed immutable row before appending the
-// decision, so a stale-encoding or cross-repository digest cannot become
-// current. Repeating an activation is harmless history and leaves the same
-// profile current; callers that need command-level idempotency supply it at
-// the command/inbox boundary.
 func (tx *InternalTx) ActivateTrustProfile(ctx context.Context, repo string, digest domain.Digest, activatedAt time.Time) error {
 	if repo == "" || digest == "" {
 		return fmt.Errorf("activate trust profile: empty repo or digest")
@@ -284,9 +235,6 @@ func (tx *InternalTx) recordTrustProfileActivation(
 	return tx.pruneWorkflowAuditEvidence(ctx, profile.Repo, profile.WorkflowAuditDigest)
 }
 
-// requireRetainedProfileEvidence preserves compatibility for legacy profiles
-// that never had an audit observation, while preventing activation of a
-// digest whose once-retained provenance has already been pruned or deleted.
 func (tx *InternalTx) requireRetainedProfileEvidence(
 	ctx context.Context, profile domain.AutomationTrustProfile,
 ) error {
@@ -310,8 +258,6 @@ func (tx *InternalTx) requireRetainedProfileEvidence(
 	return nil
 }
 
-// trustProfileRow separates database scan failures from deterministic profile
-// reconstruction failures for the ambient inspection path.
 type trustProfileRow struct {
 	digest     domain.Digest
 	repo       string
@@ -351,10 +297,6 @@ func reconstructTrustProfile(row trustProfileRow) (TrustProfileRecord, error) {
 	return TrustProfileRecord{Profile: profile, RecordedAt: at}, nil
 }
 
-// scanTrustProfile is the ordinary fail-closed reconstruction path: decode
-// re-runs Validate (which recomputes the content digest), and the extracted
-// key columns are cross-checked against the body so a row edited around the
-// store fails closed.
 func scanTrustProfile(sc scanner, wantDigest domain.Digest) (TrustProfileRecord, error) {
 	row, err := scanTrustProfileRow(sc, wantDigest)
 	if err != nil {
@@ -363,19 +305,8 @@ func scanTrustProfile(sc scanner, wantDigest domain.Digest) (TrustProfileRecord,
 	return reconstructTrustProfile(row)
 }
 
-// ErrTrustProfileUnreadable reports a stored trust profile row that exists
-// but does not reconstruct under this build: its body fails to decode or
-// validate, or its key columns disagree with the body. After an
-// encoding-version bump every pre-bump row reads this way, so a caller bound
-// to an old digest can tell "stale under this build" from a missing row or a
-// database fault and fail closed for that one binding. The row is still never
-// trusted: the error carries no profile.
 var ErrTrustProfileUnreadable = errors.New("stored trust profile does not reconstruct under this build")
 
-// GetTrustProfile reconstructs one profile by its content digest. A row that
-// exists but does not reconstruct reports ErrTrustProfileUnreadable joined
-// with the reconstruction error; a missing row reports ErrNotFound, and a
-// query or scan failure keeps its own error.
 func (tx *ReadTx) GetTrustProfile(ctx context.Context, digest domain.Digest) (domain.AutomationTrustProfile, error) {
 	row, err := scanTrustProfileRow(tx.tx.QueryRowContext(ctx, getTrustProfileSQL, digest), digest)
 	if err != nil {
@@ -389,16 +320,6 @@ func (tx *ReadTx) GetTrustProfile(ctx context.Context, digest domain.Digest) (do
 	return rec.Profile, nil
 }
 
-// LatestTrustProfile reconstructs the explicitly activated profile for a
-// repository: the current-binding read (plan §5.5). It
-// deliberately validates no older history: after an encoding-version bump
-// every pre-bump row is permanently stale by design, so a full-history read
-// would fail forever and make the documented re-approval recovery
-// unreachable (#222 review). The selected row itself still fails closed while
-// it is stale (the re-approval not yet recorded), and a stale historical
-// digest addressed directly (GetTrustProfile, an old authorization's
-// binding) stays fail-closed. The selected row's reconstruction failure
-// reports ErrTrustProfileUnreadable, as GetTrustProfile's does.
 func (tx *ReadTx) LatestTrustProfile(ctx context.Context, repo string) (domain.AutomationTrustProfile, error) {
 	row, err := scanTrustProfileRow(tx.tx.QueryRowContext(ctx, latestTrustProfileSQL, repo), "")
 	if err != nil {
@@ -412,11 +333,6 @@ func (tx *ReadTx) LatestTrustProfile(ctx context.Context, repo string) (domain.A
 	return rec.Profile, nil
 }
 
-// InspectLatestTrustProfiles reconstructs the explicitly activated profile for
-// every repository, ordered by repository name. A deterministic reconstruction
-// failure stays attached to that repository so an ambient health check can
-// report it without making re-approval unreachable. Query and scan failures
-// remain source errors and abort the inspection.
 func (tx *ReadTx) InspectLatestTrustProfiles(ctx context.Context) ([]CurrentTrustProfileInspection, error) {
 	rows, err := tx.tx.QueryContext(ctx, inspectLatestTrustProfilesSQL)
 	if err != nil {
@@ -466,13 +382,6 @@ func (tx *ReadTx) InspectLatestTrustProfiles(ctx context.Context) ([]CurrentTrus
 	return inspections, nil
 }
 
-// RequireReviewConfigurationApproved re-gates every repository's current
-// activated profile against the daemon's effective reviewer configuration.
-// Callers use it inside the same write transaction that records unattended
-// admission, so an activation cannot land between this global policy check
-// and the admission record. Deterministic reconstruction failures and digest
-// drift fail as mutable configuration refusals; query and scan failures remain
-// operational source errors.
 func (tx *ReadTx) RequireReviewConfigurationApproved(
 	ctx context.Context, effective domain.Digest,
 ) error {
@@ -503,10 +412,6 @@ func (tx *ReadTx) RequireReviewConfigurationApproved(
 	return nil
 }
 
-// ListTrustProfiles returns every recorded profile revision for a
-// repository in recorded order, validating every row: the audit/history
-// read. A consumer selecting the current binding uses LatestTrustProfile,
-// which stale history cannot poison.
 func (tx *ReadTx) ListTrustProfiles(ctx context.Context, repo string) ([]TrustProfileRecord, error) {
 	rows, err := tx.tx.QueryContext(ctx, listTrustProfilesSQL, repo)
 	if err != nil {
@@ -527,9 +432,6 @@ func (tx *ReadTx) ListTrustProfiles(ctx context.Context, repo string) ([]TrustPr
 	return recs, nil
 }
 
-// RecordWorkflowAudit appends one audit observation and returns it with its
-// assigned id. Insert-only, no idempotency key: two identical audits are
-// two real observations (the mint-audit shape).
 func (tx *InternalTx) RecordWorkflowAudit(ctx context.Context, audit domain.WorkflowAudit) (WorkflowAuditRecord, error) {
 	if audit.Evidence == nil {
 		return WorkflowAuditRecord{}, fmt.Errorf(
@@ -591,9 +493,6 @@ func (tx *InternalTx) pruneWorkflowAuditEvidence(
 			return err
 		}
 		if !authenticated {
-			// A missing, stale, or tampered binding is not deletion
-			// authority. Retain extra bodies until a validated activation
-			// re-establishes the bounded approved/observed set.
 			return nil
 		}
 	}
@@ -644,9 +543,6 @@ func (tx *InternalTx) authenticatedActiveWorkflowAuditDigest(
 	return auditDigest, true, nil
 }
 
-// DeleteWorkflowAuditEvidence removes every retained evidence body for a
-// repository without rewriting its audit/profile history. A later review
-// reports the missing body honestly until a fresh audit reintroduces it.
 func (tx *InternalTx) DeleteWorkflowAuditEvidence(ctx context.Context, repo string) error {
 	if repo == "" {
 		return fmt.Errorf("delete workflow audit evidence: empty repo")
@@ -657,9 +553,6 @@ func (tx *InternalTx) DeleteWorkflowAuditEvidence(ctx context.Context, repo stri
 	return nil
 }
 
-// ListWorkflowAudits returns every audit observation for a repository in
-// insertion order, for the drift comparison at the publication decision
-// point and for tests.
 func (tx *ReadTx) ListWorkflowAudits(ctx context.Context, repo string) ([]WorkflowAuditRecord, error) {
 	rows, err := tx.tx.QueryContext(ctx, listWorkflowAuditsSQL, repo)
 	if err != nil {
@@ -680,11 +573,6 @@ func (tx *ReadTx) ListWorkflowAudits(ctx context.Context, repo string) ([]Workfl
 	return recs, nil
 }
 
-// PullRequestChecks returns whether the repository, as audited under the
-// named trust profile, has CI that would check a pull request. It answers from
-// the newest audit with the profile's audit digest that carries the fact, and
-// nil when none does: the profile was never activated, or every such audit
-// predates the fact.
 func (tx *ReadTx) PullRequestChecks(
 	ctx context.Context, repo string, profile domain.Digest,
 ) (*bool, error) {
@@ -708,10 +596,6 @@ func (tx *ReadTx) PullRequestChecks(
 	return nil, nil
 }
 
-// WorkflowAuditReview reconstructs the active approved and latest observed
-// digest-bound evidence. It is intentionally daemon-internal: evidence may
-// contain complete workflow files and is not part of sync or general audit
-// listing. Missing retained evidence fails honestly with ErrNotFound.
 func (tx *ReadTx) WorkflowAuditReview(ctx context.Context, repo string) (WorkflowAuditReview, error) {
 	profile, err := tx.LatestTrustProfile(ctx, repo)
 	if err != nil {
@@ -720,10 +604,6 @@ func (tx *ReadTx) WorkflowAuditReview(ctx context.Context, repo string) (Workflo
 	return tx.workflowAuditReviewForProfile(ctx, profile)
 }
 
-// WorkflowAuditReviewForProfile builds the same projection for a proposed
-// profile before it is activated. This is the one-time onboarding review
-// seam: the proposed digest must already name a retained audit observation,
-// but approval is not required to inspect what that digest binds.
 func (tx *ReadTx) WorkflowAuditReviewForProfile(
 	ctx context.Context, profile domain.AutomationTrustProfile,
 ) (WorkflowAuditReview, error) {
@@ -773,9 +653,6 @@ func (tx *ReadTx) workflowAuditReviewForProfile(
 	}, nil
 }
 
-// GetWorkflowAudit returns one audit observation by its row id, for the
-// handoff check's seal and the publication decision, which re-check the
-// audit a sealed tip names. ErrNotFound when no row has the id.
 func (tx *ReadTx) GetWorkflowAudit(ctx context.Context, id int64) (WorkflowAuditRecord, error) {
 	rec, err := tx.scanWorkflowAuditRecord(ctx, getWorkflowAuditSQL, id)
 	if err != nil {
@@ -791,10 +668,6 @@ func (tx *ReadTx) scanWorkflowAuditRecord(
 	return rec, notFoundOr(err)
 }
 
-// scanWorkflowAuditRow decodes one workflow_audits row selected as id, repo,
-// audited_commit_sha, audited_ref, workflow_audit_digest, body, and refuses a
-// row whose columns disagree with its body. A NULL audited_ref (an audit
-// recorded before migration 0129) agrees with an empty AuditedRef.
 func scanWorkflowAuditRow(row interface{ Scan(...any) error }) (WorkflowAuditRecord, error) {
 	var (
 		rec         WorkflowAuditRecord
@@ -864,16 +737,6 @@ func workflowAuditEvidenceChangedFields(
 	return changed, nil
 }
 
-// RecordCandidateAuthorization persists one daemon-authored authorization,
-// write-once per content id: a byte-identical replay converges, a
-// same-id write with different content is an ErrImmutableConflict. The
-// schema enforces the rest loudly rather than silently: an authorization
-// whose bound (repo, profile digest) pair has no trust_profiles row — the
-// profile was never recorded, or it belongs to a different repository —
-// violates the composite foreign key (fail closed — publication trust must
-// not dangle, and one repository's candidates never bind another's
-// automation posture), and a second, different authorization for the same
-// (repo, head, profile) violates the uniqueness key.
 func (tx *InternalTx) RecordCandidateAuthorization(ctx context.Context, a domain.CandidateAuthorization) error {
 	body, err := encode(a)
 	if err != nil {
@@ -888,10 +751,6 @@ func (tx *InternalTx) RecordCandidateAuthorization(ctx context.Context, a domain
 	return nil
 }
 
-// scanAuthorization is the one reconstruction path for authorization rows:
-// decode re-runs Validate (which recomputes the id and the
-// authorizes_publication bit from the bound facts), and the extracted
-// binding columns are cross-checked against the body.
 func scanAuthorization(sc scanner, wantID domain.Digest) (domain.CandidateAuthorization, error) {
 	var (
 		id            = wantID
@@ -919,8 +778,6 @@ func scanAuthorization(sc scanner, wantID domain.Digest) (domain.CandidateAuthor
 	return a, nil
 }
 
-// GetCandidateAuthorization reconstructs one authorization by its content
-// id.
 func (tx *ReadTx) GetCandidateAuthorization(ctx context.Context, id domain.Digest) (domain.CandidateAuthorization, error) {
 	row := tx.tx.QueryRowContext(ctx, getAuthorizationSQL, id)
 	a, err := scanAuthorization(row, id)
@@ -930,9 +787,6 @@ func (tx *ReadTx) GetCandidateAuthorization(ctx context.Context, id domain.Diges
 	return a, nil
 }
 
-// ListCandidateAuthorizations returns every authorization recorded for a
-// candidate head in insertion order, for the publication gate that decides
-// whether a current, authorizing record exists.
 func (tx *ReadTx) ListCandidateAuthorizations(ctx context.Context, repo, headSHA string) ([]domain.CandidateAuthorization, error) {
 	rows, err := tx.tx.QueryContext(ctx, listAuthorizationsSQL, repo, headSHA)
 	if err != nil {

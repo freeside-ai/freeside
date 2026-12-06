@@ -16,11 +16,7 @@ import (
 )
 
 const (
-	// PublicationReevaluationRequestedKind identifies a command-authorized
-	// production publication reevaluation intent.
-	PublicationReevaluationRequestedKind = "production_publication_reevaluation_requested"
-	// PublicationReevaluationCompletedKind identifies the command-keyed,
-	// write-once fact that a reevaluation reached a terminal outcome.
+	PublicationReevaluationRequestedKind       = "production_publication_reevaluation_requested"
 	PublicationReevaluationCompletedKind       = "production_publication_reevaluation_completed"
 	publicationReevaluationKeyPrefix           = "production-reevaluation/"
 	publicationReevaluationCompletionKeyPrefix = "production-reevaluation-completed/"
@@ -28,9 +24,6 @@ const (
 	publicationReevaluationMilestonePrefix     = "publish-production-reevaluation/"
 )
 
-// PublicationReevaluationOutcome is the terminal result named by a completion
-// marker. The marker establishes terminality; its references are re-read only
-// to authenticate that fact against the accepted command and durable result.
 type PublicationReevaluationOutcome = domain.PublicationReevaluationOutcome
 
 const (
@@ -40,37 +33,18 @@ const (
 	PublicationReevaluationReentered       = domain.PublicationReevaluationReentered
 )
 
-// PublicationReevaluationRequest is the immutable signet-to-engine intent.
-// The engine re-reads every referenced record before treating it as authority.
 type PublicationReevaluationRequest = domain.PublicationReevaluationRequest
 
-// PublicationReevaluationCompletion is written in the same transaction as
-// the production terminal record. EvidenceItemID names a durable item to
-// authenticate; it is never trusted as authority on its own.
 type PublicationReevaluationCompletion = domain.PublicationReevaluationCompletion
 
-// PublicationReevaluationCompletionKey keys the terminal fact by the accepted
-// command. Unlike the intent key, the run is authenticated from the payload
-// and accepted command chain rather than duplicated into this identity.
 func PublicationReevaluationCompletionKey(commandID string) string {
 	return publicationReevaluationCompletionKeyPrefix + commandID
 }
 
-// PublicationReevaluationTerminalInvocationID gives the completion's paired
-// terminal record the same command-keyed identity as its marker.
 func PublicationReevaluationTerminalInvocationID(commandID string) domain.InvocationID {
 	return domain.InvocationID("production-reevaluation-terminal/" + commandID)
 }
 
-// PublicationReevaluationBlockedMilestoneInvocationID names the run
-// milestone a reevaluation appends when it blocks again. run_milestones is
-// unique on (run, kind, invocation), so a rerun that reused the run's
-// publication invocation would silently drop its block: the milestone would
-// keep the original reason and the hold recorded while the rerun was queued
-// would never clear. publication_ready keeps the plain publication
-// invocation: a run converges on one PR, and every ready authority binds to
-// that invocation. The run ID is encoded like the intent and item keys so
-// the identity inverts for every valid run ID.
 func PublicationReevaluationBlockedMilestoneInvocationID(
 	runID domain.RunID, commandID string,
 ) domain.InvocationID {
@@ -78,8 +52,6 @@ func PublicationReevaluationBlockedMilestoneInvocationID(
 		encodedReevaluationRunID(runID) + "/" + commandID)
 }
 
-// publicationReevaluationBlockedMilestoneCoordinates inverts
-// PublicationReevaluationBlockedMilestoneInvocationID.
 func publicationReevaluationBlockedMilestoneCoordinates(
 	invocation domain.InvocationID,
 ) (domain.RunID, string, bool) {
@@ -103,8 +75,6 @@ func publicationReevaluationCompletionCommandID(key string) (string, bool) {
 	return commandID, ok && commandID != ""
 }
 
-// EncodePublicationReevaluationCompletion validates and canonically encodes
-// the completion fact before the engine records it.
 func EncodePublicationReevaluationCompletion(
 	completion PublicationReevaluationCompletion,
 ) ([]byte, error) {
@@ -114,7 +84,6 @@ func EncodePublicationReevaluationCompletion(
 	return json.Marshal(completion)
 }
 
-// DecodePublicationReevaluationCompletion strictly decodes a completion fact.
 func DecodePublicationReevaluationCompletion(payload []byte) (PublicationReevaluationCompletion, error) {
 	var completion PublicationReevaluationCompletion
 	if err := strictjson.Decode(payload, &completion, strictjson.TolerateInvalidUTF8, strictjson.NoLimit); err != nil {
@@ -136,13 +105,10 @@ func validatePublicationReevaluationCompletion(completion PublicationReevaluatio
 	return nil
 }
 
-// PublicationReevaluationKey binds one reevaluation intent to its run and
-// accepted command.
 func PublicationReevaluationKey(runID domain.RunID, commandID string) string {
 	return publicationReevaluationKeyPrefix + encodedReevaluationRunID(runID) + "/" + commandID
 }
 
-// PublicationReevaluationCoordinates inverts PublicationReevaluationKey.
 func PublicationReevaluationCoordinates(key string) (domain.RunID, string, bool) {
 	rest, ok := strings.CutPrefix(key, publicationReevaluationKeyPrefix)
 	if !ok {
@@ -159,14 +125,11 @@ func PublicationReevaluationCoordinates(key string) (domain.RunID, string, bool)
 	return runID, commandID, true
 }
 
-// ReevaluatedBlockedItemID gives each reevaluation attempt a fresh terminal
-// item namespace while keeping its accepted command visible in the identity.
 func ReevaluatedBlockedItemID(runID domain.RunID, commandID string) domain.ItemID {
 	return domain.ItemID(publicationReevaluationItemPrefix +
 		encodedReevaluationRunID(runID) + "/" + commandID)
 }
 
-// ReevaluatedBlockedItemCoordinates inverts ReevaluatedBlockedItemID.
 func ReevaluatedBlockedItemCoordinates(itemID domain.ItemID) (domain.RunID, string, bool) {
 	rest, ok := strings.CutPrefix(string(itemID), publicationReevaluationItemPrefix)
 	if !ok {
@@ -195,7 +158,6 @@ func decodeReevaluationRunID(encoded string) (domain.RunID, bool) {
 	return domain.RunID(decoded), true
 }
 
-// DecodePublicationReevaluationRequest strictly decodes the durable intent.
 func DecodePublicationReevaluationRequest(payload []byte) (PublicationReevaluationRequest, error) {
 	var request PublicationReevaluationRequest
 	if err := strictjson.Decode(payload, &request, strictjson.TolerateInvalidUTF8, strictjson.NoLimit); err != nil {
@@ -215,8 +177,6 @@ func DecodePublicationReevaluationRequest(payload []byte) (PublicationReevaluati
 	return request, nil
 }
 
-// PublicationReevaluationBackupPayloadDigests validates a durable
-// reevaluation intent. The request is self-contained and needs no blobs.
 func PublicationReevaluationBackupPayloadDigests(entry store.QueueEntry) ([]domain.Digest, error) {
 	request, err := DecodePublicationReevaluationRequest(entry.Payload)
 	if err != nil {
@@ -230,8 +190,6 @@ func PublicationReevaluationBackupPayloadDigests(entry store.QueueEntry) ([]doma
 	return nil, nil
 }
 
-// PublicationReevaluationCompletionBackupPayloadDigests validates a terminal
-// marker. Completion markers reference rows, not blob content.
 func PublicationReevaluationCompletionBackupPayloadDigests(entry store.QueueEntry) ([]domain.Digest, error) {
 	completion, err := DecodePublicationReevaluationCompletion(entry.Payload)
 	if err != nil {
@@ -245,14 +203,6 @@ func PublicationReevaluationCompletionBackupPayloadDigests(entry store.QueueEntr
 	return nil, nil
 }
 
-// AuthenticatedRunConclusion classifies the outcomes that a milestone-only
-// conclusion cannot decide on its own: an append-only publication_blocked
-// followed by an accepted reevaluation, and a work-unit completion recorded
-// over such a history. The accepted command chain is re-read from immutable
-// item history and its durable intents before a resolved block becomes either
-// live reevaluation or, with separately authenticated ready authority,
-// published or completed. Every other outcome keeps domain.ConcludeRun's
-// generic result.
 func AuthenticatedRunConclusion(
 	ctx context.Context,
 	tx *store.ReadTx,
@@ -271,8 +221,6 @@ func AuthenticatedRunConclusion(
 		}
 		return authenticatedCompletedConclusion(ctx, tx, run, published, publicationReadyAuthenticated)
 	}
-	// Historical publication milestones remain visible, but only the current
-	// cycle can conclude a run after feedback returned its predecessor.
 	successor, err := tx.CurrentPublicationSuccessor(ctx, run.ID)
 	if err != nil {
 		return domain.RunConclusion{}, err
@@ -328,8 +276,6 @@ func AuthenticatedRunConclusion(
 	return conclusion, nil
 }
 
-// PublicationCycleObservation retains one authenticated publication cycle's
-// ready/block history without changing the durable milestone history.
 func PublicationCycleObservation(ctx context.Context, tx *store.ReadTx, observation domain.RunObservation, publication domain.InvocationID) (domain.RunObservation, error) {
 	root, err := publicationCycleBlockedItem(ctx, tx, observation.RunID, publication)
 	if err != nil {
@@ -376,17 +322,6 @@ func publicationCycleBlockedItem(ctx context.Context, tx *store.ReadTx, runID do
 	return successor.BlockedItemID(), err
 }
 
-// authenticatedCompletedConclusion accepts a completed conclusion only over a
-// publication history whose ready authority is authenticated: a timeline with
-// no definitive block needs only the ready authentication the observation
-// pass already required; one that records a block must have resolved it by an
-// accepted rerun with the ready after it, exactly as a published outcome over
-// the same history would. A completion over a still-live reevaluation is a
-// contradiction and fails closed. It also re-binds every completion milestone
-// to its publication invocation and to the store's re-gated completion record,
-// so every caller of AuthenticatedRunConclusion fails closed on a milestone
-// those authorities no longer support, not only the sync boundary that binds
-// it a second time.
 func authenticatedCompletedConclusion(
 	ctx context.Context,
 	tx *store.ReadTx,
@@ -400,15 +335,6 @@ func authenticatedCompletedConclusion(
 			run.ID, domain.ErrParentKeyMismatch,
 		)
 	}
-	// The completion milestone is a powerless mirror, so no caller may derive
-	// a final completed outcome from it without its authorities behind it.
-	// The sync boundary binds them in authenticateRunObservation, but the
-	// direct-store observers (freesided follow and -snapshot) reach this
-	// function through AuthenticatedRunConclusion without that pass, and the
-	// completion record is re-gated on every read, so a completion the store
-	// no longer supports, or one riding another run's publication invocation,
-	// would otherwise read as final completed there while the sync reads fail
-	// closed over the same rows. Both surfaces go through the same binding.
 	attempts := runAttemptBindings(run)
 	for _, milestone := range observation.Milestones {
 		if milestone.Kind != domain.MilestoneWorkUnitCompleted {
@@ -459,16 +385,6 @@ func publicationBlockedMilestone(observation domain.RunObservation) bool {
 
 var errPublicationReevaluationLive = errors.New("publication reevaluation remains live")
 
-// publicationBlockResolutionAuthenticated follows the deterministic blocked
-// item chain from the original production item through every accepted rerun.
-// It reads record-tier item history because mutable recipe revocation cannot
-// erase the authority of an already accepted command. A resolved tail with no
-// successor is the live reevaluation interval; an authenticated completion
-// marker closes it. A rerun that blocks again is live the same way from the
-// moment it opens its own card until its completion marker is written. An
-// answered card keeps that interval live only when an accepted rerun command
-// resolved it and that command's stored intent authenticates, the two checks
-// the walk makes on the same card once the marker is written.
 func publicationBlockResolutionAuthenticated(
 	ctx context.Context,
 	tx *store.ReadTx,
@@ -538,8 +454,6 @@ func publicationBlockResolutionAuthenticated(
 						"run %q completed blocked reevaluation has no durable item: %w",
 						run.ID, domain.ErrParentKeyMismatch)
 				case PublicationReevaluationReentered:
-					// A re-entered rerun sealed the run's next cycle, whose
-					// own blocked item, not this chain, is current.
 					return false, fmt.Errorf(
 						"run %q reentered reevaluation still owns its publication cycle: %w",
 						run.ID, domain.ErrParentKeyMismatch)
@@ -626,8 +540,6 @@ func publicationBlockResolutionAuthenticated(
 						return false, err
 					}
 				}
-				// Whether open or answered, the card ends the chain: the lane
-				// doesn't start the next rerun until this one has finished.
 				return false, errPublicationReevaluationLive
 			}
 			if completion.Outcome != PublicationReevaluationBlocked ||
@@ -667,8 +579,6 @@ func publicationBlockResolutionAuthenticated(
 	}
 }
 
-// publicationReevaluationRoot selects the publication cycle whose accepted
-// rerun chain owns a blocked milestone. Resolution authenticates its records.
 func publicationReevaluationRoot(ctx context.Context, tx *store.ReadTx, runID domain.RunID, commandID string) (domain.ItemID, error) {
 	seen := make(map[string]bool)
 	for {
@@ -691,8 +601,6 @@ func publicationReevaluationRoot(ctx context.Context, tx *store.ReadTx, runID do
 	}
 }
 
-// AuthenticatePublicationReevaluationCompletion rechecks the accepted rerun and
-// its terminal evidence for consumers that may start a separate approved cycle.
 func AuthenticatePublicationReevaluationCompletion(ctx context.Context, tx *store.ReadTx, run domain.Run, request PublicationReevaluationRequest) (PublicationReevaluationCompletion, bool, error) {
 	return authenticatePublicationReevaluationCompletion(ctx, tx, run, request)
 }
@@ -785,12 +693,6 @@ func authenticatePublicationReevaluationCompletion(
 	return completion, true, nil
 }
 
-// PublicationHoldDecision reports whether the item offers a repairable
-// publication hold's decisions, which is how a hold is told apart from a
-// definitive block on the same publish_blocked identity. A hold offers
-// inspect_trust_failure alone, or with open_pr once it carries its run's
-// published pull request (issue #531). open_pr without a reference is not a
-// hold: the reference is what lets the action be offered at all.
 func PublicationHoldDecision(item domain.AttentionItem) bool {
 	if slices.Equal(item.RequestedDecision, []domain.Action{domain.ActionInspectTrustFailure}) {
 		return true
@@ -911,9 +813,6 @@ func (s *Service) applyRerunTrustEvaluation(
 		}
 	}
 	if !identityValid {
-		// The attended fake-publication lane already offered this action as a
-		// conclude-only decision. Its consumer is explicitly outside #419, so
-		// preserve that behavior until the follow-up wires its own lifecycle.
 		return concludeItem(ctx, tx, command, item, status, s.now().UTC())
 	}
 	if _, definitive := domain.DefinitivePublicationBlockReason(item.Reason); !definitive ||
@@ -933,9 +832,6 @@ func (s *Service) applyRerunTrustEvaluation(
 	if profile.RepositoryID != project.RepositoryID {
 		return domain.ErrParentKeyMismatch
 	}
-	// Candidate authorizations are unique per repository, head, and profile.
-	// Re-gate before concluding the item so an unchanged profile rolls the
-	// command back and leaves the operator a live decision surface.
 	authorizations, err := tx.ListCandidateAuthorizations(ctx, project.Repo, item.PRHeadSHA)
 	if err != nil {
 		return err

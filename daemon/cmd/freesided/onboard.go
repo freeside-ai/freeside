@@ -31,7 +31,6 @@ func runOnboardMain(args []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	if err := runOnboardCommand(ctx, args, os.Stdout, os.Stderr); err != nil {
-		// The flag package has already printed the usage for -h.
 		if errors.Is(err, flag.ErrHelp) {
 			return
 		}
@@ -81,8 +80,6 @@ type onboardConfig struct {
 	Project               domain.ProjectID
 }
 
-// onboardImageFlags are the flags that shape or place a project image, which
-// -no-image refuses rather than ignore.
 var onboardImageFlags = []string{
 	"base-image", "base-build-ref", "registry", "local-registry-port", "image-name", "ref-tag",
 	"dns", "build-proxy", "go-module-dir", "swift-package-dir", "container", "temp-dir",
@@ -100,9 +97,6 @@ func (v *stringList) Set(value string) error {
 	return nil
 }
 
-// externalReviewerList collects repeatable -external-reviewer values, each
-// parsed and validated as it is read so a malformed entry fails before any
-// store or network work.
 type externalReviewerList []domain.ExternalReviewer
 
 func (v *externalReviewerList) String() string { return fmt.Sprint([]domain.ExternalReviewer(*v)) }
@@ -116,11 +110,6 @@ func (v *externalReviewerList) Set(value string) error {
 	return nil
 }
 
-// protectedPathList collects repeatable -protected-path <class>=<pattern>
-// values into the trust profile's widening of each protected-path class.
-// Patterns keep the order given: parseOnboardConfig validates the whole
-// config afterwards, so an unsorted or duplicate list is refused rather than
-// silently canonicalized into a widening the operator never typed.
 type protectedPathList domain.ProtectedPathConfig
 
 func (v *protectedPathList) String() string { return fmt.Sprint(*v) }
@@ -133,8 +122,6 @@ func (v *protectedPathList) Set(value string) error {
 	if pattern == "" {
 		return fmt.Errorf("%q has an empty pattern", value)
 	}
-	// Each class is its ProtectedPathConfig JSON field name without the
-	// extra_ prefix and _patterns suffix, so the review output names it.
 	var patterns *[]string
 	switch class {
 	case "automation_control":
@@ -161,11 +148,6 @@ func (v *protectedPathList) Set(value string) error {
 const protectedPathClasses = "automation_control, reviewer_instruction, git_metadata, " +
 	"verification_control, prompts_and_policy, egress_and_trust, materiality_rules"
 
-// parseExternalReviewer reads one <forge>:<account-id>:<login>=<authority>
-// entry. The authority is split at the last "=" and the login is everything
-// after the second ":", so a login the forge spells with either character
-// still parses; neither can appear in a forge, an account ID, or an
-// authority.
 func parseExternalReviewer(value string) (domain.ExternalReviewer, error) {
 	const form = "<forge>:<account-id>:<login>=<authority>"
 	eq := strings.LastIndex(value, "=")
@@ -192,9 +174,6 @@ func parseExternalReviewer(value string) (domain.ExternalReviewer, error) {
 	return reviewer, nil
 }
 
-// onboardJanitor is the janitor surface the onboarding command reads once the
-// selected installation or pending grant is ready: the minter's coverage status
-// and the awaiting checks onboarding's token source and operation use.
 type onboardJanitor interface {
 	ActiveFor(registrationID int64) bool
 	AllowsRepository(registrationID, installationID, repositoryID int64) bool
@@ -202,11 +181,6 @@ type onboardJanitor interface {
 	AwaitPendingReady(publish.PendingInstallationEnvelope) (int64, bool)
 }
 
-// onboardEnv holds the resources the onboarding command operates on: the store,
-// App authority, keystore, HTTP client and GitHub endpoints, durable poll
-// arming and wait hooks, image builder, and output streams. The stopped-daemon
-// CLI opens each of them under the database and App authority writer locks; an
-// executing daemon supplies its own instead.
 type onboardEnv struct {
 	store       *store.Store
 	authority   *publish.InstallationAuthorityStore
@@ -223,8 +197,6 @@ type onboardEnv struct {
 }
 
 func readOnboardRecipe(ctx context.Context, cfg onboardConfig) ([]byte, error) {
-	// -no-image needs the recipe the commit holds, since a binding has no
-	// image to carry other bytes; parse refuses -recipe with it.
 	var (
 		recipe []byte
 		err    error
@@ -268,8 +240,6 @@ func runOnboardCommand(
 		return err
 	}
 	defer func() { err = errors.Join(err, st.Close()) }()
-	// A project the binding cannot join is refused before the installation
-	// step asks an account to grant the App anything.
 	if cfg.NoImage {
 		if err := operations.CheckNoImageProject(
 			ctx, st, cfg.Project, cfg.Repository, cfg.RepositoryID, cfg.BaseRef,
@@ -277,8 +247,6 @@ func runOnboardCommand(
 			return err
 		}
 	}
-	// One App authority writer lock for every open below: a deputy run or
-	// another holder refuses onboarding before anything opens the authority.
 	authorityLock, err := acquireAppAuthority(cfg.StateDir)
 	if err != nil {
 		return err
@@ -394,8 +362,6 @@ func runOnboardWithEnv(
 		}
 		var snapshot publish.InstallationAuthority
 		if cfg.RecoverInstallationID == 0 {
-			// The gate runs before -resume starts the janitor, so a refused
-			// call leaves nothing running.
 			snapshot, err = env.authority.InstallationAuthority(ctx, cfg.RegistrationID)
 			if err != nil {
 				return err
@@ -403,8 +369,6 @@ func runOnboardWithEnv(
 			if err := pendingIntentGate(snapshot.Pending, cfg.Resume, cfg.ReplaceIntent, time.Now().UTC()); err != nil {
 				return err
 			}
-			// A resume of an intent whose installation the janitor removed would
-			// wait out the intent for an installation GitHub no longer has.
 			if cfg.Resume && snapshot.Pending != nil && snapshot.Pending.InstallationID > 0 {
 				if err := refuseRemovedInstallation(
 					ctx, env.authority, cfg.RegistrationID, snapshot.Pending.InstallationID, 0, time.Time{},
@@ -439,9 +403,6 @@ func runOnboardWithEnv(
 			if err != nil {
 				return err
 			}
-			// The recorded intent gets its durable §5.16 poll schedule in the
-			// same session: --resume (or the daemon) drives it, and the
-			// envelope's expiry bounds it across sessions.
 			if err := env.armPoll(ctx, intent.RegistrationID,
 				pending.ActiveEpoch, pending.DurableIntentRevision, pending.ExpiresAt); err != nil {
 				return err
@@ -538,22 +499,16 @@ func runOnboardWithEnv(
 	return env.withPending(ctx, cfg, runOnboard)
 }
 
-// newOnboardBuilder is the project-image builder an image onboarding builds
-// with.
 func newOnboardBuilder(
 	cfg onboardConfig, st *store.Store, tokens publish.TokenSource, stderr io.Writer,
 ) (*projectimage.Builder, error) {
 	return projectimage.New(projectimage.Options{
 		GitPath: cfg.GitPath, ContainerPath: cfg.ContainerPath,
 		TempDir: cfg.TempDir, Log: stderr, Tokens: tokens,
-		DatabasePath: cfg.DBPath,
-		// The clone's token header file sits in the App credentials
-		// directory, which the cordon denies and checkpoints exclude.
+		DatabasePath:  cfg.DBPath,
 		CredentialDir: daemoncompose.GitCredentialDir(cfg.CredentialsDir),
-		// An onboarding build can run for most of an hour: narrate it and
-		// keep every step's whole output for the operator (#3442).
-		LogDir:    filepath.Join(cfg.StateDir, "project-image-logs"),
-		Heartbeat: time.Minute,
+		LogDir:        filepath.Join(cfg.StateDir, "project-image-logs"),
+		Heartbeat:     time.Minute,
 		Record: func(recordCtx context.Context, image domain.ProjectImage) error {
 			return st.WriteInternal(recordCtx, func(tx *store.InternalTx) error {
 				return tx.RecordProjectImage(recordCtx, image)
@@ -574,8 +529,6 @@ func newOnboardBuilder(
 	})
 }
 
-// writeRecipeBinding appends a no-image project's recipe binding with the
-// write freesided settings set makes, so onboarding passes the same gate.
 func writeRecipeBinding(
 	ctx context.Context, tx *store.WriteTx, project domain.ProjectID, binding domain.RecipeBinding,
 ) error {
@@ -595,8 +548,6 @@ func writeRecipeBinding(
 	return err
 }
 
-// printOnboardChanges writes one onboard: line per change: its reason, or
-// the field with its approved and proposed values.
 func printOnboardChanges(stderr io.Writer, changes []operations.OnboardChange) {
 	for _, change := range changes {
 		if change.Reason != "" {
@@ -608,18 +559,12 @@ func printOnboardChanges(stderr io.Writer, changes []operations.OnboardChange) {
 	}
 }
 
-// intentExpiryWarning is how close to its expiry a reviewed intent draws a
-// warning: the owner still has to read the review and approve, and approval
-// must promote the installation before the intent expires.
 const intentExpiryWarning = 15 * time.Minute
 
-// intentExpiryNotice is the stderr line a review of a pending intent prints:
-// the expiry, and a warning when little time remains to approve.
 func intentExpiryNotice(expiresAt, now time.Time) string {
 	remaining := expiresAt.Sub(now).Truncate(time.Second)
 	at := expiresAt.UTC().Format(time.RFC3339)
 	if remaining <= 0 {
-		// The intent expired during the review's own audit.
 		return fmt.Sprintf(
 			"onboard: warning: the pending installation intent expired at %s; "+
 				"the approval will fail and needs a new intent with a new approval digest", at)
@@ -634,9 +579,6 @@ func intentExpiryNotice(expiresAt, now time.Time) string {
 		"onboard: the pending installation intent expires at %s (in %s); approve before then", at, remaining)
 }
 
-// withIntentRecovery adds the one command that recovers from an expired
-// intent to an error that ends onboarding because of one: the same arguments
-// without -resume, -approve, or -replace-intent, plus -replace-intent.
 func withIntentRecovery(err error, args []string) error {
 	var expired *operations.ExpiredIntentError
 	if !errors.As(err, &expired) {
@@ -647,9 +589,6 @@ func withIntentRecovery(err error, args []string) error {
 		err, replaceIntentCommand(args))
 }
 
-// onboardBaseInputs reads a commit's project-image inputs from the -source
-// checkout, the one the recipe is detected from. Without one, no admitted
-// image is reused and approval builds as it always did.
 func onboardBaseInputs(gitPath, sourceDir string) operations.BaseInputsReader {
 	return func(
 		ctx context.Context, commitSHA string, layout domain.ProjectImageInputLayout,
@@ -661,10 +600,6 @@ func onboardBaseInputs(gitPath, sourceDir string) operations.BaseInputsReader {
 	}
 }
 
-// onboardRecipe reads the recipe at a commit the base ref moved to after the
-// review. A -recipe file is the recipe at every commit, so it returns the
-// bytes read at start. Otherwise it reads .freeside/verify.json at the
-// commit from the -source checkout, which must have fetched it.
 func onboardRecipe(cfg onboardConfig, fileRecipe []byte) operations.RecipeReader {
 	return func(ctx context.Context, commitSHA string) ([]byte, error) {
 		if cfg.RecipePath != "" {
@@ -679,30 +614,16 @@ func onboardRecipe(cfg onboardConfig, fileRecipe []byte) operations.RecipeReader
 	}
 }
 
-// movedTipCommand is the review to run when the base ref's tip moved past
-// -commit and onboarding can't go on at it: the same arguments with -commit
-// naming the tip and no -approve. An approval reaches here only when
-// something it covers differs at the tip, and its digest binds the old
-// commit, so it goes. A review at the tip carries the approval forward when
-// nothing it trusts changed.
 func movedTipCommand(args []string, tip string) string {
 	return onboardCommand(args, map[string]bool{"approve": true}, map[string]string{"commit": tip})
 }
 
-// replaceIntentCommand opens a new intent over an expired one: the same
-// arguments without -resume, -approve, or -replace-intent, plus
-// -replace-intent. The approval digest binds the old intent's revision, so
-// -approve goes too.
 func replaceIntentCommand(args []string) string {
 	return onboardCommand(args,
 		map[string]bool{"resume": false, "approve": true, "replace-intent": false}, nil,
 		"-replace-intent")
 }
 
-// onboardCommand renders a rerun of freesided onboard with args edited. Each
-// flag in drop is removed, with the next argument too when drop maps it to
-// true (a valued flag in the -flag value form). Each flag in set keeps its
-// place with a new value. extra is appended.
 func onboardCommand(
 	args []string, drop map[string]bool, set map[string]string, extra ...string,
 ) string {
@@ -716,16 +637,12 @@ func onboardCommand(
 			continue
 		}
 		if !hasValue && (replaced || takesValue) {
-			// The flag package's -flag value form: the next argument is the value.
 			i++
 		}
 		if replaced {
 			command = append(command, "-"+name, value)
 		}
 	}
-	// The extra flags go before any repository that follows the flags: the
-	// flag package stops at the first positional argument, so a flag after
-	// it would be refused. A repository that leads keeps its place.
 	at := 2
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		at = 3
@@ -738,8 +655,6 @@ func onboardCommand(
 	return strings.Join(quoted, " ")
 }
 
-// shellQuote leaves a word of only safe characters bare and single-quotes
-// anything else.
 func shellQuote(arg string) string {
 	if arg != "" && strings.Trim(arg, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./:=@,+%") == "" {
 		return arg
@@ -747,9 +662,6 @@ func shellQuote(arg string) string {
 	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
 }
 
-// onboardPolicy is the trust policy the operator proposes for review. The
-// operation binds it into the approval digest, so every field here is one
-// the one-time review shows.
 func onboardPolicy(cfg onboardConfig) operations.OnboardPolicy {
 	return operations.OnboardPolicy{
 		PRExecution:                domain.PRExecutionAuditedSameRepo,
@@ -763,12 +675,6 @@ func onboardPolicy(cfg onboardConfig) operations.OnboardPolicy {
 	}
 }
 
-// installationPendingNext tells the operator that the intent stays recorded
-// until approval promotes it, so every call until then takes the intent path
-// and must say -resume. It also explains pending.current_repository_ids:
-// this path makes no GitHub call, so the list is the trusted binding's as
-// recorded when the intent opened, and an operator who has just granted the
-// repository would otherwise read it as the grant not having landed.
 func installationPendingNext(pending publish.PendingEnvelopeRecord, repositoryID int64) string {
 	current := "pending.current_repository_ids is the trusted binding's repository list " +
 		"recorded when this intent opened, not GitHub's current grant, " +
@@ -786,11 +692,6 @@ func installationPendingNext(pending publish.PendingEnvelopeRecord, repositoryID
 		"a call without it is refused, and -replace-intent opens a new intent with a new approval digest."
 }
 
-// pendingIntentGate decides whether a call may proceed against the
-// registration's recorded intent. A call without -resume never replaces an
-// intent silently: replacing bumps the durable revision and so changes the
-// approval digest the operator may already have reviewed. An expired intent
-// can't be resumed (its poll would expire at once), only replaced.
 func pendingIntentGate(
 	pending *publish.PendingInstallationEnvelope, resume, replace bool, now time.Time,
 ) error {
@@ -802,7 +703,6 @@ func pendingIntentGate(
 	}
 	expired := !pending.ExpiresAt.After(now)
 	if expired && !replace {
-		// runOnboardCommand adds the -replace-intent command that recovers.
 		return operations.NewExpiredIntentError(*pending)
 	}
 	if !resume && !replace {
@@ -843,13 +743,6 @@ func parseOnboardConfig(args []string, output io.Writer) (onboardConfig, error) 
 	flags.BoolVar(&cfg.Resume, "resume", false, "resume the existing bounded installation intent")
 	flags.BoolVar(&cfg.ReplaceIntent, "replace-intent", false,
 		"open a new installation intent over the recorded one; the approval digest changes")
-	// One hour, not ten minutes: the personal-account round trip (sign in,
-	// 2FA, select the repository, install, rerun with -resume) took longer
-	// than ten minutes in the Wave 8 exit run, and an expired intent both
-	// forces a new approval digest and drops the janitor's one tolerated
-	// grant exception. The intent's lifetime is also how long the janitor
-	// tolerates that grant, so the bound stays short; an organization
-	// approval passes a longer value instead.
 	flags.DurationVar(&cfg.InstallWait, "install-wait", time.Hour,
 		"lifetime of the pending installation intent and maximum wait for the grant; "+
 			"an organization approval needs a longer value")
@@ -900,8 +793,6 @@ func parseOnboardConfig(args []string, output io.Writer) (onboardConfig, error) 
 	flags.BoolVar(&cfg.NoImage, "no-image", false,
 		"onboard a project with no project image: bind the recipe at -commit in -project's settings and build nothing")
 	flags.StringVar(&project, "project", "", "project whose settings -no-image writes (required with -no-image)")
-	// The repository may come first or after the flags. A repository name
-	// never starts with "-", so a leading flag means the flags-first form.
 	flagArgs := args
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		cfg.Repository, flagArgs = args[0], args[1:]
@@ -999,8 +890,6 @@ func parseOnboardConfig(args []string, output io.Writer) (onboardConfig, error) 
 	return cfg, nil
 }
 
-// refuseRemovedInstallation reads the janitor journal and returns
-// removedInstallationError's verdict for the intent's installation.
 func refuseRemovedInstallation(
 	ctx context.Context,
 	authority *publish.InstallationAuthorityStore,
@@ -1014,17 +903,6 @@ func refuseRemovedInstallation(
 	return removedInstallationError(removals, installationID, accountID, since, authority.JournalPath())
 }
 
-// removedInstallationError reports the janitor's latest removal request for
-// the installation an intent waits for, or nil. An intent that names its
-// installation matches that ID at any time: GitHub never reuses one. A
-// zero-ID intent matches a removal on its account at or after since, the
-// start of the wait, but not one of an installation the journal already
-// recorded before since: that is a retried delete of an older installation
-// (a quarantined one that outlived its deletion), not the one the intent
-// waits for.
-//
-// The recovery order matters: a new intent comes first, because an
-// installation made while no live intent covers it is removed again.
 func removedInstallationError(
 	removals []publish.InstallationRemovalRecord,
 	installationID, accountID int64,
@@ -1061,12 +939,6 @@ func removedInstallationError(
 	)
 }
 
-// withDurableInstallationPoll resumes a pending install-or-expansion intent
-// through its durable §5.16 poll schedule: the throwaway janitor still
-// reconciles coverage on its own bounded cadence (an operational probe, not
-// the daemon's job), while readiness is observed by scheduler-fired
-// occurrences whose expiry is the envelope's own bound, so the wait
-// survives sessions instead of restarting with each invocation.
 func withDurableInstallationPoll(
 	ctx context.Context,
 	st *store.Store,
@@ -1078,8 +950,6 @@ func withDurableInstallationPoll(
 	stderr io.Writer,
 	run func(*publish.InstallationJanitor) error,
 ) error {
-	// Read before the janitor starts, so a removal it makes during this wait
-	// is at or after it.
 	started := time.Now().UTC()
 	recorder, err := publish.NewStoreRecorder(st)
 	if err != nil {
@@ -1143,7 +1013,6 @@ func withDurableInstallationPoll(
 		return err
 	case err := <-waited:
 		if errors.Is(err, errInstallationPollExpired) {
-			// Read before fail stops the janitor, which clears its diagnostics.
 			err = expiredWaitError(pending, registrationID,
 				janitor.ObservedInstallations(registrationID), janitor.RegistrationFaults())
 		}
@@ -1156,8 +1025,6 @@ func withDurableInstallationPoll(
 	return errors.Join(runErr, <-done)
 }
 
-// expiredWaitError is the error of a wait the intent's expiry ended: the
-// intent, and what the janitor's last pass listed for its registration.
 func expiredWaitError(
 	pending publish.PendingInstallationEnvelope,
 	registrationID int64,
@@ -1168,11 +1035,6 @@ func expiredWaitError(
 		describeJanitorListing(registrationID, observed, faults))
 }
 
-// describeJanitorListing names the installations of registrationID the
-// janitor's last pass listed, so an expired wait shows which account and
-// repositories GitHub reported instead of the ones the intent expected, and
-// any fault that stopped the pass for the registration. GitHub's text is
-// quoted.
 func describeJanitorListing(
 	registrationID int64,
 	observed []publish.JanitorObservedInstallation,
@@ -1352,18 +1214,6 @@ func withInstallationJanitor(
 	return errors.Join(runErr, <-done)
 }
 
-// awaitTrustedInstallation polls ready until it holds, the wait runs out, or
-// the janitor stops. done carries the janitor's Run result, and cancel stops
-// it. A nil return means ready held and the janitor still runs; every error
-// return has already stopped the janitor and received from done, so the
-// caller receives from done only after a nil return.
-//
-// While it waits, it prints the janitor's fault for registrationID to stderr
-// when its text first appears, changes, or clears; a fault each pass
-// republishes unchanged prints once. A mint hold that ends at or after the
-// wait's deadline fails the wait at once, since no pass can cover the
-// registration in time. The faults are diagnostics only: ready stays the sole
-// gate.
 func awaitTrustedInstallation(
 	ready func() (bool, error),
 	faults func() []publish.JanitorRegistrationFault,
@@ -1383,8 +1233,6 @@ func awaitTrustedInstallation(
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	lastFault := ""
-	// observe reads the registration's current faults, so it must run before
-	// cancel: they are empty once the janitor stops.
 	observe := func() []publish.JanitorRegistrationFault {
 		current := registrationFaults(faults(), registrationID)
 		text := faultText(current)
@@ -1436,7 +1284,6 @@ func awaitTrustedInstallation(
 	}
 }
 
-// registrationFaults keeps the faults that name registrationID.
 func registrationFaults(
 	faults []publish.JanitorRegistrationFault, registrationID int64,
 ) []publish.JanitorRegistrationFault {
@@ -1449,7 +1296,6 @@ func registrationFaults(
 	return kept
 }
 
-// faultText joins the faults' messages, or is empty when there are none.
 func faultText(faults []publish.JanitorRegistrationFault) string {
 	texts := make([]string, len(faults))
 	for i, fault := range faults {

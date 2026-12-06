@@ -15,9 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// Exit codes of freesided undo-update. The installer branches on them: a
-// lifted drain means the new build reopened, so it starts that build again
-// instead of keeping the undo pending.
 const (
 	undoUpdateExitRefused = 1
 	undoUpdateExitUsage   = 2
@@ -48,17 +45,6 @@ func undoUpdateExitCode(err error) int {
 	}
 }
 
-// runUndoUpdateCommand implements
-// `freesided undo-update -db <db> -checkpoint <file> -sha256 <hex>` (issue
-// #3108): it puts back the database an installer checkpointed before an
-// update, once the updated daemon failed to start. It holds the daemon lock,
-// so it refuses while any daemon runs on -db, and store.UndoUpdate's lift
-// check refuses once the new build has lifted the update drain, so it never
-// downgrades a database a new build reopened.
-//
-// Exit 0 means restored, 3 refused because the drain was lifted, 1 any other
-// refusal or failure, and 2 a usage error. It prints the checkpoint's time
-// and the restored schema version, never row content.
 func runUndoUpdateCommand(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("freesided undo-update", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -74,8 +60,6 @@ func runUndoUpdateCommand(ctx context.Context, args []string, stdout, stderr io.
 	if *dbPath == "" || *checkpoint == "" || *checkpointSHA256 == "" || flags.NArg() != 0 {
 		return fmt.Errorf("%w: -db, -checkpoint, and -sha256 are required, and nothing else", errUndoUpdateUsage)
 	}
-	// Absolute, so the lock and every file beside the database name the
-	// same paths a daemon started with -db would.
 	db, err := filepath.Abs(*dbPath)
 	if err != nil {
 		return fmt.Errorf("%w: -db: %w", errUndoUpdateUsage, err)

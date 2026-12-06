@@ -15,12 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// Required-check reads (issue #3598): which checks a pull request's base
-// branch requires, and the GitHub Actions jobs on the published head that
-// produce them. The reconciler reads them on the publication token, which
-// already holds actions:read and administration:read. Every response is
-// untrusted: it decodes into closed structs, must name the head and run the
-// request asked about, and is bounded before it is classified.
 const (
 	maxRequiredCheckNames = 20
 	maxCheckRuns          = 10
@@ -29,14 +23,11 @@ const (
 	checkRulesPageSize    = 100
 )
 
-// CheckRun names one workflow run attempt on the head.
 type CheckRun struct {
 	ID      int64
 	Attempt int
 }
 
-// CheckJob is one GitHub Actions job on the head, as the jobs endpoint
-// reported it: the latest attempt of each job in its run.
 type CheckJob struct {
 	ID          int64
 	RunID       int64
@@ -45,13 +36,10 @@ type CheckJob struct {
 	Status      string
 	Conclusion  string
 	RunnerID    int64
-	Steps       []string // each step's conclusion, "" while it runs
+	Steps       []string
 	CompletedAt time.Time
 }
 
-// FailedCheckJob is one failed job a RequiredCheckObservation names. Name is
-// screened (domain.ScreenRequiredCheckJobName); the IDs let a later read
-// fetch the job's log.
 type FailedCheckJob struct {
 	ID         int64
 	RunID      int64
@@ -59,25 +47,14 @@ type FailedCheckJob struct {
 	Name       string
 }
 
-// RequiredCheckObservation is the classified reading of a head's required
-// check. None reports that the base branch requires no check, so there is
-// nothing to show; the other fields are then zero.
 type RequiredCheckObservation struct {
 	None         bool
 	State        domain.RequiredCheckState
 	FailureClass *domain.CheckFailureClass
-	// FailedJobs are every failed job in the runs that hold a failed
-	// required check, earliest completion first, capped to
-	// domain.MaxRequiredCheckFailedJobs.
-	FailedJobs []FailedCheckJob
-	// FailedRuns are those runs' attempts, by run ID: what a rerun reruns
-	// and what keys one failure.
-	FailedRuns []CheckRun
+	FailedJobs   []FailedCheckJob
+	FailedRuns   []CheckRun
 }
 
-// ReconcileRequiredCheck reads which checks baseRef requires in repo and the
-// state of each on headSHA, and classifies them. Each GET is conditional on
-// its own cached validator, as the other reconciler reads are.
 func (r *Reconciler) ReconcileRequiredCheck(
 	ctx context.Context, repo, baseRef, headSHA string,
 ) (RequiredCheckObservation, error) {
@@ -102,8 +79,6 @@ func (r *Reconciler) ReconcileRequiredCheck(
 	return ClassifyRequiredCheck(names, jobs), nil
 }
 
-// Closed decode shapes for the required-check reads. decodeResponse admits
-// unknown fields; these name only what the reads use.
 type (
 	requiredStatusChecksResponse struct {
 		Contexts []string `json:"contexts"`
@@ -146,10 +121,6 @@ type (
 	}
 )
 
-// requiredCheckNames is the union of the contexts classic branch protection
-// and rulesets require on baseRef, sorted. A 404 from either source means it
-// requires nothing; so does a private repository's plan that lacks the
-// feature.
 func (r *Reconciler) requiredCheckNames(ctx context.Context, repo repoRef, baseRef string) ([]string, error) {
 	branch := url.PathEscape(baseRef)
 	names := map[string]bool{}
@@ -177,7 +148,6 @@ func (r *Reconciler) requiredCheckNames(ctx context.Context, repo repoRef, baseR
 		if rules == nil {
 			return nil, errors.New("branch rules response is not a list")
 		}
-		// A full page may hide more rules on the next one.
 		if len(rules) >= checkRulesPageSize {
 			return nil, fmt.Errorf("branch rules reach the %d-rule read bound", checkRulesPageSize)
 		}
@@ -199,8 +169,6 @@ func (r *Reconciler) requiredCheckNames(ctx context.Context, repo repoRef, baseR
 	return slices.Sorted(maps.Keys(names)), nil
 }
 
-// headJobs reads every pull_request workflow run on headSHA and the latest
-// attempt of each of their jobs.
 func (r *Reconciler) headJobs(ctx context.Context, repo repoRef, headSHA string) ([]CheckJob, error) {
 	runsPath := fmt.Sprintf("/repos/%s/actions/runs?head_sha=%s&event=pull_request&per_page=%d",
 		repo.path(), url.QueryEscape(headSHA), maxCheckRuns)
@@ -221,8 +189,6 @@ func (r *Reconciler) headJobs(ctx context.Context, repo repoRef, headSHA string)
 	var jobs []CheckJob
 	seenRuns := map[int64]bool{}
 	for _, run := range runs.WorkflowRuns {
-		// Returned-object boundary: a run on another head, or one listed
-		// twice, must not speak for this one.
 		if run.HeadSHA != headSHA {
 			return nil, fmt.Errorf("workflow run %d is on head %q, not %q", run.ID, run.HeadSHA, headSHA)
 		}
@@ -242,7 +208,6 @@ func (r *Reconciler) headJobs(ctx context.Context, repo repoRef, headSHA string)
 	return jobs, nil
 }
 
-// runJobs reads the latest attempt of each job in one run, page by page.
 func (r *Reconciler) runJobs(ctx context.Context, repo repoRef, runID int64, headSHA string) ([]CheckJob, error) {
 	var jobs []CheckJob
 	seen := map[int64]bool{}
@@ -263,7 +228,6 @@ func (r *Reconciler) runJobs(ctx context.Context, repo repoRef, runID int64, hea
 			return nil, fmt.Errorf("run %d has %d jobs, over the %d-job read bound", runID, *decoded.TotalCount, maxCheckJobs)
 		}
 		for _, job := range decoded.Jobs {
-			// Returned-object boundary, as for runs.
 			if job.RunID != runID || job.HeadSHA != headSHA {
 				return nil, fmt.Errorf("job %d names run %d on head %q, not run %d on %q",
 					job.ID, job.RunID, job.HeadSHA, runID, headSHA)
@@ -302,11 +266,6 @@ func (r *Reconciler) runJobs(ctx context.Context, repo repoRef, runID int64, hea
 	return nil, fmt.Errorf("run %d jobs exceed the %d-job read bound", runID, maxCheckJobs)
 }
 
-// conditionalGet sends one GET, conditional on the validator a previous 200
-// for the same path left, and decodes the 200 into T, or returns the value a
-// solicited 304 confirms. A 404, and a 403 a plan restriction explains,
-// return their status and a zero T; any other status is an APIError. One
-// path always decodes into one T, so the cached value's type is the caller's.
 func conditionalGet[T any](ctx context.Context, r *Reconciler, repo repoRef, path string) (T, int, error) {
 	var zero T
 	key := repo.path() + "\x00" + path
@@ -321,7 +280,6 @@ func conditionalGet[T any](ctx context.Context, r *Reconciler, repo repoRef, pat
 	defer drainAndClose(resp.Body)
 	switch resp.StatusCode {
 	case http.StatusNotModified:
-		// See ReconcileRef: an unsolicited 304 is refused, not trusted.
 		if !cached {
 			return zero, 0, fmt.Errorf("%s: 304 for a request that sent no validator", path)
 		}
@@ -354,19 +312,15 @@ func conditionalGet[T any](ctx context.Context, r *Reconciler, repo repoRef, pat
 	return zero, 0, &APIError{Status: resp.StatusCode, RequestPath: path}
 }
 
-// checkReadCacheEntry caches one required-check GET's validator and decoded
-// response.
 type checkReadCacheEntry struct {
 	etag  string
 	value any
 }
 
-// EvictRequiredCheck drops every cached required-check read for repo, so a
-// pass after a rerun or a concluded item reads afresh.
 func (r *Reconciler) EvictRequiredCheck(repo string) {
 	ref, err := parseRepo(repo)
 	if err != nil {
-		return // no read can have cached anything under a malformed repo
+		return
 	}
 	prefix := ref.path() + "\x00"
 	r.mu.Lock()
@@ -377,24 +331,10 @@ func (r *Reconciler) EvictRequiredCheck(repo string) {
 	r.mu.Unlock()
 }
 
-// ClassifyRequiredCheck derives a head's required-check reading from the
-// names its base branch requires and the jobs on the head. It is pure.
-//
-// A required name with no job on the head, or whose job hasn't completed,
-// is pending; success, skipped, and neutral pass; any other conclusion
-// fails. The reading fails if any required check failed, else is pending if
-// any is pending, else passes.
-//
-// A failure's class reads the failed jobs of the runs that hold a failed
-// required check. Infrastructure is checked first: a failed job with no
-// runner and no steps never ran. In #3591, two jobs that only waited on such
-// a job reported failure with steps that ran, so a failed step alone is no
-// proof of a code failure.
 func ClassifyRequiredCheck(required []string, jobs []CheckJob) RequiredCheckObservation {
 	if len(required) == 0 {
 		return RequiredCheckObservation{None: true}
 	}
-	// The latest job by ID speaks for a name: a rerun's job has a larger ID.
 	latest := map[string]CheckJob{}
 	for _, job := range jobs {
 		if prior, ok := latest[job.Name]; !ok || job.ID > prior.ID {
@@ -437,8 +377,6 @@ func ClassifyRequiredCheck(required []string, jobs []CheckJob) RequiredCheckObse
 			failed = append(failed, job)
 		}
 	}
-	// The required check's own job only says that something it waits on
-	// failed; name it only when nothing else failed.
 	if slices.ContainsFunc(failed, func(job CheckJob) bool { return !isRequired[job.Name] }) {
 		failed = slices.DeleteFunc(failed, func(job CheckJob) bool { return isRequired[job.Name] })
 	}
@@ -461,10 +399,6 @@ func ClassifyRequiredCheck(required []string, jobs []CheckJob) RequiredCheckObse
 	return observation
 }
 
-// passedConclusion reports whether a completed job's conclusion lets the
-// check pass. Every other conclusion fails it, including one GitHub adds
-// later or one that waits on a person (action_required), so a failed
-// reading always names the jobs that failed it.
 func passedConclusion(conclusion string) bool {
 	switch conclusion {
 	case "success", "skipped", "neutral":

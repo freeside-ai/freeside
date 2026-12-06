@@ -21,21 +21,8 @@ import (
 	"time"
 )
 
-// Registration runs the GitHub App manifest flow (docs/plan.md §10):
-// the daemon serves a one-shot local page whose form posts the manifest
-// to GitHub, the user approves it in the browser, GitHub redirects back
-// with a temporary code, and the conversion exchange returns the App's
-// identity and private key. The key travels response → parsed key →
-// keystore inside ExchangeCode: no temp file, no bare-string return, no
-// rendering (the sensitive conversion fields decode into Secret).
-
 const maxGitHubAppNameLength = 34
 
-// Manifest is the App manifest the user approves on GitHub. Name,
-// Public, and the permission set are set by ManifestForm from the
-// registration target; RedirectURL is set by Register to the local
-// callback for the same-machine convenience flow, or by the caller
-// when relaying the form and one-time conversion code between machines.
 type Manifest struct {
 	Name               string      `json:"name"`
 	URL                string      `json:"url"`
@@ -44,11 +31,6 @@ type Manifest struct {
 	DefaultPermissions Permissions `json:"default_permissions"`
 }
 
-// RegistrationTarget identifies the account that will own the App and the
-// topology selected for it. Organization selects GitHub's organization-owned
-// registration endpoint. Public is valid only for the personal-account
-// default; a private personal registration remains valid for a work-account
-// opt-in whose repository-owning account is personal.
 type RegistrationTarget struct {
 	Owner        string
 	OwnerID      int64
@@ -72,13 +54,6 @@ func (t RegistrationTarget) validate() error {
 	return nil
 }
 
-// GeneratedAppName returns the suggested globally unique App name for one
-// registration attempt. retry is zero for the initial suggestion; each
-// collision increments it, producing -2, -3, and so on. Truncation drops the
-// Freeside prefix first, then truncates the owning-account segment, and only
-// truncates the operator login when that login cannot fit by itself. The
-// conversion response remains canonical because GitHub may edit or reject the
-// suggestion.
 func GeneratedAppName(operator, owner string, retry int) (string, error) {
 	if err := validateOwnerLogin(operator); err != nil {
 		return "", fmt.Errorf("generate App name: operator: %w", err)
@@ -119,10 +94,6 @@ func GeneratedAppName(operator, owner string, retry int) (string, error) {
 	return strings.TrimRight(owner[:accountLimit], "-") + "-" + operator + suffix, nil
 }
 
-// Registrar registers the GitHub App. The HTTP client and both base
-// URLs are injected: apiBaseURL for the conversion exchange (real:
-// https://api.github.com), webBaseURL for the form action the user's
-// browser posts to (real: https://github.com).
 type Registrar struct {
 	keystore   *Keystore
 	client     *http.Client
@@ -130,16 +101,7 @@ type Registrar struct {
 	webBaseURL string
 }
 
-// NewRegistrar wires a Registrar around the keystore that will hold
-// the registration's key material. The injected client is wrapped to
-// never follow redirects (see noRedirect): a followed redirect would
-// send the code-bearing conversion URL as the Referer to the target,
-// and the code is credential-equivalent until GitHub consumes it.
 func NewRegistrar(ks *Keystore, client *http.Client, apiBaseURL, webBaseURL string) *Registrar {
-	// Trailing slashes are trimmed here because every URL below concatenates an
-	// absolute, leading-slash path onto the base; a raw trailing slash would
-	// emit a doubled separator (`...//settings/apps/new`) that servers and
-	// proxies may treat as a distinct path or redirect.
 	return &Registrar{
 		keystore:   ks,
 		client:     noRedirect(client),
@@ -148,10 +110,6 @@ func NewRegistrar(ks *Keystore, client *http.Client, apiBaseURL, webBaseURL stri
 	}
 }
 
-// ManifestForm returns the owner-targeted form action and fields the user's
-// browser posts to GitHub. Producing this form is independent of ExchangeCode,
-// so an organization owner may complete the browser step on another machine
-// and relay only the one-time code to the requesting daemon.
 func (r *Registrar) ManifestForm(
 	target RegistrationTarget,
 	operator string,
@@ -165,9 +123,6 @@ func (r *Registrar) ManifestForm(
 	if err != nil {
 		return "", nil, fmt.Errorf("register: %w", err)
 	}
-	// The registration boundary owns the App's authority. Callers choose
-	// presentation only; the manifest always carries the topology's
-	// visibility and the package's pinned minimum permission set.
 	m.Public = target.Visibility == AppVisibilityPublic
 	m.DefaultPermissions = RegistrationPermissions
 	data, err := json.Marshal(m)
@@ -181,8 +136,6 @@ func (r *Registrar) ManifestForm(
 	return r.webBaseURL + path, url.Values{"manifest": {string(data)}}, nil
 }
 
-// conversionResponse is the manifest-conversion body; every sensitive
-// field decodes directly into Secret.
 type conversionResponse struct {
 	ID            int64             `json:"id"`
 	Name          string            `json:"name"`
@@ -199,12 +152,6 @@ type conversionResponse struct {
 	} `json:"owner"`
 }
 
-// ExchangeCode converts the temporary manifest code and lands the credentials
-// in the keystore before returning them. The canonical returned owner login
-// and stable numeric ID must both match the expected owner, so a browser flow
-// completed under the wrong personal or organization account, or under a
-// renamed/login-reused account, cannot silently change credential ownership.
-// The key's only existence outside GitHub is the protected storage write.
 func (r *Registrar) ExchangeCode(
 	ctx context.Context,
 	code string,
@@ -213,9 +160,6 @@ func (r *Registrar) ExchangeCode(
 	return r.exchangeCode(ctx, code, target, r.keystore.SaveApp)
 }
 
-// ExchangeCodePendingAuthority persists the converted credential and setup's
-// recovery marker in one keystore swap. Runtime consumers fail closed until
-// setup commits the matching authority and finalizes the marker.
 func (r *Registrar) ExchangeCodePendingAuthority(
 	ctx context.Context,
 	code string,
@@ -236,11 +180,6 @@ func (r *Registrar) exchangeCode(
 	if err := target.validate(); err != nil {
 		return AppCredentials{}, fmt.Errorf("register: %w", err)
 	}
-	// The conversion URL embeds the code, which until GitHub consumes
-	// it is credential-equivalent (it exchanges for the App key), so
-	// every error on this path is scrubbed of the request URL: request
-	// construction and transport failures wrap *url.Error, which
-	// renders the full URL.
 	path := "/app-manifests/" + url.PathEscape(code) + "/conversions"
 	const redactedPath = "/app-manifests/{code}/conversions"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.apiBaseURL+path, nil)
@@ -263,10 +202,6 @@ func (r *Registrar) exchangeCode(
 	if err := decodeResponse(resp.Body, &conv); err != nil {
 		return AppCredentials{}, fmt.Errorf("register: decode conversion: %w", err)
 	}
-	// Returned-object trust boundary: a syntactically valid conversion
-	// with no usable App identity must not overwrite the keystore —
-	// credentials with issuer 0 would replace working ones and fail
-	// every later mint.
 	if conv.ID <= 0 {
 		return AppCredentials{}, fmt.Errorf("register: conversion response carries app id %d", conv.ID)
 	}
@@ -334,11 +269,6 @@ func (r *Registrar) exchangeCode(
 	return creds, nil
 }
 
-// verifyVisibility independently observes whether the converted App is
-// publicly readable. GitHub's unauthenticated App endpoint returns the record
-// only for public Apps; a private App is not found. The manifest conversion
-// response does not carry visibility, so caller-supplied topology is not
-// trusted without this post-conversion check.
 func (r *Registrar) verifyVisibility(
 	ctx context.Context,
 	slug string,
@@ -379,9 +309,6 @@ func (r *Registrar) verifyVisibility(
 		}
 		actual = AppVisibilityPublic
 	case http.StatusNotFound:
-		// GitHub exposes public Apps through this unauthenticated endpoint
-		// and hides private Apps as not found. Prove that this is the
-		// converted App, rather than treating an ambiguous 404 as private.
 		if err := r.verifyAuthenticatedApp(ctx, appID, key); err != nil {
 			return err
 		}
@@ -434,9 +361,6 @@ func (r *Registrar) verifyAuthenticatedApp(ctx context.Context, appID int64, key
 	return nil
 }
 
-// redactURLError strips a *url.Error wrapper, keeping only its
-// underlying cause: the wrapper renders the full request URL, which on
-// the conversion path embeds the manifest code.
 func redactURLError(err error) error {
 	var uerr *url.Error
 	if errors.As(err, &uerr) {
@@ -445,8 +369,6 @@ func redactURLError(err error) error {
 	return err
 }
 
-// formPage auto-submits the manifest to GitHub; html/template escaping
-// keeps the embedded JSON safe in the attribute.
 var formPage = template.Must(template.New("form").Parse(`<!DOCTYPE html>
 <html><body onload="document.forms[0].submit()">
 <form action="{{.Action}}" method="post">
@@ -454,15 +376,6 @@ var formPage = template.Must(template.New("form").Parse(`<!DOCTYPE html>
 <noscript><button type="submit">Register the Freeside GitHub App</button></noscript>
 </form></body></html>`))
 
-// Register orchestrates the interactive flow for the expected owner login and
-// stable numeric ID on the supplied listener:
-// it serves the auto-submitting form, hands the browser to openURL,
-// waits for GitHub's redirect to deliver the temporary code (or the
-// context to expire), and exchanges it. A redirect without a code
-// (user cancelled) is ErrRegistrationDenied. The callback path embeds
-// an unguessable per-attempt nonce, so only the redirect carrying this
-// registration's manifest can deliver a code: an unrelated local
-// request cannot inject a foreign code or abort the flow.
 func (r *Registrar) Register(
 	ctx context.Context,
 	target RegistrationTarget,
@@ -484,9 +397,6 @@ func (r *Registrar) Register(
 		return AppCredentials{}, fmt.Errorf("register: nonces: %w", err)
 	}
 	callbackPath := "/callback/" + hex.EncodeToString(nonces[:16])
-	// The form page embeds the manifest, whose redirect_url carries the
-	// callback nonce, so the page itself must be undisclosable too: it
-	// lives at its own unguessable path, and everything else is a 404.
 	formPath := "/setup/" + hex.EncodeToString(nonces[16:])
 
 	m.RedirectURL = local + callbackPath
@@ -512,7 +422,7 @@ func (r *Registrar) Register(
 		}
 		select {
 		case codeCh <- req.URL.Query().Get("code"):
-		default: // a repeated redirect changes nothing; first code wins
+		default:
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = fmt.Fprintln(w, "Registration received; you can close this tab.")
@@ -533,11 +443,6 @@ func (r *Registrar) Register(
 	}
 }
 
-// loopbackListenerURL fails closed unless the caller supplied an
-// explicit loopback TCP address. An unspecified address such as :0 or
-// [::]:0 may listen successfully but is not a usable or contained
-// browser callback target; rewriting its URL would still leave the
-// listener exposed on non-loopback interfaces.
 func loopbackListenerURL(l net.Listener) (string, error) {
 	if l == nil || l.Addr() == nil {
 		return "", errors.New("registration listener has no address")

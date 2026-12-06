@@ -12,38 +12,13 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-// installationAuthoritySnapshotVersion is the only document version this
-// daemon interprets. A future version changes what a field means, so an
-// unrecognized one must fail closed rather than be read under today's
-// meaning: DisallowUnknownFields alone would accept a version that only
-// reinterprets fields this version already has.
 const installationAuthoritySnapshotVersion = 1
 
-// InstallationAuthorityDocument is the operator-authored canonical snapshot
-// backing InstallationAuthoritySource on a standalone host. One document
-// describes every registration the host's keystore holds; the janitor reads
-// exactly one entry per registration and treats a missing entry as an error
-// rather than as an empty authority (see InstallationAuthorityStore).
-//
-// The wire types are deliberately separate from the port types
-// (InstallationAuthority and friends), which carry no persistence concerns.
-// The mapping is one-way and total: every field the janitor validates is
-// either authored here or derived from the entry that contains it.
 type InstallationAuthorityDocument struct {
 	Version       int                          `json:"version"`
 	Registrations []InstallationAuthorityEntry `json:"registrations"`
 }
 
-// InstallationAuthorityEntry is one registration's complete authority.
-// RegistrationID is carried once, by the entry, and copied into each binding
-// and the pending envelope on load: the janitor rejects a binding whose
-// registration differs from the App it is reconciling, and a per-binding
-// field could disagree with the entry that contains it.
-//
-// An entry with no trusted installations is the most destructive declaration
-// this format can express: the janitor deletes every installation it observes
-// for a registration it has no binding for. Authoring one is a deliberate act,
-// not a default.
 type InstallationAuthorityEntry struct {
 	RegistrationID        int64                       `json:"registration_id"`
 	ActiveEpoch           int64                       `json:"active_epoch"`
@@ -53,15 +28,11 @@ type InstallationAuthorityEntry struct {
 	Pending               *PendingEnvelopeRecord      `json:"pending"`
 }
 
-// TrustedOwnerRecord is one owner account approved for a public registration.
 type TrustedOwnerRecord struct {
 	Login string `json:"login"`
 	ID    int64  `json:"id"`
 }
 
-// TrustedInstallationRecord binds one installation to the exact repository IDs
-// it may serve. RepositoryIDs must be authored in canonical ascending order, so
-// a reader and the author agree on the set without normalizing it first.
 type TrustedInstallationRecord struct {
 	InstallationID int64   `json:"installation_id"`
 	Account        string  `json:"account"`
@@ -69,18 +40,6 @@ type TrustedInstallationRecord struct {
 	RepositoryIDs  []int64 `json:"repository_ids"`
 }
 
-// PendingEnvelopeRecord is the bounded reconciliation exception. It receives
-// that exception only while its epoch and revision equal the entry's frontier
-// and it has not expired. Once expired at the frontier, it only keeps the
-// installation it matches from removal, and grants nothing else; off the
-// frontier, it is structurally valid history.
-//
-// InstallationID is a pointer because zero is its widest value, not its
-// narrowest: an envelope without an installation matches any installation on
-// the expected account, which is what a native install needs before GitHub
-// assigns an ID. An omitted field must therefore be an error rather than that
-// value, which is the one place in this format where absence would widen
-// authority instead of narrowing it.
 type PendingEnvelopeRecord struct {
 	ActiveEpoch            int64     `json:"active_epoch"`
 	DurableIntentRevision  int64     `json:"durable_intent_revision"`
@@ -93,8 +52,6 @@ type PendingEnvelopeRecord struct {
 	ExpiresAt              time.Time `json:"expires_at"`
 }
 
-// installationID reports the envelope's authored installation. Callers must
-// have validated the entry first; validatePending rejects a nil pointer.
 func (p PendingEnvelopeRecord) installationID() int64 {
 	if p.InstallationID == nil {
 		return 0
@@ -102,25 +59,6 @@ func (p PendingEnvelopeRecord) installationID() int64 {
 	return *p.InstallationID
 }
 
-// Validate reports whether the document is well-formed under every rule that
-// does not depend on the registration's own credentials.
-//
-// It is deliberately a pre-gate, not a shortcut around
-// validateInstallationAuthority, which remains the authority and re-runs on
-// every value this package serves. Restating the janitor's cross-binding rules
-// here is load-bearing: the store subtracts quarantined bindings between decode
-// and service, and subtraction only ever *removes* bindings, so a rule stated
-// across bindings (a repository or account bound twice, a pending envelope
-// shadowing a known installation) can be satisfied by removal. Validating the
-// document as authored closes that.
-//
-// The guarantee is bounded by what this type can see, which is not the
-// registration's credentials. Whether a bound account is trusted, and whether a
-// public registration's own owner appears in its trusted set, are decided only
-// on the served value, so subtraction can turn a document those rules would
-// have rejected into one they accept. It cannot widen what the served authority
-// grants, since removal only ever grants less; what it changes is that the pass
-// proceeds instead of freezing, against a file the operator has not reconciled.
 func (d InstallationAuthorityDocument) Validate() error {
 	if d.Version != installationAuthoritySnapshotVersion {
 		return fmt.Errorf(
@@ -148,8 +86,6 @@ func (e InstallationAuthorityEntry) validate() error {
 	if e.RegistrationID <= 0 {
 		return newSnapshotError("registration id %d is not positive", e.RegistrationID)
 	}
-	// The frontier is always meaningful: a zero epoch or revision would read as
-	// "unset" while silently deciding whether a pending envelope is current.
 	if e.ActiveEpoch <= 0 || e.DurableIntentRevision <= 0 {
 		return newSnapshotError(
 			"registration %d has a non-positive epoch or durable intent revision",
@@ -189,10 +125,6 @@ func (e InstallationAuthorityEntry) validateOwners() error {
 }
 
 func (e InstallationAuthorityEntry) validateInstallations() error {
-	// Absent is not empty. An entry with no bindings tells the janitor to delete
-	// every installation the registration has, so it must be authored as an
-	// explicit empty array; a forgotten or null key would make the most
-	// destructive declaration in the format the easiest one to write by mistake.
 	if e.TrustedInstallations == nil {
 		return newSnapshotError(
 			"registration %d omits trusted_installations; author an empty array to trust none",
@@ -288,11 +220,6 @@ func (e InstallationAuthorityEntry) validatePending() error {
 	return e.validatePendingAgainstBindings(pending)
 }
 
-// validatePendingAgainstBindings mirrors the cross-checks
-// validateInstallationAuthority runs between the envelope and the trusted
-// bindings. They are restated here because the store may remove a binding
-// before the janitor sees the snapshot, and every one of these rules is
-// satisfiable by removal.
 func (e InstallationAuthorityEntry) validatePendingAgainstBindings(pending PendingEnvelopeRecord) error {
 	if pending.installationID() == 0 && len(pending.CurrentRepositoryIDs) != 0 {
 		return newSnapshotError(
@@ -346,9 +273,6 @@ func (e InstallationAuthorityEntry) validatePendingAgainstBindings(pending Pendi
 	return nil
 }
 
-// Encode validates and serializes the document in its canonical indented form.
-// Operators edit this file by hand, so the encoding is the one a generator
-// (freesided onboard, #238) must produce to leave the file byte-stable.
 func (d InstallationAuthorityDocument) Encode() ([]byte, error) {
 	if err := d.Validate(); err != nil {
 		return nil, err
@@ -360,26 +284,13 @@ func (d InstallationAuthorityDocument) Encode() ([]byte, error) {
 	return append(payload, '\n'), nil
 }
 
-// DecodeInstallationAuthorityDocument deserializes and validates an
-// operator-authored snapshot. Unknown fields, trailing data, and invalid UTF-8
-// fail closed: the decoder would otherwise launder an invalid byte into
-// U+FFFD, and a login this package cannot read exactly must not be compared
-// against a GitHub account.
 func DecodeInstallationAuthorityDocument(payload []byte) (InstallationAuthorityDocument, error) {
-	// Preserve invalid UTF-8 as the first content error before the structural
-	// key gates. strictjson independently rechecks the same posture at decode.
 	if !utf8.Valid(payload) {
 		return InstallationAuthorityDocument{}, fmt.Errorf(
 			"installation authority: decode: payload is not valid UTF-8: %w",
 			ErrInstallationAuthoritySnapshot,
 		)
 	}
-	// strictjson refuses a repeated key at any depth. encoding/json would
-	// keep the last copy and merge nested objects, so a hand-edited file that
-	// repeats a stanza would decode to something no stanza authored, and the
-	// surviving copy is routinely the narrower one, which on this path means
-	// deletions. Decode runs before requireAuthoredKeys because that check
-	// reads last-wins maps: it must only ever see duplicate-free input.
 	var document InstallationAuthorityDocument
 	if err := strictjson.Decode(payload, &document, strictjson.RejectInvalidUTF8, strictjson.NoLimit); err != nil {
 		if errors.Is(err, strictjson.ErrInvalidUTF8) {
@@ -409,10 +320,6 @@ func DecodeInstallationAuthorityDocument(payload []byte) (InstallationAuthorityD
 	return document, nil
 }
 
-// entry returns the registration's authored entry. A registration the document
-// does not name is an error, never an empty entry: an empty authority instructs
-// the janitor to delete every installation it observes, so silence must fail
-// the pass instead of authorizing removals.
 func (d InstallationAuthorityDocument) entry(registrationID int64) (InstallationAuthorityEntry, error) {
 	for _, entry := range d.Registrations {
 		if entry.RegistrationID == registrationID {
@@ -425,16 +332,12 @@ func (d InstallationAuthorityDocument) entry(registrationID int64) (Installation
 	)
 }
 
-// authority maps the entry onto the port type, copying the entry's
-// registration ID into every binding and the pending envelope.
 func (e InstallationAuthorityEntry) authority() InstallationAuthority {
 	authority := InstallationAuthority{
 		ActiveEpoch:           e.ActiveEpoch,
 		DurableIntentRevision: e.DurableIntentRevision,
 	}
 	for _, owner := range e.TrustedOwners {
-		// The conversion is deliberate: adding a field to one of these two
-		// shapes must fail to compile rather than silently drop on the way out.
 		authority.TrustedOwners = append(authority.TrustedOwners, TrustedOwner(owner))
 	}
 	for _, binding := range e.TrustedInstallations {
@@ -463,9 +366,6 @@ func (e InstallationAuthorityEntry) authority() InstallationAuthority {
 	return authority
 }
 
-// validateAuthoredRepositoryIDs requires the authored order to already be the
-// canonical one. canonicalRepositoryIDs sorts a copy, so an unsorted authored
-// set would otherwise validate and re-encode differently than it was written.
 func validateAuthoredRepositoryIDs(ids []int64, emptyAllowed bool) error {
 	canonical, err := canonicalRepositoryIDs(ids, emptyAllowed)
 	if err != nil {
@@ -485,23 +385,9 @@ func newSnapshotError(format string, args ...any) error {
 	)
 }
 
-// requireAuthoredKeys rejects a document that omits any field of the shapes it
-// defines. Go decodes an absent key and an authored null into the same zero
-// value, so for every field where the zero value is the *more permissive*
-// reading, a typo would silently choose it. Most fields are safe by accident
-// (an absent ID is zero and zero is rejected), but the exceptions are exactly
-// the ones that drive deletions: an absent `pending` leaves a fresh native
-// install unprotected, and an absent `trusted_installations` trusts nothing.
-//
-// Rather than enumerate which fields are dangerous and re-litigate that list
-// every time the format grows, every key is required and the operator authors
-// the whole shape, as the golden shows it. An authored `null` still says
-// "deliberately absent"; only the missing key is refused.
 func requireAuthoredKeys(payload []byte) error {
 	document, err := jsonObject(payload)
 	if err != nil || document == nil {
-		// Malformed input is the strict decoder's to report, with its own
-		// message; this pass only answers the presence question.
 		return nil
 	}
 	if err := requireKeys(document, "document", "version", "registrations"); err != nil {
@@ -537,7 +423,7 @@ func requireEntryKeys(raw json.RawMessage) error {
 	}
 	pending, err := jsonObject(entry["pending"])
 	if err != nil || pending == nil {
-		return nil // an authored null is a deliberate absence
+		return nil
 	}
 	return requireKeys(pending, "pending envelope", "active_epoch", "durable_intent_revision",
 		"expected_account", "expected_account_id", "installation_id", "current_repository_ids",
@@ -570,9 +456,6 @@ func requireKeys(object map[string]json.RawMessage, shape string, keys ...string
 	return nil
 }
 
-// jsonObject decodes one JSON object, reporting a nil map for a null or for
-// anything that is not an object, so presence checks skip what they cannot read
-// and leave the error to the strict decoder.
 func jsonObject(raw json.RawMessage) (map[string]json.RawMessage, error) {
 	if len(raw) == 0 {
 		return nil, nil

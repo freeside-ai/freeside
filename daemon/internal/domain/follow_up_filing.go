@@ -11,34 +11,15 @@ import (
 )
 
 const (
-	// PolicyFollowUpFilingLabels and PolicyFollowUpFilingMilestone are the
-	// resolved-policy keys that say what a filed follow-up issue carries
-	// (plan §5.17). Labels is a comma-separated list. A missing key means no
-	// labels or no milestone.
 	PolicyFollowUpFilingLabels    = "follow_up_filing.labels"
 	PolicyFollowUpFilingMilestone = "follow_up_filing.milestone"
 
-	// MaxFollowUpFilingTitleBytes bounds the one-line issue title.
-	MaxFollowUpFilingTitleBytes = 256
-	// MaxFollowUpFilingBodyBytes bounds the issue body. It sits below the
-	// candidate-body budget the issue-text screen enforces
-	// (publicationtext.MaxCandidateBodyBytes), so a body this type admits is
-	// never refused by the screen for size alone.
-	MaxFollowUpFilingBodyBytes = 16 << 10
-	// MaxFollowUpFilingLabels and MaxFollowUpFilingLabelBytes bound the label
-	// set; the per-label bound is the forge's own label-name limit.
-	MaxFollowUpFilingLabels     = 32
-	MaxFollowUpFilingLabelBytes = 50
-	// MaxFollowUpFilingMilestoneBytes bounds the milestone title.
+	MaxFollowUpFilingTitleBytes     = 256
+	MaxFollowUpFilingBodyBytes      = 16 << 10
+	MaxFollowUpFilingLabels         = 32
+	MaxFollowUpFilingLabelBytes     = 50
 	MaxFollowUpFilingMilestoneBytes = 255
 
-	// The authored fields of a follow-up filing's body (plan §5.17), each
-	// bounded on its own. The authoring site refuses an answer with a field
-	// over its bound, and the engine renders each under its heading. Origin
-	// bounds the composed record of the finding the body closes with. With
-	// the fixed headings, the Dependencies line, and the title kept apart,
-	// they sum below MaxFollowUpFilingBodyBytes, so a rendered body never
-	// exceeds it.
 	MaxFollowUpFilingObjectiveBytes         = 2 << 10
 	MaxFollowUpFilingNonGoalsBytes          = 1 << 10
 	MaxFollowUpFilingAffectedContractsBytes = 1 << 10
@@ -47,16 +28,11 @@ const (
 	MaxFollowUpFilingOriginBytes            = 6 << 10
 )
 
-// FollowUpFilingRepository names the repository a follow-up issue is filed
-// in. RepositoryID is the forge's numeric identity and alone decides equality;
-// Repo is the name current when the proposal was made and may predate a rename
-// (#1537).
 type FollowUpFilingRepository struct {
 	Repo         string `json:"repo"`
 	RepositoryID int64  `json:"repository_id"`
 }
 
-// Validate reports whether the repository reference is well-formed.
 func (r FollowUpFilingRepository) Validate() error {
 	if !projectRepositoryPattern.MatchString(r.Repo) || strings.Contains(r.Repo, "..") {
 		return fmt.Errorf("follow-up filing repo %q: %w", r.Repo, ErrEffectProposalInconsistent)
@@ -67,21 +43,12 @@ func (r FollowUpFilingRepository) Validate() error {
 	return nil
 }
 
-// ScreenedIssueText is one agent-controlled text field with the ruleset it
-// was screened under and the verdict (plan §5.17). The record is a claim, not
-// authority: domain cannot run the screen (it lives in
-// internal/publicationtext, which imports the github/1 rules), so the store
-// gate screens the stored text again under the recorded ruleset on every
-// admission and reconstruction.
 type ScreenedIssueText struct {
 	Text    string           `json:"text"`
 	Ruleset IssueTextRuleset `json:"ruleset"`
 	Verdict ScreeningVerdict `json:"verdict"`
 }
 
-// validate checks the record a proposal may carry: bounded, valid UTF-8,
-// non-blank text, screened under a registered ruleset, with a passed verdict.
-// The field name is fixed by the caller; the text is never interpolated.
 func (t ScreenedIssueText) validate(field string, maxBytes int, singleLine bool) error {
 	if !utf8.ValidString(t.Text) || strings.TrimSpace(t.Text) == "" {
 		return fmt.Errorf("follow-up filing %s text: %w", field, ErrEffectProposalInconsistent)
@@ -101,18 +68,12 @@ func (t ScreenedIssueText) validate(field string, maxBytes int, singleLine bool)
 	return nil
 }
 
-// FollowUpFilingSource links a filing proposal back to what it came from: the
-// finding, the FindingAdjudication artifact that routed it, and whether the
-// route was a deferred disposition or a separate-work verdict. The store
-// re-reads the adjudication and disposition rows on every gate; these fields
-// only name which rows to read.
 type FollowUpFilingSource struct {
 	FindingID          FindingID          `json:"finding_id"`
 	AdjudicationDigest Digest             `json:"adjudication_digest"`
 	Kind               FollowUpSourceKind `json:"kind"`
 }
 
-// Validate reports whether the source link is structurally sound.
 func (s FollowUpFilingSource) Validate() error {
 	if s.FindingID == "" {
 		return fmt.Errorf("follow-up filing source finding_id: %w", ErrEmptyID)
@@ -127,35 +88,17 @@ func (s FollowUpFilingSource) Validate() error {
 	return nil
 }
 
-// FollowUpFilingParameters is the fixed parameter type for the
-// follow_up_filing effect kind (plan §5.17). No field is authority: the store
-// re-derives the filing target from current rows, re-reads the source, and
-// screens the text again through its gate. There is deliberately no field that
-// names who files; the filing identity is chosen at dispatch.
 type FollowUpFilingParameters struct {
-	// SubjectHandle is the opaque work-unit handle, as the other kinds carry
-	// it, so the store's subject_handle column and policy lookup apply.
-	SubjectHandle OpaqueSubjectHandle `json:"subject_handle"`
-	// Repository, Labels, and Milestone are the daemon's determination of the
-	// filing target. Labels is sorted, duplicate-free, and never nil, so one
-	// policy value has one encoding. Milestone is nil when policy names none.
-	Repository FollowUpFilingRepository `json:"repository"`
-	Labels     []string                 `json:"labels"`
-	Milestone  *string                  `json:"milestone"`
-	// Title and Body are the agent text with their screening records.
-	Title  ScreenedIssueText    `json:"title"`
-	Body   ScreenedIssueText    `json:"body"`
-	Source FollowUpFilingSource `json:"source"`
-	// Kind is the work kind the authoring site chose, or empty when the text
-	// was composed without it. It is the one input to Labels that is not
-	// policy: Labels holds its fixed label, and the gate re-derives that.
-	// Omitted when empty, so a filing without one keeps its encoding.
-	Kind FollowUpFilingKind `json:"kind,omitempty"`
+	SubjectHandle OpaqueSubjectHandle      `json:"subject_handle"`
+	Repository    FollowUpFilingRepository `json:"repository"`
+	Labels        []string                 `json:"labels"`
+	Milestone     *string                  `json:"milestone"`
+	Title         ScreenedIssueText        `json:"title"`
+	Body          ScreenedIssueText        `json:"body"`
+	Source        FollowUpFilingSource     `json:"source"`
+	Kind          FollowUpFilingKind       `json:"kind,omitempty"`
 }
 
-// Validate reports whether the parameters are structurally sound. It is the
-// reconstruction backstop: a decoded row cannot carry an unscreened field, a
-// non-canonical label set, or an out-of-bounds value.
 func (p FollowUpFilingParameters) Validate() error {
 	if p.SubjectHandle == "" {
 		return fmt.Errorf("follow-up filing subject_handle: %w", ErrEmptyID)
@@ -186,8 +129,6 @@ func (p FollowUpFilingParameters) Validate() error {
 	return p.Source.Validate()
 }
 
-// validateFollowUpFilingName checks one label or milestone name: non-empty,
-// trimmed, bounded, valid UTF-8, and free of control characters.
 func validateFollowUpFilingName(name string, maxBytes int) error {
 	if name == "" || strings.TrimSpace(name) != name || !utf8.ValidString(name) {
 		return ErrEffectProposalInconsistent
@@ -201,9 +142,6 @@ func validateFollowUpFilingName(name string, maxBytes int) error {
 	return nil
 }
 
-// validateFollowUpFilingLabels checks the canonical label set: bounded,
-// strictly ascending (so sorted and duplicate-free), each a valid name with
-// no comma, the policy list's separator.
 func validateFollowUpFilingLabels(labels []string) error {
 	if len(labels) > MaxFollowUpFilingLabels {
 		return ErrProposalParameterTooLarge
@@ -219,20 +157,13 @@ func validateFollowUpFilingLabels(labels []string) error {
 	return nil
 }
 
-// FollowUpFilingTarget is the daemon's trusted determination of where a
-// follow-up issue is filed and what it carries: the project's own repository
-// and the labels and milestone the run's resolved policy names. It comes only
-// from DeriveFollowUpFilingTarget and is never taken from a proposal body.
 type FollowUpFilingTarget struct {
 	Repo         string
 	RepositoryID int64
-	// Labels is sorted and duplicate-free; empty when policy names none.
-	Labels []string
-	// Milestone is the policy's milestone title; empty when policy names none.
-	Milestone string
+	Labels       []string
+	Milestone    string
 }
 
-// Validate reports whether the determination is internally consistent.
 func (t FollowUpFilingTarget) Validate() error {
 	repository := FollowUpFilingRepository{Repo: t.Repo, RepositoryID: t.RepositoryID}
 	if err := repository.Validate(); err != nil {
@@ -249,11 +180,6 @@ func (t FollowUpFilingTarget) Validate() error {
 	return nil
 }
 
-// DeriveFollowUpFilingTarget is the single derivation of the filing target,
-// shared by the proposal producer and the store gate so the two cannot
-// disagree. The repository is the project's own; labels and milestone come
-// from the run's resolved policy. A missing key means none. A present key
-// with a malformed value fails closed instead of silently filing without it.
 func DeriveFollowUpFilingTarget(project Project, policy ResolvedPolicy) (FollowUpFilingTarget, error) {
 	if err := project.Validate(); err != nil {
 		return FollowUpFilingTarget{}, fmt.Errorf("follow-up filing target: %w", err)
@@ -288,31 +214,16 @@ func DeriveFollowUpFilingTarget(project Project, policy ResolvedPolicy) (FollowU
 	return target, nil
 }
 
-// FollowUpFilingInput is the trusted construction input. Repository, labels,
-// and milestone come from the daemon's Target determination alone: no field
-// lets caller or agent text set them.
 type FollowUpFilingInput struct {
-	// SubjectHandle is the opaque work-unit handle.
 	SubjectHandle OpaqueSubjectHandle
-	// Target is the daemon's determination from DeriveFollowUpFilingTarget.
-	Target FollowUpFilingTarget
-	// Source links the proposal to the finding and adjudication it came from.
-	Source FollowUpFilingSource
-	// Title and Body are the agent text with the records of their screening.
-	Title ScreenedIssueText
-	Body  ScreenedIssueText
-	// Kind is the authoring site's work kind, or empty for none. It adds its
-	// fixed label to the target's labels and nothing else.
-	Kind FollowUpFilingKind
+	Target        FollowUpFilingTarget
+	Source        FollowUpFilingSource
+	Title         ScreenedIssueText
+	Body          ScreenedIssueText
+	Kind          FollowUpFilingKind
 }
 
-// followUpFilingLabels is the one derivation of a filing's label set: the
-// policy labels and, when a kind is named, its fixed label, sorted and
-// duplicate-free. The producer and the gate both call it, so a stored label
-// set is only ever what policy and the enum's table yield.
 func followUpFilingLabels(target FollowUpFilingTarget, kind FollowUpFilingKind) []string {
-	// A fresh non-nil slice: the canonical encoding of no labels is [], and
-	// the copy detaches the result from the target's backing array.
 	labels := append([]string{}, target.Labels...)
 	if label := kind.Label(); label != "" {
 		labels = append(labels, label)
@@ -322,9 +233,6 @@ func followUpFilingLabels(target FollowUpFilingTarget, kind FollowUpFilingKind) 
 	return labels
 }
 
-// parameters derives the stored parameters from the trusted input. It rejects
-// a title or body whose record is not passed under a registered ruleset
-// (through Validate), so an unscreened field never reaches a proposal.
 func (in FollowUpFilingInput) parameters() (FollowUpFilingParameters, error) {
 	if err := in.Target.Validate(); err != nil {
 		return FollowUpFilingParameters{}, err
@@ -345,15 +253,6 @@ func (in FollowUpFilingInput) parameters() (FollowUpFilingParameters, error) {
 	return params, nil
 }
 
-// GateFollowUpFiling re-gates a filing proposal against the daemon's current
-// filing-target determination and rejects any stored repository, label set,
-// or milestone that differs. The label set must be exactly the policy labels
-// plus the stored kind's fixed label (followUpFilingLabels), and Validate
-// refuses a kind outside the enum, so no stored label can name anything
-// policy or the enum's table did not. The repository compares by id alone:
-// the id is the identity, and a proposal made before a rename keeps the old
-// name (#1537). The source link and the text screen are re-checked by the
-// store, which holds the rows and the screen this package cannot reach.
 func GateFollowUpFiling(proposal EffectProposal, target FollowUpFilingTarget) error {
 	if proposal.Kind != EffectFollowUpFiling || proposal.FilingProposal == nil {
 		return ErrEffectProposalInconsistent

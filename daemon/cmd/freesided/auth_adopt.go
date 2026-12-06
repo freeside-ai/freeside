@@ -24,12 +24,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
-// maxAdoptPromptBytes bounds a prompt file adoption digests.
 const maxAdoptPromptBytes = 4 << 20
 
-// authAdoptDeps are the side-effecting collaborators a test replaces: the
-// container observation of the Claude volume, the runtime that confirms an
-// Antigravity home exists, and the clock.
 type authAdoptDeps struct {
 	observeVolume func(containerBin, exporterImage string) func(context.Context, string) (domain.Digest, error)
 	runtime       func(containerBin string) ward.Runtime
@@ -46,8 +42,6 @@ func productionAuthAdoptDeps() authAdoptDeps {
 	}
 }
 
-// authAdoptConfig is the interim selection the daemon's flags carry, given
-// again here because this command cannot read the daemon's flags.
 type authAdoptConfig struct {
 	DBPath          string
 	ApprovedRecipes digestSetFlag
@@ -55,63 +49,29 @@ type authAdoptConfig struct {
 	AuthIdentityID, ReviewAuthIdentityID              string
 	CostOwner, ReviewCostOwner, ShadowReviewCostOwner string
 
-	ClaudeAccount, ContainerBin, ExporterImage string
-	AuthStoreRoot                              string
-	// SecondAuthIdentityID, SecondCostOwner, and SecondClaudeAccount are a
-	// second Claude writer subscription (#2653), all three or none: an
-	// identity adopted over its own volume with its own attested account,
-	// whose enrollment task lines can name beside the first identity's.
-	SecondAuthIdentityID, SecondCostOwner, SecondClaudeAccount string
-	// The Antigravity flags, all five or none, adopt a home volume an
-	// operator already signed in, under a new Google identity. The tree
-	// patch gains no line for it: the Antigravity reviewer is #3952's.
+	ClaudeAccount, ContainerBin, ExporterImage                          string
+	AuthStoreRoot                                                       string
+	SecondAuthIdentityID, SecondCostOwner, SecondClaudeAccount          string
 	AntigravityAuthIdentityID, AntigravityCostOwner, AntigravityAccount string
 	AntigravityHomeVolume, AntigravityRoute                             string
 
-	ClaudeRoute, CodexRoute, ReviewModel string
-	// ReviewHarness is the harness the reviewer line runs (#397):
-	// codex_cli adopts the review identity's Codex store, and claude_code
-	// its setup-token volume.
-	ReviewHarness  domain.HarnessClientKind
-	TermsBasisDate string
-	// PricingRevision and OfferNotAfter are accepted and ignored. They were
-	// authored onto offer documents, which the tree no longer carries
-	// (#2599); the flags stay because the deputy still passes
-	// -offer-not-after from its settings.
-	PricingRevision, OfferNotAfter string
-	// ReviewEffort, ShadowReviewModel, and ShadowReviewEffort are what the
-	// review lines name beside ReviewModel. An effort is a Freeside level.
-	ReviewEffort, ShadowReviewEffort domain.EffortLevel
-	ShadowReviewModel                string
-	// The daemon's three prompt-package files; the lineup lines record their
-	// digests. The review prompt is code-owned and needs no file.
+	ClaudeRoute, CodexRoute, ReviewModel                                string
+	ReviewHarness                                                       domain.HarnessClientKind
+	TermsBasisDate                                                      string
+	PricingRevision, OfferNotAfter                                      string
+	ReviewEffort, ShadowReviewEffort                                    domain.EffortLevel
+	ShadowReviewModel                                                   string
 	PromptPackage, SpecificationPromptPackage, RemediationPromptPackage string
-	// Writers is what each writer role's line launches with: the exact
-	// Claude model id and the effort it asks. Every writer
-	// role is required, because a writer launch passes both and the tree
-	// refuses a line that would leave either to the CLI.
-	Writers map[domain.RoleName]agentbaseline.Selection
-	// SpecifierEscalatedModel and SpecifierEscalatedEffort are the
-	// specifier's escalated counterpart (plan §5.13, Specifier Triage), both
-	// or neither; empty leaves the tree without an escalated line.
-	SpecifierEscalatedModel  string
-	SpecifierEscalatedEffort domain.EffortLevel
-	// JudgmentModel is the exact Claude model id every judgment line names,
-	// and JudgmentEffort the effort every judgment call asks. The daemon has
-	// no flag for either: a judgment call launches with what its lineup line
-	// names. An empty model means no judgment lines.
-	JudgmentModel  string
-	JudgmentEffort domain.EffortLevel
-	// JudgmentPublicationAuthorPrompt is the daemon's flag of the same name.
-	// The other judgment roles' prompts are code-owned and need no file.
-	JudgmentPublicationAuthorPrompt string
-	PatchPath                       string
-	// RetireUnadoptable names the one identity to retire when this run
-	// reports it unadoptable.
-	RetireUnadoptable string
+	Writers                                                             map[domain.RoleName]agentbaseline.Selection
+	SpecifierEscalatedModel                                             string
+	SpecifierEscalatedEffort                                            domain.EffortLevel
+	JudgmentModel                                                       string
+	JudgmentEffort                                                      domain.EffortLevel
+	JudgmentPublicationAuthorPrompt                                     string
+	PatchPath                                                           string
+	RetireUnadoptable                                                   string
 }
 
-// authAdoptStatus is what adoption did for one identity.
 type authAdoptStatus string
 
 const (
@@ -120,47 +80,27 @@ const (
 	authAdoptUnadoptable authAdoptStatus = "unadoptable"
 )
 
-// authAdoptIdentity reports one identity's adoption.
 type authAdoptIdentity struct {
 	AuthIdentityID domain.AuthIdentityID     `json:"auth_identity_id"`
 	Client         domain.HarnessClientKind  `json:"harness_client"`
 	Status         authAdoptStatus           `json:"status"`
 	EnrollmentID   domain.ClientEnrollmentID `json:"enrollment_id,omitempty"`
 	Generation     int                       `json:"generation,omitempty"`
-	// Reason says why an unadoptable identity cannot be adopted. The cutover
-	// retires that identity; enroll a fresh one with auth add.
-	Reason string `json:"reason,omitempty"`
-	// Enabled reports an identity that was stored disabled and that this run
-	// enabled in its first-enrollment write.
-	Enabled bool `json:"enabled,omitempty"`
-	// Disabled reports a reused identity that is stored disabled. Adoption
-	// enables only at first enrollment, so a disable recorded after it stands,
-	// and agent resolution refuses the identity until it is enabled.
-	Disabled bool `json:"disabled,omitempty"`
-	// Retired reports that -retire-unadoptable disabled the identity, and
-	// StoppedTasks the open tasks it owned, each now holding a Stop.
-	Retired      bool            `json:"retired,omitempty"`
-	StoppedTasks []domain.TaskID `json:"stopped_tasks,omitempty"`
+	Reason         string                    `json:"reason,omitempty"`
+	Enabled        bool                      `json:"enabled,omitempty"`
+	Disabled       bool                      `json:"disabled,omitempty"`
+	Retired        bool                      `json:"retired,omitempty"`
+	StoppedTasks   []domain.TaskID           `json:"stopped_tasks,omitempty"`
 }
 
-// authAdoptReport is the command's result. Patch is where the tree patch
-// went, empty when none was emitted.
 type authAdoptReport struct {
 	Identities     []authAdoptIdentity `json:"identities"`
 	Patch          string              `json:"patch,omitempty"`
 	LineupRevision domain.Digest       `json:"lineup_revision,omitempty"`
 }
 
-// authAdoptRoute is the control-socket route a running daemon serves auth
-// adopt on, while it runs no driver.
 const authAdoptRoute = "/auth/adopt"
 
-// serveAuthAdopt is authAdoptRoute's handler. Adoption changes which
-// credential the tree selects, so it runs only on a daemon whose driver
-// cannot be admitting work under the old tree: execution is the mode the
-// daemon reports, disabled whenever no driver runs. The operator pauses
-// execution, adopts, commits the patch, sets agent_tree.commit, and resumes
-// (#2083). The zero deps are production's.
 func serveAuthAdopt(
 	execution executionMode, deps authAdoptDeps,
 ) func(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -175,14 +115,6 @@ func serveAuthAdopt(
 	}
 }
 
-// runAuthAdoptCommand enrolls the flag-selected identities over the stores
-// they already hold and emits the admitted-agent tree patch that selects
-// them (plan §5.4). It writes no credential and changes no tree: a human
-// reviews and commits the patch. With the daemon stopped it opens the store
-// itself; with one running it runs in that daemon through authAdoptRoute,
-// which refuses while a driver runs (#2083). Either way it takes each
-// identity's fenced mutation lease in a store transaction, so a holder
-// beside it, such as a credential refresh, makes it refuse rather than race.
 func runAuthAdoptCommand(
 	ctx context.Context, args []string, stdout, stderr io.Writer, deps authAdoptDeps,
 ) (err error) {
@@ -213,8 +145,6 @@ func runAuthAdoptCommand(
 		return err
 	}
 
-	// Check every cost owner against the stored identities before recording
-	// anything, so a mismatch on the second identity leaves the first alone.
 	claudeID := domain.AuthIdentityID(cfg.AuthIdentityID)
 	reviewID := domain.AuthIdentityID(cfg.ReviewAuthIdentityID)
 	claudeIdentity, err := adoptableIdentity(ctx, adapters, claudeID, cfg.CostOwner)
@@ -256,8 +186,6 @@ func runAuthAdoptCommand(
 			Store: adapters.Adoption, AuthStoreLeaser: adapters.Leaser, Now: deps.now,
 		}
 	}
-	// The patch owns stdout when it goes there, so it pipes into git apply;
-	// the report then goes to stderr.
 	reportOut := stdout
 	if cfg.PatchPath == "-" {
 		reportOut = stderr
@@ -278,13 +206,9 @@ func runAuthAdoptCommand(
 	}
 
 	var codexEnrollment, claudeReviewEnrollment *domain.ClientEnrollment
-	// adoptReview reports the review identity's adoption beside the writer's
-	// and returns its enrollment, nil when the identity is unadoptable.
 	adoptReview := func(result ward.AuthAdoptionResult, adoptErr error) (*domain.ClientEnrollment, error) {
 		entry, err := adoptReportEntry(reviewIdentity, cfg.ReviewHarness, result, adoptErr)
 		if err != nil {
-			// The first identity's adoption is already recorded; say so
-			// before failing, so the operator knows a rerun reuses it.
 			return nil, errors.Join(err, writeAdoptReport(reportOut, report))
 		}
 		report.Identities = append(report.Identities, entry)
@@ -298,18 +222,11 @@ func runAuthAdoptCommand(
 	}
 	switch {
 	case reviewID == claudeID && cfg.ReviewHarness == domain.HarnessClientClaudeCode:
-		// One identity under both flags is one adoption. A Claude reviewer
-		// then runs on the writer's enrollment, under its own line.
 		if claudeErr == nil {
 			claudeReviewEnrollment = &claude.Enrollment
 		}
 	case reviewID == claudeID:
-		// The one store is the Claude one, so a Codex reviewer has no store
-		// and the tree carries no reviewer line.
 	case cfg.ReviewHarness == domain.HarnessClientClaudeCode:
-		// The review identity is a Claude setup-token identity auth add
-		// enrolled; adoption reuses that enrollment. An identity with none
-		// is unadoptable here, because no account is attested for it.
 		review, reviewErr := ward.AdoptClaudeAuth(ctx, ward.ClaudeAuthAdoptionConfig{
 			AuthAdoptionConfig: shared(reviewIdentity, domain.HarnessClientClaudeCode, cfg.ClaudeRoute, cfg.ReviewCostOwner),
 			ObserveVolume:      deps.observeVolume(cfg.ContainerBin, cfg.ExporterImage),
@@ -327,12 +244,8 @@ func runAuthAdoptCommand(
 		}
 	}
 	if codexEnrollment != nil || claudeReviewEnrollment != nil {
-		// With no review enrollment there is no reviewer line; the cutover's
-		// startup check names the role when policy still asks review from ward.
 		prompts[domain.RoleReviewer] = reviewPrompt()
 	}
-	// The second writer is reported after the review identity, so the first
-	// two entries keep the indexes retireUnadoptable reads.
 	var secondEnrollment *domain.ClientEnrollment
 	var secondErr error
 	if secondID != "" {
@@ -351,8 +264,6 @@ func runAuthAdoptCommand(
 			secondEnrollment = &second.Enrollment
 		}
 	}
-	// The Antigravity identity is reported last, after every identity the
-	// tree selects.
 	var antigravityErr error
 	if antigravityID != "" {
 		var antigravity ward.AuthAdoptionResult
@@ -369,24 +280,18 @@ func runAuthAdoptCommand(
 		report.Identities = append(report.Identities, entry)
 	}
 	if claudeErr != nil {
-		// Every baseline writer role runs the Claude enrollment, so there is no
-		// tree to emit without it.
 		return errors.Join(
 			writeAdoptReport(reportOut, report),
 			fmt.Errorf("auth identity %s is unadoptable, so no tree patch was emitted", claudeID),
 		)
 	}
 	if secondErr != nil {
-		// A tree adopted without the second writer would pass for one the
-		// operator asked for two subscriptions in.
 		return errors.Join(
 			writeAdoptReport(reportOut, report),
 			fmt.Errorf("auth identity %s is unadoptable, so no tree patch was emitted", secondID),
 		)
 	}
 	if antigravityErr != nil {
-		// The tree has no Antigravity line, but a run that adopted less than
-		// the operator asked for fails rather than exit as if it had not.
 		return errors.Join(
 			writeAdoptReport(reportOut, report),
 			fmt.Errorf("auth identity %s is unadoptable, so no tree patch was emitted", antigravityID),
@@ -437,10 +342,6 @@ func runAuthAdoptCommand(
 	return writeAdoptReport(reportOut, report)
 }
 
-// requireDaemonAdoptPaths refuses what a running daemon cannot honor: it
-// reads and writes the named files itself, from its own working directory,
-// and returns only the command's stdout, so each file flag must be absolute
-// and the patch must go to a file, or the report beside it would be lost.
 func requireDaemonAdoptPaths(cfg authAdoptConfig) error {
 	if cfg.PatchPath == "-" {
 		return errors.New("auth adopt through the running daemon: pass -patch <absolute file path>")
@@ -469,13 +370,6 @@ func writeAdoptReport(out io.Writer, report authAdoptReport) error {
 	return nil
 }
 
-// retireUnadoptable retires the identity the operator named, when this run
-// reported it unadoptable: it disables the identity and records a Stop for
-// each open task it owns. The identity has no enrollment, so no agent can
-// resolve to it and that work cannot continue through the lineup. Nothing
-// else about the identity changes. An identity this run adopted is never
-// retired: naming one is refused, so an omitted argument cannot cost an
-// adoptable identity its work.
 func retireUnadoptable(
 	ctx context.Context, st *store.Store, cfg authAdoptConfig, entry *authAdoptIdentity, now time.Time,
 ) error {
@@ -486,8 +380,6 @@ func retireUnadoptable(
 		return fmt.Errorf("auth identity %s is %s, and -retire-unadoptable retires only an unadoptable identity",
 			entry.AuthIdentityID, entry.Status)
 	}
-	// Disabled first: if a Stop then fails, the daemon holds admission on
-	// the work that is left, and a rerun records the rest.
 	err := st.Write(ctx, func(tx *store.WriteTx) error {
 		identity, err := tx.GetAuthIdentity(ctx, entry.AuthIdentityID)
 		if err != nil || !identity.Enabled {
@@ -507,13 +399,6 @@ func retireUnadoptable(
 	return nil
 }
 
-// adoptableIdentity reads a flag-era identity and refuses a cost owner that
-// disagrees with the one it already has.
-// refuseSharedVolume refuses a second writer whose recorded volume another
-// enabled identity also records, the first writer or a Claude reviewer
-// among them: two identities over one volume would be one subscription
-// counted as two pools, and the second writer's lines would mount the
-// other identity's credential.
 func refuseSharedVolume(ctx context.Context, st *store.Store, identity domain.AuthIdentity) error {
 	volume := identity.Interim.AuthStoreVolume
 	if volume == "" {
@@ -533,12 +418,6 @@ func refuseSharedVolume(ctx context.Context, st *store.Store, identity domain.Au
 	})
 }
 
-// refuseClaimedHomeVolume refuses an Antigravity home volume another
-// identity already names, as its interim volume or its current generation's
-// store. Adoption takes the volume by name alone, and a later re-sign-in
-// mounts it writable under this identity's lease, which never fences the
-// other identity's readers; so a mistyped name must not turn another
-// credential store into this home.
 func refuseClaimedHomeVolume(
 	ctx context.Context, st *store.Store, identity domain.AuthIdentityID, volume string,
 ) error {
@@ -576,11 +455,6 @@ func refuseClaimedHomeVolume(
 	})
 }
 
-// antigravityAdoptionIdentity returns the identity an Antigravity adoption
-// enrolls: the stored one when an earlier run recorded it, so a rerun reuses
-// its enrollment, and otherwise a new Google identity, since Antigravity has
-// no flag-era identity to adopt. A new identity is born enabled, as auth add
-// records one.
 func antigravityAdoptionIdentity(
 	ctx context.Context, adapters *wardstore.Adapters, cfg authAdoptConfig,
 ) (domain.AuthIdentity, error) {
@@ -609,8 +483,6 @@ func adoptableIdentity(
 	return identity, nil
 }
 
-// adoptReportEntry turns one adoption's outcome into its report line. Only
-// an unadoptable identity is a reportable outcome; any other failure aborts.
 func adoptReportEntry(
 	identity domain.AuthIdentity, client domain.HarnessClientKind, result ward.AuthAdoptionResult, err error,
 ) (authAdoptIdentity, error) {
@@ -622,9 +494,6 @@ func adoptReportEntry(
 	case err != nil:
 		return authAdoptIdentity{}, err
 	}
-	// identity is the value read before adoption. The command holds the daemon
-	// lock, so nothing else wrote the bit: a first enrollment enabled it, and a
-	// reused enrollment left it as read.
 	entry.Status = authAdoptAdopted
 	if result.Reused {
 		entry.Status = authAdoptReused
@@ -635,13 +504,6 @@ func adoptReportEntry(
 	return entry, nil
 }
 
-// readAdoptPrompts digests the daemon's prompt packages into the writer
-// roles' lineup prompts: the role name, with the digest admission records for
-// the package (the content address of its bytes). With a judgment model,
-// each judgment role gets its code-owned prompt; the publication author gets
-// a prompt, and so a line, only when its prompt file is named, because
-// without the file the daemon leaves that role off. Without a judgment model
-// the tree has no call adapter, so no judgment role gets a prompt or a line.
 func readAdoptPrompts(cfg authAdoptConfig) (map[domain.RoleName]agentbaseline.Prompt, error) {
 	prompts := map[domain.RoleName]agentbaseline.Prompt{}
 	for _, entry := range []struct {
@@ -684,8 +546,6 @@ func readAdoptPrompts(cfg authAdoptConfig) (map[domain.RoleName]agentbaseline.Pr
 	return prompts, nil
 }
 
-// reviewPrompt is the code-owned production review prompt both review arms
-// run.
 func reviewPrompt() agentbaseline.Prompt {
 	name, digest := ward.ProductionReviewPromptIdentity()
 	return agentbaseline.Prompt{Name: name, Digest: digest}
@@ -861,9 +721,6 @@ func parseAuthAdoptConfig(args []string, stderr io.Writer, now time.Time) (authA
 	if err := validateShadowReviewSelection(cfg); err != nil {
 		return authAdoptConfig{}, err
 	}
-	// The call launch passes the model as one option value and always passes
-	// one, so a value it could not pass, or the id that names no model, would
-	// write judgment lines that never admit.
 	if !inference.ValidLaunchValue(cfg.JudgmentModel) {
 		return authAdoptConfig{}, errors.New(
 			"-judgment-model cannot be passed to a launch as one option value")
@@ -872,8 +729,6 @@ func parseAuthAdoptConfig(args []string, stderr io.Writer, now time.Time) (authA
 		return authAdoptConfig{}, fmt.Errorf(
 			"-judgment-model %s names no model: give the exact Claude model id", cfg.JudgmentModel)
 	}
-	// A call launch passes the effort too, so every judgment line asks one; the
-	// effort is meaningless without the model it launches beside.
 	if (cfg.JudgmentModel == "") != (cfg.JudgmentEffort == "") {
 		return authAdoptConfig{}, errors.New(
 			"-judgment-model and -judgment-effort are set together: a judgment call launches with both")
@@ -900,11 +755,6 @@ func parseAuthAdoptConfig(args []string, stderr io.Writer, now time.Time) (authA
 	return cfg, nil
 }
 
-// validateReviewHarness holds the review flags to the harness the reviewer
-// runs. A Codex reviewer on its own identity needs the Codex store root; a
-// Claude reviewer adopts a setup-token volume, so a store root names nothing
-// it uses, and it always gets a reviewer line, so it always needs the model
-// and effort that line names.
 func validateReviewHarness(cfg authAdoptConfig, oneIdentity bool) error {
 	switch cfg.ReviewHarness {
 	case domain.HarnessClientCodexCLI:
@@ -926,15 +776,10 @@ func validateReviewHarness(cfg authAdoptConfig, oneIdentity bool) error {
 		}
 		return nil
 	case domain.HarnessClientAntigravityCLI:
-		// No Antigravity reviewer exists yet; the fallback refuses it.
 	}
 	return fmt.Errorf("-review-harness %q is not codex_cli or claude_code", cfg.ReviewHarness)
 }
 
-// validateSecondWriter holds the second writer flags to a second
-// subscription: all three or none, an identity that is neither the writer
-// nor the reviewer, and an account other than the writer's. A shared volume
-// is refused once both identities are read.
 func validateSecondWriter(cfg authAdoptConfig) error {
 	set := 0
 	for _, value := range []string{cfg.SecondAuthIdentityID, cfg.SecondCostOwner, cfg.SecondClaudeAccount} {
@@ -957,8 +802,6 @@ func validateSecondWriter(cfg authAdoptConfig) error {
 	return nil
 }
 
-// validateAntigravityAdoption holds the Antigravity flags to all or none, on
-// an identity no other flag names.
 func validateAntigravityAdoption(cfg authAdoptConfig) error {
 	values := []string{
 		cfg.AntigravityAuthIdentityID, cfg.AntigravityCostOwner, cfg.AntigravityAccount,
@@ -983,9 +826,6 @@ func validateAntigravityAdoption(cfg authAdoptConfig) error {
 	return nil
 }
 
-// explicitEfforts are the efforts a baseline line can ask: every Freeside
-// level but harness_default, which sends no effort, and every baseline
-// launch passes one.
 var explicitEfforts = slices.DeleteFunc(slices.Clone(domain.AllEffortLevels), func(effort domain.EffortLevel) bool {
 	return effort == domain.EffortHarnessDefault
 })
@@ -998,10 +838,6 @@ func validateExplicitEffort(flagName string, effort domain.EffortLevel) error {
 	return nil
 }
 
-// validateWriterSelections holds every writer role to a model and an effort
-// the writer launch can pass. A writer launch passes both, so a role with
-// either missing would write a line that runs on the CLI's own default,
-// which is the selection the baseline exists to replace.
 func validateWriterSelections(writers map[domain.RoleName]agentbaseline.Selection) error {
 	for _, role := range agentbaseline.WriterRoles {
 		selection := writers[role]
@@ -1024,11 +860,6 @@ func validateWriterSelections(writers map[domain.RoleName]agentbaseline.Selectio
 	return nil
 }
 
-// validateSpecifierEscalatedSelection holds the specifier's escalated pair to
-// the writer rules: both or neither, an explicit effort, and a real model the
-// writer launch can pass. A pair equal to the specifier's own would escalate
-// to the same model and effort, so it is refused. The deputy's settings run
-// the same check on writers.specifier_escalated.
 func validateSpecifierEscalatedSelection(
 	model string, effort domain.EffortLevel, specifier agentbaseline.Selection,
 ) error {
@@ -1054,18 +885,10 @@ func validateSpecifierEscalatedSelection(
 	return nil
 }
 
-// validClaudeLaunchModel reports whether a Claude writer launch can pass the
-// model as one --model value: the shape every launch value has, and the
-// launch's own rule against a CLI delimiter (exec/claude refuses a comma
-// rather than escaping it). Adoption holds its flags to it so a tree it
-// wrote is never refused at launch for its model's shape.
 func validClaudeLaunchModel(model string) bool {
 	return inference.ValidLaunchValue(model) && !strings.Contains(model, ",")
 }
 
-// validateShadowReviewSelection holds the shadow reviewer's model and effort
-// to the shadow arm: both are needed exactly while -shadow-review-cost-owner
-// turns the arm on, because the tree has a shadow reviewer line only then.
 func validateShadowReviewSelection(cfg authAdoptConfig) error {
 	if cfg.ShadowReviewCostOwner == "" {
 		if cfg.ShadowReviewModel != "" || cfg.ShadowReviewEffort != "" {
@@ -1090,9 +913,6 @@ func validateShadowReviewSelection(cfg authAdoptConfig) error {
 	return nil
 }
 
-// refusePatchInsideCheckout keeps the emitted patch out of every git
-// checkout: the tree changes only through a reviewed commit, and a patch
-// dropped into a work tree is one `git add -A` away from skipping that.
 func refusePatchInsideCheckout(path string) error {
 	abs, err := filepath.Abs(path)
 	if err != nil {

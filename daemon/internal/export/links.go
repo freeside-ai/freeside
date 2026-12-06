@@ -5,9 +5,6 @@ import (
 	"io/fs"
 )
 
-// checkLinks enforces Options.RefuseLinkedFiles on one regular file's lstat.
-// A link count the platform can't report refuses too, so the option never
-// passes a file it couldn't check.
 func (o Options) checkLinks(p string, info fs.FileInfo) error {
 	if !o.RefuseLinkedFiles {
 		return nil

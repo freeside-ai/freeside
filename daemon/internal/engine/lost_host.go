@@ -9,16 +9,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// pendingIntents is every pending dispatch intent, by lane.
 type pendingIntents struct {
 	agent, production, specification, discussion, remediation, feedback []store.QueueEntry
 }
 
-// splitLostHostIntents parts the intents whose recorded attempt is on a host
-// the operator declared lost from the rest. It reads no admission while no
-// host is lost. An intent's key is its invocation. Such a host can't stop
-// being lost or be removed before the attempt ends, so dispatching one never
-// starts it.
 func splitLostHostIntents(
 	ctx context.Context, tx *store.ReadTx, pending pendingIntents,
 ) (rest, lost pendingIntents, _ error) {
@@ -61,17 +55,12 @@ func splitLostHostIntents(
 	return rest, lost, nil
 }
 
-// lostHostAdmission returns the stored admission of a recorded attempt whose
-// host the operator declared lost, and nil for every other attempt. It is
-// the authenticated record, without current policy, which such an attempt
-// never meets: its start is refused for good, never launched.
 func (e *Engine) lostHostAdmission(
 	ctx context.Context, invocationID domain.InvocationID,
 ) (*domain.ExecutionAdmission, error) {
 	var lost *domain.ExecutionAdmission
 	err := e.store.Read(ctx, func(tx *store.ReadTx) error {
 		admission, err := tx.GetExecutionAdmissionRecord(ctx, invocationID)
-		// An attempt with no admission is recordAttempt's to refuse.
 		if errors.Is(err, store.ErrNotFound) {
 			return nil
 		}

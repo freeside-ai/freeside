@@ -22,109 +22,36 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-// phase is one invocation's durable lifecycle position.
 type phase string
 
 const (
-	// phaseSeeding: the intent is committed but the gate has not been called,
-	// so no ward object and no journal record exist yet. Nothing external has
-	// happened, which makes this window plainly rerun-safe.
-	phaseSeeding phase = "seeding"
-	// phaseRunning: the gate is mid-handoff, so its journal record is open
-	// and ward's own recovery is what adopts or loses the run.
-	phaseRunning phase = "running"
-	// phaseExported: the gate returned a released export and closed its
-	// journal record, but the live path has not yet started its current-policy
-	// import. Ward recovery refuses a closed record by design, so a restart
-	// finishes this crash-only window from immutable admission policy.
-	phaseExported phase = "exported"
-	// phaseImportPending: the live path or running recovery started the import
-	// sequence under current policy. Every retry must re-apply that policy; it
-	// must never fall back to phaseExported's admission-bound crash recovery.
+	phaseSeeding       phase = "seeding"
+	phaseRunning       phase = "running"
+	phaseExported      phase = "exported"
 	phaseImportPending phase = "import_pending"
-	// phaseCommitted: a terminal StageResult is durable and collectable.
-	phaseCommitted phase = "committed"
-	// phaseLost: recovery proved every runtime object absent with no export.
-	// Collect reports ErrNoResult, and the engine reruns from the admission.
-	phaseLost phase = "lost"
+	phaseCommitted     phase = "committed"
+	phaseLost          phase = "lost"
 )
 
-// intent is the driver's durable per-invocation record. It pins every value
-// a replayed pipeline must reproduce byte-identically (Export.RecordedAt for
-// the export row and CommitDate for the importer's commit), because a crash between the export write and the
-// result commit replays the pipeline and the write-once store rows must
-// converge rather than collide.
 type intent struct {
-	InvocationID domain.InvocationID `json:"invocation_id"`
-	RunID        string              `json:"run_id"`
-	Phase        phase               `json:"phase"`
-	Spec         exec.StartSpec      `json:"spec"`
-	// Seed is the daemon-owned checkout the gate seeded from; kept so
-	// recovery rebuilds the identical handoff spec.
-	Seed   string `json:"seed"`
-	Prompt string `json:"prompt"`
-	// PromptDelivery is the launch protocol the provider selected at start;
-	// recovery rebuilds the launch command from it.
-	PromptDelivery PromptDelivery `json:"prompt_delivery"`
-	// Inputs are the immutable bodies used to render Prompt. Their
-	// digests are re-checked against Spec on every reconstruction, so the
-	// exported state file cannot substitute a prompt or policy while the
-	// daemon is down.
-	Inputs durableInputs `json:"inputs"`
-	// Instructions is the materialized vendor-instruction role as ward
-	// received it. Recovery rebuilds the handoff from this record rather than
-	// re-reading the host file: a host CLAUDE.md edited while the daemon was
-	// down must not silently re-target an in-flight run, and the admission
-	// snapshot carries only the digest, not the bytes the gate re-hashes.
-	Instructions ward.VendorInstructions `json:"instructions"`
-	// Preparation is the project-image workspace-hydration argv captured from
-	// composition at start, so recovery rebuilds the launch command from the
-	// record rather than from mutable composition state. agentCommand folds it
-	// into Agent.Command, which ward binds into SpecDigest, so a recovery that
-	// re-derived it from the current d.prepare would diverge whenever
-	// composition changed (a deploy that adds hydration to an in-flight run, an
-	// attended restart) and strand the run on an unrecoverable digest mismatch.
-	// Persisting it here is the same byte-identical-replay reason the image is
-	// sourced from Spec.ImageRef and the prompt from Prompt. Empty on the
-	// attended path (omitempty keeps those records byte-identical) and on any
-	// record written before this field existed, so an old intent reproduces its
-	// original no-prepare command.
-	Preparation []string `json:"preparation,omitempty"`
-	// RegistryHosts is the provider_registry writer's registry set captured at
-	// start: the declared hosts plus those adopted for the run's repository
-	// then. Ward binds RegistryHosts into SpecDigest, so recovery replays this
-	// record rather than re-reading adoptions, the same byte-identical-replay
-	// reason as Preparation. handoffRegistryHosts re-gates it on every
-	// rebuild, which refuses an empty set under provider_registry. Empty under
-	// provider_only, and on a start refused for its registry set, which commits
-	// before any launch.
-	RegistryHosts []string `json:"registry_hosts,omitempty"`
-	// Export carries what the gate released, recorded the moment Handoff
-	// returns. The gate closes its journal at that point and refuses to
-	// recover a closed record, so without this the whole import-and-record
-	// window would be unrecoverable.
-	Export     *releasedExport   `json:"export,omitempty"`
-	RecordedAt time.Time         `json:"recorded_at"`
-	CommitDate time.Time         `json:"commit_date"`
-	Result     *exec.StageResult `json:"result,omitempty"`
-	// PendingUsage bridges the record-outcome-before-result crash window for
-	// non-completed terminals. The public outcome remains the status authority;
-	// these private measurements only complete its reconstructed StageResult.
-	PendingUsage []exec.UsageMeasurement `json:"pending_usage,omitempty"`
-	// HandoffCheck is the handoff check the live handoff last failed on,
-	// screened. A failed handoff leaves the running phase to ward recovery,
-	// which may later prove the run lost from a journal that kept no reason;
-	// this is what that lost outcome then names. Diagnostic only: it decides
-	// nothing about recovery, and omitempty keeps every intent written
-	// without one byte-identical.
-	HandoffCheck *domain.HandoffCheckFailure `json:"handoff_check,omitempty"`
-	// HandedOver records that a cordoned launch of this intent was about to
-	// be handed to its host's gate. It is never cleared, even when recovery
-	// returns the intent to seeding because the host had no directory for
-	// the run: a host that answered that before the launch reached it may
-	// hold the run afterward. Only a host declared lost reads it, to end the
-	// attempt lost instead of refused (lost_host.go).
-	HandedOver bool `json:"handed_over,omitempty"`
+	InvocationID   domain.InvocationID         `json:"invocation_id"`
+	RunID          string                      `json:"run_id"`
+	Phase          phase                       `json:"phase"`
+	Spec           exec.StartSpec              `json:"spec"`
+	Seed           string                      `json:"seed"`
+	Prompt         string                      `json:"prompt"`
+	PromptDelivery PromptDelivery              `json:"prompt_delivery"`
+	Inputs         durableInputs               `json:"inputs"`
+	Instructions   ward.VendorInstructions     `json:"instructions"`
+	Preparation    []string                    `json:"preparation,omitempty"`
+	RegistryHosts  []string                    `json:"registry_hosts,omitempty"`
+	Export         *releasedExport             `json:"export,omitempty"`
+	RecordedAt     time.Time                   `json:"recorded_at"`
+	CommitDate     time.Time                   `json:"commit_date"`
+	Result         *exec.StageResult           `json:"result,omitempty"`
+	PendingUsage   []exec.UsageMeasurement     `json:"pending_usage,omitempty"`
+	HandoffCheck   *domain.HandoffCheckFailure `json:"handoff_check,omitempty"`
+	HandedOver     bool                        `json:"handed_over,omitempty"`
 }
 
 type durableInputs struct {
@@ -133,13 +60,7 @@ type durableInputs struct {
 	Policy                  []byte   `json:"policy"`
 	PriorArtifacts          [][]byte `json:"prior_artifacts,omitempty"`
 	PriorArtifactsPersisted bool     `json:"prior_artifacts_persisted,omitempty"`
-	// ProtectedPaths is the writer's protected-path list captured at start, so
-	// reconstruction re-renders the prompt the writer received rather than a
-	// list derived from a trust profile approved since. It is advice, not an
-	// authority: import derives its own patterns, so nothing re-gates it.
-	// Absent on an intent recorded before the list existed (omitempty keeps
-	// that encoding), which renders no section.
-	ProtectedPaths []string `json:"protected_paths,omitempty"`
+	ProtectedPaths          []string `json:"protected_paths,omitempty"`
 }
 
 func durableInputsFrom(inputs exec.StageInputs) durableInputs {
@@ -157,9 +78,6 @@ func durableInputsFrom(inputs exec.StageInputs) durableInputs {
 	}
 }
 
-// providerPromptInputsFrom reads attachment metadata from the admitted spec,
-// not from materialized bytes, so a stored intent re-renders the prompt it
-// started with; the materializer proved the bytes against that metadata.
 func providerPromptInputsFrom(inputs durableInputs, spec exec.StartSpec) ProviderPromptInputs {
 	prompt := ProviderPromptInputs{
 		Specification:  slices.Clone(inputs.Specification),
@@ -224,9 +142,6 @@ func (i intent) validate() error {
 		return fmt.Errorf("driver intent %q replay disagrees with commit-plan presence", i.InvocationID)
 	case len(i.Preparation) > 0 &&
 		!slices.Equal(i.Preparation, []string{projectimage.PreparationPath}):
-		// A decoded record is a reconstruction trust boundary: Preparation
-		// reaches the root launch argv, so the same gate New and composition
-		// apply is re-run here and fails closed on a tampered non-helper argv.
 		return fmt.Errorf(
 			"driver intent %q preparation must be empty or the fixed project-image helper",
 			i.InvocationID)
@@ -235,7 +150,6 @@ func (i intent) validate() error {
 			i.InvocationID, i.Spec.EgressProfile)
 	}
 	if len(i.RegistryHosts) > 0 {
-		// Shape only; handoffRegistryHosts applies the policy check.
 		if _, err := domain.NewRegistrySet(i.RegistryHosts); err != nil {
 			return fmt.Errorf("driver intent %q registry set: %w", i.InvocationID, err)
 		}
@@ -260,9 +174,6 @@ func (i intent) validate() error {
 	return nil
 }
 
-// valid reports whether p is a registered phase. Being a validity
-// predicate it uses default; the behaviour-dispatch switches over phase omit
-// it so a new member must be handled.
 func (p phase) valid() bool {
 	switch p {
 	case phaseSeeding, phaseRunning, phaseExported, phaseImportPending, phaseCommitted, phaseLost:
@@ -272,11 +183,7 @@ func (p phase) valid() bool {
 	}
 }
 
-// releasedExport is the durable form of one gate release: enough to finish
-// the pipeline after a restart without calling the gate again.
 type releasedExport struct {
-	// RecordedAt pins the first attempt to persist the gate's return; retries
-	// retain this stamp.
 	RecordedAt        time.Time               `json:"recorded_at"`
 	Dir               string                  `json:"dir"`
 	Manifest          export.Manifest         `json:"manifest"`
@@ -287,20 +194,10 @@ type releasedExport struct {
 	Replay            *executionReplay        `json:"replay,omitempty"`
 }
 
-// executionReplay marks that every byte needed to reconstruct an imported
-// candidate has crossed into the durable blob store. The manifest already
-// carries every repository blob address; only the optional commit plan needs
-// an additional address. This record is replay data, never publication
-// authority: consumers re-import it and require the resulting head to match
-// the immutable ExecutionExport.
 type executionReplay struct {
 	CommitPlanDigest *domain.Digest `json:"commit_plan_digest,omitempty"`
 }
 
-// ExecutionReplay is the authenticated, directory-free description of one
-// completed provider export. It deliberately returns content addresses rather
-// than bytes: the production composer materializes them through the same
-// durable blob store and re-runs the hostile importer before verification.
 type ExecutionReplay struct {
 	InvocationID           domain.InvocationID
 	ObservedBaseSHA        string
@@ -311,17 +208,8 @@ type ExecutionReplay struct {
 	EvidenceManifestDigest *domain.Digest
 	CommitPlanDigest       *domain.Digest
 	ImportOptions          importer.Options
-	// Usage is the telemetry extracted from the export's authenticated
-	// evidence, handed to the recorder so it lands in the same write as the
-	// export: an unattended export mints its publication task there and is
-	// never collected, so no later step would record it. It is set only on
-	// the recording path; LoadExecutionReplay leaves it empty.
-	Usage []exec.UsageMeasurement
-	// ClaudeUsage is the writer turn's Claude usage capture, handed to the
-	// recorder for the same reason as Usage: an unattended export is never
-	// collected, so the recorder reports it once the export commits. It is
-	// set only on the recording path; LoadExecutionReplay leaves it nil.
-	ClaudeUsage *exec.ClaudeUsageCapture
+	Usage                  []exec.UsageMeasurement
+	ClaudeUsage            *exec.ClaudeUsageCapture
 }
 
 func (r releasedExport) outcome() exportOutcome {
@@ -340,22 +228,14 @@ func releasedFrom(out exportOutcome) *releasedExport {
 	}
 }
 
-// intentPath joins a run ID only after the caller validates it against the
-// ward-safe provider contract; it never accepts invocation or provider output
-// directly.
 func (d *Driver) intentPath(runID string) string {
 	return filepath.Join(d.dir, runID+".json")
 }
 
-// loadIntent reads one durable intent. Absence returns ErrUnknownInvocation,
-// which is the engine's reconciliation vocabulary for "this driver never
-// started it".
 func (d *Driver) loadIntent(ctx context.Context, id domain.InvocationID) (intent, error) {
 	return d.loadIntentRegated(ctx, id, true)
 }
 
-// recordedPhase reads the phase id's intent file records and authenticates
-// nothing, so it may only end a refusal Inspect keeps, never permit anything.
 func (d *Driver) recordedPhase(id domain.InvocationID) (phase, error) {
 	runID, err := d.validatedProviderRunID(id)
 	if err != nil {
@@ -372,30 +252,12 @@ func (d *Driver) recordedPhase(id domain.InvocationID) (phase, error) {
 	return in.Phase, nil
 }
 
-// loadIntentAdmission reconstructs an intent against its immutable admission
-// without re-applying mutable start policy. It is reserved for stopping an
-// already-admitted writer, committing a terminal fact, and reading a prompt
-// for display (InvocationPrompt): policy drift must prevent new or recovered
-// work, but it must not make existing work uncancelable, its terminal outcome
-// permanently unrecordable, or its history unreadable.
 func (d *Driver) loadIntentAdmission(
 	ctx context.Context, id domain.InvocationID,
 ) (intent, error) {
 	return d.loadIntentRegated(ctx, id, false)
 }
 
-// InvocationPrompt returns the prompt this driver rendered for an invocation,
-// for the operator to read beside its transcript. It re-checks the intent
-// through loadIntentAdmission, which authenticates the record against its
-// immutable admission and refuses a prompt that disagrees with a re-render of
-// the admitted inputs; the prompt is never served from an unchecked file.
-// found is false when the driver holds no intent for the invocation, or the
-// start was refused before a prompt existed. Any other error, including a
-// reconstruction refusal, is returned for the caller to classify.
-//
-// It is read-only and takes no lock: the gate only reads the intent file and
-// durable records, and intents are replaced atomically, so a read never sees
-// a partial file and never waits behind a running handoff's transition.
 func (d *Driver) InvocationPrompt(
 	ctx context.Context, id domain.InvocationID,
 ) (prompt string, found bool, err error) {
@@ -436,10 +298,6 @@ func (d *Driver) loadIntentRegatedForRunID(
 	if err != nil {
 		return intent{}, fmt.Errorf("decode driver intent %s: %w", id, err)
 	}
-	// A decoded record is a reconstruction boundary, not trusted state: the
-	// daemon convention is to re-run the policy gate on read, and the
-	// alternative here is a tampered or corrupted file retargeting a
-	// recovered run's image, base, identity, or runtime objects.
 	if in.InvocationID != id {
 		return intent{}, fmt.Errorf("driver intent file for %s names %s: %w",
 			id, in.InvocationID, domain.ErrParentKeyMismatch)
@@ -459,10 +317,6 @@ func (d *Driver) loadIntentRegatedForRunID(
 	return in, nil
 }
 
-// restoreDurableOutcome closes the record-outcome-before-save crash window.
-// The write-once store record is consulted after immutable admission
-// authentication but before regate can apply mutable current policy to the
-// stale preterminal phase.
 func (d *Driver) restoreDurableOutcome(
 	ctx context.Context, in intent,
 ) (intent, bool, error) {
@@ -568,10 +422,6 @@ func (d *Driver) restoreDurableOutcome(
 	return in, true, nil
 }
 
-// decodeIntent strictly reconstructs one private state record. The file is a
-// recovery authority, not a permissive interchange format: accepting unknown,
-// duplicate, or trailing fields would let a stale or future schema be
-// interpreted under today's authorization checks.
 func decodeIntent(body []byte) (intent, error) {
 	if err := ward.RejectDuplicateJSONKeys(body); err != nil {
 		return intent{}, err
@@ -589,12 +439,6 @@ func decodeIntent(body []byte) (intent, error) {
 	return in, nil
 }
 
-// regate re-checks the immutable admission and containment facts carried by a
-// reconstructed record. Work that can start or resume a provider additionally
-// requires current conformance; authenticated released output uses current
-// import policy without re-authorizing the completed provider execution.
-// Terminal history authenticates its durable export or outcome without being
-// made unreadable by a later conformance lapse or configuration change.
 func (d *Driver) regate(ctx context.Context, i intent, forceCurrent bool) error {
 	return d.regateWithCurrentPolicy(ctx, i, forceCurrent, true)
 }
@@ -621,8 +465,6 @@ func (d *Driver) regateWithCurrentPolicy(
 	case i.Spec.CredentialMode != domain.CredentialSubscriptionContained:
 		return fmt.Errorf("%w: intent %s carries credential mode %q",
 			ErrUnsupportedStart, i.InvocationID, i.Spec.CredentialMode)
-	// A cordoned writer has the host's network, which admission records as
-	// host_open; a warded one has only the profiles ward enforces.
 	case !egressFitsClass(cordoned, i.Spec.EgressProfile):
 		return fmt.Errorf("%w: intent %s carries egress profile %q",
 			ErrUnsupportedStart, i.InvocationID, i.Spec.EgressProfile)
@@ -644,8 +486,6 @@ func (d *Driver) regateWithCurrentPolicy(
 		return fmt.Errorf("authenticate intent %s: %w", i.InvocationID, err)
 	}
 	if i.Export != nil {
-		// This release proof also gates marked current-policy import recovery
-		// below. Exported phases require nonnil Export in intent.validate.
 		if err := d.authenticateReleasedExport(ctx, i, i.Export.Dir); err != nil {
 			return classifyReleasedExportAuthentication(err)
 		}
@@ -681,9 +521,6 @@ func (d *Driver) regateWithCurrentPolicy(
 				ErrUnsupportedStart, i.InvocationID, check.name, got, check.digest)
 		}
 	}
-	// Every start persists the prior-artifact bodies with the marker, so an
-	// intent without it was written before the bodies were persisted and
-	// cannot reproduce the prompt its writer received.
 	if !i.Inputs.PriorArtifactsPersisted {
 		return fmt.Errorf("%w: intent %s does not carry its prior artifact bodies",
 			ErrUnsupportedStart, i.InvocationID)
@@ -737,9 +574,6 @@ func (d *Driver) regateWithCurrentPolicy(
 			return fmt.Errorf("%w: intent %s does not carry the authenticated refusal",
 				ErrUnsupportedStart, i.InvocationID)
 		}
-		// A new deterministic refusal is authenticated by the current
-		// admission here, then its outcome is recorded before saveIntent.
-		// Reconstruction must find that independent terminal authority.
 		if forceCurrent {
 			return nil
 		}
@@ -794,11 +628,6 @@ func (d *Driver) regateWithCurrentPolicy(
 			return err
 		}
 	case phaseExported, phaseImportPending:
-		// Immutable admission and the released export were authenticated above.
-		// A durable export record is terminal authority and needs no mutable
-		// policy. Without one, the independent import-start record distinguishes
-		// a current-policy retry from admission-bound legacy or crash-only replay;
-		// the decoded private phase never supplies that authority.
 		requireCurrent = false
 		record, found, err := d.exports.LookupExecutionExportRecord(ctx, i.InvocationID)
 		if err != nil {
@@ -818,8 +647,6 @@ func (d *Driver) regateWithCurrentPolicy(
 					ErrRecoveryRetryable, i.InvocationID, err)
 			}
 			if current && applyCurrentPolicy {
-				// Ward authenticated the released export above; private phase
-				// alone cannot select this terminal-only authority.
 				if err := d.authority.AuthenticateImport(ctx, i.InvocationID, i.Spec); err != nil {
 					return currentAuthorityFailure(
 						fmt.Errorf("authenticate current import %s: %w", i.InvocationID, err))
@@ -830,10 +657,6 @@ func (d *Driver) regateWithCurrentPolicy(
 		requireCurrent = applyCurrentPolicy
 	}
 	if requireCurrent {
-		// A cordoned run the driver handed over is authenticated for reading
-		// its end, not for a start: its host's build may have changed under
-		// it (#3855). If the host turns out to show no start, recoverIntent
-		// authenticates the start before anything launches.
 		authenticate := d.authority.AuthenticateStart
 		if cordoned && i.Phase == phaseRunning {
 			authenticate = d.authority.AuthenticateCollect
@@ -846,11 +669,6 @@ func (d *Driver) regateWithCurrentPolicy(
 	return nil
 }
 
-// currentAuthorityFailure marks a current-policy check that couldn't reach
-// its authority as retryable, so restart recovery holds the intent and
-// Inspect's check asks again, instead of reading an unknown verdict as a
-// refusal and quarantining it for the life of the process. Every other
-// failure stays a refusal.
 func currentAuthorityFailure(err error) error {
 	if errors.Is(err, ErrAuthorityUnavailable) {
 		return fmt.Errorf("%w: %w", ErrRecoveryRetryable, err)
@@ -858,8 +676,6 @@ func currentAuthorityFailure(err error) error {
 	return err
 }
 
-// saveIntent writes one intent durably, so a crash mid-write leaves the
-// previous record rather than a truncated one.
 func (d *Driver) saveIntent(in intent) error {
 	if err := in.validate(); err != nil {
 		return err
@@ -877,10 +693,6 @@ func (d *Driver) saveIntent(in intent) error {
 	return nil
 }
 
-// intentListingFailure is one intent-directory entry listIntents could not
-// return: its file name, the invocation its record names when decoding got
-// that far, why it failed, and the error exactly as a whole-listing failure
-// used to return it.
 type intentListingFailure struct {
 	entry      string
 	invocation domain.InvocationID
@@ -888,13 +700,6 @@ type intentListingFailure struct {
 	err        error
 }
 
-// listIntents returns every durable intent that passes the reconstruction
-// gate against its admission, for restart reconciliation, and one failure per
-// entry that does not. That gate reaches no network, so the caller can list
-// under the driver's lock; the caller runs the current-policy gate (regate)
-// on each preterminal intent before recovering it. A bad entry never hides
-// the entries after it: recovery isolates each intent (#386). Only a
-// directory that cannot be listed fails the whole call.
 func (d *Driver) listIntents(ctx context.Context) ([]intent, []intentListingFailure, error) {
 	entries, err := os.ReadDir(d.dir)
 	if err != nil {
@@ -916,8 +721,6 @@ func (d *Driver) listIntents(ctx context.Context) ([]intent, []intentListingFail
 	return out, failures, nil
 }
 
-// listIntent runs one directory entry through every check listIntents makes,
-// in order, and reports the first that fails.
 func (d *Driver) listIntent(ctx context.Context, entry os.DirEntry) (intent, *intentListingFailure) {
 	unreadable := func(invocation domain.InvocationID, err error) (intent, *intentListingFailure) {
 		return intent{}, &intentListingFailure{
@@ -955,13 +758,6 @@ func (d *Driver) listIntent(ctx context.Context, entry os.DirEntry) (intent, *in
 			cause: unauthenticatedCause(err), err: err,
 		}
 	}
-	// The same fail-closed reconstruction gate loadIntent runs, against the
-	// admission only. Recovery hands this record's RunID straight to the ward
-	// gate, so an enumeration path that skipped the gate would let a corrupted
-	// or tampered file retarget recovery at another run's objects. The
-	// current-policy check can reach GitHub, so Reconcile runs it per intent
-	// with the lock released. For a terminal phase the two gates check the
-	// same things.
 	in, restored, err := d.restoreDurableOutcome(ctx, in)
 	if err != nil {
 		return unauthenticated(err)
@@ -978,9 +774,6 @@ func (d *Driver) listIntent(ctx context.Context, entry os.DirEntry) (intent, *in
 	return in, nil
 }
 
-// unauthenticatedCause names why an intent that failed reconstruction is
-// quarantined: a released export that conflicts with durable authority, or
-// any other refusal.
 func unauthenticatedCause(err error) QuarantineCause {
 	if errors.Is(err, errExportAuthorityConflict) {
 		return QuarantineExportConflict

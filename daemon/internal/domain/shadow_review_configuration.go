@@ -10,10 +10,6 @@ import (
 
 const shadowReviewConfigurationApprovalEncodingVersion = "freeside-shadow-review-configuration-approval/v1"
 
-// ShadowReviewConfigurationApproval is the independently owner-approved
-// authority for one exact shadow-review configuration. It is deliberately
-// separate from AutomationTrustProfile: routed review keeps the profile's one
-// Review.ConfigDigest, while this record can rotate without changing v6.
 type ShadowReviewConfigurationApproval struct {
 	Repo                string             `json:"repo"`
 	RepositoryID        int64              `json:"repository_id"`
@@ -22,8 +18,6 @@ type ShadowReviewConfigurationApproval struct {
 	ApprovalDigest      Digest             `json:"approval_digest"`
 }
 
-// ShadowReviewConfigurationApprovalInput omits ApprovalDigest so callers
-// cannot claim approval for content that does not resolve to that address.
 type ShadowReviewConfigurationApprovalInput struct {
 	Repo                string
 	RepositoryID        int64
@@ -31,8 +25,6 @@ type ShadowReviewConfigurationApprovalInput struct {
 	ConfigurationDigest Digest
 }
 
-// NewShadowReviewConfigurationApproval constructs self-authenticating owner
-// authority for the exact canonical repository identity, source, and config.
 func NewShadowReviewConfigurationApproval(
 	in ShadowReviewConfigurationApprovalInput,
 ) (ShadowReviewConfigurationApproval, error) {
@@ -61,7 +53,6 @@ type canonicalShadowReviewConfigurationApproval struct {
 	ConfigurationDigest Digest             `json:"configuration_digest"`
 }
 
-// ComputeDigest returns the versioned content address of every approved fact.
 func (a ShadowReviewConfigurationApproval) ComputeDigest() (Digest, error) {
 	body, err := json.Marshal(canonicalShadowReviewConfigurationApproval{
 		Version:             shadowReviewConfigurationApprovalEncodingVersion,
@@ -76,8 +67,6 @@ func (a ShadowReviewConfigurationApproval) ComputeDigest() (Digest, error) {
 	return Digest(contentaddr.Sum(body)), nil
 }
 
-// Validate re-authenticates decoded approval content and rejects repository
-// names that are not already in exact owner/name form.
 func (a ShadowReviewConfigurationApproval) Validate() error {
 	owner, name, hasSlash := strings.Cut(a.Repo, "/")
 	switch {

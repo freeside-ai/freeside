@@ -7,9 +7,6 @@ import (
 	"syscall"
 )
 
-// linkCount reads a file's hard-link count from the lstat behind info. A
-// FileInfo that didn't come from the operating system (an in-memory fs.FS)
-// has none.
 func linkCount(info fs.FileInfo) (uint64, bool) {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {

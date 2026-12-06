@@ -86,12 +86,6 @@ func runProjectImageRegistryCommand(
 	return nil
 }
 
-// projectImageRegistryReferences inspects one Freeside database for any
-// recorded image or current stored setting that relies on registry. It takes
-// the database's daemon lock (refusing a live daemon), opens the database
-// read-only (refusing a schema mismatch), and checks project_images rows,
-// admitted_agent_bases rows, instance images settings (exporter, review,
-// agent_base), and every project's agent_image setting (enabled or not).
 func projectImageRegistryReferences(
 	ctx context.Context, databasePath, registry string,
 ) (refs []string, retErr error) {
@@ -165,11 +159,6 @@ func projectImageRegistryReferences(
 	return refs, nil
 }
 
-// imageRefOnRegistry reports whether a stored image setting references an
-// image served by registry. When registry is a loopback host:port it also
-// matches any loopback alias of the same port (localhost in any case, any
-// 127.0.0.0/8 address, or [::1]), following projectimage.ValidateRegistry's
-// loopback rule.
 func imageRefOnRegistry(ref domain.ImageRef, registry string) bool {
 	if strings.HasPrefix(string(ref), registry+"/") {
 		return true

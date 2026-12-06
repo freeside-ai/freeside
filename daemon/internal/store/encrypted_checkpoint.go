@@ -142,10 +142,6 @@ func (s *encryptedCheckpointHealthSource) BackupHealth(
 		health.CheckpointCurrency = domain.BackupHealthHealthy
 	}
 
-	// The inspection above already refused a checkpoint whose own closure this
-	// binary cannot compute, so only the live half remains: a durable row the
-	// last maintenance pass could not read means no checkpoint can be proven
-	// from here on, whatever the one on disk still proves.
 	closed := !s.files.liveClosureGap.Load()
 	for _, digest := range snapshot.digests {
 		verified, verifyErr := s.artifacts.Verify(digest)
@@ -170,10 +166,6 @@ func (s *encryptedCheckpointHealthSource) BackupHealth(
 	return health, nil
 }
 
-// RestoreCheckpoint verifies and decrypts the completed checkpoint, proves its
-// artifact closure, then restores its rows through Store.Restore. The returned
-// checkpoint preserves the captured epoch and revision; the returned server
-// state has the same revision and a fresh epoch, as rollback safety requires.
 func (f *LocalBackupFiles) RestoreCheckpoint(
 	ctx context.Context, target *Store,
 ) (domain.BackupCheckpoint, ServerState, error) {
@@ -215,10 +207,6 @@ func (f *LocalBackupFiles) RestoreCheckpoint(
 		return domain.BackupCheckpoint{}, ServerState{},
 			fmt.Errorf("restore encrypted checkpoint: inspect: %w", err)
 	}
-	// Restore proves the closure before it overwrites a store, so a checkpoint
-	// this binary cannot fully scan fails closed here even though the daemon
-	// tolerates the same gap while running: an older binary restoring a newer
-	// daemon's checkpoint would admit rows whose blobs it never checked.
 	if snapshot.closureGap != nil {
 		return domain.BackupCheckpoint{}, ServerState{},
 			fmt.Errorf("restore encrypted checkpoint: %w: %w",
@@ -315,10 +303,6 @@ func inspectEncryptedCheckpoint(
 			domain.ErrCheckpointDigestMismatch
 	}
 	if collectDigests && snapshot.closureGap != nil {
-		// The manifest binds a closure this binary cannot recompute, so it can
-		// neither be confirmed nor refuted: the omitted rows may contribute no
-		// digest the rest of the scan lacks, making equality prove nothing.
-		// Unverifiable is unusable, one step before the comparison.
 		return backupDatabaseSnapshot{}, domain.BackupCheckpoint{}, false,
 			fmt.Errorf("%w: %w: %w",
 				domain.ErrCheckpointDigestMismatch, ErrBackupClosureIncomplete, snapshot.closureGap)
@@ -588,10 +572,6 @@ func serializeBackupDriverConnection(conn driver.Conn) ([]byte, error) {
 	if len(body) < 100 || !bytes.Equal(body[:16], []byte("SQLite format 3\x00")) {
 		return nil, errors.New("serialize in-memory backup: invalid SQLite header")
 	}
-	// The online backup contains all committed WAL pages, but SQLite copies the
-	// source header's WAL read/write markers into the destination. The
-	// serialized standalone image has no companion WAL, so normalize those two
-	// documented header bytes to rollback-journal mode before deserializing it.
 	body[18], body[19] = 1, 1
 	return body, nil
 }
@@ -621,9 +601,6 @@ func openDeserializedBackupDatabase(
 		_ = db.Close()
 		return nil, nil, fmt.Errorf("deserialize in-memory checkpoint: %w", deserializeErr)
 	}
-	// sqlite3_deserialize disconnects existing handles. Close the invalidated
-	// handle and ask database/sql for the replacement connection that owns the
-	// deserialized in-memory database.
 	_ = conn.Close()
 	conn, err = db.Conn(ctx)
 	if err != nil {
@@ -674,9 +651,6 @@ func loadOrCreateBackupEncryptionKey(dbPath, checkpointPath string) ([]byte, err
 		if err := errors.Join(readErr, closeErr); err != nil {
 			return nil, err
 		}
-		// Retry the publication durability barrier on every open. If the
-		// creating daemon failed its directory sync after rename, a later
-		// startup must not silently accept the key without completing it.
 		if err := atomicfile.SyncDir(filepath.Dir(path)); err != nil {
 			return nil, fmt.Errorf("sync backup encryption key directory: %w", err)
 		}
@@ -730,8 +704,6 @@ func createBackupEncryptionKey(path string) ([]byte, error) {
 		if !errors.Is(err, fs.ErrExist) {
 			return nil, fmt.Errorf("publish backup encryption key %s: %w", path, err)
 		}
-		// Another daemon won the publication race. Its complete, synced key
-		// is authoritative; never overwrite it or retain our losing key.
 		winner, openErr := os.OpenFile( //nolint:gosec // fixed sibling credential path
 			path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0,
 		)

@@ -10,16 +10,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// ErrPublicationUnsettled reports that the forge answered a fenced run's
-// observation but no single pull request on the intent's branch carries the
-// intent's identity, so the intent stays pending. A failed forge or store
-// read is a different error: the caller may retry it, while this outcome
-// lasts until something outside the daemon changes the branch (#2343).
 var ErrPublicationUnsettled = errors.New("no single pull request on its branch carries its identity")
 
 func requireTaskPublicationOpen(ctx context.Context, tx *store.ReadTx, id domain.RunID) error {
 	if id == "" {
-		return nil // Legacy attended candidates have no task-bound reservation.
+		return nil
 	}
 	run, err := tx.GetRun(ctx, id)
 	if err != nil {
@@ -47,15 +42,10 @@ func (p *Publisher) taskEffectOpen(ctx context.Context, c Candidate) error {
 	})
 }
 
-// ReconcileCancelledRun observes exact committed identities without creating,
-// repairing, or closing anything on the forge. A missing PR is not proof that
-// an interrupted external request was rejected, so its intent remains pending.
 func (p *Publisher) ReconcileCancelledRun(ctx context.Context, runID domain.RunID) error {
 	return p.reconcileFencedRun(ctx, runID, store.ErrTaskCancellationFenced)
 }
 
-// ReconcileClosedWorkflowRun only observes effects dispatched before closure.
-// It certifies neither cancellation nor rollback.
 func (p *Publisher) ReconcileClosedWorkflowRun(ctx context.Context, runID domain.RunID) error {
 	return p.reconcileFencedRun(ctx, runID, store.ErrTaskWorkflowClosed)
 }

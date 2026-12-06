@@ -22,21 +22,12 @@ const (
 	reviewWorkspaceStagingRecordMax     = strictjson.Limit(4096)
 )
 
-// reviewWorkspaceStagingRecord authenticates an abandoned staging directory to
-// the review invocation that created it. It lives in the staging directory root
-// beside workspace/, outside candidate content, so candidate materialization
-// cannot forge or overwrite it and renaming workspace/ never carries it into
-// the retained workspace.
 type reviewWorkspaceStagingRecord struct {
 	Version      int                 `json:"version"`
 	InvocationID domain.InvocationID `json:"invocation_id"`
 	DirName      string              `json:"dir_name"`
 }
 
-// claimReviewWorkspaceStaging creates a fresh staging-* directory under parent,
-// writes and syncs its invocation-bound ownership record beside workspace/, and
-// syncs the staging directory so the record survives power loss before
-// materialization starts. Any failure removes the directory this call created.
 func claimReviewWorkspaceStaging(parent string, id domain.InvocationID) (staging string, err error) {
 	staging, err = os.MkdirTemp(parent, reviewWorkspaceStagingPrefix)
 	if err != nil {
@@ -93,18 +84,6 @@ func writeReviewWorkspaceStagingRecord(staging string, body []byte) error {
 	return nil
 }
 
-// reclaimReviewWorkspaceStaging deletes abandoned staging-* directories under
-// parent that authenticate to id, and leaves every other entry untouched.
-//
-// Before deleting any entry this Tier A gate re-checks:
-//   - the staging-* entry is a real directory (not a symlink) and matches the
-//     child os.Root opened for it;
-//   - its ownership record is a bounded regular file matching the opened file,
-//     decodes strictly with the expected version, and names id and the entry;
-//   - after clearing children through the child root (record last so a partial
-//     failure stays authenticatable), the entry still matches before removal.
-//
-// Unauthenticated entries are skipped; deletion I/O errors are returned.
 func reclaimReviewWorkspaceStaging(parent string, id domain.InvocationID) error {
 	parentRoot, err := os.OpenRoot(parent)
 	if errors.Is(err, os.ErrNotExist) {
@@ -161,9 +140,6 @@ func authenticateReviewWorkspaceStaging(
 	if err != nil || !recLstat.Mode().IsRegular() || recLstat.Size() > int64(reviewWorkspaceStagingRecordMax) {
 		return nil, nil, false
 	}
-	// OpenFile on os.Root can still follow an in-root symlink if the record was
-	// swapped after Lstat; O_NONBLOCK prevents blocking on a swapped FIFO, and
-	// the post-open f.Stat + SameFile check rejects any swapped inode.
 	f, err := stagingRoot.OpenFile(reviewWorkspaceStagingRecordName, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, nil, false

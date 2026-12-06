@@ -18,47 +18,26 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
-// ProjectImageBuilder is the exact reusable #334 primitive consumed by
-// onboarding. The interface exists only to make orchestration testable.
 type ProjectImageBuilder interface {
 	Build(context.Context, projectimage.Request) (domain.ProjectImage, error)
 }
 
-// InstallationGate carries the janitor's latest complete observation of
-// trusted and pending remote grants. Onboarding reads it before promoting a
-// pending intent, polls it until the janitor covers the promoted binding, and
-// rechecks it at the final activation boundary because the project-image
-// build may be long-running.
 type InstallationGate interface {
 	AllowsRepository(registrationID, installationID, repositoryID int64) bool
 	PendingReady(publish.PendingInstallationEnvelope) (int64, bool)
 }
 
-// OnboardPolicy carries the owner choices that cannot be inferred from a
-// workflow audit. Effective authority is copied from the retained audit into
-// the proposed profile so the one review sees every privilege it approves.
 type OnboardPolicy struct {
-	PRExecution    domain.PRExecutionMode
-	CommitPlan     domain.CommitPlanMode
-	MessageRuleset domain.MessageRuleset
-	ReviewMode     domain.ReviewMode
-	ReviewConfig   domain.Digest
-	ProtectedPaths domain.ProtectedPathConfig
-	// ExternalReviewers is the owner's allowlist of reviewers outside
-	// Freeside whose findings may start a round (plan §5.19). Empty admits
-	// nobody and proposes the same profile as before the field existed.
-	ExternalReviewers []domain.ExternalReviewer
-	// CandidateAutomationChanges is the owner's stance on candidate edits to
-	// automation-control paths (plan §5.5): block refuses them at import,
-	// advisory publishes them with an advisory finding. The profile digest,
-	// and so the approval digest, binds it.
+	PRExecution                domain.PRExecutionMode
+	CommitPlan                 domain.CommitPlanMode
+	MessageRuleset             domain.MessageRuleset
+	ReviewMode                 domain.ReviewMode
+	ReviewConfig               domain.Digest
+	ProtectedPaths             domain.ProtectedPathConfig
+	ExternalReviewers          []domain.ExternalReviewer
 	CandidateAutomationChanges domain.AutomationChangePolicy
 }
 
-// OnboardRequest binds the review and image build to one repository identity.
-// ApprovalDigest is empty on the review pass and must exactly match the
-// returned review digest on the applying pass. Exactly one of Image and
-// NoImage is set.
 type OnboardRequest struct {
 	Repository     string
 	RepositoryID   int64
@@ -70,18 +49,12 @@ type OnboardRequest struct {
 	NoImage        *NoImageRequest
 }
 
-// NoImageRequest onboards a project that has no project image (plan §5.7, "A
-// project may have no project image"). Approving it binds Recipe, read at
-// CommitSHA, in the project's recipe_binding settings section, and builds
-// nothing.
 type NoImageRequest struct {
 	ProjectID domain.ProjectID
 	CommitSHA string
 	Recipe    []byte
 }
 
-// InstallationReview is the non-secret selected-installation identity bound
-// to the onboarding result.
 type InstallationReview struct {
 	RegistrationID int64                      `json:"registration_id"`
 	InstallationID int64                      `json:"installation_id"`
@@ -91,8 +64,6 @@ type InstallationReview struct {
 	Pending        *PendingInstallationReview `json:"pending,omitempty"`
 }
 
-// PendingInstallationReview binds approval to the exact authority frontier
-// that received the janitor's temporary reconciliation exception.
 type PendingInstallationReview struct {
 	ActiveEpoch            int64     `json:"active_epoch"`
 	DurableIntentRevision  int64     `json:"durable_intent_revision"`
@@ -103,9 +74,6 @@ type PendingInstallationReview struct {
 	ExpiresAt              time.Time `json:"expires_at"`
 }
 
-// ProjectImageReview is the complete security-relevant image request rendered
-// for approval. RecipeDigest binds the exact recipe bytes without embedding
-// the operator-supplied document in every result.
 type ProjectImageReview struct {
 	Repository        string          `json:"repository"`
 	RepositoryID      int64           `json:"repository_id"`
@@ -119,16 +87,10 @@ type ProjectImageReview struct {
 	RefTag            string          `json:"ref_tag"`
 	DNS               []string        `json:"dns"`
 	BuildProxy        string          `json:"build_proxy"`
-	// GoModuleDir is the declared Go module directory. It is omitted when
-	// empty so a review that declares none keeps its earlier approval digest.
-	GoModuleDir string `json:"go_module_dir,omitempty"`
-	// SwiftPackageDir is the declared Swift package directory, omitted when
-	// empty for the same reason.
-	SwiftPackageDir string `json:"swift_package_dir,omitempty"`
+	GoModuleDir       string          `json:"go_module_dir,omitempty"`
+	SwiftPackageDir   string          `json:"swift_package_dir,omitempty"`
 }
 
-// RecipeBindingReview is what a no-image approval binds: the project, and
-// the recipe at the reviewed commit of its repository.
 type RecipeBindingReview struct {
 	ProjectID    domain.ProjectID `json:"project_id"`
 	Repository   string           `json:"repository"`
@@ -144,22 +106,6 @@ func (r RecipeBindingReview) binding() domain.RecipeBinding {
 	}
 }
 
-// OnboardResult is either a review-required projection or a completed,
-// activated profile plus its durable project image, or, for a project with
-// none, the recipe binding in its settings. RecipeBinding is set only for a
-// no-image request, which leaves ImageRequest and ProjectImage unset.
-//
-// Carried marks a review pass that completed without an approval because
-// nothing the active approval trusts changed (Onboard.Run). Changes lists,
-// on a review_required result for a repository with an active profile, what
-// differs from that approval.
-//
-// ReviewedCommitSHA is set only when an approval applied at a base-ref tip
-// that moved after the review: it names the reviewed commit, which the
-// approval digest binds, while ImageRequest or RecipeBinding names the live
-// tip the image serves or the recipe is bound at. ApprovalDigest is then the
-// owner's digest, computed over that with the reviewed commit in place of the
-// tip.
 type OnboardResult struct {
 	Status            string                        `json:"status"`
 	ApprovalDigest    domain.Digest                 `json:"approval_digest"`
@@ -176,11 +122,6 @@ type OnboardResult struct {
 	IsolationClass    string                        `json:"isolation_class"`
 }
 
-// OnboardChange is one reason a review cannot carry the active approval
-// forward. A field change names a top-level profile field, or
-// image.recipe_digest or image.base_image_ref, with the approved and proposed
-// JSON values; a reason change says in prose why the admitted image or the
-// installation needs the owner.
 type OnboardChange struct {
 	Field    string          `json:"field,omitempty"`
 	Approved json.RawMessage `json:"approved,omitempty"`
@@ -188,12 +129,6 @@ type OnboardChange struct {
 	Reason   string          `json:"reason,omitempty"`
 }
 
-// MovedTipError reports that the live base-ref tip, which the fresh workflow
-// audit covers, is not the requested commit, and that onboarding can't go on
-// at it. Onboarding audits only the live tip, so the caller reruns the review
-// at Tip. A review pass always ends here. An approval ends here only when
-// something it covers differs at Tip; Changes then names what, and is never
-// empty.
 type MovedTipError struct {
 	Tip     string
 	Commit  string
@@ -212,10 +147,6 @@ func (e *MovedTipError) Error() string {
 		e.Tip, e.Commit)
 }
 
-// ExpiredIntentError reports that the pending installation intent a call
-// relies on expired before onboarding promoted it. An expired intent can't be
-// promoted or resumed; only a new intent recovers, and it changes the
-// approval digest.
 type ExpiredIntentError struct {
 	RegistrationID        int64
 	DurableIntentRevision int64
@@ -232,7 +163,6 @@ func (e *ExpiredIntentError) Error() string {
 		e.ExpectedRepositoryIDs, e.ExpiresAt.UTC().Format(time.RFC3339))
 }
 
-// NewExpiredIntentError names envelope's intent as expired.
 func NewExpiredIntentError(envelope publish.PendingInstallationEnvelope) *ExpiredIntentError {
 	return &ExpiredIntentError{
 		RegistrationID:        envelope.RegistrationID,
@@ -243,95 +173,34 @@ func NewExpiredIntentError(envelope publish.PendingInstallationEnvelope) *Expire
 	}
 }
 
-// promotedCoverageWait bounds how long an approval waits, after promoting a
-// pending intent, for a janitor pass to cover the new trusted binding. The
-// onboarding janitor passes every half second, so a minute is many passes;
-// running out means the janitor is not reconciling the binding, not that a
-// pass is slow.
 const (
 	promotedCoverageWait = time.Minute
 	promotedCoveragePoll = 250 * time.Millisecond
 )
 
-// BaseInputsReader reads, from one exact commit, the inputs a project image
-// of layout records (projectimage.ObserveBaseInputs).
 type BaseInputsReader func(
 	ctx context.Context, commitSHA string, layout domain.ProjectImageInputLayout,
 ) (domain.ProjectImageBaseInputs, error)
 
-// RecipeReader reads the verification recipe the project image of one exact
-// commit bakes.
 type RecipeReader func(ctx context.Context, commitSHA string) ([]byte, error)
 
-// RecipeBindingWriter appends binding to project's settings as a
-// recipe_binding revision, through the settings gate, in tx.
 type RecipeBindingWriter func(
 	ctx context.Context, tx *store.WriteTx, project domain.ProjectID, binding domain.RecipeBinding,
 ) error
 
-// Onboard composes a fresh workflow audit, owner policy, and the reusable
-// project-image builder. It deliberately carries no second audit or image
-// implementation. Builder and BaseInputs serve only an image request, and
-// Bindings only a no-image one.
 type Onboard struct {
-	Store     *store.Store
-	Builder   ProjectImageBuilder
-	Bindings  RecipeBindingWriter
-	Auditor   publish.WorkflowAuditor
-	Authority publish.InstallationAuthoritySource
-	Documents AuthorityDocumentStore
-	Gate      InstallationGate
-	// BaseInputs decides, with the admitted image's record, whether that
-	// image serves the requested commit without a build.
+	Store      *store.Store
+	Builder    ProjectImageBuilder
+	Bindings   RecipeBindingWriter
+	Auditor    publish.WorkflowAuditor
+	Authority  publish.InstallationAuthoritySource
+	Documents  AuthorityDocumentStore
+	Gate       InstallationGate
 	BaseInputs BaseInputsReader
-	// Recipe reads the recipe at a base-ref tip that moved after the review,
-	// which an approval applies at only when the recipe is the one reviewed.
-	Recipe RecipeReader
-	Now    func() time.Time
+	Recipe     RecipeReader
+	Now        func() time.Time
 }
 
-// Run returns the complete digest-bound review until the operator supplies
-// that proposed profile's exact digest. The applying pass builds and records
-// the project image before activating the profile, so a failed build cannot
-// leave a repository with an active profile and no runtime artifact.
-//
-// An applying pass over a pending intent, for a repository no trust profile
-// covers, promotes the installation first, before any build or reuse, so the
-// build cannot outlast the intent: the owner's response and an image build
-// used to have to fit in the intent's one hour (#3437). The binding is then
-// trusted, but the runtime minter mints nothing for a repository without a
-// profile, and this one gets its profile only after the image is recorded. A
-// build that fails after promotion leaves the installation trusted, and the
-// rerun reviews it as trusted, with a new approval digest. A repository that
-// already has a profile promotes after the image and activates at once, as
-// before, because that profile could mint through the promoted binding. See
-// devlog/2026-11-20-1130-promote-before-build.md.
-//
-// Two shortcuts skip work the active approval already covers. The applying
-// pass reuses the admitted image instead of building when that image serves
-// the commit. The review pass carries the approval forward, re-activating
-// the active profile with no owner approval, when the installation is
-// already trusted, the proposed profile's digest equals the active one, and
-// the admitted image serves the commit: the profile digest binds every
-// workflow, setting, and policy fact the owner approved, and the image check
-// binds the recipe, base, destination, toolchain layout, and dependency
-// manifests. Anything else needs the owner, and the result's Changes say why.
-//
-// The workflow audit always covers the base ref's live tip. A review pass
-// whose request names another commit returns MovedTipError. An approval of
-// a review at a commit the tip has since left applies at the tip when
-// everything the owner approved is the same there: it recomputes the
-// profile from the tip's audit, recomputes the approval digest with the
-// reviewed commit in place of the tip, and requires that digest and the
-// tip's recipe to match the reviewed ones. It then reuses or builds the
-// image at the tip. Otherwise it returns MovedTipError naming what differs
-// (devlog/2026-11-21-0756-onboard-approval-at-moved-tip.md).
-//
-// A no-image request follows the same review, promotion, moved-tip, and
-// activation rules, with the recipe binding in the image's place: the
-// applying pass records the profile and the binding together, before
-// activation, and builds nothing. Its approval is never carried forward.
-// See devlog/2026-11-28-1911-onboard-no-image.md.
 func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, error) {
 	if o.Store == nil || o.Auditor == nil || o.Authority == nil || o.Recipe == nil || o.Now == nil ||
 		(req.NoImage == nil && (o.Builder == nil || o.BaseInputs == nil)) ||
@@ -456,9 +325,6 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 	if err != nil {
 		return OnboardResult{}, err
 	}
-	// The approval digest binds the request as reviewed, commit included, so
-	// an approval reviewed at another commit is checked against exactly what
-	// the owner saw.
 	var approvalDigest domain.Digest
 	if binding != nil {
 		approvalDigest, err = noImageApprovalDigest(profile.ProfileDigest, installation, *binding)
@@ -469,9 +335,6 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 	if err != nil {
 		return OnboardResult{}, err
 	}
-	// imageRequest is what the image serves: the approved request, or, at a
-	// moved tip, the same request at the tip with the tip's recipe bytes. A
-	// recipe binding moves to the tip the same way, its recipe unchanged.
 	imageRequest := approvedImageRequest
 	var reviewedCommit string
 	if movedTip {
@@ -533,8 +396,6 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 			return OnboardResult{}, err
 		}
 		if !found {
-			// A first onboarding shows no changes, except a recipe a stored
-			// binding (one whose activation failed, or one settings set) names.
 			if binding != nil && imageChanges[0].Field != "" {
 				result.Changes = imageChanges
 			}
@@ -574,12 +435,6 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 			"onboard: approval digest %s does not match proposed review %s",
 			req.ApprovalDigest, result.ApprovalDigest)
 	}
-	// Promote first only when no trust profile could mint for the
-	// repository. The runtime minter pairs a current profile with whatever
-	// trusted binding the janitor covers for its repository ID, so a profile
-	// already there would mint through the promoted binding before this
-	// approval's profile activates. Such a repository keeps the old order:
-	// promote, then activate at once.
 	promoteFirst := false
 	if pending {
 		profiled, err := o.repositoryProfiled(ctx, req)
@@ -603,8 +458,6 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 			return OnboardResult{}, err
 		}
 	case reusable != nil:
-		// The admitted image already serves the approved request, so the
-		// pointer stays where it is and only the profile is recorded.
 		image = *reusable
 		if err := o.Store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 			return tx.RecordInactiveTrustProfile(ctx, profile, o.Now().UTC())
@@ -618,9 +471,6 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 		}
 	}
 	if pending && !promoteFirst {
-		// Nothing runs between this promotion and the activation below, so
-		// the old profile never pairs with the new binding for longer than
-		// the two writes take.
 		if err := o.promote(ctx, req, *pendingReview); err != nil {
 			return OnboardResult{}, err
 		}
@@ -637,8 +487,6 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 	return result, nil
 }
 
-// reviewRecipeBinding is the binding req's no-image request proposes, for a
-// project CheckNoImageProject accepts.
 func (o Onboard) reviewRecipeBinding(ctx context.Context, req OnboardRequest) (RecipeBindingReview, error) {
 	project := req.NoImage.ProjectID
 	if project == "" {
@@ -659,14 +507,6 @@ func (o Onboard) reviewRecipeBinding(ctx context.Context, req OnboardRequest) (R
 	return review, nil
 }
 
-// CheckNoImageProject refuses a project whose stored settings rule a recipe
-// binding of repository out: an agent_image (onboarding converts no image
-// project), a projects row naming another repository, a repository section
-// naming another repository or another base ref than the review's, or a
-// warded writer_class, which needs a project image. Run
-// checks it before it reviews, and the command before it asks for an
-// installation. The store's append refuses these only once the installation
-// may have been promoted, and a mismatched repository section not at all.
 func CheckNoImageProject(
 	ctx context.Context, st *store.Store, project domain.ProjectID,
 	repository string, repositoryID int64, baseRef string,
@@ -718,8 +558,6 @@ func checkNoImageSettings(
 	return nil
 }
 
-// recipeBindingChanges is why a review of binding asks for an approval: the
-// recipe digest it changes, or that no approval of a binding is carried.
 func (o Onboard) recipeBindingChanges(ctx context.Context, binding RecipeBindingReview) ([]OnboardChange, error) {
 	var current *domain.RecipeBinding
 	if err := o.Store.Read(ctx, func(tx *store.ReadTx) error {
@@ -739,10 +577,6 @@ func (o Onboard) recipeBindingChanges(ctx context.Context, binding RecipeBinding
 	return []OnboardChange{change}, err
 }
 
-// bindRecipe records profile inactive and the recipe binding in one write,
-// so a failure leaves neither. A project already bound to exactly this
-// recipe and commit keeps its revision, so a rerun after a failed activation
-// appends nothing.
 func (o Onboard) bindRecipe(
 	ctx context.Context, review RecipeBindingReview, profile domain.AutomationTrustProfile,
 ) error {
@@ -768,8 +602,6 @@ func (o Onboard) bindRecipe(
 	return nil
 }
 
-// proposedProfile is the trust profile req's policy and audit propose. The
-// review shows it, and the approval digest binds its digest.
 func proposedProfile(
 	req OnboardRequest, audit domain.WorkflowAudit,
 ) (domain.AutomationTrustProfile, error) {
@@ -787,10 +619,6 @@ func proposedProfile(
 		AllowReusableWorkflows:     audit.ReusableWorkflows,
 		AllowPackagePublishing:     audit.PackagePublishing,
 		AllowArtifactConsumers:     audit.ArtifactConsumers,
-		// The issue_comment and issues sets mirror the audit like every other
-		// observed privilege. Approving this profile's digest is the owner's
-		// acceptance of comments and autonomous follow-up filings over exactly
-		// these workflows, none included; declining it accepts neither.
 		AllowIssueCommentWorkflows: true,
 		IssueCommentWorkflows:      audit.IssueCommentWorkflows,
 		AllowIssueWorkflows:        true,
@@ -810,9 +638,6 @@ func proposedProfile(
 	return profile, nil
 }
 
-// movedTipRequest decides whether req's approval, of a review at reviewed's
-// commit, applies at the live tip audit covers, and returns the request the
-// image then serves: reviewed at the tip, with the tip's recipe bytes.
 func (o Onboard) movedTipRequest(
 	ctx context.Context,
 	req OnboardRequest,
@@ -832,18 +657,6 @@ func (o Onboard) movedTipRequest(
 	return live, nil
 }
 
-// movedTipRecipe decides whether req's approval, of a review at
-// reviewedCommit, applies at the live tip audit covers, and returns the
-// tip's recipe bytes.
-//
-// It accepts only when approvalDigest, which Run recomputed from the tip's
-// audit with the reviewed commit and recipe, equals the owner's digest, and
-// the tip's recipe digest equals the reviewed one. The first covers the
-// profile, the installation, and every reviewed image or binding field but
-// the commit and the recipe; the second covers the recipe, which the digest
-// took from the reviewed commit. Otherwise it returns MovedTipError naming
-// the differences, the recipe's under recipeField. The audit recorded at the
-// reviewed commit only names them; acceptance never reads it.
 func (o Onboard) movedTipRecipe(
 	ctx context.Context,
 	req OnboardRequest,
@@ -890,10 +703,6 @@ func (o Onboard) movedTipRecipe(
 	return recipe, nil
 }
 
-// reviewedProfileChanges names the profile fields that differ between the
-// profile proposed at the reviewed commit, rebuilt from the latest audit
-// recorded there, and the one proposed at the tip. It names none when no
-// audit at the reviewed commit is recorded.
 func (o Onboard) reviewedProfileChanges(
 	ctx context.Context,
 	req OnboardRequest,
@@ -921,9 +730,6 @@ func (o Onboard) reviewedProfileChanges(
 	return nil, nil
 }
 
-// promote converts the approved pending intent to a trusted binding. An
-// intent that expired since the review returns ExpiredIntentError;
-// PromoteInstallation refuses an expired intent on its own as well.
 func (o Onboard) promote(
 	ctx context.Context,
 	req OnboardRequest,
@@ -944,10 +750,6 @@ func (o Onboard) promote(
 	return nil
 }
 
-// awaitPromotedCoverage waits, bounded by promotedCoverageWait, for the
-// janitor to cover the binding promote just trusted, so the build's clone
-// token and the recheck before activation find it covered. Each check may
-// itself wait for one janitor pass already running.
 func (o Onboard) awaitPromotedCoverage(ctx context.Context, installation InstallationReview) error {
 	covered := func() bool {
 		return o.Gate.AllowsRepository(
@@ -978,10 +780,6 @@ func (o Onboard) awaitPromotedCoverage(ctx context.Context, installation Install
 	}
 }
 
-// repositoryProfiled reports whether any current trust profile could mint
-// for req's repository: one recorded under its ID or, case-insensitively,
-// its name. A profile that no longer reconstructs names no ID, so it counts
-// too; the cost of a false match is only the old promotion order.
 func (o Onboard) repositoryProfiled(ctx context.Context, req OnboardRequest) (bool, error) {
 	var inspections []store.CurrentTrustProfileInspection
 	if err := o.Store.Read(ctx, func(tx *store.ReadTx) error {
@@ -998,9 +796,6 @@ func (o Onboard) repositoryProfiled(ctx context.Context, req OnboardRequest) (bo
 	}), nil
 }
 
-// buildAndAdmit builds the approved image, proves the result is bound to the
-// approved request, and records the profile inactive beside the admitted-image
-// pointer advanced to that image.
 func (o Onboard) buildAndAdmit(
 	ctx context.Context,
 	req OnboardRequest,
@@ -1028,10 +823,6 @@ func (o Onboard) buildAndAdmit(
 		return domain.ProjectImage{}, errors.New(
 			"onboard: project image result is not bound to the approved request")
 	}
-	// A new build always records its environment, under this binary's own
-	// preparation implementation. A result without one could never be reused
-	// past its build commit, and one naming another implementation would be
-	// reused on evidence this binary did not produce.
 	if image.Environment == nil ||
 		image.Environment.PreparationDigest != projectimage.PreparationDigest() {
 		return domain.ProjectImage{}, errors.New(
@@ -1049,10 +840,6 @@ func (o Onboard) buildAndAdmit(
 		return domain.ProjectImage{}, errors.New(
 			"onboard: recorded project image differs from the builder result")
 	}
-	// The image just built seeds the admitted-image pointer in the same
-	// transaction as the trust profile (plan §5.7, Project-image upkeep).
-	// Onboarding builds from the Claude agent base only, so it seeds that
-	// harness's pointer; a re-onboard advances it to the newer image.
 	pointer := domain.AdmittedImagePointer{
 		RepositoryID: image.RepositoryID, Repository: image.Repository,
 		Harness: domain.HarnessClientClaudeCode, ImageID: image.ID,
@@ -1069,9 +856,6 @@ func (o Onboard) buildAndAdmit(
 	return image, nil
 }
 
-// recheckTrustedInstallation re-resolves the repository's trusted installation
-// and the janitor's reconciled grant just before activation: an image build
-// can run for most of an hour, and a carried review activates without one.
 func (o Onboard) recheckTrustedInstallation(
 	ctx context.Context, registrationID int64, installation InstallationReview,
 ) error {
@@ -1097,8 +881,6 @@ func (o Onboard) recheckTrustedInstallation(
 	binding := matches[0]
 	if binding.RegistrationID != installation.RegistrationID ||
 		binding.InstallationID != installation.InstallationID ||
-		// GitHub logins are case-insensitive, and promotion keeps a trusted
-		// binding's stored spelling; the account ID is the identity.
 		!strings.EqualFold(binding.Account, installation.Account) ||
 		binding.AccountID != installation.AccountID ||
 		!o.Gate.AllowsRepository(
@@ -1122,11 +904,6 @@ func (o Onboard) activate(ctx context.Context, profile domain.AutomationTrustPro
 	return nil
 }
 
-// activeProfile reads the repository's active trust profile. A repository
-// with none returns found false. One whose stored profile no longer
-// reconstructs under this build returns found true with a change naming
-// that, so the owner reviews it again instead of being locked out of the
-// re-approval that repairs it.
 func (o Onboard) activeProfile(
 	ctx context.Context, repository string,
 ) (domain.AutomationTrustProfile, bool, *OnboardChange, error) {
@@ -1150,14 +927,6 @@ func (o Onboard) activeProfile(
 		fmt.Errorf("onboard: read active trust profile: %w", err)
 }
 
-// servingImage returns the Claude harness's admitted image when it serves
-// request's commit, so onboarding needs no build: the image bakes the
-// requested recipe on the requested base, sits at the requested destination,
-// bakes the requested toolchain directories, and is admissible at the commit
-// (domain.ProjectImage.AdmissibleAt, over the commit's inputs). Otherwise it
-// returns the changes that say why not. Only a store failure is an error; an
-// unreadable commit is a reason, and the caller builds as it would without
-// an admitted image.
 func (o Onboard) servingImage(
 	ctx context.Context, request projectimage.Request,
 ) (*domain.ProjectImage, []OnboardChange, error) {
@@ -1214,9 +983,6 @@ func (o Onboard) servingImage(
 			image.ImageRef, layout.GoModuleDir, layout.SwiftPackageDir,
 			request.GoModuleDir, request.SwiftPackageDir)
 	}
-	// AdmissibleAt accepts any image at its own build commit, so a same-commit
-	// review would otherwise reuse an image built by another binary's
-	// toolchain and preparation sources, which a build here never does.
 	if image.Environment == nil || image.Environment.PreparationDigest != projectimage.PreparationDigest() {
 		return notServed("the admitted image %s was not built with this binary's toolchain and "+
 			"preparation sources", image.ImageRef)
@@ -1235,9 +1001,6 @@ func (o Onboard) servingImage(
 	return &image, nil, nil
 }
 
-// profileChanges lists each top-level field of the proposed profile whose
-// JSON value differs from the active one, in field order. The profile digest
-// is left out: it differs whenever any listed field does.
 func profileChanges(active, proposed domain.AutomationTrustProfile) ([]OnboardChange, error) {
 	approvedFields, err := profileFields(active)
 	if err != nil {
@@ -1316,9 +1079,6 @@ func onboardApprovalDigest(
 	return domain.Digest(contentaddr.Sum(body)), nil
 }
 
-// noImageApprovalDigest is the approval digest of a no-image review. Its
-// version and shape differ from onboardApprovalDigest's, so an approval of
-// one kind never applies to the other.
 func noImageApprovalDigest(
 	profileDigest domain.Digest,
 	installation InstallationReview,

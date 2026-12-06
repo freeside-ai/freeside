@@ -13,13 +13,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
-// errAuthReEnrollClientUnsupported refuses a client whose credential is
-// renewed another way: Codex by `renew-codex`, Claude by a new setup token
-// through `auth add` on a new identity.
 var errAuthReEnrollClientUnsupported = errors.New("re-enrollment is supported only for antigravity_cli")
 
-// authReEnrollDeps are the collaborators a test replaces: the runtime that
-// attaches a terminal, and the terminal.
 type authReEnrollDeps struct {
 	attachedRuntime func(containerBin string) ward.AttachedRuntime
 	terminal        antigravityTerminalFunc
@@ -43,12 +38,6 @@ type authReEnrollConfig struct {
 	CallApproval    []domain.AntigravityCallKind
 }
 
-// runAuthReEnrollCommand signs an enrolled Antigravity CLI in again on the
-// home volume it already has, and records the next generation with the
-// owner's new call approval; the earlier approval ends when the re-sign-in
-// begins, even if it then fails. It refuses a
-// running daemon, as auth add does: it takes the identity's mutation lease
-// and the sign-in guest writes the home a review may be reading.
 func runAuthReEnrollCommand(
 	ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, deps authReEnrollDeps,
 ) (err error) {
@@ -77,7 +66,6 @@ func runAuthReEnrollCommand(
 	}
 	_, _ = fmt.Fprint(stderr, antigravitySignInGuidance)
 	result, err := ward.ReSignInAntigravity(ctx, ward.AntigravityReSignInConfig{
-		// The id auth add derives, so the two commands name one enrollment.
 		EnrollmentID:   domain.ClientEnrollmentID(cfg.AuthIdentityID + "/" + string(cfg.Client)),
 		AccountBinding: cfg.Account,
 		Runtime:        deps.attachedRuntime(cfg.ContainerBin), AgentImage: cfg.AgentImage, Terminal: terminal,

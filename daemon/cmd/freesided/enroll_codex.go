@@ -17,8 +17,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
-// runEnrollCodexMain is the operator-owned bootstrap and revoked-chain
-// recovery entry point.
 func runEnrollCodexMain(args []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

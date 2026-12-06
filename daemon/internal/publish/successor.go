@@ -10,8 +10,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// GatedUpdate authorizes one old-head/new-head transition on the predecessor's
-// branch. Its sealed GatedHead retains the per-publisher transport binding.
 type GatedUpdate struct {
 	head            GatedHead
 	expectedOldHead string
@@ -57,9 +55,6 @@ func validateSuccessorCandidate(ctx context.Context, tx *store.ReadTx, candidate
 	return nil
 }
 
-// PublishSuccessorAfterGateAndFinalize updates the one predecessor PR. It uses
-// the same candidate/readiness/trust gates as initial publication, but never
-// grants ordinary create-only transport authority to replace a branch.
 func (p *Publisher) PublishSuccessorAfterGateAndFinalize(
 	ctx context.Context, candidate ExecutionCandidate, approvedRecipes map[domain.Digest]bool,
 	updateHead func(context.Context, GatedUpdate) error,
@@ -80,13 +75,6 @@ func (p *Publisher) PublishSuccessorAfterGateAndFinalize(
 	return result, nil
 }
 
-// observeSuccessorPR permits only the two durable recovery states: the prior
-// identity, before or after the leased push, or the exact successor identity
-// at the new head. A missing/closed/foreign PR is never a create request.
-// An empty listing is ErrSuccessorPRNotListed rather than a conflict: GitHub's
-// listing can lag the branch for a moment, and the caller's retry pacing, not
-// this read, decides when a missing PR is real. More than one PR stays an
-// immediate conflict.
 func (p *Publisher) observeSuccessorPR(ctx context.Context, repo repoRef, identity Identity, candidate Candidate) (prState, error) {
 	target := candidate.Successor
 	if target == nil {
@@ -118,8 +106,6 @@ func validateSuccessorPR(pr prState, repo repoRef, identity Identity, candidate 
 	if pr.Number != target.PRNumber || pr.State != "open" {
 		return prState{}, ErrPublicationConflict
 	}
-	// Reuse the exact repository/base/head ownership validator with the
-	// observed identity and one of the only two permitted heads.
 	expected := candidate
 	observedIdentity := identity
 	if marker == target.Identity {
@@ -140,15 +126,9 @@ func (p *Publisher) convergeSuccessorPR(ctx context.Context, repo repoRef, ident
 	if err != nil {
 		return 0, err
 	}
-	// Updating the body before the branch has converged would describe
-	// evidence for a head the PR does not contain.
 	expected := pr
 	expected.Body = body
 	if !prMatchesCandidate(expected, repo, identity, candidate, candidate.Successor.Branch) {
-		// The caller confirmed the branch ref at the candidate head before
-		// this read, and validateSuccessorPR admits only the predecessor or
-		// candidate head, so a predecessor head here is GitHub's PR view
-		// lagging its branch. Anything else stays a conflict.
 		if pr.HeadSHA == candidate.Successor.HeadSHA {
 			return 0, ErrSuccessorPRHeadLagging
 		}

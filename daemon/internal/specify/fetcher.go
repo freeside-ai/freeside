@@ -58,27 +58,18 @@ var (
 	ErrResearchFetchFailed = errors.New("research fetch failed")
 )
 
-// IsResearchRequestFailure reports failures caused by untrusted request data
-// or external research service behavior. Persistence and reconstruction
-// failures remain operational errors so reconciliation can retry them.
 func IsResearchRequestFailure(err error) bool {
 	return errors.Is(err, ErrResearchURLRefused) ||
 		errors.Is(err, ErrResearchTooLarge) ||
 		errors.Is(err, ErrResearchFetchFailed)
 }
 
-// ResearchArtifact is the immutable result of one daemon fetch.
 type ResearchArtifact struct {
 	Artifact domain.Artifact
 	URL      string
 	FinalURL string
 }
 
-// ResearchSource attributes prompt-readable evidence to its requested and
-// final URL plus the daemon-observed HTTP metadata. Failure, when set, says
-// why a fetch returned no body: Status is then the HTTP status, or 0 when no
-// response arrived. The daemon writes it, but a transport error can quote
-// bytes the server sent, so it is as untrusted as a body.
 type ResearchSource struct {
 	URL         string `json:"url"`
 	Purpose     string `json:"purpose"`
@@ -88,17 +79,11 @@ type ResearchSource struct {
 	Failure     string `json:"failure,omitempty"`
 }
 
-// ResearchEvidence is the prompt-readable reconstruction of one stored
-// research envelope. Body is decoded from storage's base64 transport form;
-// the source fields keep the evidence attributable without exposing the
-// transport wrapper to the specifier.
 type ResearchEvidence struct {
 	Source ResearchSource
 	Body   string
 }
 
-// DecodeResearchEvidence strictly reconstructs prompt-readable evidence from
-// the daemon's canonical stored envelope.
 func DecodeResearchEvidence(data []byte) (ResearchEvidence, error) {
 	var envelope researchEnvelope
 	if err := strictjson.Decode(
@@ -120,10 +105,6 @@ func DecodeResearchEvidence(data []byte) (ResearchEvidence, error) {
 	if err := request.validate(); err != nil {
 		return ResearchEvidence{}, fmt.Errorf("decode research evidence request: %w", err)
 	}
-	// The fetch refuses a content type over the bound before it stores an
-	// envelope, so a stored one over it is bad metadata, not a research
-	// failure. The bound stays here: it is the only check on a stored
-	// envelope's content type.
 	final, err := url.Parse(envelope.FinalURL)
 	if err != nil || final.Scheme != "https" || final.User != nil || final.Hostname() == "" ||
 		final.Fragment != "" || net.ParseIP(final.Hostname()) != nil || !envelope.outcomeValid() ||
@@ -139,7 +120,6 @@ func DecodeResearchEvidence(data []byte) (ResearchEvidence, error) {
 	}, nil
 }
 
-// Fetcher is the daemon-owned HTTP and persistence boundary for research.
 type Fetcher struct {
 	store     *store.Store
 	blobs     *signet.BlobStore
@@ -147,35 +127,19 @@ type Fetcher struct {
 	tokens    publish.TokenSource
 }
 
-// ManagedRepository names the task's own managed repository: the only one
-// whose issue and pull request endpoints a research fetch authenticates to. Repo is its
-// owner/name and RepositoryID its canonical GitHub ID. The zero value
-// authenticates nothing.
 type ManagedRepository struct {
 	Repo         string
 	RepositoryID int64
 }
 
-// githubAPIOrigin is the only origin an issue-read token is sent to.
 const githubAPIOrigin = "api.github.com:443"
 
-// githubPageOrigin serves the issue and pull request pages a task's source
-// URL names. An in-scope page request is rewritten to githubAPIOrigin; the
-// token never goes to this origin.
 const githubPageOrigin = "github.com:443"
 
-// NewFetcher constructs a fetcher that sends no credentials. A nil transport
-// selects the production transport, which resolves and dials the same public
-// address and uses no ambient proxy. Tests may inject a transport without
-// weakening URL policy.
 func NewFetcher(st *store.Store, blobs *signet.BlobStore, transport http.RoundTripper) (*Fetcher, error) {
 	return NewFetcherWithIssueTokens(st, blobs, transport, nil)
 }
 
-// NewFetcherWithIssueTokens constructs a fetcher that authenticates requests
-// for the managed repository's issue and pull request endpoints with tokens
-// from the given source, which should mint a read-only issue and pull request
-// grant (publish.IssueReadTokenSource). A nil source authenticates nothing.
 func NewFetcherWithIssueTokens(
 	st *store.Store, blobs *signet.BlobStore, transport http.RoundTripper, tokens publish.TokenSource,
 ) (*Fetcher, error) {
@@ -188,13 +152,6 @@ func NewFetcherWithIssueTokens(
 	return &Fetcher{store: st, blobs: blobs, transport: transport, tokens: tokens}, nil
 }
 
-// Fetch enforces the allowlist, bounds the response, stores a URL-bound
-// envelope in the blob store, then registers its immutable research artifact.
-// A request for one of the scope repository's issues or pull requests on the
-// GitHub API, or for the bare github.com page of one when the allowlist admits
-// the API, is sent to its repository-ID endpoint with an installation token when one can
-// be had; every other request goes exactly as written, without credentials.
-// A non-2xx status or a transport error fails with ErrResearchFetchFailed.
 func (f *Fetcher) Fetch(
 	ctx context.Context,
 	producer domain.InvocationID,
@@ -207,13 +164,6 @@ func (f *Fetcher) Fetch(
 	return f.fetch(ctx, producer, ordinal, request, scope, allowlist, maxBytes, false)
 }
 
-// FetchOrRecordFailure is Fetch for research a specifier asked for: a non-2xx
-// status after the credential retry, or a transport error, is stored as a
-// research artifact whose envelope carries the status (0 when no response
-// arrived), an empty body, and a failure text naming the URL and cause, so the
-// specifier learns why and the run goes on. The failed response's body is
-// never read. An allowlist refusal, a size limit, a non-UTF-8 body,
-// cancellation, and persistence errors still fail as they do for Fetch.
 func (f *Fetcher) FetchOrRecordFailure(
 	ctx context.Context,
 	producer domain.InvocationID,
@@ -267,8 +217,6 @@ func (f *Fetcher) fetch(
 			if _, err := validateResearchURL(next.URL.String(), allowed); err != nil {
 				return fmt.Errorf("research redirect: %w", err)
 			}
-			// Requests are created from daemon-owned fields only. Explicitly
-			// drop credential-bearing headers even if a future caller adds one.
 			next.Header.Del("Authorization")
 			next.Header.Del("Cookie")
 			next.Header.Del("Proxy-Authorization")
@@ -297,10 +245,6 @@ func (f *Fetcher) fetch(
 	var response *http.Response
 	if credential != nil && credential.bearer != "" {
 		response, err = send(credential.bearer)
-		// A cached token GitHub no longer honours (revoked, a suspended
-		// installation the janitor hasn't seen, an exhausted rate limit)
-		// must not fail a fetch that would succeed without it, so the
-		// request is repeated once without credentials.
 		if err == nil && (response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden) {
 			_ = response.Body.Close()
 			credential.rejected = response.StatusCode
@@ -313,8 +257,6 @@ func (f *Fetcher) fetch(
 		if ctx.Err() != nil {
 			return ResearchArtifact{}, ctx.Err()
 		}
-		// A refused redirect or non-public address is policy, not an outage,
-		// so it fails even where other transport errors are recorded.
 		if recordFailures && !errors.Is(err, ErrResearchURLRefused) {
 			return f.register(ctx, artifactID, producer, request, researchEnvelope{
 				URL: request.URL, Purpose: request.Purpose, FinalURL: target.String(),
@@ -333,8 +275,6 @@ func (f *Fetcher) fetch(
 	}
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		failure := fmt.Sprintf("fetch research %q: HTTP %d%s", request.URL, response.StatusCode, credential.explain())
-		// A status outside 300–599 isn't one a failure envelope accepts, so
-		// it fails as it always has rather than storing an undecodable record.
 		if recordFailures && failureStatus(response.StatusCode) {
 			return f.register(ctx, artifactID, producer, request, researchEnvelope{
 				URL: request.URL, Purpose: request.Purpose, FinalURL: finalURL.String(),
@@ -371,8 +311,6 @@ func (f *Fetcher) fetch(
 	}, maxBytes)
 }
 
-// register writes one research envelope to the blob store and registers its
-// immutable artifact.
 func (f *Fetcher) register(
 	ctx context.Context,
 	artifactID domain.ArtifactID,
@@ -400,9 +338,6 @@ func (f *Fetcher) register(
 			ProducerClass: domain.ProducerDaemon, ProducerInvocationID: producer,
 			HeadBinding: domain.HeadIndependent, SensitivityClass: domain.SensitivityNormal,
 		},
-		// The digest names the JSON research envelope. This registration is
-		// replay-guarded by recover (an existing artifact is authenticated and
-		// reused, never re-put), so a wall-clock created_at is stamped once.
 		Metadata: domain.EvidenceMetadata{
 			MediaType: domain.EvidenceMediaApplicationJSON, SizeBytes: int64(len(envelope)),
 			CreatedAt: time.Now().UTC(), Source: domain.EvidenceSourceRun,
@@ -420,10 +355,6 @@ func (f *Fetcher) register(
 	return ResearchArtifact{Artifact: artifact, URL: request.URL, FinalURL: outcome.FinalURL}, nil
 }
 
-// recover returns the immutable result already registered for an invocation
-// ordinal. The artifact and its bytes are authenticated before reuse, and the
-// original URL must match, so retrying after a crash neither refetches mutable
-// web content nor lets the same durable identity be retargeted.
 func (f *Fetcher) recover(
 	ctx context.Context,
 	id domain.ArtifactID,
@@ -484,21 +415,12 @@ func (f *Fetcher) recover(
 	return ResearchArtifact{Artifact: artifact, URL: envelope.URL, FinalURL: final.String()}, true, nil
 }
 
-// issueCredential is the outcome of authenticating one in-scope request:
-// the bearer value to send, or why the request goes without one. The
-// bearer value never enters an error; missing never holds it.
 type issueCredential struct {
-	bearer  string
-	missing string
-	// rejected is the status GitHub refused the bearer with, when the
-	// request was then repeated without it.
+	bearer   string
+	missing  string
 	rejected int
 }
 
-// issueCredential mints the scope repository's issue-read token. A failure
-// leaves the request unauthenticated rather than failing it, so research on
-// a public repository still works where the read grant can't be minted; a
-// private repository then fails with the cause named.
 func (f *Fetcher) issueCredential(ctx context.Context, scope ManagedRepository) issueCredential {
 	if f.tokens == nil {
 		return issueCredential{missing: "no installation token source is composed"}
@@ -507,7 +429,6 @@ func (f *Fetcher) issueCredential(ctx context.Context, scope ManagedRepository) 
 	if err != nil {
 		return issueCredential{missing: "the installation token could not be minted: " + err.Error()}
 	}
-	// The source resolves by owner/name; the binding that matters is the ID.
 	if token.RepositoryID != scope.RepositoryID {
 		return issueCredential{missing: fmt.Sprintf(
 			"the installation token is for repository %d, not the task's repository %d",
@@ -520,7 +441,6 @@ func (f *Fetcher) issueCredential(ctx context.Context, scope ManagedRepository) 
 	return issueCredential{bearer: value}
 }
 
-// explain names why an in-scope request failed; it is empty out of scope.
 func (c *issueCredential) explain() string {
 	switch {
 	case c == nil:
@@ -536,19 +456,6 @@ func (c *issueCredential) explain() string {
 	}
 }
 
-// managedRepositoryURL reports whether parsed addresses an issue or pull
-// request, or a sub-resource of one, of the scope's repository on the GitHub
-// API, or the bare github.com page of one, and
-// returns the repository-ID form to send. The token is bound to the ID, so
-// an owner/name path naming the scope's repository is rewritten to the ID
-// endpoint and a rename can never route the credential to another
-// repository. A path with an empty, dot, or percent-encoded segment is out
-// of scope, so the server can't resolve an in-scope spelling elsewhere, and
-// so is a query that isn't plain, so an authenticated request line carries
-// nothing the writer could use to reshape it. A page URL is in scope only as
-// exactly `<owner>/<name>/issues/<n>` or `<owner>/<name>/pull/<n>` with no
-// query, and only when allowed admits the API origin it is rewritten to, so
-// the rewrite never sends egress the allowlist did not admit.
 func managedRepositoryURL(parsed *url.URL, scope ManagedRepository, allowed allowedOrigins) (*url.URL, bool) {
 	if scope.RepositoryID <= 0 || scope.Repo == "" || parsed.RawPath != "" || parsed.Opaque != "" ||
 		!strings.HasPrefix(parsed.Path, "/") || !plainQuery(parsed.RawQuery) {
@@ -615,8 +522,6 @@ func plainPathSegment(segment string) bool {
 	return true
 }
 
-// plainQuery accepts a query of unreserved characters, separators, and
-// well-formed percent escapes only.
 func plainQuery(query string) bool {
 	for _, r := range query {
 		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("-._~=&+,%", r) {
@@ -636,9 +541,6 @@ func maxResearchEnvelopeBytes(maxBytes int64) int64 {
 	return min(maxBytes*2+(1<<20), exec.ProductionMaxInputBytes)
 }
 
-// researchEnvelope is the stored research record. Failure is omitempty, and
-// stays last, so envelopes stored before it existed still re-marshal to their
-// own bytes and keep their digests.
 type researchEnvelope struct {
 	URL         string `json:"url"`
 	Purpose     string `json:"purpose"`
@@ -649,9 +551,6 @@ type researchEnvelope struct {
 	Failure     string `json:"failure,omitempty"`
 }
 
-// outcomeValid accepts a fetched response (2xx, no failure) or a recorded
-// failure (a bounded failure text, no body or content type, and a failure
-// status); every other mix is rejected.
 func (e researchEnvelope) outcomeValid() bool {
 	if e.Failure == "" {
 		return e.Status >= 200 && e.Status <= 299
@@ -660,14 +559,10 @@ func (e researchEnvelope) outcomeValid() bool {
 		failureStatus(e.Status)
 }
 
-// failureStatus reports the statuses a failure envelope may carry: 0 when no
-// response arrived, otherwise a redirect, client, or server error status.
 func failureStatus(status int) bool {
 	return status == 0 || (status >= 300 && status <= 599)
 }
 
-// boundedFailure keeps a failure text valid UTF-8 and within its cap; a
-// transport error can quote bytes the server sent.
 func boundedFailure(text string) string {
 	text = strings.ToValidUTF8(text, "\uFFFD")
 	if len(text) <= maxResearchFailureBytes {
@@ -720,11 +615,6 @@ func validateResearchURL(raw string, allowed allowedOrigins) (*url.URL, error) {
 }
 
 func canonicalOrigin(parsed *url.URL) (string, error) {
-	// net/http dials an ASCII host as written but converts any other host
-	// with IDNA, so a non-ASCII host can lowercase into an allowed origin
-	// (gİthub.com to github.com) while the transport dials a different
-	// domain. Only for an ASCII host is the origin compared here the one
-	// dialed, since DNS ignores ASCII case.
 	host := parsed.Hostname()
 	for i := range len(host) {
 		if host[i] >= utf8.RuneSelf {

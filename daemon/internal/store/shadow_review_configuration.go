@@ -12,16 +12,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-// ShadowReviewConfigurationApprovalRecord pairs immutable owner authority
-// with bookkeeping time. RecordedAt does not participate in ApprovalDigest.
 type ShadowReviewConfigurationApprovalRecord struct {
 	Approval   domain.ShadowReviewConfigurationApproval
 	RecordedAt time.Time
 }
 
-// CurrentShadowReviewConfigurationApprovalInspection reconstructs the current
-// activation for one repo/source. Deterministic absence or corruption is
-// carried in ReconstructionError; query and scan failures are returned.
 type CurrentShadowReviewConfigurationApprovalInspection struct {
 	Repo                string
 	RepositoryID        int64
@@ -65,9 +60,6 @@ WHERE a.repo = ? AND a.source = ?
 ORDER BY a.id DESC LIMIT 1`
 )
 
-// RecordInactiveShadowReviewConfigurationApproval persists reviewed content
-// without selecting it. A byte-identical replay is inert and never revives an
-// older approval after a later rotation.
 func (tx *InternalTx) RecordInactiveShadowReviewConfigurationApproval(
 	ctx context.Context,
 	approval domain.ShadowReviewConfigurationApproval,
@@ -100,9 +92,6 @@ func (tx *InternalTx) RecordInactiveShadowReviewConfigurationApproval(
 	return nil
 }
 
-// ActivateShadowReviewConfigurationApproval explicitly selects a previously
-// recorded approval. It re-resolves the current trust profile in this same
-// transaction, so a stale repository ID cannot become active authority.
 func (tx *InternalTx) ActivateShadowReviewConfigurationApproval(
 	ctx context.Context,
 	repo string,
@@ -201,8 +190,6 @@ func reconstructShadowReviewConfigurationApproval(
 	}, nil
 }
 
-// GetShadowReviewConfigurationApproval reconstructs immutable authority by
-// content address and cross-checks every copied key column.
 func (tx *ReadTx) GetShadowReviewConfigurationApproval(
 	ctx context.Context,
 	digest domain.Digest,
@@ -222,9 +209,6 @@ func (tx *ReadTx) GetShadowReviewConfigurationApproval(
 	return record.Approval, nil
 }
 
-// InspectCurrentShadowReviewConfigurationApproval returns the current
-// selection for one exact repo/source without turning a corrupt selection into
-// absence. Missing authority is a deterministic inspection result.
 func (tx *ReadTx) InspectCurrentShadowReviewConfigurationApproval(
 	ctx context.Context,
 	repo string,
@@ -297,9 +281,6 @@ func (tx *ReadTx) InspectCurrentShadowReviewConfigurationApproval(
 	return inspection, nil
 }
 
-// RequireShadowReviewConfigurationApproved proves that every repository with
-// a current trust profile separately approves the effective shadow source and
-// exact configuration digest. Routed Review.ConfigDigest is never consulted.
 func (tx *ReadTx) RequireShadowReviewConfigurationApproved(
 	ctx context.Context,
 	source domain.ShadowReviewSource,

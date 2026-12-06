@@ -24,10 +24,6 @@ const (
 	dispositionHistoryCloseMarker     = "<!-- /" + dispositionHistoryMarkerName + " -->"
 )
 
-// dispositionHistoryInput is the trusted store snapshot a publication binds
-// and summarizes in its Verification section (plan §5.15 rule 4 and §7). Reviews and dispositions
-// are immutable authority records; readiness is re-derived from the current
-// authorization, review, run policy, and compiled requirement registry.
 type dispositionHistoryInput struct {
 	runID                     domain.RunID
 	headSHA                   string
@@ -46,9 +42,6 @@ type dispositionReadinessProof struct {
 	recipeDigest     domain.Digest
 }
 
-// DispositionHistory is an immutable, canonical snapshot. Its fields stay
-// private so a caller cannot mutate slices after validation and make repeated
-// publication attempts render different bytes from the same value.
 type DispositionHistory struct {
 	sourceStore               *store.Store
 	runID                     domain.RunID
@@ -62,21 +55,10 @@ type DispositionHistory struct {
 }
 
 const (
-	// maxRenderedDispositionClaimBytes keeps one third-party claim from
-	// consuming the forge-facing section budget by itself.
-	maxRenderedDispositionClaimBytes = 4 << 10
-	// maxRenderedDispositionHistoryBytes bounds the canonical rendering the
-	// intent binds; a truncation remains bound to the complete rendered
-	// digest. The body no longer carries this rendering (#3022), so its
-	// former 8 KiB body floor now serves the Verification section's findings.
+	maxRenderedDispositionClaimBytes   = 4 << 10
 	maxRenderedDispositionHistoryBytes = 48 << 10
 )
 
-// LoadDispositionHistory reads one transactionally consistent snapshot from
-// the durable store, then validates and canonicalizes it. The returned value
-// remembers that store identity; Publisher accepts it only when its own
-// decision boundary uses the same store, so a caller cannot substitute a
-// detached or fabricated authoritative-looking section.
 func LoadDispositionHistory(
 	ctx context.Context,
 	st *store.Store,
@@ -109,10 +91,6 @@ func LoadDispositionHistory(
 	return history, nil
 }
 
-// validateCurrentDispositionHistory re-reads every authority-bearing input
-// inside the publication decision transaction. The caller-provided snapshot
-// is only a proposed rendering: publication accepts it when the same store
-// produces the same canonical bytes at the decision boundary.
 func validateCurrentDispositionHistory(
 	ctx context.Context,
 	tx *store.ReadTx,
@@ -318,13 +296,6 @@ func loadDispositionHistoryFromTx(
 	}, st)
 }
 
-// currentDispositionLineage keeps the review rounds that share the latest
-// pass's exact base, reviewer configuration, and instruction authority. A
-// superseded pass under stale instructions or configuration is durable history
-// in the store, but it is not part of the review derivation authorizing this
-// publication and may correctly have no disposition. Remediation rounds remain
-// included because their heads may change while these authority bindings stay
-// fixed.
 func currentDispositionLineage(
 	reviews []domain.ReviewRecord,
 	dispositions []domain.ReviewDispositionRecord,
@@ -356,15 +327,6 @@ func currentDispositionLineage(
 	return currentReviews, currentDispositions
 }
 
-// newDispositionHistory validates and canonicalizes one publication snapshot.
-// It fails closed unless the latest review is bound to the published head and
-// the approved instructions and every finding-bearing round has exactly one
-// final disposition. Review completion is disposition-aware (plan, "Review
-// completion is disposition-aware"): the latest round may carry findings when
-// each one is declined or deferred, because a fully dispositioned round
-// publishes without re-reviewing the unchanged head (#2055). A `fixed`
-// disposition still needs a later remediation review, so it cannot sit on the
-// latest round.
 func newDispositionHistory(
 	in dispositionHistoryInput, sourceStore *store.Store,
 ) (DispositionHistory, error) {
@@ -533,13 +495,6 @@ func (h DispositionHistory) digest() (domain.Digest, error) {
 	return domain.Digest(contentaddr.Sum([]byte(rendered))), nil
 }
 
-// RenderDispositionHistory deterministically renders the canonical form of
-// the history that the publication intent binds by digest
-// (DispositionHistoryDigest) and recovery compares. It was the body's
-// Disposition History section until #3022 and is no longer body text, but its
-// bytes must not change: an intent written before a change would fail recovery
-// with ErrPublicationConflict. Free text from reviewer or remediation records
-// is HTML-escaped, and disposition reasons are labeled as recorded claims.
 func RenderDispositionHistory(h DispositionHistory) (string, error) {
 	rendered, err := renderDispositionHistoryUnbounded(h)
 	if err != nil {
@@ -630,26 +585,16 @@ func dispositionCode(value string) string {
 	return "<code>" + html.EscapeString(replacer.Replace(value)) + "</code>"
 }
 
-// boundedDispositionClaim preserves a deterministic prefix of an untrusted
-// claim and identifies the omitted bytes by their content address. The raw
-// value remains durable in the finding or disposition record; this only bounds
-// its forge-facing representation.
 func boundedDispositionClaim(value string) string {
 	return boundedClaim(value, maxRenderedDispositionClaimBytes)
 }
 
-// boundedClaim renders value as an escaped code span of at most limit
-// bytes, identifying any omitted bytes by the value's content address. Its
-// bytes are frozen: the disposition history and an external review reply
-// bind them by digest. The body's other sections use boundedInertClaim.
 func boundedClaim(value string, limit int) string {
 	return truncatedClaim(value, limit, func() string {
 		return " (truncated; content digest " + dispositionCode(contentaddr.Sum([]byte(value))) + ")"
 	})
 }
 
-// truncatedClaim renders value as an escaped code span and, when that exceeds
-// limit bytes, cuts it at a rune boundary and closes the span before note.
 func truncatedClaim(value string, limit int, note func() string) string {
 	rendered := dispositionCode(value)
 	if len(rendered) <= limit {
@@ -665,10 +610,6 @@ func truncatedClaim(value string, limit int, note func() string) string {
 	return "<code>" + prefix[:limit] + suffix
 }
 
-// boundedDispositionHistory preserves only complete rendered lines and binds
-// every omitted byte through the digest of the complete canonical rendering.
-// The publisher-owned close marker is always restored outside the bounded
-// prefix, so third-party volume cannot hide or forge the section boundary.
 func boundedDispositionHistory(rendered string, limit int) string {
 	if len(rendered) <= limit {
 		return rendered

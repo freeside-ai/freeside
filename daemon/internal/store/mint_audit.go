@@ -7,19 +7,6 @@ import (
 	"time"
 )
 
-// MintAudit is one publish-lane installation-token mint (plan §5.9 audit,
-// issue #107): the store-side row for publish's MintRecord, kept as flat
-// typed fields so the store needs no knowledge of publish types. It
-// deliberately has no token field — the secret is unrepresentable in the
-// audited value, so no audit read path can leak it. Requested and granted
-// scopes both persist; an empty scope string means "not requested".
-//
-// Mint audit is daemon-internal bookkeeping like the inbox/outbox queues:
-// never exposed through synchronization, so rows carry no as_of_revision
-// and the write method lives on InternalTx with a non-Put name (the #38
-// invariant: every Put* is a synchronized write on WriteTx). Rows are
-// insert-only with no idempotency key: two identical mints are two real
-// events.
 type MintAudit struct {
 	ID                      int64
 	MintedAt                time.Time
@@ -70,15 +57,7 @@ SELECT id, minted_at, registration_id, installation_id, repository_id, repo,
 FROM publish_mint_audits ORDER BY id`
 )
 
-// RecordMintAudit appends one mint to the audit ledger and returns the row
-// with its assigned ID. Call it inside the transaction whose commit the
-// mint's success depends on: a mint whose audit write fails must itself
-// fail (#80's invariant), and the commit is the durability barrier.
 func (tx *InternalTx) RecordMintAudit(ctx context.Context, rec MintAudit) (MintAudit, error) {
-	// The schema CHECKs mirror these, but failing here names the problem
-	// instead of surfacing a constraint error. Zero times are rejected
-	// because an audit row without a real mint or expiry instant records
-	// an event that cannot have happened.
 	if rec.Repo == "" {
 		return MintAudit{}, errors.New("record mint audit: empty repo")
 	}
@@ -118,8 +97,6 @@ func (tx *InternalTx) RecordMintAudit(ctx context.Context, rec MintAudit) (MintA
 	return rec, nil
 }
 
-// ListMintAudits returns every recorded mint in insertion order, for
-// inspection surfaces and tests.
 func (tx *ReadTx) ListMintAudits(ctx context.Context) ([]MintAudit, error) {
 	rows, err := tx.tx.QueryContext(ctx, listMintAuditsSQL)
 	if err != nil {

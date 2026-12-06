@@ -24,10 +24,6 @@ func (tx *ReadTx) gateRequirementResolution(r domain.RequirementResolution) erro
 	if r.FloorRegistryGeneration != tx.currentVerificationGeneration() {
 		return domain.ErrVerificationFloorRegressed
 	}
-	// Re-resolve the policy-bearing fields from the daemon-owned requirement
-	// registry: a caller- or row-supplied applicability, kind, or class that
-	// the registered definition would not have produced fails closed, as does
-	// a resolution naming a set the daemon never registered.
 	set, ok := tx.requirementSets[r.RequirementSetDigest]
 	if !ok {
 		return domain.ErrRequirementSetUntrusted
@@ -40,27 +36,11 @@ func (tx *ReadTx) gateRequirementResolution(r domain.RequirementResolution) erro
 	return nil
 }
 
-// gateCheckProofRecipe re-runs the current recipe authority for a proof's
-// check class at both persistence and reconstruction, dispatching by class so
-// a new class must make an explicit authority decision. It fails closed for
-// every class: no class returns a bare nil that would trust a caller-supplied
-// recipe on its own.
-//
-// Independent review's configuration approval is run-trust-context-scoped
-// (profile plus adoption), so it cannot be a daemon-owned Open-time registry
-// like approvedRecipes. The store still refuses to trust the caller's recipe:
-// a caller that has re-derived the run-scoped authority in the engine's
-// evaluation boundary asserts it through AuthorizeIndependentReviewRecipe, and
-// the gate rejects any independent-review recipe it has not asserted. This
-// keeps the returned-object trust boundary (never trust a caller-supplied
-// trust bit) intact for independent review, not only clean verification.
 func (tx *ReadTx) gateCheckProofRecipe(
 	ctx context.Context, resolution domain.RequirementResolution, proof domain.CheckProof,
 ) error {
 	switch resolution.CheckClass {
 	case domain.CheckClassCleanVerification:
-		// A proof names no repository, so it gates against every adopted
-		// digest, as an artifact row does (storeRecipeSet).
 		recipes, err := tx.storeRecipeSet(ctx)
 		if err != nil {
 			return err
@@ -94,7 +74,6 @@ INSERT INTO requirement_resolutions
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (digest) DO NOTHING`
 
-// RecordRequirementResolution persists one immutable branch-shared resolution.
 func (tx *InternalTx) RecordRequirementResolution(ctx context.Context, r domain.RequirementResolution) error {
 	if err := r.Validate(); err != nil {
 		return fmt.Errorf("put requirement resolution %q: %w", r.RequirementKey, err)
@@ -118,8 +97,6 @@ func (tx *InternalTx) RecordRequirementResolution(ctx context.Context, r domain.
 	return nil
 }
 
-// GetRequirementResolution reconstructs a resolution and re-runs the current
-// floor/registry gate rather than trusting the recorded generation.
 func (tx *ReadTx) GetRequirementResolution(ctx context.Context, digest domain.Digest) (domain.RequirementResolution, error) {
 	var key, class, setDigest, policyDigest, bodyDigest string
 	var generation uint64
@@ -246,8 +223,6 @@ INSERT INTO degraded_waivers
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (waiver_id) DO NOTHING`
 
-// RecordValidatedDegradedWaiver atomically records a grant and its first active
-// lifecycle event. Later state changes append through RecordWaiverLifecycleEvent.
 func (tx *InternalTx) RecordValidatedDegradedWaiver(ctx context.Context, waiver domain.ValidatedDegradedWaiver, initial domain.WaiverLifecycleEvent) error {
 	resolution, err := tx.GetRequirementResolution(ctx, waiver.RequirementResolutionDigest)
 	if err != nil {
@@ -327,9 +302,6 @@ func (tx *ReadTx) GetValidatedDegradedWaiver(ctx context.Context, id domain.Waiv
 	return waiver, nil
 }
 
-// DegradedWaiverGate returns the current store-backed re-gate for readiness
-// evaluation. It re-reads the latest lifecycle event and daemon-owned grant
-// registry, rejecting decoded or cached waivers that are no longer current.
 func (tx *ReadTx) DegradedWaiverGate(ctx context.Context) domain.DegradedWaiverGate {
 	return func(resolution domain.RequirementResolution, waiver domain.ValidatedDegradedWaiver) error {
 		current, err := tx.GetValidatedDegradedWaiver(ctx, waiver.ID)

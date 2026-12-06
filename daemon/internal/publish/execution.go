@@ -9,12 +9,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-// validateExecutionCandidate authenticates the frozen execution authority
-// behind a real publication before its reservation is settled. The
-// reservation supplies the run join (#308); the producing invocation supplies
-// the attempt/admission/export join (#301). GetExecutionExportRecord
-// deliberately avoids re-applying mutable current admission policy to
-// terminal history while still re-validating every immutable binding.
 func validateExecutionCandidate(
 	ctx context.Context,
 	tx *store.InternalTx,
@@ -109,10 +103,6 @@ func validateExecutionCandidate(
 	return reservationState, nil
 }
 
-// validateExecutionReservation requires the durable state that distinguishes
-// an owner-settled execution intent from a caller-derived claim. A reservation
-// row proves ownership before first settlement; an already-promoted retry must
-// persist the same run and source invocation in its intent.
 func validateExecutionReservation(
 	ctx context.Context,
 	tx *store.InternalTx,
