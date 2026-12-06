@@ -73,19 +73,11 @@ func (tx *ReadTx) GetCommandReceipt(ctx context.Context, commandID string) (doma
 }
 
 func (tx *WriteTx) rejectRecordedCommandID(ctx context.Context, commandID string) error {
-	if exists, err := tx.tableExists(ctx, "client_command_receipts"); err != nil {
-		return err
-	} else if !exists {
-		return nil
-	}
 	if body, err := tx.existingBody(ctx,
 		`SELECT body FROM client_command_receipts WHERE command_id = ?`, commandID); err != nil {
 		return err
 	} else if body != nil {
 		return fmt.Errorf("command %q: %w", commandID, ErrImmutableConflict)
-	}
-	if exists, err := tx.tableExists(ctx, "operator_messages"); err != nil || !exists {
-		return err
 	}
 	if held, err := tx.existingBody(ctx,
 		`SELECT command_id FROM operator_messages WHERE command_id = ?`, commandID); err != nil {
