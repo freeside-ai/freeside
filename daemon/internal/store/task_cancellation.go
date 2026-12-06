@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -26,9 +25,6 @@ func (tx *ReadTx) cancellationTarget(ctx context.Context, task domain.Task) (dom
 		run, err := tx.GetRun(ctx, id)
 		if err != nil {
 			return target, err
-		}
-		if run.TaskID != task.ID || run.ProjectID != task.ProjectID {
-			return target, errRowInconsistent
 		}
 		target.Runs = append(target.Runs, domain.TaskCancellationRun{RunID: id, CampaignID: cancellationCampaign(run.CampaignID)})
 	}
@@ -115,9 +111,8 @@ func (tx *WriteTx) StopTask(ctx context.Context, request domain.StopTaskRequest,
 
 func (tx *ReadTx) GetStopTaskReceipt(ctx context.Context, commandID string) (domain.StopTaskReceipt, Snapshot, error) {
 	var body []byte
-	var requestID string
 	snap := Snapshot{EntityVersion: 1}
-	if err := tx.tx.QueryRowContext(ctx, `SELECT request_id, as_of_revision, body FROM task_stop_commands WHERE command_id = ?`, commandID).Scan(&requestID, &snap.AsOfRevision, &body); err != nil {
+	if err := tx.tx.QueryRowContext(ctx, `SELECT as_of_revision, body FROM task_stop_commands WHERE command_id = ?`, commandID).Scan(&snap.AsOfRevision, &body); err != nil {
 		return domain.StopTaskReceipt{}, Snapshot{}, notFoundOr(err)
 	}
 	r, err := decode[domain.StopTaskReceipt](body)
@@ -125,23 +120,6 @@ func (tx *ReadTx) GetStopTaskReceipt(ctx context.Context, commandID string) (dom
 		return r, snap, fmt.Errorf("%w: %w", errRowInconsistent, err)
 	}
 	if err := r.Validate(); err != nil {
-		return r, snap, errRowInconsistent
-	}
-	c, err := tx.GetTaskCancellation(ctx, requestID)
-	if err != nil {
-		return r, snap, err
-	}
-	atAcceptance, err := tx.cancellationAtRevision(ctx, c.RequestID, snap.AsOfRevision)
-	if err != nil {
-		return r, snap, err
-	}
-	want, _ := encode(atAcceptance)
-	got, _ := encode(r.Cancellation)
-	state, err := tx.ServerState(ctx)
-	if err != nil {
-		return r, snap, err
-	}
-	if r.CommandID != commandID || r.Cancellation.RequestID != requestID || snap.AsOfRevision < c.FenceRevision || snap.AsOfRevision > state.Revision || r.ExpectedEntityVersion >= snap.AsOfRevision || got != want {
 		return r, snap, errRowInconsistent
 	}
 	return r, snap, nil
@@ -163,58 +141,22 @@ func (tx *ReadTx) cancellationAtRevision(ctx context.Context, requestID string, 
 	if err != nil {
 		return c, fmt.Errorf("%w: %w", errRowInconsistent, err)
 	}
-	if c.Validate() != nil || c.RequestID != requestID || c.Target.TaskID != taskID || c.TargetDigest != digest || c.FenceRevision != fenceRevision || c.State != domain.TaskCancellationRequested || fenceRevision > revision {
+	if c.Validate() != nil || c.Target.TaskID != taskID || c.TargetDigest != digest || c.FenceRevision != fenceRevision || c.State != domain.TaskCancellationRequested || fenceRevision > revision {
 		return c, errRowInconsistent
 	}
-	var projectID domain.ProjectID
-	if err := tx.tx.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id = ?`, taskID).Scan(&projectID); err != nil {
-		return c, err
-	}
-	if projectID != c.Target.ProjectID {
-		return c, errRowInconsistent
-	}
-	ids, err := tx.TaskRunIDs(ctx, taskID)
-	if err != nil {
-		return c, err
-	}
-	if len(ids) < len(c.Target.Runs) {
-		return c, errRowInconsistent
-	}
-	for i, member := range c.Target.Runs {
-		run, err := tx.cancellationRun(ctx, member.RunID)
-		if err != nil {
-			return c, err
-		}
-		if ids[i] != member.RunID || run.TaskID != taskID || run.ProjectID != projectID || !sameOptionalCampaign(cancellationCampaign(run.CampaignID), member.CampaignID) {
-			return c, errRowInconsistent
-		}
-	}
-	if c.Target.EpisodeOrdinal > 0 {
-		var kind domain.TaskLifecycleFactKind
-		if err := tx.tx.QueryRowContext(ctx, `SELECT kind FROM task_lifecycle_facts WHERE task_id = ? AND ordinal = ?`, taskID, c.Target.EpisodeOrdinal).Scan(&kind); err != nil {
-			return c, err
-		}
-		if kind != domain.TaskLifecycleStarted {
-			return c, errRowInconsistent
-		}
-	}
-	rows, err := tx.tx.QueryContext(ctx, `SELECT id, body FROM task_cancellation_acknowledgements WHERE request_id = ? AND as_of_revision <= ? ORDER BY as_of_revision, rowid`, requestID, revision)
+	rows, err := tx.tx.QueryContext(ctx, `SELECT body FROM task_cancellation_acknowledgements WHERE request_id = ? AND as_of_revision <= ? ORDER BY as_of_revision, rowid`, requestID, revision)
 	if err != nil {
 		return c, err
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var id string
 		var b []byte
-		if err := rows.Scan(&id, &b); err != nil {
+		if err := rows.Scan(&b); err != nil {
 			return c, err
 		}
 		a, err := decode[domain.TaskCancellationAcknowledgement](b)
 		if err != nil {
 			return c, fmt.Errorf("%w: %w", errRowInconsistent, err)
-		}
-		if a.ID != id || c.State == domain.TaskCancellationConfirmed || (c.Acknowledgement != nil && a.RecordedAt.Before(c.Acknowledgement.RecordedAt)) {
-			return c, errRowInconsistent
 		}
 		c.State, c.Acknowledgement = a.State, &a
 		if c.Validate() != nil {
@@ -222,13 +164,6 @@ func (tx *ReadTx) cancellationAtRevision(ctx context.Context, requestID string, 
 		}
 	}
 	return c, rows.Err()
-}
-
-func sameOptionalCampaign(a, b *domain.CampaignID) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return *a == *b
 }
 
 func (tx *ReadTx) currentTaskCancellation(ctx context.Context, taskID domain.TaskID) (*domain.TaskCancellation, error) {
@@ -321,22 +256,4 @@ func cancellationCampaign(id domain.CampaignID) *domain.CampaignID {
 		return nil
 	}
 	return &id
-}
-
-func (tx *ReadTx) cancellationRun(ctx context.Context, id domain.RunID) (domain.Run, error) {
-	var body []byte
-	var taskID domain.TaskID
-	var projectID domain.ProjectID
-	var campaign sql.NullString
-	if err := tx.tx.QueryRowContext(ctx, `SELECT task_id, project_id, campaign_id, body FROM runs WHERE id = ?`, id).Scan(&taskID, &projectID, &campaign, &body); err != nil {
-		return domain.Run{}, notFoundOr(err)
-	}
-	run, err := decode[domain.Run](body)
-	if err != nil {
-		return run, err
-	}
-	if run.Validate() != nil || run.ID != id || run.TaskID != taskID || run.ProjectID != projectID || string(run.CampaignID) != campaign.String {
-		return run, errRowInconsistent
-	}
-	return run, nil
 }

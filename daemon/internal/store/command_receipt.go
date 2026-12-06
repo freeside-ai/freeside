@@ -58,17 +58,6 @@ func (tx *ReadTx) GetCommandReceipt(ctx context.Context, commandID string) (doma
 	if err != nil {
 		return domain.CommandReceipt{}, Snapshot{}, fmt.Errorf("command receipt %q: %w: %w", commandID, errRowInconsistent, err)
 	}
-	if receipt.CommandID() != commandID {
-		return domain.CommandReceipt{}, Snapshot{}, fmt.Errorf("command receipt %q: %w", commandID, errRowInconsistent)
-	}
-	state, err := tx.ServerState(ctx)
-	if err != nil {
-		return domain.CommandReceipt{}, Snapshot{}, err
-	}
-	if snap.AsOfRevision > state.Revision {
-		return domain.CommandReceipt{}, Snapshot{}, fmt.Errorf("command receipt %q revision %d ahead of %d: %w",
-			commandID, snap.AsOfRevision, state.Revision, errRowInconsistent)
-	}
 	return receipt, snap, nil
 }
 

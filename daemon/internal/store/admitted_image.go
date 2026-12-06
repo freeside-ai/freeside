@@ -22,7 +22,7 @@ ON CONFLICT (repository_id, harness) DO UPDATE SET
     advanced_at = excluded.advanced_at,
     body = excluded.body`
 	getAdmittedImagePointerSQL = `
-SELECT repository_id, harness, image_id, image_ref, advanced_at, body
+SELECT body
 FROM admitted_image_pointers WHERE repository_id = ? AND harness = ?`
 )
 
@@ -56,13 +56,8 @@ func (tx *InternalTx) AdvanceAdmittedImagePointer(
 func (tx *ReadTx) GetAdmittedImagePointer(
 	ctx context.Context, repositoryID int64, harness domain.HarnessClientKind,
 ) (domain.AdmittedImagePointer, domain.ProjectImage, bool, error) {
-	var (
-		rowRepositoryID                         int64
-		rowHarness, imageID, imageRef, advanced string
-		body                                    []byte
-	)
-	err := tx.tx.QueryRowContext(ctx, getAdmittedImagePointerSQL, repositoryID, harness).
-		Scan(&rowRepositoryID, &rowHarness, &imageID, &imageRef, &advanced, &body)
+	var body []byte
+	err := tx.tx.QueryRowContext(ctx, getAdmittedImagePointerSQL, repositoryID, harness).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.AdmittedImagePointer{}, domain.ProjectImage{}, false, nil
 	}
@@ -74,13 +69,6 @@ func (tx *ReadTx) GetAdmittedImagePointer(
 	if err != nil {
 		return domain.AdmittedImagePointer{}, domain.ProjectImage{}, false,
 			fmt.Errorf("get admitted image pointer %d/%s: %w", repositoryID, harness, err)
-	}
-	if pointer.RepositoryID != repositoryID || pointer.Harness != harness ||
-		rowRepositoryID != repositoryID || string(pointer.Harness) != rowHarness ||
-		string(pointer.ImageID) != imageID || string(pointer.ImageRef) != imageRef ||
-		formatTime(pointer.AdvancedAt) != advanced {
-		return domain.AdmittedImagePointer{}, domain.ProjectImage{}, false,
-			fmt.Errorf("get admitted image pointer %d/%s: %w", repositoryID, harness, errRowInconsistent)
 	}
 	image, err := tx.GetProjectImage(ctx, pointer.ImageID)
 	if errors.Is(err, ErrNotFound) {

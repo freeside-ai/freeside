@@ -106,31 +106,18 @@ func (tx *WriteTx) PutReviewRoundDiffMetrics(
 	return nil
 }
 
-type reviewRoundDiffMetricsRow struct {
-	runID      string
-	round      int
-	bodyDigest string
-	body       []byte
-}
-
-func scanReviewRoundDiffMetricsRow(sc scanner) (reviewRoundDiffMetricsRow, error) {
-	var row reviewRoundDiffMetricsRow
-	err := sc.Scan(&row.runID, &row.round, &row.bodyDigest, &row.body)
-	return row, err
+func scanReviewRoundDiffMetricsBody(sc scanner) ([]byte, error) {
+	var body []byte
+	err := sc.Scan(&body)
+	return body, err
 }
 
 func (tx *ReadTx) reconstructReviewRoundDiffMetrics(
-	ctx context.Context, row reviewRoundDiffMetricsRow,
+	ctx context.Context, body []byte,
 ) (reviewRoundDiffMetricsRecord, error) {
-	if row.bodyDigest != reviewBodyDigest(string(row.body)) {
-		return reviewRoundDiffMetricsRecord{}, errRowInconsistent
-	}
-	record, err := decode[reviewRoundDiffMetricsRecord](row.body)
+	record, err := decode[reviewRoundDiffMetricsRecord](body)
 	if err != nil {
-		return reviewRoundDiffMetricsRecord{}, err
-	}
-	if string(record.RunID) != row.runID || record.Round != row.round {
-		return reviewRoundDiffMetricsRecord{}, errRowInconsistent
+		return reviewRoundDiffMetricsRecord{}, fmt.Errorf("%w: %w", errRowInconsistent, err)
 	}
 	if err := tx.validateReviewRoundDiffMetricsBinding(ctx, record); err != nil {
 		return reviewRoundDiffMetricsRecord{}, err
@@ -141,14 +128,14 @@ func (tx *ReadTx) reconstructReviewRoundDiffMetrics(
 func (tx *ReadTx) GetReviewRoundDiffMetrics(
 	ctx context.Context, runID domain.RunID, round int,
 ) (domain.ReviewRoundDiffMetrics, error) {
-	row, err := scanReviewRoundDiffMetricsRow(tx.tx.QueryRowContext(ctx,
-		`SELECT run_id, round, body_digest, body FROM review_round_diff_metrics
+	body, err := scanReviewRoundDiffMetricsBody(tx.tx.QueryRowContext(ctx,
+		`SELECT body FROM review_round_diff_metrics
 		WHERE run_id = ? AND round = ?`, runID, round))
 	if err != nil {
 		return domain.ReviewRoundDiffMetrics{}, fmt.Errorf(
 			"get review round diff metrics %q round %d: %w", runID, round, notFoundOr(err))
 	}
-	record, err := tx.reconstructReviewRoundDiffMetrics(ctx, row)
+	record, err := tx.reconstructReviewRoundDiffMetrics(ctx, body)
 	if err != nil {
 		return domain.ReviewRoundDiffMetrics{}, fmt.Errorf(
 			"get review round diff metrics %q round %d: %w", runID, round, err)
@@ -159,14 +146,14 @@ func (tx *ReadTx) GetReviewRoundDiffMetrics(
 func (tx *ReadTx) ListReviewRoundDiffMetrics(
 	ctx context.Context, runID domain.RunID,
 ) (map[int]domain.ReviewRoundDiffMetrics, error) {
-	raw, err := queryAll(ctx, tx.tx, scanReviewRoundDiffMetricsRow, `SELECT run_id, round, body_digest, body
+	raw, err := queryAll(ctx, tx.tx, scanReviewRoundDiffMetricsBody, `SELECT body
 		FROM review_round_diff_metrics ORDER BY run_id, round`)
 	if err != nil {
 		return nil, fmt.Errorf("list review round diff metrics %q: %w", runID, err)
 	}
 	out := make(map[int]domain.ReviewRoundDiffMetrics)
-	for i, row := range raw {
-		record, err := tx.reconstructReviewRoundDiffMetrics(ctx, row)
+	for i, body := range raw {
+		record, err := tx.reconstructReviewRoundDiffMetrics(ctx, body)
 		if err != nil {
 			return nil, fmt.Errorf("list review round diff metrics %q row %d: %w", runID, i+1, err)
 		}

@@ -106,10 +106,6 @@ func (tx *ReadTx) GetProjectImageByRef(
 	if err != nil {
 		return domain.ProjectImage{}, false, fmt.Errorf("get project image by ref %q: %w", imageRef, err)
 	}
-	if image.ImageRef != imageRef {
-		return domain.ProjectImage{}, false,
-			fmt.Errorf("get project image by ref %q: %w", imageRef, errRowInconsistent)
-	}
 	return image, true, nil
 }
 
@@ -120,9 +116,6 @@ func (tx *ReadTx) GetProjectImage(ctx context.Context, id domain.Digest) (domain
 	}
 	if err != nil {
 		return domain.ProjectImage{}, fmt.Errorf("get project image %q: %w", id, err)
-	}
-	if image.ID != id {
-		return domain.ProjectImage{}, fmt.Errorf("get project image %q: %w", id, errRowInconsistent)
 	}
 	return image, nil
 }

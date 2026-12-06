@@ -13,11 +13,11 @@ const (
 	insertNativeReviewObservationSQL = `INSERT INTO native_review_observations
 		(repository_id, pr_number, provider, kind, native_id, body, observed_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`
-	latestNativeReviewObservationSQL = `SELECT repository_id, pr_number, provider, kind, native_id, body, observed_at
+	latestNativeReviewObservationSQL = `SELECT body
 		FROM native_review_observations
 		WHERE repository_id = ? AND pr_number = ? AND provider = ? AND kind = ? AND native_id = ?
 		ORDER BY id DESC LIMIT 1`
-	listNativeReviewObservationsSQL = `SELECT repository_id, pr_number, provider, kind, native_id, body, observed_at
+	listNativeReviewObservationsSQL = `SELECT body
 		FROM native_review_observations
 		WHERE repository_id = ? AND pr_number = ?
 		ORDER BY id`
@@ -50,26 +50,11 @@ func (tx *InternalTx) AppendNativeReviewObservation(ctx context.Context, o domai
 }
 
 func (tx *ReadTx) scanNativeReviewObservation(sc scanner) (domain.NativeReviewObservation, error) {
-	var (
-		repositoryID, nativeID int64
-		prNumber               int64
-		provider, kind         string
-		observedAt             string
-		body                   []byte
-	)
-	if err := sc.Scan(&repositoryID, &prNumber, &provider, &kind, &nativeID, &body, &observedAt); err != nil {
+	var body []byte
+	if err := sc.Scan(&body); err != nil {
 		return domain.NativeReviewObservation{}, err
 	}
-	o, err := decode[domain.NativeReviewObservation](body)
-	if err != nil {
-		return domain.NativeReviewObservation{}, err
-	}
-	if o.RepositoryID != repositoryID || int64(o.PRNumber) != prNumber ||
-		string(o.Provider) != provider || string(o.Kind) != kind || o.NativeID != nativeID ||
-		formatTime(o.ObservedAt) != observedAt {
-		return domain.NativeReviewObservation{}, errRowInconsistent
-	}
-	return o, nil
+	return decode[domain.NativeReviewObservation](body)
 }
 
 func (tx *ReadTx) LatestNativeReviewObservation(

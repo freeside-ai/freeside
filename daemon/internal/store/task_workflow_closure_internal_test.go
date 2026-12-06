@@ -161,23 +161,12 @@ func TestWorkflowClosureBindsEpisodeAndPreservesNewAdmission(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE task_attention_workflow_origins
-		SET run_id = 'new-episode' WHERE item_id = 'old-notice'`); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Read(ctx, func(tx *ReadTx) error {
-		return tx.RequireItemWorkflowOpen(ctx, oldNotice)
-	}); err == nil || errors.Is(err, ErrTaskWorkflowClosed) {
-		t.Fatalf("rewritten task-only origin accepted: %v", err)
-	}
 }
 
 func TestWorkflowClosureRejectsCorruptAuthority(t *testing.T) {
 	t.Parallel()
 	for _, change := range []string{
 		`UPDATE task_workflow_closures SET start_ordinal = 2`,
-		`UPDATE task_workflow_closures SET start_run_id = 'foreign'`,
-		`UPDATE task_workflow_closures SET revision = revision + 1`,
 		`UPDATE task_workflow_closures SET body = json_set(body, '$.task_id', 'foreign')`,
 		`UPDATE task_workflow_closures SET body = json_set(body, '$.run_ids[0]', 'foreign')`,
 		`UPDATE task_lifecycle_facts SET source_id = 'unbound-abandonment' WHERE kind = 'abandoned'`,

@@ -134,8 +134,6 @@ func TestAdmittedImagePointerReadFailsClosed(t *testing.T) {
 	t.Parallel()
 	for name, tamper := range map[string]string{
 		"image row deleted": `DELETE FROM project_images`,
-		"image_id edited": `UPDATE admitted_image_pointers SET image_id = 'sha256:` +
-			strings.Repeat("0", 64) + `'`,
 		"body names another image": `UPDATE admitted_image_pointers
 SET body = replace(body, image_id, 'sha256:` + strings.Repeat("0", 64) + `'),
     image_id = 'sha256:` + strings.Repeat("0", 64) + `'`,

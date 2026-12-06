@@ -66,44 +66,24 @@ func (tx *WriteTx) PutSchedule(ctx context.Context, schedule domain.Schedule) er
 
 func (tx *ReadTx) scanScheduleSnapshot(sc scanner) (domain.Schedule, Snapshot, error) {
 	var (
-		id         string
-		projectID  string
-		kind       string
-		status     string
-		generation int64
-		runID      sql.NullString
-		policy     sql.NullString
-		fireAt     sql.NullInt64
-		snap       Snapshot
-		body       []byte
+		snap Snapshot
+		body []byte
 	)
-	if err := sc.Scan(&id, &projectID, &kind, &status, &generation, &runID, &policy, &fireAt,
-		&snap.EntityVersion, &snap.AsOfRevision, &body); err != nil {
+	if err := sc.Scan(&snap.EntityVersion, &snap.AsOfRevision, &body); err != nil {
 		return domain.Schedule{}, Snapshot{}, err
 	}
 	schedule, err := decode[domain.Schedule](body)
 	if err != nil {
 		return domain.Schedule{}, Snapshot{}, err
 	}
-	storedRunID := schedule.RunID != nil
-	storedPolicy := schedule.PolicyDigest != nil
-	storedFireAt := schedule.FireAt != nil
-	if schedule.ID != domain.ScheduleID(id) || schedule.ProjectID != domain.ProjectID(projectID) ||
-		schedule.Kind != domain.ScheduleKind(kind) || schedule.Status != domain.ScheduleStatus(status) ||
-		schedule.Generation != generation || storedRunID != runID.Valid || storedPolicy != policy.Valid ||
-		(storedRunID && *schedule.RunID != domain.RunID(runID.String)) ||
-		(storedPolicy && *schedule.PolicyDigest != domain.Digest(policy.String)) ||
-		storedFireAt != fireAt.Valid ||
-		(storedFireAt && schedule.FireAt.UnixNano() != fireAt.Int64) ||
-		snap.EntityVersion < 1 || snap.AsOfRevision < 1 {
+	if snap.EntityVersion < 1 || snap.AsOfRevision < 1 {
 		return domain.Schedule{}, Snapshot{}, errRowInconsistent
 	}
 	return schedule, snap, nil
 }
 
 const getScheduleSQL = `
-SELECT id, project_id, kind, status, generation, run_id, policy_digest,
-       fire_at, entity_version, as_of_revision, body
+SELECT entity_version, as_of_revision, body
 FROM schedules WHERE id = ?`
 
 func (tx *ReadTx) GetSchedule(ctx context.Context, id domain.ScheduleID) (domain.Schedule, error) {
@@ -120,8 +100,7 @@ func (tx *ReadTx) GetScheduleSnapshot(ctx context.Context, id domain.ScheduleID)
 }
 
 const listSchedulesSQL = `
-SELECT id, project_id, kind, status, generation, run_id, policy_digest,
-       fire_at, entity_version, as_of_revision, body
+SELECT entity_version, as_of_revision, body
 FROM schedules ORDER BY id`
 
 func (tx *ReadTx) ListSchedules(ctx context.Context) ([]Snapshotted[domain.Schedule], error) {
@@ -138,14 +117,11 @@ type DueSchedule struct {
 }
 
 const listDueOneShotSQL = `
-SELECT id, project_id, kind, status, generation, run_id, policy_digest,
-       fire_at, entity_version, as_of_revision, body
+SELECT entity_version, as_of_revision, body
 FROM schedules WHERE status = 'armed' AND fire_at IS NOT NULL AND fire_at <= ? ORDER BY id`
 
 const listDueRecurringSQL = `
-SELECT s.id, s.project_id, s.kind, s.status, s.generation,
-       s.run_id, s.policy_digest, s.fire_at,
-       s.entity_version, s.as_of_revision, s.body, t.generation, t.next_nominal_fire_at
+SELECT s.entity_version, s.as_of_revision, s.body, t.generation, t.next_nominal_fire_at
 FROM schedules s JOIN schedule_timers t ON t.schedule_id = s.id
 WHERE s.status = 'armed' AND t.next_nominal_fire_at <= ? ORDER BY s.id`
 

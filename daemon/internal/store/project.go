@@ -81,9 +81,6 @@ func (tx *ReadTx) GetProject(ctx context.Context, id domain.ProjectID) (domain.P
 	if err != nil {
 		return domain.Project{}, fmt.Errorf("get project %q: %w", id, err)
 	}
-	if project.ID != id {
-		return domain.Project{}, fmt.Errorf("get project %q: %w", id, errRowInconsistent)
-	}
 	return project, nil
 }
 

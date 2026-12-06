@@ -105,35 +105,25 @@ func TestImageUpkeepRefusalRecordConverges(t *testing.T) {
 
 func TestImageUpkeepRefusalReadFailsClosed(t *testing.T) {
 	t.Parallel()
-	for name, tamper := range map[string]string{
-		"class column edited":  `UPDATE image_upkeep_refusals SET class = 'policy'`,
-		"tip column edited":    `UPDATE image_upkeep_refusals SET tip_sha = '` + strings.Repeat("f", 40) + `'`,
-		"body class edited":    `UPDATE image_upkeep_refusals SET body = replace(body, '"repair"', '"policy"'), class = 'policy'`,
-		"recorded_at edited":   `UPDATE image_upkeep_refusals SET recorded_at = '2026-10-27T00:00:00Z'`,
-		"repository id edited": `UPDATE image_upkeep_refusals SET repository_id = 7`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			ctx := context.Background()
-			s := openProjectImageStore(t)
-			refusal := testImageUpkeepRefusal(t, time.Date(2026, 10, 26, 12, 0, 0, 0, time.UTC))
-			if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
-				_, err := tx.RecordImageUpkeepRefusal(ctx, refusal)
-				return err
-			}); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := s.db.ExecContext(ctx, tamper); err != nil {
-				t.Fatalf("tamper: %v", err)
-			}
-			err := s.Read(ctx, func(tx *ReadTx) error {
-				_, err := tx.GetImageUpkeepRefusal(ctx, refusal.ID)
-				return err
-			})
-			if err == nil || errors.Is(err, ErrNotFound) {
-				t.Fatalf("get after tamper: err = %v, want a fail-closed decode", err)
-			}
-		})
+	ctx := context.Background()
+	s := openProjectImageStore(t)
+	refusal := testImageUpkeepRefusal(t, time.Date(2026, 10, 26, 12, 0, 0, 0, time.UTC))
+	if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
+		_, err := tx.RecordImageUpkeepRefusal(ctx, refusal)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE image_upkeep_refusals SET body = replace(body, '"repair"', '"policy"'), class = 'policy'`); err != nil {
+		t.Fatalf("tamper: %v", err)
+	}
+	err := s.Read(ctx, func(tx *ReadTx) error {
+		_, err := tx.GetImageUpkeepRefusal(ctx, refusal.ID)
+		return err
+	})
+	if err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("get after tamper: err = %v, want a fail-closed decode", err)
 	}
 }
 
@@ -179,13 +169,5 @@ func TestRepositoryTipObservationUpsertAndReadBack(t *testing.T) {
 	put(advanced)
 	if got, found, err := read(); err != nil || !found || got != advanced {
 		t.Fatalf("read after upsert = %+v found=%v err=%v, want %+v", got, found, err, advanced)
-	}
-
-	if _, err := s.db.ExecContext(ctx,
-		`UPDATE repository_tip_observations SET upkeep_tip_sha = NULL`); err != nil {
-		t.Fatalf("tamper: %v", err)
-	}
-	if _, found, err := read(); !errors.Is(err, ErrRowInconsistent) || found {
-		t.Fatalf("read after tamper: found=%v err=%v, want ErrRowInconsistent", found, err)
 	}
 }

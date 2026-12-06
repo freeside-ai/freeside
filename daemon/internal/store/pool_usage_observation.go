@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"reflect"
@@ -31,7 +30,7 @@ ON CONFLICT (pool) DO UPDATE SET
     as_of_revision      = excluded.as_of_revision,
     entity_version      = pool_usage_observations.entity_version + 1`
 	getPoolUsageObservationSQL = `
-SELECT collector, last_attempt_status, last_attempt_at, recorded_at, body, as_of_revision, entity_version
+SELECT body, as_of_revision, entity_version
 FROM pool_usage_observations WHERE pool = ?`
 	deletePoolUsageObservationSQL    = `DELETE FROM pool_usage_observations WHERE pool = ?`
 	listPoolUsageObservationPoolsSQL = `SELECT pool FROM pool_usage_observations ORDER BY pool`
@@ -247,15 +246,11 @@ func (tx *ReadTx) getPoolUsageObservationRecord(
 	ctx context.Context, pool domain.UsagePoolID,
 ) (poolUsageObservationRecord, Snapshot, error) {
 	var (
-		collector  string
-		status     sql.NullString
-		attemptAt  sql.NullString
-		recordedAt string
-		body       []byte
-		snapshot   Snapshot
+		body     []byte
+		snapshot Snapshot
 	)
 	err := tx.tx.QueryRowContext(ctx, getPoolUsageObservationSQL, pool).
-		Scan(&collector, &status, &attemptAt, &recordedAt, &body, &snapshot.AsOfRevision, &snapshot.EntityVersion)
+		Scan(&body, &snapshot.AsOfRevision, &snapshot.EntityVersion)
 	if err != nil {
 		return poolUsageObservationRecord{}, Snapshot{}, fmt.Errorf("get pool usage observation %q: %w", pool, notFoundOr(err))
 	}
@@ -263,14 +258,7 @@ func (tx *ReadTx) getPoolUsageObservationRecord(
 	if err != nil {
 		return poolUsageObservationRecord{}, Snapshot{}, fmt.Errorf("get pool usage observation %q: %w", pool, err)
 	}
-	observation := record.Observation
-	attemptMatches := !status.Valid && !attemptAt.Valid && observation.LastAttempt == nil
-	if attempt := observation.LastAttempt; attempt != nil {
-		attemptMatches = status.Valid && status.String == string(attempt.Status) &&
-			optionalTimeColumnEqual(attemptAt, &attempt.At)
-	}
-	if observation.Pool != pool || string(observation.Collector) != collector || !attemptMatches ||
-		!timeColumnEqual(recordedAt, record.RecordedAt) || snapshot.AsOfRevision < 1 || snapshot.EntityVersion < 1 {
+	if snapshot.AsOfRevision < 1 || snapshot.EntityVersion < 1 {
 		return poolUsageObservationRecord{}, Snapshot{}, fmt.Errorf("get pool usage observation %q: %w", pool, errRowInconsistent)
 	}
 	return record, snapshot, nil

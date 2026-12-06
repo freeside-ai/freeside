@@ -283,13 +283,6 @@ func TestReviewRoundDiffMetricsReadsFailClosed(t *testing.T) {
 		want   error
 		tamper func(*testing.T, *sql.DB, domain.RunID)
 	}{
-		{name: "body changed under its digest", want: store.ErrRowInconsistent, tamper: func(t *testing.T, db *sql.DB, runID domain.RunID) {
-			t.Helper()
-			if _, err := db.Exec(`UPDATE review_round_diff_metrics
-SET body = json_set(body, '$.metrics.cumulative.additions', 1) WHERE run_id = ? AND round = 2`, runID); err != nil {
-				t.Fatal(err)
-			}
-		}},
 		{name: "coherent body naming another head", want: domain.ErrParentKeyMismatch, tamper: func(t *testing.T, db *sql.DB, runID domain.RunID) {
 			t.Helper()
 			var body string
@@ -301,13 +294,6 @@ FROM review_round_diff_metrics WHERE run_id = ? AND round = 2`, runID).Scan(&bod
 			if _, err := db.Exec(`UPDATE review_round_diff_metrics
 SET body = ?, body_digest = ? WHERE run_id = ? AND round = 2`,
 				body, contentaddr.Sum([]byte(body)), runID); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{name: "copied round key moved", want: store.ErrRowInconsistent, tamper: func(t *testing.T, db *sql.DB, runID domain.RunID) {
-			t.Helper()
-			if _, err := db.Exec(`UPDATE review_round_diff_metrics
-SET round = 3 WHERE run_id = ? AND round = 2`, runID); err != nil {
 				t.Fatal(err)
 			}
 		}},

@@ -110,25 +110,21 @@ type driftAuditRow struct {
 	runID         string
 	round         int
 	contentDigest string
-	bodyDigest    string
 	body          []byte
 }
 
-const selectDriftAuditColumns = `run_id, round, content_digest, body_digest, body`
+const selectDriftAuditColumns = `run_id, round, content_digest, body`
 
 func scanDriftAuditRow(sc scanner) (driftAuditRow, error) {
 	var row driftAuditRow
-	err := sc.Scan(&row.runID, &row.round, &row.contentDigest, &row.bodyDigest, &row.body)
+	err := sc.Scan(&row.runID, &row.round, &row.contentDigest, &row.body)
 	return row, err
 }
 
 func (tx *ReadTx) reconstructDriftAudit(ctx context.Context, row driftAuditRow) (domain.DriftAudit, error) {
-	if row.bodyDigest != reviewBodyDigest(string(row.body)) {
-		return domain.DriftAudit{}, errRowInconsistent
-	}
 	audit, err := domain.DecodeDriftAudit(row.body)
 	if err != nil {
-		return domain.DriftAudit{}, fmt.Errorf("stored row invalid: %w", err)
+		return domain.DriftAudit{}, fmt.Errorf("stored row invalid: %w: %w", errRowInconsistent, err)
 	}
 	if string(audit.RunID) != row.runID || audit.Round != row.round ||
 		string(audit.Digest) != row.contentDigest {

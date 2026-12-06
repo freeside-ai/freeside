@@ -56,8 +56,5 @@ func (tx *ReadTx) GetAgentClaims(ctx context.Context, id domain.InvocationID) ([
 	if err != nil {
 		return nil, fmt.Errorf("get agent claims %q: %w", id, err)
 	}
-	if record.InvocationID != id {
-		return nil, fmt.Errorf("get agent claims %q: %w", id, errRowInconsistent)
-	}
 	return record.Claims, nil
 }

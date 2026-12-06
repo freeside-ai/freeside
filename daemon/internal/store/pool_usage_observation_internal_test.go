@@ -602,32 +602,6 @@ func TestDefaultPoolCollector(t *testing.T) {
 	}
 }
 
-func TestGetPoolUsageObservationCrossChecksColumns(t *testing.T) {
-	t.Parallel()
-	for name, statement := range map[string]string{
-		"collector":      `UPDATE pool_usage_observations SET collector = 'enroll-2'`,
-		"attempt status": `UPDATE pool_usage_observations SET last_attempt_status = 'failed'`,
-		"attempt time":   `UPDATE pool_usage_observations SET last_attempt_at = '2026-01-01T00:00:00Z'`,
-		"attempt absent": `UPDATE pool_usage_observations SET last_attempt_status = NULL, last_attempt_at = NULL`,
-		"recorded at":    `UPDATE pool_usage_observations SET recorded_at = '2026-01-01T00:00:00Z'`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			st := openObservationStore(t)
-			recordPoolEnrollment(t, st, "auth-2", "enroll-2", string(observedPool), observationAt)
-			if err := writeObservation(st, t, collectedObservation(), observationAt); err != nil {
-				t.Fatalf("record: %v", err)
-			}
-			if _, err := st.db.ExecContext(t.Context(), statement); err != nil {
-				t.Fatalf("tamper: %v", err)
-			}
-			if _, err := readObservation(st, t, observedPool); !errors.Is(err, errRowInconsistent) {
-				t.Fatalf("read = %v, want %v", err, errRowInconsistent)
-			}
-		})
-	}
-}
-
 func TestPoolUsageObservationWritesRaiseRevision(t *testing.T) {
 	t.Parallel()
 	st := openObservationStore(t)
