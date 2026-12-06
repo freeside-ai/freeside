@@ -98,6 +98,14 @@ func (tx *ReadTx) RequireIncompletePublication(ctx context.Context, runID domain
 	return nil
 }
 
+func clonePublicationSuccessor(s domain.PublicationSuccessor) domain.PublicationSuccessor {
+	if s.Reentry != nil {
+		reentry := *s.Reentry
+		s.Reentry = &reentry
+	}
+	return s
+}
+
 func (tx *ReadTx) GetPublicationSuccessor(ctx context.Context, runID domain.RunID, publication domain.InvocationID) (domain.PublicationSuccessor, error) {
 	key := "publication-successor/" + url.PathEscape(string(runID)) + "/" + string(publication)
 	ctx, err := publicationReadContext(ctx, key)
@@ -111,7 +119,7 @@ func (tx *ReadTx) GetPublicationSuccessor(ctx context.Context, runID domain.RunI
 			if err := ctx.Err(); err != nil {
 				return domain.PublicationSuccessor{}, err
 			}
-			return cached, nil
+			return clonePublicationSuccessor(cached), nil
 		}
 	}
 	successor, err := tx.sealedPublicationSuccessor(ctx, runID, publication)
@@ -120,7 +128,7 @@ func (tx *ReadTx) GetPublicationSuccessor(ctx context.Context, runID domain.RunI
 	}
 	err = tx.validatePublicationSuccessor(ctx, successor)
 	if err == nil && tx.publicationSuccessorReads != nil {
-		tx.publicationSuccessorReads[cacheKey] = successor
+		tx.publicationSuccessorReads[cacheKey] = clonePublicationSuccessor(successor)
 	}
 	return successor, err
 }
