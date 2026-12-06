@@ -803,9 +803,183 @@ func TestAuthorizationUniquePerHeadAndProfile(t *testing.T) {
 		if len(listed) != 2 {
 			t.Fatalf("listed %d authorizations for the head, want 2 (one per profile)", len(listed))
 		}
+		if listed[0].ID != first.ID || listed[1].ID != reauthorized.ID {
+			t.Fatalf("listed %s, %s, want insertion order %s, %s", listed[0].ID, listed[1].ID, first.ID, reauthorized.ID)
+		}
 		return nil
 	})
 	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+}
+
+func TestTrustProfileListKeepsInsertionOrderWhenSubSecondTextSortsFirst(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openStore(t, store.Options{})
+	first := trustProfileFixture(t)
+	second, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
+		Repo: first.Repo, RepositoryID: first.RepositoryID, PRExecution: first.PRExecution,
+		CandidateAutomationChanges: first.CandidateAutomationChanges,
+		PRGitHubTokenPermissions:   first.PRGitHubTokenPermissions,
+		AllowOIDC:                  true,
+		CommitPlan:                 first.CommitPlan,
+		MessageRuleset:             first.MessageRuleset,
+		WorkflowAuditDigest:        first.WorkflowAuditDigest,
+		Review:                     first.Review,
+		ProtectedPaths:             first.ProtectedPaths,
+	})
+	if err != nil {
+		t.Fatalf("second profile: %v", err)
+	}
+	whole := time.Date(2026, 7, 21, 12, 0, 5, 0, time.UTC)
+	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		if err := tx.RecordTrustProfile(ctx, first, whole); err != nil {
+			return err
+		}
+		return tx.RecordTrustProfile(ctx, second, whole.Add(500*time.Millisecond))
+	}); err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	if err := s.Read(ctx, func(tx *store.ReadTx) error {
+		recs, err := tx.ListTrustProfiles(ctx, first.Repo)
+		if err != nil {
+			return err
+		}
+		if len(recs) != 2 || recs[0].Profile.ProfileDigest != first.ProfileDigest ||
+			recs[1].Profile.ProfileDigest != second.ProfileDigest {
+			t.Fatalf("list = %+v, want the whole-second record then the half-second one", recs)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+}
+
+func TestRecordInactiveTrustProfileLeavesTheCurrentProfileUntilActivated(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openStore(t, store.Options{})
+	current := trustProfileFixture(t)
+	reviewed, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
+		Repo: current.Repo, RepositoryID: current.RepositoryID, PRExecution: current.PRExecution,
+		CandidateAutomationChanges: current.CandidateAutomationChanges,
+		PRGitHubTokenPermissions:   current.PRGitHubTokenPermissions,
+		AllowOIDC:                  true,
+		CommitPlan:                 current.CommitPlan,
+		MessageRuleset:             current.MessageRuleset,
+		WorkflowAuditDigest:        current.WorkflowAuditDigest,
+		Review:                     current.Review,
+		ProtectedPaths:             current.ProtectedPaths,
+	})
+	if err != nil {
+		t.Fatalf("reviewed profile: %v", err)
+	}
+	t0 := time.Date(2026, 7, 21, 12, 0, 0, 0, time.UTC)
+	assertCurrent := func(want domain.Digest) {
+		t.Helper()
+		if err := s.Read(ctx, func(tx *store.ReadTx) error {
+			got, err := tx.LatestTrustProfile(ctx, current.Repo)
+			if err != nil {
+				return err
+			}
+			if got.ProfileDigest != want {
+				t.Fatalf("current digest = %q, want %q", got.ProfileDigest, want)
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("read current: %v", err)
+		}
+	}
+	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		if err := tx.RecordTrustProfile(ctx, current, t0); err != nil {
+			return err
+		}
+		if err := tx.RecordInactiveTrustProfile(ctx, reviewed, t0.Add(time.Minute)); err != nil {
+			return err
+		}
+		return tx.RecordInactiveTrustProfile(ctx, reviewed, t0.Add(time.Minute))
+	}); err != nil {
+		t.Fatalf("record current then inactive twice: %v", err)
+	}
+	assertCurrent(current.ProfileDigest)
+	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return tx.ActivateTrustProfile(ctx, reviewed.Repo, reviewed.ProfileDigest, t0.Add(2*time.Minute))
+	}); err != nil {
+		t.Fatalf("activate reviewed: %v", err)
+	}
+	assertCurrent(reviewed.ProfileDigest)
+}
+
+func TestListWorkflowAuditsKeepsInsertionOrderOverAuditedTime(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := openStore(t, store.Options{})
+	const repo = "freeside-ai/candidate-repo"
+	evidence := workflowAuditEvidenceFixture(t, repo, "order")
+	t0 := time.Date(2026, 7, 18, 12, 0, 0, 0, time.UTC)
+	var recorded []store.WorkflowAuditRecord
+	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		for _, at := range []time.Time{t0.Add(time.Hour), t0} {
+			rec, err := tx.RecordWorkflowAudit(ctx, domain.WorkflowAudit{
+				Repo: repo, AuditedCommitSHA: "cafebabe", AuditedAt: at,
+				WorkflowAuditDigest: evidence.Digest(), Evidence: &evidence,
+				EffectiveTokenPerms: domain.TokenPermissionsReadOnly,
+			})
+			if err != nil {
+				return err
+			}
+			recorded = append(recorded, rec)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	var listed []store.WorkflowAuditRecord
+	if err := s.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		listed, err = tx.ListWorkflowAudits(ctx, repo)
+		return err
+	}); err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(listed) != 2 || listed[0].ID != recorded[0].ID || listed[1].ID != recorded[1].ID {
+		t.Fatalf("listed %+v, want the later-audited row first, as inserted", listed)
+	}
+}
+
+func TestGetWorkflowAuditReadsItsRowAndReportsAMissingIDAsNotFound(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := openStore(t, store.Options{})
+	const repo = "freeside-ai/candidate-repo"
+	evidence := workflowAuditEvidenceFixture(t, repo, "lookup")
+	var recorded store.WorkflowAuditRecord
+	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		var err error
+		recorded, err = tx.RecordWorkflowAudit(ctx, domain.WorkflowAudit{
+			Repo: repo, AuditedCommitSHA: "cafebabe",
+			AuditedAt:           time.Date(2026, 7, 18, 12, 0, 0, 0, time.UTC),
+			WorkflowAuditDigest: evidence.Digest(), Evidence: &evidence,
+			EffectiveTokenPerms: domain.TokenPermissionsReadOnly,
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	if err := s.Read(ctx, func(tx *store.ReadTx) error {
+		got, err := tx.GetWorkflowAudit(ctx, recorded.ID)
+		if err != nil {
+			return err
+		}
+		if got.ID != recorded.ID || got.Audit.AuditedCommitSHA != "cafebabe" || got.Audit.WorkflowAuditDigest != evidence.Digest() {
+			t.Fatalf("GetWorkflowAudit(%d) = %+v, want the recorded audit", recorded.ID, got)
+		}
+		if _, err := tx.GetWorkflowAudit(ctx, recorded.ID+1); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("GetWorkflowAudit of a missing id = %v, want ErrNotFound", err)
+		}
+		return nil
+	}); err != nil {
 		t.Fatalf("read: %v", err)
 	}
 }

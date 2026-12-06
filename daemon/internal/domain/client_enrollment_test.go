@@ -404,3 +404,25 @@ func TestAuthMethodStoreDigested(t *testing.T) {
 		}
 	}
 }
+
+func TestClientEnrollmentContainedModeBindsOnlyCLIHeld(t *testing.T) {
+	codex := enrollment()
+	codex.CredentialMode = domain.CredentialLocalTrusted
+	if err := codex.Validate(); err != nil {
+		t.Fatalf("codex enrollment outside the contained mode: %v", err)
+	}
+	claude := enrollment()
+	claude.HarnessClient, claude.AuthMethod = domain.HarnessClientClaudeCode, domain.AuthMethodSetupToken
+	claude.CredentialMode = domain.CredentialAPIKeyIsolated
+	if err := claude.Validate(); err != nil {
+		t.Fatalf("claude enrollment outside the contained mode: %v", err)
+	}
+}
+
+func TestEnrollmentGenerationValidateLeavesExpiryAndDigestToTheBinding(t *testing.T) {
+	g := generation()
+	g.TokenExpiry, g.StoreManifestDigest = nil, nil
+	if err := g.Validate(); err != nil {
+		t.Fatalf("generation with neither expiry nor digest: %v", err)
+	}
+}

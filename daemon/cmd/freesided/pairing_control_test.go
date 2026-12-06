@@ -498,3 +498,74 @@ func TestPairingControlCleanupPreservesReplacements(t *testing.T) {
 		t.Fatal("cleanup removed or changed the replacement advertisement")
 	}
 }
+
+func TestPairingControlMintFailureEchoesNoCodeOrError(t *testing.T) {
+	t.Parallel()
+	stateDir := t.TempDir()
+	p, err := newPairingControl(filepath.Join(stateDir, "freeside.db"), stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const leaked = "LEAKCODE"
+	p.configure("http://127.0.0.1:7331", func(context.Context) (string, domain.PairingCode, error) {
+		return leaked, domain.PairingCode{}, errors.New("mint failed holding code " + leaked + " and token fsd1.secret")
+	})
+	served := make(chan error, 1)
+	go func() { served <- p.Serve() }()
+	t.Cleanup(func() {
+		_ = p.Close()
+		if err := <-served; !errors.Is(err, http.ErrServerClosed) {
+			t.Error(err)
+		}
+	})
+	if err := p.publish(); err != nil {
+		t.Fatal(err)
+	}
+	canonical, client, closeIdle, err := pairingControlClient(stateDir, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeIdle()
+	body, err := json.Marshal(pairingCodeRequest{StateDir: canonical})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := client.Post("http://pairing-control/pairing-code", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	got, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusInternalServerError {
+		t.Errorf("failed mint status = %d, want 500", response.StatusCode)
+	}
+	if strings.Contains(string(got), leaked) || strings.Contains(string(got), "fsd1") || strings.Contains(string(got), "mint failed") {
+		t.Fatalf("failed mint response %q echoes the code or the service error", got)
+	}
+}
+
+func TestPairingControlAbsentProbeReleasesTheLockAtOnce(t *testing.T) {
+	t.Parallel()
+	stateDir := t.TempDir()
+	lockName := filepath.Join(stateDir, pairingControlFileName)
+	lock, err := daemonlock.Acquire(lockName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := pairingControlAbsent(stateDir); err == nil || !strings.Contains(err.Error(), "no daemon serves") {
+		t.Fatalf("probe = %v, want the no-daemon explanation", err)
+	}
+	again, err := daemonlock.Acquire(lockName)
+	if err != nil {
+		t.Fatalf("a daemon starting after the probe could not take the lock: %v", err)
+	}
+	if err := again.Close(); err != nil {
+		t.Fatal(err)
+	}
+}

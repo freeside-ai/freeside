@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -487,5 +488,296 @@ func TestRunPostsMayHaveCreatedCountsFilingsAndComments(t *testing.T) {
 	mustLedger(t, ctx, l.st, l.second.ID, commentOpen, commentSet(), commentAttempt, commentUnproven, commentAmbiguous)
 	if got, self := count(nobody), count(l.second.ID); got != 2 || self != 1 {
 		t.Fatalf("after a posted and an ambiguous comment: count = %d, own = %d, want 2 and 1", got, self)
+	}
+}
+
+func TestIssueCommentIssueStateIsPerIssue(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	l := seedCommentLedger(t, ctx)
+	mustLedger(t, ctx, l.st, l.first.ID, commentOpen, commentSet(), commentAttempt, commentUnproven, commentAmbiguous)
+	mustLedger(t, ctx, l.st, l.second.ID, commentOpen)
+	for _, other := range []struct {
+		repositoryID int64
+		issue        int
+	}{{123, 42}, {124, 41}} {
+		ambiguous, err := readLedger(ctx, l.st, func(tx *store.ReadTx) (bool, error) {
+			return tx.IssueCommentIssueAmbiguous(ctx, other.repositoryID, other.issue)
+		})
+		if err != nil || ambiguous {
+			t.Errorf("ambiguity on issue %d in %d = %v, %v; want false", other.issue, other.repositoryID, ambiguous, err)
+		}
+		outstanding, err := readLedger(ctx, l.st, func(tx *store.ReadTx) (*domain.IssueCommentIntent, error) {
+			return tx.OutstandingIssueCommentIntent(ctx, other.repositoryID, other.issue)
+		})
+		if err != nil || outstanding != nil {
+			t.Errorf("outstanding on issue %d in %d = %+v, %v; want nil", other.issue, other.repositoryID, outstanding, err)
+		}
+	}
+}
+
+func TestIssueCommentIntentRepeatOpenReturnsTheResolvedIntent(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	l := seedCommentLedger(t, ctx)
+	mustLedger(t, ctx, l.st, l.first.ID, commentOpen, commentSet(), commentAttempt, commentDefinite,
+		commentRefuse(domain.FollowUpFilingRefusalDefiniteRejection))
+	var reopened domain.IssueCommentIntent
+	mustLedger(t, ctx, l.st, l.first.ID, func(ctx context.Context, tx *store.InternalTx, id domain.ProposalInstanceID) error {
+		var err error
+		reopened, err = tx.OpenIssueCommentIntent(ctx, id, ledgerAt.Add(time.Hour))
+		return err
+	})
+	if reopened.Terminal == nil || reopened.Terminal.Outcome != domain.FollowUpFilingRefused || !reopened.OpenedAt.Equal(ledgerAt) {
+		t.Fatalf("repeat open = %+v, want the refused intent unchanged", reopened)
+	}
+}
+
+func declineDecision(id domain.ProposalInstanceID) string {
+	return `UPDATE effect_proposal_decisions SET action = 'decline', selected_digest = NULL
+		WHERE instance_id = '` + string(id) + `'`
+}
+
+func TestIssueCommentLedgerRowsWhoseApprovalIsGoneAreInconsistent(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	l := seedCommentLedger(t, ctx)
+	mustLedger(t, ctx, l.st, l.first.ID, commentOpen, commentSet(), commentAttempt, commentSuccess(900))
+	l.raw(t, func(raw *sql.DB) {
+		if _, err := raw.Exec(declineDecision(l.first.ID)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	reads := map[string]func() error{
+		"intent": func() error { _, err := commentIntent(ctx, l.st, l.first.ID); return err },
+		"posted comment": func() error {
+			_, err := postedComment(ctx, l.st, 900)
+			return err
+		},
+		"posted comment for instance": func() error {
+			_, err := readLedger(ctx, l.st, func(tx *store.ReadTx) (*domain.PostedIssueComment, error) {
+				return tx.PostedIssueCommentForInstance(ctx, l.first.ID)
+			})
+			return err
+		},
+	}
+	for name, read := range reads {
+		err := read()
+		if !errors.Is(err, store.ErrRowInconsistent) || errors.Is(err, store.ErrNotFound) ||
+			errors.Is(err, domain.ErrIssueCommentNotApproved) {
+			t.Errorf("%s with its decision declined = %v, want only ErrRowInconsistent", name, err)
+		}
+	}
+}
+
+func TestOutstandingIssueCommentIntentFailsOnAnUnreadableResolvedIntent(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	l := seedCommentLedger(t, ctx)
+	mustLedger(t, ctx, l.st, l.first.ID, commentOpen, commentSet(), commentAttempt, commentDefinite,
+		commentRefuse(domain.FollowUpFilingRefusalDefiniteRejection))
+	l.raw(t, func(raw *sql.DB) {
+		if _, err := raw.Exec(declineDecision(l.first.ID)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	outstanding, err := readLedger(ctx, l.st, func(tx *store.ReadTx) (*domain.IssueCommentIntent, error) {
+		return tx.OutstandingIssueCommentIntent(ctx, 123, 41)
+	})
+	if !errors.Is(err, store.ErrRowInconsistent) {
+		t.Fatalf("outstanding beside an unreadable intent = %+v, %v; want ErrRowInconsistent", outstanding, err)
+	}
+	if err := tryLedger(ctx, l.st, l.second.ID, commentOpen); err == nil {
+		t.Fatal("opened an intent on an issue whose other intent does not read")
+	}
+}
+
+func TestIssueCommentPreDispatchColumnMustBeCanonical(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	l := seedCommentLedger(t, ctx)
+	mustLedger(t, ctx, l.st, l.first.ID, commentOpen, commentSet(500))
+	l.tamperComment(t, `UPDATE issue_comment_intents SET pre_dispatch_comment_ids = '[ 500]'`)
+	if _, err := commentIntent(ctx, l.st, l.first.ID); !errors.Is(err, store.ErrRowInconsistent) {
+		t.Fatalf("non-canonical pre-dispatch ids = %v, want ErrRowInconsistent", err)
+	}
+}
+
+func TestPostedIssueCommentKeyColumnsMustMatchItsBody(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cases := []struct {
+		name      string
+		statement func(commentLedgerFixture) string
+		read      func(context.Context, commentLedgerFixture) error
+	}{
+		{
+			"repository", func(commentLedgerFixture) string { return `UPDATE posted_issue_comments SET repository_id = 124` },
+			func(ctx context.Context, l commentLedgerFixture) error {
+				_, err := readLedger(ctx, l.st, func(tx *store.ReadTx) (*domain.PostedIssueComment, error) {
+					return tx.PostedIssueComment(ctx, 124, 900)
+				})
+				return err
+			},
+		},
+		{
+			"comment", func(commentLedgerFixture) string { return `UPDATE posted_issue_comments SET comment_id = 901` },
+			func(ctx context.Context, l commentLedgerFixture) error {
+				_, err := postedComment(ctx, l.st, 901)
+				return err
+			},
+		},
+		{
+			"instance", func(l commentLedgerFixture) string {
+				return `UPDATE posted_issue_comments SET instance_id = '` + string(l.second.ID) + `'`
+			},
+			func(ctx context.Context, l commentLedgerFixture) error {
+				_, err := postedComment(ctx, l.st, 900)
+				return err
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			l := seedCommentLedger(t, ctx)
+			mustLedger(t, ctx, l.st, l.first.ID, commentOpen, commentSet(), commentAttempt, commentSuccess(900))
+			mustLedger(t, ctx, l.st, l.second.ID, commentOpen)
+			l.tamperComment(t, tc.statement(l))
+			if err := tc.read(ctx, l); !errors.Is(err, store.ErrRowInconsistent) {
+				t.Fatalf("posted row whose %s column disagrees with its body = %v, want ErrRowInconsistent", tc.name, err)
+			}
+		})
+	}
+}
+
+func TestIssueCommentPostedRowBesideAnUnresolvedIntentIsInconsistent(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	l := seedCommentLedger(t, ctx)
+	mustLedger(t, ctx, l.st, l.first.ID, commentOpen, commentSet(), commentAttempt, commentSuccess(900))
+	mustLedger(t, ctx, l.st, l.second.ID, commentOpen, commentSet(), commentAttempt, commentUnproven)
+	second := string(l.second.ID)
+	l.tamperComment(t, `INSERT INTO posted_issue_comments (repository_id, comment_id, issue_number, instance_id, body)
+		SELECT repository_id, 901, issue_number, '`+second+`',
+			json_set(body, '$.comment_id', 901, '$.instance_id', '`+second+`')
+		FROM posted_issue_comments`)
+	if _, err := commentIntent(ctx, l.st, l.second.ID); !errors.Is(err, store.ErrRowInconsistent) {
+		t.Fatalf("unresolved intent with a posted row = %v, want ErrRowInconsistent", err)
+	}
+}
+
+func TestRunPostsMayHaveCreatedFailsOnAnUnreadableIntent(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	l := seedCommentLedger(t, ctx)
+	mustLedger(t, ctx, l.st, l.first.ID, commentOpen, commentSet(), commentAttempt)
+	l.raw(t, func(raw *sql.DB) {
+		if _, err := raw.Exec(declineDecision(l.first.ID)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	n, err := readLedger(ctx, l.st, func(tx *store.ReadTx) (int, error) {
+		return tx.RunPostsMayHaveCreated(ctx, l.fx.handle, "nobody")
+	})
+	if err == nil {
+		t.Fatalf("count over an unreadable intent = %d, want an error", n)
+	}
+}
+
+func TestIssueCommentHumanApprovalMustBindItsCommandAndDigest(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cases := []struct {
+		name   string
+		tamper func(*testing.T, *commentLedgerFixture)
+	}{
+		{"another digest", func(t *testing.T, l *commentLedgerFixture) {
+			l.tamperComment(t, `UPDATE effect_proposal_decisions SET selected_digest = 'sha256:`+
+				strings.Repeat("c", 64)+`' WHERE instance_id = '`+string(l.first.ID)+`'`)
+		}},
+		{"another instance's command", func(t *testing.T, l *commentLedgerFixture) {
+			var command string
+			l.raw(t, func(raw *sql.DB) {
+				if err := raw.QueryRow(`SELECT command_id FROM effect_proposal_decisions WHERE instance_id = ?`,
+					string(l.second.ID)).Scan(&command); err != nil {
+					t.Fatal(err)
+				}
+			})
+			l.tamperComment(t,
+				`DELETE FROM effect_proposal_decisions WHERE instance_id = '`+string(l.second.ID)+`'`,
+				`UPDATE effect_proposal_decisions SET command_id = '`+command+`' WHERE instance_id = '`+string(l.first.ID)+`'`)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			l := seedCommentLedger(t, ctx)
+			tc.tamper(t, &l)
+			if _, err := approvedComment(ctx, l.st, l.first.ID); !errors.Is(err, store.ErrRowInconsistent) {
+				t.Fatalf("approval re-tie with %s = %v, want ErrRowInconsistent", tc.name, err)
+			}
+		})
+	}
+}
+
+func TestIssueCommentAttemptsReadBackInOrdinalOrderWithTheirResponseClass(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	l := seedCommentLedger(t, ctx)
+	mustLedger(t, ctx, l.st, l.first.ID, commentOpen, commentSet(), commentAttempt, commentTransient,
+		commentAttempt, commentDefinite, commentRefuse(domain.FollowUpFilingRefusalDefiniteRejection))
+	mustLedger(t, ctx, l.st, l.second.ID, commentOpen, commentSet(), commentAttempt, commentUnproven)
+	want := map[domain.ProposalInstanceID][]domain.FollowUpFilingResponseClass{
+		l.first.ID:  {domain.FollowUpFilingResponseTransientRejection, domain.FollowUpFilingResponseDefiniteRejection},
+		l.second.ID: {domain.FollowUpFilingResponseUnproven},
+	}
+	for id, classes := range want {
+		intent, err := commentIntent(ctx, l.st, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(intent.Attempts) != len(classes) {
+			t.Fatalf("intent %s attempts = %+v, want %d", id, intent.Attempts, len(classes))
+		}
+		for index, attempt := range intent.Attempts {
+			if attempt.Ordinal != index+1 || attempt.Response == nil || attempt.Response.Class != classes[index] {
+				t.Errorf("intent %s attempt %d = %+v, want ordinal %d answered %s",
+					id, index, attempt, index+1, classes[index])
+			}
+		}
+	}
+	refused, err := commentIntent(ctx, l.st, l.first.ID)
+	if err != nil || refused.Terminal == nil || refused.Terminal.Outcome != domain.FollowUpFilingRefused ||
+		refused.Terminal.Reason == nil || *refused.Terminal.Reason != domain.FollowUpFilingRefusalDefiniteRejection {
+		t.Fatalf("refused intent terminal = %+v, %v; want refused for its definite rejection", refused.Terminal, err)
+	}
+}
+
+func TestApprovedIssueCommentByAPersonCarriesItsBodyAndSubject(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	l := seedCommentLedger(t, ctx)
+	approved, err := approvedComment(ctx, l.st, l.first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if approved.ByPolicy || approved.RepositoryID != 123 || approved.IssueNumber != 41 ||
+		!reflect.DeepEqual(approved.Body, l.proposal.CommentProposal.Body) ||
+		approved.Handle != l.proposal.CommentProposal.SubjectHandle {
+		t.Fatalf("approved comment = %+v, want the person-approved proposal's target, body, and subject", approved)
+	}
+}
+
+func TestIssueCommentRefusalNeedsAReasonTheLastAttemptSupports(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	l := seedCommentLedger(t, ctx)
+	mustLedger(t, ctx, l.st, l.first.ID, commentOpen, commentSet(), commentAttempt, commentUnproven)
+	if err := tryLedger(ctx, l.st, l.first.ID, commentRefuse(domain.FollowUpFilingRefusalDefiniteRejection)); !errors.Is(err, domain.ErrIssueCommentOutcomeRefused) {
+		t.Fatalf("definite refusal after an unproven attempt = %v, want ErrIssueCommentOutcomeRefused", err)
+	}
+	if intent, err := commentIntent(ctx, l.st, l.first.ID); err != nil || intent.Terminal != nil {
+		t.Fatalf("intent after a refused refusal = %+v, %v; want it still outstanding", intent.Terminal, err)
 	}
 }

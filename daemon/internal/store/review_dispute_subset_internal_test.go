@@ -464,3 +464,89 @@ func TestReviewDisputeSettledRowKeepsItsRoute(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewDisputeDecisionIgnoresDiscussAndLaterVersions(t *testing.T) {
+	t.Parallel()
+	f, item, _ := subsetDisputeFixture(t, true)
+	item.RequestedDecision = append(item.RequestedDecision, domain.ActionDiscuss)
+	putSubsetDispute(t, f, &item)
+	discuss, err := domain.NewCommand(domain.CommandInput{
+		CommandID: "subset-discuss", DeviceID: "device-test", ItemID: item.ID, ItemVersion: item.ItemVersion,
+		PRHeadSHA: item.PRHeadSHA, ArtifactDigests: item.ArtifactDigests,
+		Action: domain.ActionDiscuss, Message: "Why decline this?",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.Write(t.Context(), func(tx *WriteTx) error { return tx.PutCommand(t.Context(), discuss) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.Read(t.Context(), func(tx *ReadTx) error {
+		_, terminal, err := tx.ReviewDisputeDecision(t.Context(), item.ID)
+		if err == nil && terminal != nil {
+			t.Fatalf("discuss concluded the dispute: %+v", terminal)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	decision := decideSubsetDispute(t, f, item, `[{"finding_id":"`+string(f.internal.ID)+`","route":"defer"}]`)
+	if err := f.st.Write(t.Context(), func(tx *WriteTx) error {
+		decided, err := tx.GetAttentionItem(t.Context(), item.ID)
+		if err != nil {
+			return err
+		}
+		decided.ItemVersion++
+		return tx.PutAttentionItem(t.Context(), decided)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.Read(t.Context(), func(tx *ReadTx) error {
+		_, terminal, err := tx.ReviewDisputeDecision(t.Context(), item.ID)
+		if err == nil && (terminal == nil || terminal.CommandID != decision.CommandID) {
+			t.Fatalf("terminal after a later version advance = %+v", terminal)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReviewDisputeAdjudicationBlockIsRederived(t *testing.T) {
+	t.Parallel()
+	defer_ := domain.RouteDefer
+	for name, tc := range map[string]struct {
+		forge    func(*domain.DisputedFindingAdjudication)
+		accepted bool
+	}{
+		"derived":          {func(*domain.DisputedFindingAdjudication) {}, true},
+		"forged rationale": {func(b *domain.DisputedFindingAdjudication) { b.Rationale = "forged operator-facing rationale" }, false},
+		"forged lean":      {func(b *domain.DisputedFindingAdjudication) { b.Lean = &defer_ }, false},
+		"forged threshold": {func(b *domain.DisputedFindingAdjudication) { b.BelowThreshold = !b.BelowThreshold }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, item, prior := settledDisputeFixture(t, true)
+			var derived *domain.DisputedFindingAdjudication
+			if err := f.st.Read(t.Context(), func(tx *ReadTx) error {
+				policy, err := tx.GetResolvedPolicy(t.Context(), item.ReviewDispute.RunID)
+				if err != nil {
+					return err
+				}
+				derived, err = domain.DisputedFindingAdjudicationIn(&prior, item.ReviewDispute.Findings[0].FindingID,
+					domain.ResolvedDispatchThreshold(policy, domain.FindingConfidenceThresholdKey))
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if derived == nil {
+				t.Fatal("fixture's settled row has no derived adjudication block")
+			}
+			tc.forge(derived)
+			item.ReviewDispute.Findings[0].Adjudication = derived
+			err := f.st.Write(t.Context(), func(tx *WriteTx) error { return putTestAttentionItem(t.Context(), tx, &item) })
+			if tc.accepted != (err == nil) || (err != nil && !errors.Is(err, domain.ErrParentKeyMismatch)) {
+				t.Fatalf("write: %v, want accepted %t", err, tc.accepted)
+			}
+		})
+	}
+}

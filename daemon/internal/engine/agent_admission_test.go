@@ -1035,3 +1035,36 @@ func (f *agentAdmissionFixture) lineAgent(line domain.TaskLine) string {
 	}
 	return found
 }
+
+func TestResolveNamesKeepsTheEnrollmentAcrossARouteTermsEdit(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newAgentAdmissionFixture(t)
+	edited, err := agentbaseline.Tree(agentbaseline.TreeInput{
+		ClaudeEnrollment: f.enrollment, Writers: agentTestWriters(), TermsBasisDate: "2026-09-01",
+		Prompts: agentTestPrompts,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := agentTestWriterAgent
+	names := f.lineSelection(t, name).Names()
+	var before, after RoleAgent
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		if before, err = resolveNames(ctx, tx, f.selection.Tree, names, &name); err != nil {
+			return err
+		}
+		after, err = resolveNames(ctx, tx, edited, names, &name)
+		return err
+	}); err != nil {
+		t.Fatalf("resolve across a terms edit: %v", err)
+	}
+	if before.Route.Digest == after.Route.Digest || after.Route.TermsBasisDate != "2026-09-01" {
+		t.Fatalf("route digests %s and %s, terms %q, want the edited route", before.Route.Digest,
+			after.Route.Digest, after.Route.TermsBasisDate)
+	}
+	if !reflect.DeepEqual(after.Enrollment, f.enrollment) || !reflect.DeepEqual(before.Enrollment, after.Enrollment) {
+		t.Fatalf("enrollment after the edit = %+v, want %+v unchanged", after.Enrollment, f.enrollment)
+	}
+}

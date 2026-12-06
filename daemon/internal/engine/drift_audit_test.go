@@ -41,6 +41,7 @@ type driftAuditFixtureOptions struct {
 	noRoundOneInput bool
 	// earlierOverHardened stores an over_hardened audit for round 1.
 	earlierOverHardened bool
+	secondRemedy        bool
 }
 
 // driftAuditFixture is a run at review round 2 over a git-backed candidate.
@@ -126,6 +127,18 @@ func newDriftAuditFixture(t *testing.T, options driftAuditFixtureOptions) *drift
 		finding.Location, finding.Message, finding.RawText = base.finding.Location,
 			base.finding.Message, base.finding.RawText
 	}
+	findings := []domain.Finding{finding}
+	if options.secondRemedy {
+		second := finding
+		second.ID = "finding-c"
+		second.Location = &domain.FindingLocation{Path: "daemon/c.go", StartLine: 1, EndLine: 1}
+		second.Message, second.RawText = "third review finding", "third review finding"
+		findings = append(findings, second)
+	}
+	findingIDs := make([]domain.FindingID, 0, len(findings))
+	for _, reported := range findings {
+		findingIDs = append(findingIDs, reported.ID)
+	}
 	current, err := domain.NewReviewRecord(domain.ReviewRecord{
 		InvocationID: ProductionReviewInvocationID(task.RunID, 2), RunID: task.RunID, Round: 2,
 		Admission:           execfake.RecordAdmission(domain.RoleReviewer, task.RunID, ProductionReviewInvocationID(task.RunID, 2)),
@@ -134,7 +147,7 @@ func newDriftAuditFixture(t *testing.T, options driftAuditFixtureOptions) *drift
 		BaseSHA:             baseSHA, HeadSHA: headSHA,
 		CompletedAt:        base.record.CompletedAt.Add(2 * time.Minute),
 		CompletionEvidence: adjudicationDigest("8"),
-		Outcome:            domain.ReviewFindings, FindingIDs: []domain.FindingID{finding.ID},
+		Outcome:            domain.ReviewFindings, FindingIDs: findingIDs,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +168,7 @@ func newDriftAuditFixture(t *testing.T, options driftAuditFixtureOptions) *drift
 	adjudication, err := domain.NewFindingAdjudication(
 		task.RunID, 2, base.binding.run.SpecDigest, current.InstructionDigest,
 		base.binding.resolvedPolicy.Digest,
-		[]domain.FindingAdjudicationEntry{adjudicationRouteEntry(t, finding.ID, route)},
+		batchEntries(t, findings, route),
 		"", current.CompletedAt.Add(time.Second))
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +198,7 @@ func newDriftAuditFixture(t *testing.T, options driftAuditFixtureOptions) *drift
 				return err
 			}
 		}
-		if err := tx.PutReviewRecord(base.ctx, current, []domain.Finding{finding}); err != nil {
+		if err := tx.PutReviewRecord(base.ctx, current, findings); err != nil {
 			return err
 		}
 		if err := tx.PutFindingAdjudication(base.ctx, adjudication); err != nil {
@@ -892,4 +905,15 @@ func TestDriftAuditRouteSurvivesAnInterruptedWrite(t *testing.T) {
 			requireSimplificationRound(t, f, state, domain.DispositionSupersessionAutoRoute)
 		})
 	}
+}
+
+func batchEntries(
+	t *testing.T, findings []domain.Finding, route domain.AdjudicationRoute,
+) []domain.FindingAdjudicationEntry {
+	t.Helper()
+	entries := []domain.FindingAdjudicationEntry{adjudicationRouteEntry(t, findings[0].ID, route)}
+	for _, extra := range findings[1:] {
+		entries = append(entries, adjudicationRouteEntry(t, extra.ID, domain.RouteRemediate))
+	}
+	return entries
 }

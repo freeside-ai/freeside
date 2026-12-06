@@ -326,3 +326,28 @@ func TestReviewDisputeBindingMatchesToleratesOnlyLegacyRows(t *testing.T) {
 		t.Fatal("nil bindings mismatched")
 	}
 }
+
+func TestDisputedFindingAdjudicationInIsNilWithoutAnArtifactOrEntry(t *testing.T) {
+	t.Parallel()
+	decline, err := domain.NewModelAdjudicationEntry("f", domain.GoalContradictory, nil,
+		domain.RouteDecline, domain.ConfidenceHigh, "contradicts the spec", nil, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact := &domain.FindingAdjudication{Entries: []domain.FindingAdjudicationEntry{decline}}
+	for name, tc := range map[string]struct {
+		artifact *domain.FindingAdjudication
+		id       domain.FindingID
+	}{
+		"no artifact": {nil, "f"},
+		"no entry":    {artifact, "external-unjudged"},
+	} {
+		if got, err := domain.DisputedFindingAdjudicationIn(tc.artifact, tc.id, domain.DispatchThresholdHigh); got != nil || err != nil {
+			t.Errorf("%s: block = %+v, %v; want nil", name, got, err)
+		}
+	}
+	got, err := domain.DisputedFindingAdjudicationIn(artifact, "f", domain.DispatchThresholdHigh)
+	if err != nil || got == nil || got.Lean == nil || *got.Lean != domain.RouteDecline {
+		t.Fatalf("judged finding block = %+v, %v", got, err)
+	}
+}

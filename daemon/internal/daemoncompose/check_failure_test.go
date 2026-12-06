@@ -239,3 +239,39 @@ func TestActiveResourceCheckFailureStartsNothing(t *testing.T) {
 		}
 	})
 }
+
+func TestActiveResourceCheckFailureRecordRollsBackWithAFailedSeal(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := schedTestStore(t)
+	item := reentryReadyItem(t, st, "run-check-failure-rollback")
+	armActiveTestSchedules(t, st, item)
+	check := codeFailure(1)
+	reconciler, _, reads := checkFailureReconciler(t, st, &check, map[int64]string{100: "--- FAIL: TestThing\n"}, nil)
+	taskKey := domain.PublicationSuccessor{RunID: *item.Subject.RunID, PredecessorItemID: item.ID}.TaskKey()
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		_, _, err := tx.EnqueueOutbox(ctx, taskKey, "conflicting-task", []byte(`{}`))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := reconciler.Reconcile(ctx)
+	if err == nil && len(result.Failures) == 0 {
+		t.Fatalf("Reconcile = %+v, want the seal's failure reported", result)
+	}
+	if len(*reads) != 1 {
+		t.Fatalf("log reads = %v, want the cycle attempted", *reads)
+	}
+	if got := readActiveItem(t, st, item.ID); got.Status != domain.StatusOpen {
+		t.Fatalf("ready item = status %s, want open", got.Status)
+	}
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		records, err := tx.ListDispatchedOutbox(ctx, domain.RequiredCheckFailureKind)
+		if err == nil && len(records) != 0 {
+			t.Errorf("failure records = %d after a failed seal, want none", len(records))
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

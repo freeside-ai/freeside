@@ -288,3 +288,37 @@ func TestProposalTaskNamesTheSubjectRunsTask(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAllocateProposalInstanceRefusesAClosedRunWorkflow(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := openStore(t, store.Options{})
+	policy, proposal, _ := proposalFixture(t)
+	at := time.Date(2026, 8, 11, 12, 0, 0, 0, time.UTC)
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		if err := putProposalPolicy(t, ctx, tx, policy); err != nil {
+			return err
+		}
+		run, err := tx.GetRun(ctx, policy.RunID)
+		if err != nil {
+			return err
+		}
+		if err := tx.RecordTaskStart(ctx, policy.RunID, at); err != nil {
+			return err
+		}
+		if _, err := tx.AbandonTask(ctx, run.TaskID, at); err != nil {
+			return err
+		}
+		_, _, err = tx.CloseTaskWorkflow(ctx, run.TaskID, 1, at)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	key := domain.ProposalAdmissionKey{Source: domain.ProposalSourceClientCommand, SubmissionCommandID: "command-1"}
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		_, _, err := tx.AllocateProposalInstance(ctx, key, "batch-1", proposal, at)
+		return err
+	}); !errors.Is(err, store.ErrTaskWorkflowClosed) {
+		t.Fatalf("allocation under a closed run workflow = %v", err)
+	}
+}

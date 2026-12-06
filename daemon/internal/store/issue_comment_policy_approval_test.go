@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -77,6 +78,10 @@ func TestPolicyIssueCommentApprovalAuthorizesPosting(t *testing.T) {
 	}
 	if !approved.ByPolicy || approved.RepositoryID != 123 || approved.IssueNumber != 41 || approved.RunID != f.fx.runID {
 		t.Fatalf("approved comment = %+v", approved)
+	}
+	if !reflect.DeepEqual(approved.Body, f.proposal.CommentProposal.Body) ||
+		approved.Handle != f.proposal.CommentProposal.SubjectHandle {
+		t.Fatalf("approved comment body and subject = %+v, %q; want the proposal's", approved.Body, approved.Handle)
 	}
 	mustLedger(t, ctx, f.st, f.instance.ID, commentOpen, commentSet(), commentAttempt, commentSuccess(9001))
 	if err := f.st.Write(ctx, func(tx *store.WriteTx) error {
@@ -241,4 +246,123 @@ func TestPolicyIssueCommentApprovalFailsClosed(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPolicyIssueCommentApprovalRefusedOnceTheFindingIsFixed(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := seedPolicyComment(t, ctx, nil)
+	finding := f.fx.findings[3]
+	secondReview := adjudicationReviewRecord(
+		t, f.fx.runID, 2, []domain.FindingID{finding.ID}, filingAt.Add(3*time.Hour))
+	remediation := dispositionReviewRecord(t, f.fx.runID, 3, nil, filingAt.Add(4*time.Hour))
+	if err := f.st.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.PutReviewRecord(ctx, secondReview, []domain.Finding{finding}); err != nil {
+			return err
+		}
+		if err := tx.PutReviewRecord(ctx, remediation, nil); err != nil {
+			return err
+		}
+		return tx.PutFindingDisposition(ctx, domain.ReviewDispositionRecord{
+			FindingID: finding.ID, RunID: f.fx.runID, Round: 2,
+			Disposition: domain.ReviewDispositionFixed, Reason: "fixed in the remediation head",
+			RemediationInvocationID: remediation.InvocationID, CreatedAt: filingAt.Add(5 * time.Hour),
+		})
+	}); err != nil {
+		t.Fatalf("record the later fix: %v", err)
+	}
+	if err := recordPolicyComment(ctx, f.st, f.instance.ID); !errors.Is(err, domain.ErrFollowUpFilingSourceStale) {
+		t.Fatalf("policy approval after the finding was fixed = %v, want ErrFollowUpFilingSourceStale", err)
+	}
+}
+
+func TestListPolicyApprovedIssueCommentsOldestFirstAndKeepsABadRow(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := seedPolicyComment(t, ctx, nil)
+	allocateAt := func(event string, at time.Time) domain.ProposalInstance {
+		t.Helper()
+		var instance domain.ProposalInstance
+		if err := f.st.Write(ctx, func(tx *store.WriteTx) error {
+			var err error
+			instance, _, err = tx.AllocateProposalInstance(ctx,
+				domain.ProposalAdmissionKey{Source: domain.ProposalSourceUpstreamEvent, UpstreamEventID: event},
+				"batch-filing", f.proposal, at)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return instance
+	}
+	late := allocateAt("event-late", filingAt.Add(2*time.Hour))
+	early := allocateAt("event-early", filingAt.Add(30*time.Minute))
+	want := []domain.ProposalInstanceID{early.ID, f.instance.ID, late.ID}
+	for _, id := range want {
+		if err := recordPolicyComment(ctx, f.st, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := func() []store.PolicyApprovedIssueComment {
+		t.Helper()
+		listed, err := readLedger(ctx, f.st, func(tx *store.ReadTx) ([]store.PolicyApprovedIssueComment, error) {
+			return tx.ListPolicyApprovedIssueComments(ctx)
+		})
+		if err != nil {
+			t.Fatalf("list: %v", err)
+		}
+		if len(listed) != len(want) {
+			t.Fatalf("listed %d comments, want %d", len(listed), len(want))
+		}
+		for index, comment := range listed {
+			if comment.InstanceID != want[index] {
+				t.Fatalf("listed[%d] = %q, want %q", index, comment.InstanceID, want[index])
+			}
+		}
+		return listed
+	}
+	for _, comment := range list() {
+		if comment.Err != nil || comment.ProjectID != f.fx.projectID || comment.CreatedAt.IsZero() {
+			t.Fatalf("listed comment = %+v", comment)
+		}
+	}
+	f.raw(t, func(raw *sql.DB) {
+		if _, err := raw.Exec(`UPDATE effect_proposal_instances SET created_at = 'garbage' WHERE instance_id = ?`,
+			string(late.ID)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := raw.Exec(`UPDATE effect_proposal_instances SET subject_handle = 'handle-unknown' WHERE instance_id = ?`,
+			string(early.ID)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	listed := list()
+	if bad := listed[2]; !errors.Is(bad.Err, store.ErrRowInconsistent) || bad.ProjectID != "" || !bad.CreatedAt.IsZero() {
+		t.Fatalf("bad created_at row = %+v, want an ErrRowInconsistent Err and no project or time", bad)
+	}
+	if bad := listed[0]; bad.Err == nil || bad.ProjectID != "" || !bad.CreatedAt.IsZero() {
+		t.Fatalf("unreadable subject row = %+v, want an Err and no project or time", bad)
+	}
+	if good := listed[1]; good.Err != nil || good.ProjectID != f.fx.projectID {
+		t.Fatalf("a bad row hid a good one: %+v", good)
+	}
+}
+
+func TestPolicyIssueCommentApprovalBindsOnlyACommentInstance(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := seedPolicyComment(t, ctx, nil)
+	filing, err := allocateFiling(ctx, f.st, f.fx.proposal(t, f.fx.input(f.fx.deferredSource())), "event-policy-filing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := recordPolicyComment(ctx, f.st, filing.ID); !errors.Is(err, domain.ErrEffectProposalInconsistent) {
+		t.Fatalf("comment policy approval of a filing = %v, want ErrEffectProposalInconsistent", err)
+	}
+	f.raw(t, func(raw *sql.DB) {
+		var n int
+		if err := raw.QueryRow(`SELECT COUNT(*) FROM issue_comment_policy_approvals WHERE instance_id = ?`,
+			string(filing.ID)).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("comment policy approvals of the filing = %d, %v; want none", n, err)
+		}
+	})
 }

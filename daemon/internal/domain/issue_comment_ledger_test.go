@@ -288,3 +288,82 @@ func TestPostedIssueCommentBackedBy(t *testing.T) {
 		}
 	}
 }
+
+func TestIssueCommentPreDispatchSetHasOneEncoding(t *testing.T) {
+	t.Parallel()
+	if set := commentIntentAfter(t, commentPreDispatch()).PreDispatch.CommentIDs; set == nil || len(set) != 0 {
+		t.Fatalf("empty pre-dispatch set = %#v, want an empty non-nil list", set)
+	}
+	if set := commentIntentAfter(t, commentPreDispatch(7, 5, 7)).PreDispatch.CommentIDs; len(set) != 2 || set[0] != 5 || set[1] != 7 {
+		t.Fatalf("pre-dispatch set = %v, want [5 7]", set)
+	}
+	for name, ids := range map[string][]int64{"nil": nil, "repeated": {7, 7}} {
+		intent := commentIntentAfter(t, commentPreDispatch(7))
+		intent.PreDispatch.CommentIDs = ids
+		if err := intent.Validate(); !errors.Is(err, domain.ErrIssueCommentLedgerInconsistent) {
+			t.Errorf("%s comment ids: Validate = %v, want ErrIssueCommentLedgerInconsistent", name, err)
+		}
+	}
+}
+
+func TestIssueCommentSuccessResponseCarriesItsComment(t *testing.T) {
+	t.Parallel()
+	intent := commentIntentAfter(t, commentPreDispatch(), commentAttempt, commentLedgerSuccess(40))
+	intent.Attempts[0].Response.CommentID = nil
+	if err := intent.Validate(); !errors.Is(err, domain.ErrIssueCommentLedgerInconsistent) {
+		t.Fatalf("success without a comment id: Validate = %v, want ErrIssueCommentLedgerInconsistent", err)
+	}
+}
+
+func TestIssueCommentRecordResponseLeavesSuccessToLedgerSuccess(t *testing.T) {
+	t.Parallel()
+	dispatched := commentIntentAfter(t, commentPreDispatch(), commentAttempt)
+	if _, err := commentResponse(domain.FollowUpFilingResponseSuccess)(dispatched); !errors.Is(err, domain.ErrIssueCommentLedgerInconsistent) {
+		t.Fatalf("RecordResponse(success) = %v, want ErrIssueCommentLedgerInconsistent", err)
+	}
+}
+
+func TestIssueCommentRefusalReasonMatchesTheLastAttempt(t *testing.T) {
+	t.Parallel()
+	set := commentPreDispatch()
+	transient := commentResponse(domain.FollowUpFilingResponseTransientRejection)
+	definite := commentResponse(domain.FollowUpFilingResponseDefiniteRejection)
+	cases := []struct {
+		name   string
+		steps  []commentStep
+		reason domain.FollowUpFilingRefusalReason
+		want   error
+	}{
+		{"definite after a definite rejection", []commentStep{set, commentAttempt, definite}, domain.FollowUpFilingRefusalDefiniteRejection, nil},
+		{"definite after a transient rejection", []commentStep{set, commentAttempt, transient}, domain.FollowUpFilingRefusalDefiniteRejection, domain.ErrIssueCommentOutcomeRefused},
+		{"definite with no attempt", []commentStep{set}, domain.FollowUpFilingRefusalDefiniteRejection, domain.ErrIssueCommentOutcomeRefused},
+		{"retry bound after a transient rejection", []commentStep{set, commentAttempt, transient}, domain.FollowUpFilingRefusalRetryBoundSpent, nil},
+		{"retry bound after a definite rejection", []commentStep{set, commentAttempt, definite}, domain.FollowUpFilingRefusalRetryBoundSpent, domain.ErrIssueCommentOutcomeRefused},
+		{"retry bound with no attempt", []commentStep{set}, domain.FollowUpFilingRefusalRetryBoundSpent, domain.ErrIssueCommentOutcomeRefused},
+		{"precondition with no attempt", []commentStep{set}, domain.FollowUpFilingRefusalPreconditionFailed, nil},
+		{"precondition after a transient rejection", []commentStep{set, commentAttempt, transient}, domain.FollowUpFilingRefusalPreconditionFailed, nil},
+		{"precondition while unproven", []commentStep{set, commentAttempt}, domain.FollowUpFilingRefusalPreconditionFailed, domain.ErrIssueCommentOutcomeRefused},
+	}
+	for _, tc := range cases {
+		if _, err := commentRefuse(tc.reason)(commentIntentAfter(t, tc.steps...)); !errors.Is(err, tc.want) {
+			t.Errorf("%s: Refuse = %v, want %v", tc.name, err, tc.want)
+		}
+	}
+}
+
+func TestPostedIssueCommentBackedByOnlyItsOwnIntent(t *testing.T) {
+	t.Parallel()
+	intent := commentIntentAfter(t, commentPreDispatch(), commentAttempt, commentLedgerSuccess(40))
+	for name, mutate := range map[string]func(*domain.PostedIssueComment){
+		"another instance":   func(p *domain.PostedIssueComment) { p.InstanceID = "instance-2" },
+		"another repository": func(p *domain.PostedIssueComment) { p.RepositoryID = 124 },
+	} {
+		row := domain.PostedIssueComment{
+			InstanceID: "instance-1", RepositoryID: 123, IssueNumber: 17, CommentID: 40, LedgeredAt: filingLedgerAt,
+		}
+		mutate(&row)
+		if err := row.BackedBy(intent); !errors.Is(err, domain.ErrIssueCommentLedgerInconsistent) {
+			t.Errorf("%s: BackedBy = %v, want ErrIssueCommentLedgerInconsistent", name, err)
+		}
+	}
+}

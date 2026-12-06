@@ -206,3 +206,28 @@ func TestFindingRoutesKeepTheReasonlessMessage(t *testing.T) {
 		t.Fatalf("concluded routes = %#v, %v", routes, err)
 	}
 }
+
+func TestReviewDisputeDecisionRefusesAFindingAnsweredTwice(t *testing.T) {
+	t.Parallel()
+	item := domain.AttentionItem{
+		ID: "twice", Type: domain.AttentionReviewDispute, Status: domain.StatusOpen,
+		ItemVersion: 1, RequestedDecision: []domain.Action{domain.ActionAdjudicateFindings},
+		ReviewDispute: &domain.ReviewDisputeBinding{
+			FindingIDs: []domain.FindingID{"first"},
+			Findings: []domain.DisputedFinding{
+				{FindingID: "first", OfferedRoutes: []domain.AdjudicationRoute{domain.RouteDecline, domain.RouteRemediate}},
+			},
+		},
+	}
+	command, err := domain.NewCommand(domain.CommandInput{
+		CommandID: "answer", DeviceID: "device", ItemID: item.ID,
+		ItemVersion: item.ItemVersion, Action: domain.ActionAdjudicateFindings,
+		Message: `[{"finding_id":"first","route":"decline"},{"finding_id":"first","route":"remediate"}]`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateReviewDisputeDecision(command, item); !errors.Is(err, ErrInvalidFindingAdjudicationDecisionPayload) {
+		t.Fatalf("answered twice: %v, want %v", err, ErrInvalidFindingAdjudicationDecisionPayload)
+	}
+}

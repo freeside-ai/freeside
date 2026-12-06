@@ -2022,3 +2022,202 @@ func TestOnboardNamesTheExpiredIntent(t *testing.T) {
 		})
 	}
 }
+
+func (f *carryFixture) recordedProfiles(t *testing.T) int {
+	t.Helper()
+	raw, err := sql.Open("sqlite", f.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	var count int
+	if err := raw.QueryRowContext(t.Context(),
+		`SELECT count(*) FROM trust_profiles WHERE repo = ?`, f.req.Repository,
+	).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
+
+func TestOnboardNoImageBindingFailureLeavesNoInactiveProfile(t *testing.T) {
+	f := newNoImageFixture(t)
+	review, err := f.onboard.Run(t.Context(), f.req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.req.ApprovalDigest = review.ApprovalDigest
+	f.onboard.Bindings = func(context.Context, *store.WriteTx, domain.ProjectID, domain.RecipeBinding) error {
+		return errors.New("binding refused")
+	}
+	if _, err := f.onboard.Run(t.Context(), f.req); err == nil {
+		t.Fatal("an approval whose recipe binding failed completed")
+	}
+	if got := f.recordedProfiles(t); got != 0 {
+		t.Fatalf("a failed recipe binding left %d recorded profile(s)", got)
+	}
+	f.requireNothingWritten(t, "a failed recipe binding")
+}
+
+type accountRespelledAfterBuild struct {
+	builder *imageBuilderStub
+}
+
+func (a accountRespelledAfterBuild) InstallationAuthority(
+	context.Context, int64,
+) (publish.InstallationAuthority, error) {
+	account := "example"
+	if a.builder.calls > 0 {
+		account = "EXAMPLE"
+	}
+	return publish.InstallationAuthority{
+		TrustedInstallations: []publish.TrustedInstallation{{
+			RegistrationID: 11, InstallationID: 22,
+			Account: account, AccountID: 33, RepositoryIDs: []int64{44},
+		}},
+	}, nil
+}
+
+func TestOnboardActivationAcceptsTheSameAccountInAnotherCase(t *testing.T) {
+	f := newReviewFixture(t)
+	f.onboard.Authority = accountRespelledAfterBuild{builder: f.builder}
+	review, err := f.onboard.Run(t.Context(), f.req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.req.ApprovalDigest = review.ApprovalDigest
+	result, err := f.onboard.Run(t.Context(), f.req)
+	if err != nil || result.Status != "complete" || f.builder.calls != 1 {
+		t.Fatalf("approval = %+v, %v; builder calls %d", result, err, f.builder.calls)
+	}
+	if got := f.activations(t); got != 1 {
+		t.Fatalf("activations = %d, want 1", got)
+	}
+}
+
+func TestOnboardReviewOfAnUnreadableActiveProfileShowsAChange(t *testing.T) {
+	f := newCarryFixture(t)
+	raw, err := sql.Open("sqlite", f.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	res, err := raw.ExecContext(t.Context(),
+		`UPDATE trust_profiles SET body = replace(body, '"allow_oidc":false', '"allow_oidc":true') WHERE repo = ?`,
+		f.req.Repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		t.Fatalf("tamper rows = %d, %v; want the active profile edited", n, err)
+	}
+	review, err := f.onboard.Run(t.Context(), f.req)
+	if err != nil {
+		t.Fatalf("review over an unreadable active profile: %v", err)
+	}
+	if !slices.ContainsFunc(review.Changes, func(c operations.OnboardChange) bool {
+		return strings.Contains(c.Reason, "unreadable")
+	}) {
+		t.Fatalf("changes = %+v, want one naming the unreadable active profile", review.Changes)
+	}
+}
+
+func TestOnboardReviewChangesLeaveOutTheProfileDigest(t *testing.T) {
+	f := newCarryFixture(t)
+	f.req.Policy.ReviewConfig = "sha256:review-revised"
+	review, err := f.onboard.Run(t.Context(), f.req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields []string
+	for _, change := range review.Changes {
+		fields = append(fields, change.Field)
+	}
+	if slices.Contains(fields, "profile_digest") || !slices.Contains(fields, "review") {
+		t.Fatalf("changed fields = %v, want review and no profile_digest", fields)
+	}
+}
+
+func TestOnboardRefusesARequestNamingBothAnImageAndNoImage(t *testing.T) {
+	f := newNoImageFixture(t)
+	f.req.Image = newReviewFixture(t).req.Image
+	if _, err := f.onboard.Run(t.Context(), f.req); err == nil {
+		t.Fatal("a request naming both a project image and no image was reviewed")
+	}
+	f.requireNothingWritten(t, "a request naming both a project image and no image")
+}
+
+func TestOnboardCountsAProfileThatNoLongerReconstructsAsProfiled(t *testing.T) {
+	f := newPendingFixture(t)
+	ctx := t.Context()
+	older := f.req
+	older.ApprovalDigest = ""
+	previous, err := f.onboard.Run(ctx, older)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := previous.Profile
+	other.Repo, other.RepositoryID = "other/repo", 99
+	if other.ProfileDigest, err = other.ComputeDigest(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		if err := tx.RecordInactiveTrustProfile(ctx, other, f.now); err != nil {
+			return err
+		}
+		return tx.ActivateTrustProfile(ctx, other.Repo, other.ProfileDigest, f.now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	path := t.TempDir() + "/damaged.db"
+	if err := f.st.Checkpoint(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx, `UPDATE trust_profiles SET body = '{}' WHERE repo = ?`, other.Repo); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	damaged := storetest.Open(t, path, store.Options{})
+	f.st, f.onboard.Store, f.builder.store = damaged, damaged, damaged
+	review, err := f.onboard.Run(ctx, older)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.req.ApprovalDigest = review.ApprovalDigest
+	f.builder.onBuild = func() error {
+		if f.trusted() {
+			t.Error("promoted before the build while a stored profile no longer reconstructs")
+		}
+		return nil
+	}
+	if _, err := f.onboard.Run(ctx, f.req); err != nil {
+		t.Fatal(err)
+	}
+	if !f.trusted() || f.builder.calls != 1 {
+		t.Fatalf("trusted %t, builds %d; want promoted after one build", f.trusted(), f.builder.calls)
+	}
+}
+
+func TestOnboardMovedTipApprovalWithNoAuditAtTheReviewedCommitNamesOnlyTheDigest(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t)
+	f.req.ApprovalDigest = domain.Digest("sha256:" + strings.Repeat("b", 64))
+	f.moveTip(carryCommitB)
+	_, err := f.onboard.Run(t.Context(), f.req)
+	var moved *operations.MovedTipError
+	if !errors.As(err, &moved) || moved.Tip != carryCommitB || moved.Commit != carryCommitA {
+		t.Fatalf("approval with no reviewed audit: err = %v, changes %+v", err, changesOf(moved))
+	}
+	if len(moved.Changes) != 1 || moved.Changes[0].Field != "" ||
+		!strings.Contains(moved.Changes[0].Reason, "does not match the review recomputed at the tip") {
+		t.Fatalf("changes = %+v, want only the approval digest's reason", moved.Changes)
+	}
+	if f.builder.calls != 0 || f.activations(t) != 0 {
+		t.Fatalf("refused approval built %d image(s) and left %d activation(s)", f.builder.calls, f.activations(t))
+	}
+}

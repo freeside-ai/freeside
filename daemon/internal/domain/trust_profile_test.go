@@ -1260,3 +1260,202 @@ func TestEvaluateTrustDrift(t *testing.T) {
 		t.Fatalf("explicitly allowed privileges reported drift: %v", err)
 	}
 }
+
+func TestTrustProfilePatternListsDetachFromCallerSlices(t *testing.T) {
+	in := validTrustProfileInput()
+	patterns := []string{"ci/*.sh", "deploy/**"}
+	in.ProtectedPaths.ExtraAutomationControlPatterns = patterns
+	p, err := domain.NewAutomationTrustProfile(in)
+	if err != nil {
+		t.Fatalf("NewAutomationTrustProfile: %v", err)
+	}
+	patterns[0] = "other/**"
+	if got := p.ProtectedPaths.ExtraAutomationControlPatterns; got[0] != "ci/*.sh" {
+		t.Fatalf("profile patterns alias the caller's slice: %v", got)
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatalf("profile changed by a caller's later write: %v", err)
+	}
+}
+
+func TestTrustProfileCanonicalizesWorkflowSets(t *testing.T) {
+	a := domain.IssueCommentWorkflow{Path: ".github/workflows/a.yml", Digest: "sha256:a"}
+	b := domain.IssueCommentWorkflow{Path: ".github/workflows/b.yml", Digest: "sha256:b"}
+	in := validTrustProfileInput()
+	in.AllowIssueCommentWorkflows = true
+	in.AllowIssueWorkflows = true
+	comments := []domain.IssueCommentWorkflow{b, a, b}
+	in.IssueCommentWorkflows = comments
+	in.IssueWorkflows = []domain.IssueCommentWorkflow{}
+	p, err := domain.NewAutomationTrustProfile(in)
+	if err != nil {
+		t.Fatalf("NewAutomationTrustProfile: %v", err)
+	}
+	want := []domain.IssueCommentWorkflow{a, b}
+	if !reflect.DeepEqual(p.IssueCommentWorkflows, want) {
+		t.Fatalf("issue_comment set = %#v, want sorted and deduplicated %#v", p.IssueCommentWorkflows, want)
+	}
+	if p.IssueWorkflows != nil {
+		t.Fatalf("empty issues set = %#v, want nil", p.IssueWorkflows)
+	}
+	comments[0].Digest = "sha256:edited"
+	if !reflect.DeepEqual(p.IssueCommentWorkflows, want) {
+		t.Fatal("profile issue_comment set aliases the caller's slice")
+	}
+}
+
+func TestTrustProfileComputeDigestIsAContentAddressForAnyOrder(t *testing.T) {
+	a := domain.IssueCommentWorkflow{Path: ".github/workflows/a.yml", Digest: "sha256:a"}
+	b := domain.IssueCommentWorkflow{Path: ".github/workflows/b.yml", Digest: "sha256:b"}
+	in := validTrustProfileInput()
+	in.ProtectedPaths.ExtraAutomationControlPatterns = []string{"ci/*.sh", "deploy/**"}
+	in.AllowIssueCommentWorkflows = true
+	in.IssueCommentWorkflows = []domain.IssueCommentWorkflow{a, b}
+	in.AllowIssueWorkflows = true
+	in.IssueWorkflows = []domain.IssueCommentWorkflow{a, b}
+	in.ExternalReviewers = []domain.ExternalReviewer{externalReviewer(41, "codex[bot]"), externalReviewer(900, "maintainer")}
+	canonical, err := domain.NewAutomationTrustProfile(in)
+	if err != nil {
+		t.Fatalf("NewAutomationTrustProfile: %v", err)
+	}
+	literal := canonical
+	literal.ProtectedPaths.ExtraAutomationControlPatterns = []string{"deploy/**", "ci/*.sh", "deploy/**"}
+	literal.IssueCommentWorkflows = []domain.IssueCommentWorkflow{b, a, a}
+	literal.IssueWorkflows = []domain.IssueCommentWorkflow{b, a}
+	literal.ExternalReviewers = []domain.ExternalReviewer{externalReviewer(900, "maintainer"), externalReviewer(41, "codex[bot]")}
+	got, err := literal.ComputeDigest()
+	if err != nil {
+		t.Fatalf("ComputeDigest: %v", err)
+	}
+	if got != canonical.ProfileDigest {
+		t.Fatalf("reordered content digest = %q, want the canonical %q", got, canonical.ProfileDigest)
+	}
+}
+
+func TestEvaluateTrustDriftLeavesWorkflowSetsAndChecksToTheirOwnGates(t *testing.T) {
+	profile, err := domain.NewAutomationTrustProfile(validTrustProfileInput())
+	if err != nil {
+		t.Fatalf("NewAutomationTrustProfile: %v", err)
+	}
+	if profile.AllowIssueCommentWorkflows || profile.AllowIssueWorkflows {
+		t.Fatal("fixture profile accepts a workflow set")
+	}
+	for _, checks := range []bool{false, true} {
+		audit := conformantWorkflowAudit()
+		audit.IssueCommentWorkflows = []domain.IssueCommentWorkflow{
+			{Path: ".github/workflows/triage.yml", Digest: "sha256:triage"},
+		}
+		audit.IssueWorkflows = []domain.IssueCommentWorkflow{
+			{Path: ".github/workflows/label.yml", Digest: "sha256:label"},
+		}
+		audit.PullRequestChecks = &checks
+		if err := domain.EvaluateTrustDrift(profile, audit); err != nil {
+			t.Fatalf("pull_request_checks %t with unaccepted workflow sets reported publication drift: %v", checks, err)
+		}
+	}
+}
+
+func TestEvaluateTrustDriftReportsTheFirstAxisInAStableOrder(t *testing.T) {
+	profile, err := domain.NewAutomationTrustProfile(validTrustProfileInput())
+	if err != nil {
+		t.Fatalf("NewAutomationTrustProfile: %v", err)
+	}
+	conformant := conformantWorkflowAudit()
+	audit := conformantWorkflowAudit()
+	audit.Repo = "attacker/demo"
+	audit.WorkflowAuditDigest = "sha256:changed"
+	audit.EffectiveTokenPerms = domain.TokenPermissionsReadWrite
+	audit.OIDCAvailable = true
+	audit.EnvironmentSecrets = true
+	audit.SecretBearingPRJobs = true
+	audit.SelfHostedRunners = true
+	audit.PullRequestTarget = true
+	audit.ReusableWorkflows = true
+	audit.PackagePublishing = true
+	audit.ArtifactConsumers = true
+	for _, step := range []struct {
+		axis string
+		fix  func(*domain.WorkflowAudit)
+	}{
+		{"repo", func(a *domain.WorkflowAudit) { a.Repo = conformant.Repo }},
+		{"workflow_audit_digest", func(a *domain.WorkflowAudit) { a.WorkflowAuditDigest = conformant.WorkflowAuditDigest }},
+		{"token_permissions", func(a *domain.WorkflowAudit) { a.EffectiveTokenPerms = conformant.EffectiveTokenPerms }},
+		{"oidc", func(a *domain.WorkflowAudit) { a.OIDCAvailable = false }},
+		{"environment_secrets", func(a *domain.WorkflowAudit) { a.EnvironmentSecrets = false }},
+		{"secret_bearing_pr_jobs", func(a *domain.WorkflowAudit) { a.SecretBearingPRJobs = false }},
+		{"self_hosted_runners", func(a *domain.WorkflowAudit) { a.SelfHostedRunners = false }},
+		{"pull_request_target", func(a *domain.WorkflowAudit) { a.PullRequestTarget = false }},
+		{"reusable_workflows", func(a *domain.WorkflowAudit) { a.ReusableWorkflows = false }},
+		{"package_publishing", func(a *domain.WorkflowAudit) { a.PackagePublishing = false }},
+		{"artifact_consumers", func(a *domain.WorkflowAudit) { a.ArtifactConsumers = false }},
+	} {
+		var drift *domain.TrustDriftError
+		if err := domain.EvaluateTrustDrift(profile, audit); !errors.As(err, &drift) || drift.Axis != step.axis {
+			t.Fatalf("first drift = %v, want axis %s", err, step.axis)
+		}
+		step.fix(&audit)
+	}
+	if err := domain.EvaluateTrustDrift(profile, audit); err != nil {
+		t.Fatalf("audit with every axis restored reported drift: %v", err)
+	}
+}
+
+func TestTrustDriftErrorKeepsApprovedAndObservedApart(t *testing.T) {
+	t.Parallel()
+	profile, err := domain.NewAutomationTrustProfile(validTrustProfileInput())
+	if err != nil {
+		t.Fatalf("NewAutomationTrustProfile: %v", err)
+	}
+	tests := []struct {
+		name         string
+		mutate       func(*domain.WorkflowAudit)
+		wantApproved string
+		wantObserved string
+	}{
+		{"repo", func(a *domain.WorkflowAudit) { a.Repo = "attacker/demo" }, "freeside-ai/demo", "attacker/demo"},
+		{"attested privilege", func(a *domain.WorkflowAudit) { a.PackagePublishing = true }, "false", "true"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			audit := conformantWorkflowAudit()
+			tt.mutate(&audit)
+			var de *domain.TrustDriftError
+			if err := domain.EvaluateTrustDrift(profile, audit); !errors.As(err, &de) {
+				t.Fatalf("error = %v, want *TrustDriftError", err)
+			}
+			if de.Approved != tt.wantApproved || de.Observed != tt.wantObserved {
+				t.Fatalf("approved, observed = %q, %q, want %q, %q", de.Approved, de.Observed, tt.wantApproved, tt.wantObserved)
+			}
+		})
+	}
+}
+
+func TestWorkflowAuditRecordedBeforeIssueWorkflowsDecodesNilAndValidates(t *testing.T) {
+	t.Parallel()
+	encoded, err := json.Marshal(conformantWorkflowAudit())
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatalf("Unmarshal fields: %v", err)
+	}
+	if _, ok := fields["issue_workflows"]; !ok {
+		t.Fatal("encoded audit has no issue_workflows member to remove")
+	}
+	delete(fields, "issue_workflows")
+	legacy, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatalf("Marshal legacy: %v", err)
+	}
+	var decoded domain.WorkflowAudit
+	if err := json.Unmarshal(legacy, &decoded); err != nil {
+		t.Fatalf("Unmarshal legacy: %v", err)
+	}
+	if decoded.IssueWorkflows != nil {
+		t.Fatalf("legacy audit IssueWorkflows = %#v, want nil", decoded.IssueWorkflows)
+	}
+	if err := decoded.Validate(); err != nil {
+		t.Fatalf("legacy audit refused: %v", err)
+	}
+}

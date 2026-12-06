@@ -132,3 +132,23 @@ func TestDescribeAttachmentSizesAndSniffsWithoutAStoreFailsClosed(t *testing.T) 
 		t.Fatalf("describe without a blob store = %v, want ErrAttachmentsUnavailable", err)
 	}
 }
+
+func TestHTTPAttachmentUploadTakesUpToThirtyTwoMiBPastTheCommandCap(t *testing.T) {
+	t.Parallel()
+	f := newConversationFixture(t)
+	handler := signet.NewHTTPHandler(f.service, headerDeviceAuthorizer)
+	put := func(blob []byte) *httptest.ResponseRecorder {
+		digest := "sha256:" + hex.EncodeToString(sha256sum(blob))
+		req := httptest.NewRequest(http.MethodPut, "/attachments/"+digest, bytes.NewReader(blob))
+		req.Header.Set("X-Test-Device", "device-1")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := put(bytes.Repeat([]byte("a"), 32<<20)); rec.Code != http.StatusCreated {
+		t.Errorf("32 MiB upload = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	if rec := put(bytes.Repeat([]byte("b"), (32<<20)+1)); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("32 MiB + 1 upload = %d %s, want 413", rec.Code, rec.Body.String())
+	}
+}

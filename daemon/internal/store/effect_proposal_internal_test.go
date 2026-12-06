@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -1057,5 +1058,508 @@ func TestProposalTaskRefusesAnEffectCard(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDecisionActionBelongsToItsEffectKind(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		action  domain.Action
+		kind    domain.EffectKind
+		refused bool
+	}{
+		{domain.ActionStart, domain.EffectTaskProposal, false},
+		{domain.ActionStartWithChanges, domain.EffectSourceIssueClosure, true},
+		{domain.ActionApprove, domain.EffectSourceIssueClosure, false},
+		{domain.ActionApprove, domain.EffectFollowUpFiling, false},
+		{domain.ActionApprove, domain.EffectImagePolicyAdoption, false},
+		{domain.ActionApprove, domain.EffectIssueComment, false},
+		{domain.ActionApprove, domain.EffectTaskProposal, true},
+		{domain.ActionApproveWithChanges, domain.EffectSourceIssueClosure, false},
+		{domain.ActionApproveWithChanges, domain.EffectFollowUpFiling, true},
+		{domain.ActionDecline, domain.EffectImagePolicyAdoption, false},
+		{domain.ActionSnooze, domain.EffectTaskProposal, true},
+	} {
+		err := gateDecisionActionKind(tc.action, tc.kind)
+		if tc.refused != errors.Is(err, domain.ErrTransitionCommandMismatch) || !tc.refused && err != nil {
+			t.Errorf("%s on %s = %v, refused want %v", tc.action, tc.kind, err, tc.refused)
+		}
+	}
+}
+
+func TestDecisionSelectionBindsWhatTheActionDecides(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := openTemplateStoreAt(t, filepath.Join(t.TempDir(), "store.db"), Options{})
+	bound := domain.Digest("sha256:" + strings.Repeat("a", 64))
+	other := domain.Digest("sha256:" + strings.Repeat("b", 64))
+	for _, tc := range []struct {
+		name     string
+		action   domain.Action
+		selected *domain.Digest
+		refused  bool
+	}{
+		{"approve binds the rendered digest", domain.ActionApprove, &bound, false},
+		{"start of another digest", domain.ActionStart, &other, true},
+		{"approve with nothing selected", domain.ActionApprove, nil, true},
+		{"decline binds nothing", domain.ActionDecline, nil, false},
+		{"decline with a selection", domain.ActionDecline, &bound, true},
+		{"revision with nothing selected", domain.ActionStartWithChanges, nil, true},
+		{"revision no command authored", domain.ActionApproveWithChanges, &other, true},
+		{"snooze is no decision", domain.ActionSnooze, nil, true},
+	} {
+		err := st.Read(ctx, func(tx *ReadTx) error {
+			return tx.checkDecisionSelection(ctx, "instance-1", "command-1", tc.action, tc.selected, bound)
+		})
+		if tc.refused != errors.Is(err, domain.ErrTransitionCommandMismatch) || !tc.refused && err != nil {
+			t.Errorf("%s = %v, refused want %v", tc.name, err, tc.refused)
+		}
+	}
+}
+
+func TestOnlyTaskAndClosureProposalsHaveRevisions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := openTemplateStoreAt(t, filepath.Join(t.TempDir(), "store.db"), Options{})
+	for _, kind := range []domain.EffectKind{
+		domain.EffectFollowUpFiling, domain.EffectIssueComment, domain.EffectImagePolicyAdoption,
+	} {
+		err := st.Read(ctx, func(tx *ReadTx) error {
+			_, err := tx.expectedRevision(ctx, domain.EffectProposal{Kind: kind},
+				domain.WorkUnitDeclaration{}, domain.ResolvedPolicy{}, `{}`)
+			return err
+		})
+		if !errors.Is(err, domain.ErrTransitionCommandMismatch) {
+			t.Errorf("revision of a %s = %v, want ErrTransitionCommandMismatch", kind, err)
+		}
+	}
+}
+
+func TestRevisionDeltaMustBeCanonicalJSON(t *testing.T) {
+	t.Parallel()
+	type delta struct {
+		Resolves bool `json:"resolves"`
+	}
+	var into delta
+	if err := decodeCanonicalRevision(`{"resolves":true}`, &into); err != nil || !into.Resolves {
+		t.Fatalf("canonical delta = %v, %+v", err, into)
+	}
+	for _, message := range []string{
+		`{ "resolves": true }`,
+		`{"resolves":true,"resolves":true}`,
+		`{"resolves":true,"target":7}`,
+		`{"resolves":"true"}`,
+	} {
+		if err := decodeCanonicalRevision(message, &delta{}); !errors.Is(err, errRowInconsistent) {
+			t.Errorf("delta %s = %v, want row inconsistency", message, err)
+		}
+	}
+}
+
+func TestProspectiveMergeColumnsAreAllOrNothing(t *testing.T) {
+	t.Parallel()
+	set := func(v string) sql.NullString { return sql.NullString{String: v, Valid: true} }
+	identity := set("sha256:" + strings.Repeat("9", 64))
+	head, ref, base := set(strings.Repeat("a", 40)), set("main"), set(strings.Repeat("b", 40))
+	if merge, err := scanProspectiveMerge(sql.NullString{}, sql.NullString{}, sql.NullString{}, sql.NullString{}); merge != nil || err != nil {
+		t.Fatalf("no merge columns = %+v, %v, want none", merge, err)
+	}
+	merge, err := scanProspectiveMerge(identity, head, ref, base)
+	if err != nil || merge == nil || merge.BaseRef != "main" || merge.CandidateHeadSHA != head.String {
+		t.Fatalf("full merge columns = %+v, %v", merge, err)
+	}
+	for name, columns := range map[string][4]sql.NullString{
+		"partial row":  {identity, head, {}, {}},
+		"blank column": {identity, head, set(""), base},
+	} {
+		if merge, err := scanProspectiveMerge(columns[0], columns[1], columns[2], columns[3]); !errors.Is(err, errRowInconsistent) {
+			t.Errorf("%s = %+v, %v, want row inconsistency", name, merge, err)
+		}
+	}
+}
+
+type taskCardFixture struct {
+	st       *Store
+	policy   domain.ResolvedPolicy
+	handle   domain.OpaqueSubjectHandle
+	proposal domain.EffectProposal
+	instance domain.ProposalInstance
+	item     domain.AttentionItem
+	at       time.Time
+}
+
+func seedTaskCard(t *testing.T) taskCardFixture {
+	t.Helper()
+	ctx := context.Background()
+	f := taskCardFixture{
+		st: openTemplateStoreAt(t, filepath.Join(t.TempDir(), "store.db"), Options{}),
+		at: time.Date(2026, 8, 11, 12, 0, 0, 0, time.UTC),
+	}
+	var err error
+	f.policy, err = domain.NewResolvedPolicy("task-card-run", []domain.PolicyKey{{
+		Key: "paths", Value: "daemon/", Provenance: domain.KeyProvenance{
+			Source: domain.ProvenanceOverride, Digest: domain.Digest("sha256:" + strings.Repeat("a", 64)),
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.handle = domain.OpaqueSubjectHandle(domain.WorkUnitIDForRun(f.policy.RunID))
+	f.proposal = f.taskProposal(t, 1)
+	if err := f.st.Write(ctx, func(tx *WriteTx) error {
+		if err := tx.PutRun(ctx, domain.Run{
+			ID: f.policy.RunID, ProjectID: "project-1", SpecDigest: "sha256:spec", PolicyDigest: f.policy.Digest,
+		}); err != nil {
+			return err
+		}
+		if err := tx.PutResolvedPolicy(ctx, f.policy); err != nil {
+			return err
+		}
+		declaration, err := domain.NewWorkUnitDeclaration(domain.WorkUnitDeclarationInput{
+			CompletionCriterion: domain.CompletionBoundPRMerged,
+			DeclaredPaths:       domain.CanonicalDeclaredPaths(f.policy),
+		}, f.policy.RunID, "project-1", f.at.Add(-time.Hour))
+		if err != nil {
+			return err
+		}
+		if err := tx.RecordWorkUnitDeclaration(ctx, declaration); err != nil {
+			return err
+		}
+		f.instance, _, err = tx.AllocateProposalInstance(ctx,
+			domain.ProposalAdmissionKey{Source: domain.ProposalSourceUpstreamEvent, UpstreamEventID: "event-1"},
+			"batch-1", f.proposal, f.at)
+		if err != nil {
+			return err
+		}
+		artifact, err := f.instance.EvidenceArtifact()
+		if err != nil {
+			return err
+		}
+		if err := tx.PutArtifact(ctx, artifact); err != nil {
+			return err
+		}
+		f.item, err = domain.NewAttentionItem(domain.AttentionItemInput{
+			ID: domain.ItemID(f.instance.ID), ProjectID: "project-1",
+			Subject: domain.Subject{Type: domain.SubjectProposalBatch, ID: "batch-1"},
+			Type:    domain.AttentionTaskProposal, Priority: domain.PriorityNormal,
+			Reason: "start the accepted work", RequestedDecision: []domain.Action{
+				domain.ActionStart, domain.ActionStartWithChanges, domain.ActionDecline, domain.ActionSnooze,
+			},
+			EvidenceSnapshot: []domain.Artifact{artifact}, ItemVersion: 1,
+			InterruptionClass: domain.InterruptionPlannedGate, Status: domain.StatusOpen,
+		}, map[domain.Digest]bool{domain.EffectProposalRecipeDigest: true})
+		if err != nil {
+			return err
+		}
+		if err := tx.PutAttentionItem(ctx, f.item); err != nil {
+			return err
+		}
+		return tx.BindProposalItem(ctx, f.item.ID, f.instance.ID, f.proposal.Digest, nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func (f taskCardFixture) taskProposal(t *testing.T, declaredPaths int) domain.EffectProposal {
+	t.Helper()
+	proposal, err := domain.NewEffectProposal(domain.EffectTaskProposal, domain.TaskProposalParameters{
+		SubjectHandle: f.handle, Intent: domain.TaskProposalIntentImplement,
+		ExpectedCostUnits: 10 * declaredPaths, Scope: domain.TaskProposalScope{ComponentCount: 1, DeclaredPathCount: declaredPaths},
+	}, f.policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return proposal
+}
+
+func TestBindProposalItemKeepsItsFirstAnchor(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := seedTaskCard(t)
+	merge := domain.ProspectiveMerge{
+		PublicationIdentity: domain.Digest("sha256:" + strings.Repeat("9", 64)),
+		CandidateHeadSHA:    strings.Repeat("a", 40), BaseRef: "main", BaseSHA: strings.Repeat("b", 40),
+	}
+	err := f.st.Write(ctx, func(tx *WriteTx) error {
+		if err := tx.BindProposalItem(ctx, f.item.ID, f.instance.ID, f.proposal.Digest, nil); err != nil {
+			t.Errorf("repeat bind = %v, want a no-op", err)
+		}
+		if err := tx.BindProposalItem(ctx, f.item.ID, f.instance.ID, f.proposal.Digest, &merge); !errors.Is(err, errRowInconsistent) {
+			t.Errorf("task card bound with a merge = %v, want row inconsistency", err)
+		}
+		if err := tx.BindProposalItem(ctx, f.item.ID, "instance-other", f.proposal.Digest, nil); !errors.Is(err, ErrImmutableConflict) {
+			t.Errorf("rebind to another instance = %v, want ErrImmutableConflict", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProposalRevisionIsGatedAsAnAdmission(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := seedTaskCard(t)
+	outOfScope := f.taskProposal(t, 2)
+	err := f.st.Write(ctx, func(tx *WriteTx) error {
+		command, err := domain.NewCommand(domain.CommandInput{
+			CommandID: "command-revision", DeviceID: "device-1", ItemID: f.item.ID,
+			ItemVersion: f.item.ItemVersion, ArtifactDigests: f.item.ArtifactDigests,
+			Action: domain.ActionStartWithChanges,
+			Message: `{"intent":"implement_subject","expected_cost_units":20,` +
+				`"scope":{"component_count":1,"declared_path_count":2,"touches_control_plane":false}}`,
+		})
+		if err != nil {
+			return err
+		}
+		if err := tx.PutCommand(ctx, command); err != nil {
+			return err
+		}
+		return tx.PutProposalRevision(ctx, f.instance, f.proposal, outOfScope, command.CommandID, f.at)
+	})
+	if !errors.Is(err, domain.ErrEffectProposalInconsistent) {
+		t.Fatalf("revision outside the declared scope = %v, want ErrEffectProposalInconsistent", err)
+	}
+}
+
+func TestListProposalBatchReGatesEveryRow(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := seedTaskCard(t)
+	historical, err := domain.NewResolvedPolicy("historical-policy-run", f.policy.Keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.Write(ctx, func(tx *WriteTx) error {
+		if err := tx.PutRun(ctx, domain.Run{
+			ID: historical.RunID, ProjectID: "project-1",
+			SpecDigest: "sha256:historical-spec", PolicyDigest: historical.Digest,
+		}); err != nil {
+			return err
+		}
+		return tx.PutResolvedPolicy(ctx, historical)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stale := f.instance
+	if stale.Proposal, err = domain.NewEffectProposal(domain.EffectTaskProposal, *f.proposal.TaskProposal, historical); err != nil {
+		t.Fatal(err)
+	}
+	body, err := marshalProposalInstance(stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.db.ExecContext(ctx, `UPDATE effect_proposal_instances SET
+		content_digest = ?, resolved_policy_run_id = ?, resolved_policy_digest = ?, body = ?
+		WHERE instance_id = ?`, stale.Proposal.Digest, stale.Proposal.ResolvedPolicyRunID,
+		stale.Proposal.ResolvedPolicyDigest, string(body), f.instance.ID); err != nil {
+		t.Fatal(err)
+	}
+	err = f.st.Read(ctx, func(tx *ReadTx) error {
+		_, err := tx.ListProposalBatch(ctx, "batch-1")
+		return err
+	})
+	if !errors.Is(err, domain.ErrProposalPolicyMismatch) {
+		t.Fatalf("batch holding a proposal of another policy = %v, want ErrProposalPolicyMismatch", err)
+	}
+}
+
+func TestOpenEffectItemForInstanceRefusesTwoOpenCards(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := seedTaskCard(t)
+	openCard := func(id domain.ItemID) {
+		t.Helper()
+		item := f.item
+		item.ID, item.Type = id, domain.AttentionEffectProposal
+		item.RequestedDecision = []domain.Action{domain.ActionApprove, domain.ActionDecline, domain.ActionSnooze}
+		if err := f.st.Write(ctx, func(tx *WriteTx) error { return tx.PutAttentionItem(ctx, item) }); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.st.db.ExecContext(ctx, `INSERT INTO effect_proposal_items (item_id, instance_id, content_digest)
+			VALUES (?, ?, ?)`, id, f.instance.ID, "sha256:"+strings.Repeat(string(id[len(id)-1]), 64)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func() (domain.AttentionItem, bool, error) {
+		var item domain.AttentionItem
+		var found bool
+		err := f.st.Read(ctx, func(tx *ReadTx) error {
+			var err error
+			item, _, found, err = tx.OpenEffectItemForInstance(ctx, f.instance.ID)
+			return err
+		})
+		return item, found, err
+	}
+	openCard("effect-card-1")
+	if item, found, err := open(); err != nil || !found || item.ID != "effect-card-1" {
+		t.Fatalf("one open card = %q, %v, %v", item.ID, found, err)
+	}
+	openCard("effect-card-2")
+	if _, _, err := open(); !errors.Is(err, errRowInconsistent) {
+		t.Fatalf("two open cards = %v, want row inconsistency", err)
+	}
+}
+
+func TestClosureApprovalRefusesATamperedSelectedDigest(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := seedClosurePolicyFixture(t, ctx, domain.ClosureFlagOriginProposeSite, true)
+	f.seedDeclineCommand(t, ctx)
+	itemID := domain.ItemID(string(f.instance.ID) + "/effect")
+	if err := f.st.Write(ctx, func(tx *WriteTx) error {
+		item, err := tx.GetAttentionItem(ctx, itemID)
+		if err != nil {
+			return err
+		}
+		command, err := domain.NewCommand(domain.CommandInput{
+			CommandID: "command-approve", DeviceID: "device-1", ItemID: item.ID,
+			ItemVersion: item.ItemVersion, PRHeadSHA: item.PRHeadSHA,
+			ArtifactDigests: item.ArtifactDigests, Action: domain.ActionApprove,
+		})
+		if err != nil {
+			return err
+		}
+		if err := tx.PutCommand(ctx, command); err != nil {
+			return err
+		}
+		return tx.RecordProposalDecision(ctx, f.instance.ID, command.CommandID, domain.ActionApprove, &f.proposal.Digest, f.at)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if approval, err := f.reconstruct(t, ctx); err != nil || approval == nil || approval.ProposalDigest != f.proposal.Digest {
+		t.Fatalf("approval = %+v, %v", approval, err)
+	}
+	if _, err := f.st.db.ExecContext(ctx, `UPDATE effect_proposal_decisions SET selected_digest = ? WHERE instance_id = ?`,
+		"sha256:"+strings.Repeat("c", 64), f.instance.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.reconstruct(t, ctx); !errors.Is(err, errRowInconsistent) {
+		t.Fatalf("approval of a digest the item never rendered = %v, want row inconsistency", err)
+	}
+}
+
+func TestProposalRevisionNeedsItsCommandPersistedFirst(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := seedTaskCard(t)
+	revised, err := domain.NewEffectProposal(domain.EffectTaskProposal, domain.TaskProposalParameters{
+		SubjectHandle: f.handle, Intent: domain.TaskProposalIntentImplement,
+		ExpectedCostUnits: 20, Scope: domain.TaskProposalScope{ComponentCount: 1, DeclaredPathCount: 1},
+	}, f.policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = f.st.Write(ctx, func(tx *WriteTx) error {
+		return tx.PutProposalRevision(ctx, f.instance, f.proposal, revised, "command-revision", f.at)
+	})
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("revision before its command = %v, want ErrNotFound", err)
+	}
+	err = f.st.Write(ctx, func(tx *WriteTx) error {
+		command, err := domain.NewCommand(domain.CommandInput{
+			CommandID: "command-revision", DeviceID: "device-1", ItemID: f.item.ID,
+			ItemVersion: f.item.ItemVersion, ArtifactDigests: f.item.ArtifactDigests,
+			Action: domain.ActionStartWithChanges,
+			Message: `{"intent":"implement_subject","expected_cost_units":20,` +
+				`"scope":{"component_count":1,"declared_path_count":1,"touches_control_plane":false}}`,
+		})
+		if err != nil {
+			return err
+		}
+		if err := tx.PutCommand(ctx, command); err != nil {
+			return err
+		}
+		return tx.PutProposalRevision(ctx, f.instance, f.proposal, revised, command.CommandID, f.at)
+	})
+	if err != nil {
+		t.Fatalf("revision after its command = %v", err)
+	}
+}
+
+func TestProposalSnoozeUntilIsNilForANeverSnoozedItem(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := seedTaskCard(t)
+	snoozeUntil := func() *time.Time {
+		t.Helper()
+		var until *time.Time
+		if err := f.st.Read(ctx, func(tx *ReadTx) error {
+			var err error
+			until, err = tx.ProposalSnoozeUntil(ctx, f.item.ID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return until
+	}
+	if until := snoozeUntil(); until != nil {
+		t.Fatalf("never-snoozed item until = %v, want nil", until)
+	}
+	until := f.at.Add(time.Hour)
+	if err := f.st.Write(ctx, func(tx *WriteTx) error {
+		command, err := domain.NewCommand(domain.CommandInput{
+			CommandID: "command-snooze", DeviceID: "device-1", ItemID: f.item.ID,
+			ItemVersion: f.item.ItemVersion, ArtifactDigests: f.item.ArtifactDigests,
+			Action: domain.ActionSnooze, Message: formatTime(until),
+		})
+		if err != nil {
+			return err
+		}
+		if err := tx.PutCommand(ctx, command); err != nil {
+			return err
+		}
+		if err := tx.RecordProposalSnooze(ctx, f.instance.ID, command.CommandID, until, f.at); err != nil {
+			return err
+		}
+		next := f.item
+		next.ItemVersion++
+		return tx.PutAttentionItem(ctx, next)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := snoozeUntil(); got == nil || !got.Equal(until) {
+		t.Fatalf("snoozed item until = %v, want %v", got, until)
+	}
+}
+
+func TestOnlyAClosureCardBindsAProspectiveMerge(t *testing.T) {
+	t.Parallel()
+	head := strings.Repeat("a", 40)
+	merge := &domain.ProspectiveMerge{
+		PublicationIdentity: domain.Digest("sha256:" + strings.Repeat("9", 64)),
+		CandidateHeadSHA:    head, BaseRef: "main", BaseSHA: strings.Repeat("b", 40),
+	}
+	item := domain.AttentionItem{PRHeadSHA: head}
+	for _, tc := range []struct {
+		kind    domain.EffectKind
+		merge   *domain.ProspectiveMerge
+		refused bool
+	}{
+		{domain.EffectTaskProposal, nil, true},
+		{domain.EffectSourceIssueClosure, merge, false},
+		{domain.EffectSourceIssueClosure, nil, true},
+		{domain.EffectFollowUpFiling, nil, false},
+		{domain.EffectFollowUpFiling, merge, true},
+		{domain.EffectIssueComment, nil, false},
+		{domain.EffectIssueComment, merge, true},
+		{domain.EffectImagePolicyAdoption, nil, false},
+		{domain.EffectImagePolicyAdoption, merge, true},
+	} {
+		err := gateEffectProposalItemMerge(tc.kind, item, tc.merge)
+		if tc.refused != errors.Is(err, errRowInconsistent) || !tc.refused && err != nil {
+			t.Errorf("%s with merge %v = %v, refused want %v", tc.kind, tc.merge != nil, err, tc.refused)
+		}
+	}
+}
+
+func TestClosureApprovalIsNilWithNeitherRecorder(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := seedClosurePolicyFixture(t, ctx, domain.ClosureFlagOriginProposeSite, true)
+	if approval, err := f.reconstruct(t, ctx); err != nil || approval != nil {
+		t.Fatalf("undecided closure approval = %+v, %v, want none", approval, err)
 	}
 }

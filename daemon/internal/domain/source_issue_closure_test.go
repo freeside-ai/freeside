@@ -382,3 +382,48 @@ func TestClosureApprovalActorRegistered(t *testing.T) {
 		t.Fatalf("bogus actor Validate = %v, want ErrClosureApprovalInconsistent", err)
 	}
 }
+
+func TestClosureApprovalRefusesEachOtherDivergence(t *testing.T) {
+	proposal := verifiedClosureProposal(t)
+	identity := domain.Digest("sha256:" + strings.Repeat("b", 64))
+	merge := domain.ProspectiveMerge{
+		PublicationIdentity: identity, CandidateHeadSHA: "cafebabe",
+		BaseRef: "refs/heads/main", BaseSHA: "deadbeef",
+	}
+	approval := domain.ClosureApproval{
+		ProposalDigest: proposal.Digest, PublicationIdentity: identity,
+		CandidateHeadSHA: "cafebabe", BaseRef: "refs/heads/main", BaseSHA: "deadbeef",
+		Actor: domain.ClosureApprovalActorHuman,
+	}
+	if !approval.AuthorizesClose(proposal, merge) {
+		t.Fatal("matching approval does not authorize close")
+	}
+	otherProposal, err := domain.NewEffectProposal(domain.EffectSourceIssueClosure, domain.SourceIssueClosureInput{
+		SubjectHandle: "subject-opaque-2", Source: verifiedClosureSource(),
+		Origin: domain.ClosureFlagOriginProposeSite, Resolves: true,
+	}, proposalPolicy(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampered := proposal
+	tampered.ResolvedPolicyDigest = domain.Digest("sha256:" + strings.Repeat("d", 64))
+	taskProposal := validEffectProposal(t)
+	taskApproval := approval
+	taskApproval.ProposalDigest = taskProposal.Digest
+	baseRetarget := merge
+	baseRetarget.BaseRef = "refs/heads/release"
+	for name, tc := range map[string]struct {
+		approval domain.ClosureApproval
+		proposal domain.EffectProposal
+		merge    domain.ProspectiveMerge
+	}{
+		"base ref":                 {approval, proposal, baseRetarget},
+		"another closure proposal": {approval, otherProposal, merge},
+		"ill-formed proposal":      {approval, tampered, merge},
+		"non-closure proposal":     {taskApproval, taskProposal, merge},
+	} {
+		if tc.approval.AuthorizesClose(tc.proposal, tc.merge) {
+			t.Errorf("%s: approval authorized close", name)
+		}
+	}
+}

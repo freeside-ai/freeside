@@ -497,3 +497,42 @@ func TestPublicationReevaluationIdentityRoundTrips(t *testing.T) {
 		t.Fatalf("retargeted terminal error = %v, want ErrParentKeyMismatch", err)
 	}
 }
+
+func TestPublicationReevaluationCompletionCodecRefusesIncompleteAndUnknownFields(t *testing.T) {
+	t.Parallel()
+	commandID := "command-1"
+	complete := signet.PublicationReevaluationCompletion{
+		RunID: "run-1", CommandID: commandID, IntentKey: signet.PublicationReevaluationKey("run-1", commandID),
+		Outcome: signet.PublicationReevaluationPublished, PRHeadSHA: "cafebabe",
+		EvidenceItemID: signet.ReevaluatedBlockedItemID("run-1", commandID), EvidenceItemVersion: 2,
+		TerminalInvocationID: signet.PublicationReevaluationTerminalInvocationID(commandID),
+	}
+	incomplete := complete
+	incomplete.EvidenceItemID = ""
+	if _, err := signet.EncodePublicationReevaluationCompletion(incomplete); !errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Fatalf("encode incomplete completion = %v, want ErrParentKeyMismatch", err)
+	}
+	payload, err := signet.EncodePublicationReevaluationCompletion(complete)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withUnknown := append(bytes.TrimSuffix(payload, []byte("}")), []byte(`,"unknown":true}`)...)
+	if _, err := signet.DecodePublicationReevaluationCompletion(withUnknown); !errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Fatalf("decode with an unknown field = %v, want ErrParentKeyMismatch", err)
+	}
+}
+
+func TestReevaluatedBlockedItemIDGivesEachAttemptItsOwnItem(t *testing.T) {
+	t.Parallel()
+	runID := domain.RunID("run-1")
+	first := signet.ReevaluatedBlockedItemID(runID, "command-1")
+	second := signet.ReevaluatedBlockedItemID(runID, "command-2")
+	if first == second || first == domain.ProductionBlockedItemID(runID) || second == domain.ProductionBlockedItemID(runID) {
+		t.Fatalf("item IDs %q and %q share a namespace with each other or the run's blocked item", first, second)
+	}
+	for itemID, want := range map[domain.ItemID]string{first: "command-1", second: "command-2"} {
+		if gotRunID, gotCommandID, ok := signet.ReevaluatedBlockedItemCoordinates(itemID); !ok || gotRunID != runID || gotCommandID != want {
+			t.Fatalf("coordinates of %q = %q, %q, %v; want %q, %q", itemID, gotRunID, gotCommandID, ok, runID, want)
+		}
+	}
+}

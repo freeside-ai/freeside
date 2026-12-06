@@ -220,3 +220,29 @@ func TestHandoffConflictAuthorityFollowsItsParent(t *testing.T) {
 		})
 	}
 }
+
+func TestHandoffConflictAuthorityRefusesAPredecessorThatPublished(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := seedReentry(t, domain.ReadinessInvalidationBaseAdvanced, reentryOptions{})
+	check := domain.HandoffCheck{
+		RunID: f.run.ID, PublicationID: domain.ProductionPublicationInvocationID(f.run.ID),
+		HeadSHA: reentryHead1, EvidenceBaseSHA: reentryBase1, TipSHA: reentryBase3,
+		WorkflowAuditID: recordHandoffAudit(t, f.st, f.admission.Base.Repo, f.admission.Base.BaseRef, reentryBase3),
+	}
+	if err := f.st.WriteInternal(ctx, func(tx *InternalTx) error {
+		return tx.SealHandoffTip(ctx, check, handoffConflictAt)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	authority := domain.PublicationSuccessor{
+		Version: domain.PublicationHandoffConflictVersion, Origin: domain.PublicationSuccessorHandoffConflict,
+		RunID: f.run.ID, PredecessorItemID: f.item.ID,
+		PriorReviewInvocationID: f.authority.PriorReviewInvocationID, ReviewRound: 2,
+		Reentry:              &domain.PublicationSuccessorReentry{BaseSHA: reentryBase3, HeadSHA: reentryHead1},
+		HandoffConflictCause: domain.HandoffConflictTextual,
+	}
+	if err := f.record(t, authority); !errors.Is(err, domain.ErrParentKeyMismatch) {
+		t.Fatalf("handoff conflict over a predecessor that published: error = %v, want ErrParentKeyMismatch", err)
+	}
+}

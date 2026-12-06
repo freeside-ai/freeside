@@ -99,3 +99,15 @@ func TestScreenCheckFailureExcerpt(t *testing.T) {
 		t.Fatal("unscreened excerpt accepted")
 	}
 }
+
+func TestScreenCheckFailureExcerptRedactsAMatchTheCutExposes(t *testing.T) {
+	t.Parallel()
+	key := "AKIA" + strings.Repeat("Q", 16)
+	tail := "FAIL TestThing\n"
+	filler := strings.Repeat("y", domain.MaxCheckFailureExcerptBytes-len(key)-1-len(tail))
+	log := "X" + key + " " + filler + tail
+	got := domain.ScreenCheckFailureExcerpt([]byte(log))
+	if got == "[redacted]" || strings.Contains(got, "AKIA") || !strings.HasSuffix(got, "FAIL TestThing\n") {
+		t.Fatalf("excerpt %q, want the tail with the exposed key redacted", got[:min(len(got), 40)])
+	}
+}

@@ -1028,3 +1028,75 @@ func TestFollowUpFilingLedgerRowGolden(t *testing.T) {
 	fixed.InstanceID = "proposal-fixed"
 	golden.Assert(t, "filed_follow_up_issue", marshalIndent(t, fixed))
 }
+
+func TestLedgerFollowUpFilingSuccessRecordsTheResponseWithItsIssue(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	l := seedLedger(t, ctx)
+	mustLedger(t, ctx, l.st, l.first.ID, ledgerOpen, ledgerSet(), ledgerAttempt, ledgerSuccess(40))
+	intent, err := ledgerIntent(ctx, l.st, l.first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := intent.Attempts[len(intent.Attempts)-1].Response
+	if last == nil || last.Class != domain.FollowUpFilingResponseSuccess ||
+		last.IssueNumber == nil || *last.IssueNumber != 40 {
+		t.Fatalf("last attempt response = %+v, want success with issue 40", last)
+	}
+}
+
+func TestFollowUpFilingAttemptsReadBackInOrdinalOrderWithTheirResponseClass(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	l := seedLedger(t, ctx)
+	mustLedger(t, ctx, l.st, l.first.ID, ledgerOpen, ledgerSet(), ledgerAttempt, ledgerTransient,
+		ledgerAttempt, ledgerDefinite, ledgerRefuse(domain.FollowUpFilingRefusalDefiniteRejection))
+	mustLedger(t, ctx, l.st, l.second.ID, ledgerOpen, ledgerSet(), ledgerAttempt, ledgerUnproven)
+	want := map[domain.ProposalInstanceID][]domain.FollowUpFilingResponseClass{
+		l.first.ID:  {domain.FollowUpFilingResponseTransientRejection, domain.FollowUpFilingResponseDefiniteRejection},
+		l.second.ID: {domain.FollowUpFilingResponseUnproven},
+	}
+	for id, classes := range want {
+		intent, err := ledgerIntent(ctx, l.st, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(intent.Attempts) != len(classes) {
+			t.Fatalf("intent %s attempts = %+v, want %d", id, intent.Attempts, len(classes))
+		}
+		for index, attempt := range intent.Attempts {
+			if attempt.Ordinal != index+1 || attempt.Response == nil || attempt.Response.Class != classes[index] {
+				t.Errorf("intent %s attempt %d = %+v, want ordinal %d answered %s",
+					id, index, attempt, index+1, classes[index])
+			}
+		}
+	}
+}
+
+func TestFiledFollowUpIssueKeyColumnsMustMatchItsBody(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cases := []struct {
+		name       string
+		statement  func(ledgerFixture) string
+		repository int64
+	}{
+		{"repository", func(ledgerFixture) string {
+			return `UPDATE follow_up_filed_issues SET repository_id = 124`
+		}, 124},
+		{"instance", func(l ledgerFixture) string {
+			return `UPDATE follow_up_filed_issues SET instance_id = '` + string(l.second.ID) + `'`
+		}, 123},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			l := seedLedger(t, ctx)
+			mustLedger(t, ctx, l.st, l.first.ID, ledgerOpen, ledgerSet(), ledgerAttempt, ledgerSuccess(40))
+			l.tamper(t, tc.statement(l))
+			if row, err := ledgerFiledIssue(ctx, l.st, tc.repository, 40); !errors.Is(err, store.ErrRowInconsistent) {
+				t.Fatalf("filed row whose %s column disagrees with its body = %+v, %v; want ErrRowInconsistent", tc.name, row, err)
+			}
+		})
+	}
+}

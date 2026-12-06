@@ -2,6 +2,9 @@ package signet_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -276,5 +280,66 @@ func TestRequestAuthorizerRejectsForgedTokens(t *testing.T) {
 				t.Fatalf("header %q authorized as %q", header, got)
 			}
 		})
+	}
+}
+
+func TestRequestAuthorizerRefusesAPublicKeyCredentialMatchingTheDigest(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	token := "fsd1." + base64.RawURLEncoding.EncodeToString([]byte(f.device.ID)) + ".c2VjcmV0"
+	sum := sha256.Sum256([]byte(token))
+	if err := f.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return tx.RecordDeviceCredential(ctx, domain.DeviceCredential{
+			DeviceID: f.device.ID, Kind: domain.CredentialPublicKey, Credential: contentaddr.Format(sum[:]),
+		})
+	}); err != nil {
+		t.Fatalf("RecordDeviceCredential: %v", err)
+	}
+	if got, ok := authorize(f, "Bearer "+token); ok {
+		t.Fatalf("a public-key credential equal to the token digest authorized device %q", got)
+	}
+}
+
+func TestRevokeKeepsTheCredentialRowAsARecord(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	token, deviceID := pairedDevice(t, f, "Revoked but recorded")
+	if _, err := f.service.Revoke(ctx, deviceID, deviceID); err != nil {
+		t.Fatalf("Revoke: %v", err)
+	}
+	var credential domain.DeviceCredential
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		credential, err = tx.GetDeviceCredential(ctx, deviceID)
+		return err
+	}); err != nil {
+		t.Fatalf("GetDeviceCredential after revocation: %v", err)
+	}
+	sum := sha256.Sum256([]byte(token))
+	if credential.Credential != contentaddr.Format(sum[:]) {
+		t.Errorf("credential after revocation = %q, want the issued token's digest", credential.Credential)
+	}
+	if _, ok := authorize(f, "Bearer "+token); ok {
+		t.Error("the revoked device's still-recorded credential authorized")
+	}
+}
+
+func TestSubmitPassesAStoreFailureThroughTheDeviceGate(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	db, err := sql.Open("sqlite", f.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.ExecContext(ctx, `UPDATE devices SET body = '{' WHERE id = ?`, string(f.device.ID)); err != nil {
+		t.Fatalf("corrupt device row: %v", err)
+	}
+	_, err = f.service.Submit(ctx, f.command("cmd-corrupt-device", domain.ActionStop))
+	if err == nil || errors.Is(err, signet.ErrDeviceNotActive) {
+		t.Fatalf("Submit over an unreadable device row = %v, want a store failure, not ErrDeviceNotActive", err)
 	}
 }

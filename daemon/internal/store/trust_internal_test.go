@@ -880,3 +880,119 @@ func TestLatestTrustProfileSurvivesStaleHistory(t *testing.T) {
 		t.Fatalf("history list after re-approval error = %v, want ErrNonPositive", err)
 	}
 }
+
+func TestActivateTrustProfileRefusesAStaleRowOrAnotherRepositorysDigest(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openRawTemplate(t)
+	if err := seedEpoch(ctx, db); err != nil {
+		t.Fatalf("seedEpoch: %v", err)
+	}
+	s := &Store{db: db}
+	const repo = "freeside-ai/candidate-repo"
+	const otherRepo = "freeside-ai/other-repo"
+	recordedAt := time.Date(2026, 7, 21, 12, 0, 0, 0, time.UTC)
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO trust_profiles (profile_digest, repo, recorded_at, body) VALUES (?, ?, ?, ?)`,
+		staleV2ProfileDigest, repo, formatTime(recordedAt), staleV2ProfileBody); err != nil {
+		t.Fatalf("insert v2 row: %v", err)
+	}
+	profile, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
+		Repo:                       repo,
+		RepositoryID:               123456789,
+		PRExecution:                domain.PRExecutionAuditedSameRepo,
+		CandidateAutomationChanges: domain.AutomationChangesBlocked,
+		PRGitHubTokenPermissions:   domain.TokenPermissionsReadOnly,
+		CommitPlan:                 domain.CommitPlanSingleCommit,
+		MessageRuleset:             domain.MessageRulesetGitHub1,
+		WorkflowAuditDigest:        "sha256:workflow-audit",
+		Review:                     domain.ReviewSettings{Mode: domain.ReviewFreesideInvoked, ConfigDigest: "sha256:review-config"},
+	})
+	if err != nil {
+		t.Fatalf("profile: %v", err)
+	}
+	if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
+		return tx.RecordInactiveTrustProfile(ctx, profile, recordedAt)
+	}); err != nil {
+		t.Fatalf("record inactive profile: %v", err)
+	}
+
+	err = s.WriteInternal(ctx, func(tx *InternalTx) error {
+		return tx.ActivateTrustProfile(ctx, repo, domain.Digest(staleV2ProfileDigest), recordedAt.Add(time.Minute))
+	})
+	if !errors.Is(err, ErrTrustProfileUnreadable) {
+		t.Fatalf("activate stale row error = %v, want ErrTrustProfileUnreadable", err)
+	}
+	err = s.WriteInternal(ctx, func(tx *InternalTx) error {
+		return tx.ActivateTrustProfile(ctx, otherRepo, profile.ProfileDigest, recordedAt.Add(time.Minute))
+	})
+	if err == nil {
+		t.Fatal("activating one repository's digest for another repository succeeded")
+	}
+	var activations int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM trust_profile_activations`).Scan(&activations); err != nil {
+		t.Fatalf("count activations: %v", err)
+	}
+	if activations != 0 {
+		t.Fatalf("activations = %d, want none from a refused activation", activations)
+	}
+}
+
+func TestPullRequestChecksAnswersWithoutReadingTheProfileBody(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := openTestStore(t)
+	const repo = "freeside-ai/checks-repo"
+	evidence, err := domain.NewWorkflowAuditEvidence([]byte(
+		`{"version":"freeside-workflow-audit/v2","repo":"` + repo + `","workflows":[]}`,
+	))
+	if err != nil {
+		t.Fatalf("evidence: %v", err)
+	}
+	profile, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
+		Repo: repo, RepositoryID: 123456789,
+		PRExecution:                domain.PRExecutionAuditedSameRepo,
+		CandidateAutomationChanges: domain.AutomationChangesBlocked,
+		PRGitHubTokenPermissions:   domain.TokenPermissionsReadOnly,
+		CommitPlan:                 domain.CommitPlanSingleCommit,
+		MessageRuleset:             domain.MessageRulesetGitHub1,
+		WorkflowAuditDigest:        evidence.Digest(),
+		Review: domain.ReviewSettings{
+			Mode: domain.ReviewFreesideInvoked, ConfigDigest: "sha256:review-config",
+		},
+	})
+	if err != nil {
+		t.Fatalf("profile: %v", err)
+	}
+	t0 := time.Date(2026, 7, 31, 13, 0, 0, 0, time.UTC)
+	checks := true
+	if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
+		if _, err := tx.RecordWorkflowAudit(ctx, domain.WorkflowAudit{
+			Repo: repo, AuditedCommitSHA: "cafebabe", AuditedAt: t0,
+			WorkflowAuditDigest: evidence.Digest(), Evidence: &evidence,
+			EffectiveTokenPerms: domain.TokenPermissionsReadOnly, PullRequestChecks: &checks,
+		}); err != nil {
+			return err
+		}
+		return tx.RecordTrustProfile(ctx, profile, t0)
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE trust_profiles SET body = ? WHERE profile_digest = ?`, `{}`, profile.ProfileDigest,
+	); err != nil {
+		t.Fatalf("make the profile body unreadable: %v", err)
+	}
+	if err := s.Read(ctx, func(tx *ReadTx) error {
+		if _, err := tx.GetTrustProfile(ctx, profile.ProfileDigest); !errors.Is(err, ErrTrustProfileUnreadable) {
+			t.Fatalf("GetTrustProfile = %v, want ErrTrustProfileUnreadable", err)
+		}
+		got, err := tx.PullRequestChecks(ctx, repo, profile.ProfileDigest)
+		if err != nil || got == nil || !*got {
+			t.Fatalf("PullRequestChecks over an unreadable profile body = %v, %v; want true", got, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+}

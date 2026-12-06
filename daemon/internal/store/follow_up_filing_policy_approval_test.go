@@ -371,3 +371,107 @@ func TestListPendingFollowUpFilingsSkipsStaleSource(t *testing.T) {
 		t.Fatalf("pending with missing search = %+v, want [%s] with ErrFollowUpFilingUnsearched", pending, parked.ID)
 	}
 }
+
+func fixDeferredFinding(t *testing.T, ctx context.Context, f policyFilingFixture) {
+	t.Helper()
+	deferred := f.fx.findings[0]
+	secondReview := adjudicationReviewRecord(
+		t, f.fx.runID, 2, []domain.FindingID{deferred.ID}, filingAt.Add(3*time.Hour))
+	remediation := dispositionReviewRecord(t, f.fx.runID, 3, nil, filingAt.Add(4*time.Hour))
+	if err := f.st.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.PutReviewRecord(ctx, secondReview, []domain.Finding{deferred}); err != nil {
+			return err
+		}
+		if err := tx.PutReviewRecord(ctx, remediation, nil); err != nil {
+			return err
+		}
+		return tx.PutFindingDisposition(ctx, domain.ReviewDispositionRecord{
+			FindingID: deferred.ID, RunID: f.fx.runID, Round: 2,
+			Disposition: domain.ReviewDispositionFixed, Reason: "fixed in round 2",
+			RemediationInvocationID: remediation.InvocationID, CreatedAt: filingAt.Add(5 * time.Hour),
+		})
+	}); err != nil {
+		t.Fatalf("record fix: %v", err)
+	}
+}
+
+func TestRecordPolicyFollowUpFilingApprovalRefusesAStaleSource(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := seedPolicyFiling(t, ctx, nil)
+	fixDeferredFinding(t, ctx, f)
+	if err := recordPolicyFiling(ctx, f.st, f.instance.ID); !errors.Is(err, domain.ErrFollowUpFilingSourceStale) {
+		t.Fatalf("policy approval of a stale filing = %v, want ErrFollowUpFilingSourceStale", err)
+	}
+	if _, err := readApprovedFiling(ctx, f.st, f.instance.ID); !errors.Is(err, domain.ErrFollowUpFilingNotApproved) {
+		t.Fatalf("read after the refused approval = %v, want ErrFollowUpFilingNotApproved", err)
+	}
+}
+
+func TestListPendingFollowUpFilingsLeavesOutCardsAndDecisionsInInstanceOrder(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := seedPolicyFiling(t, ctx, nil)
+	parked, err := allocateFiling(ctx, f.st, f.fx.proposal(t, f.fx.input(f.fx.parkedSource())), "event-policy-parked")
+	if err != nil {
+		t.Fatal(err)
+	}
+	openFilingCard(t, ctx, f.st, f.fx, f.proposal, "event-open-card", domain.ActionApprove)
+	decided, approve := openFilingCard(t, ctx, f.st, f.fx, f.proposal, "event-decided-card", domain.ActionApprove)
+	if err := decideFiling(ctx, f.st, decided, approve); err != nil {
+		t.Fatal(err)
+	}
+	f.raw(t, func(raw *sql.DB) {
+		if _, err := raw.Exec(`DELETE FROM effect_proposal_items WHERE instance_id = ?`, string(decided.ID)); err != nil {
+			t.Fatalf("unbind the decided card: %v", err)
+		}
+	})
+	pending, err := readLedger(ctx, f.st, func(tx *store.ReadTx) ([]store.PendingFollowUpFiling, error) {
+		return tx.ListPendingFollowUpFilings(ctx)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []domain.ProposalInstanceID{f.instance.ID, parked.ID}
+	if want[1] < want[0] {
+		want[0], want[1] = want[1], want[0]
+	}
+	if len(pending) != 2 || pending[0].InstanceID != want[0] || pending[1].InstanceID != want[1] {
+		t.Fatalf("pending filings = %+v, want %v", pending, want)
+	}
+}
+
+func TestListPolicyApprovedFollowUpFilingsListsAnUnreadableRowWithItsErr(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := seedPolicyFiling(t, ctx, nil)
+	parked, err := allocateFiling(ctx, f.st, f.fx.proposal(t, f.fx.input(f.fx.parkedSource())), "event-policy-parked")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []domain.ProposalInstanceID{f.instance.ID, parked.ID} {
+		if err := recordPolicyFiling(ctx, f.st, id); err != nil {
+			t.Fatalf("record policy approval of %q: %v", id, err)
+		}
+	}
+	want := []domain.ProposalInstanceID{f.instance.ID, parked.ID}
+	if want[1] < want[0] {
+		want[0], want[1] = want[1], want[0]
+	}
+	f.raw(t, func(raw *sql.DB) {
+		if _, err := raw.Exec(`UPDATE effect_proposal_instances SET subject_handle = 'subject-gone' WHERE instance_id = ?`,
+			string(want[0])); err != nil {
+			t.Fatalf("tamper: %v", err)
+		}
+	})
+	listed, err := readLedger(ctx, f.st, func(tx *store.ReadTx) ([]store.PolicyApprovedFollowUpFiling, error) {
+		return tx.ListPolicyApprovedFollowUpFilings(ctx)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 2 || listed[0].InstanceID != want[0] || listed[0].Err == nil ||
+		listed[1].InstanceID != want[1] || listed[1].Err != nil || listed[1].RepositoryID != 123 {
+		t.Fatalf("policy-approved filings = %+v, want %v with only the first unreadable", listed, want)
+	}
+}

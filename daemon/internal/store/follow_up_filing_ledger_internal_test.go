@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -144,5 +145,19 @@ func TestEncryptedRestoreRoundTripsFollowUpFilingLedger(t *testing.T) {
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM `+table); err == nil { //nolint:gosec // G202: table is a fixed test list
 			t.Errorf("%s lost its delete guard in the restore", table)
 		}
+	}
+}
+
+func TestExecOneFilingRowRefusesAGuardThatMatchesNoRow(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openTestStore(t)
+	err := s.WriteInternal(ctx, func(tx *InternalTx) error {
+		return tx.execOneFilingRow(ctx, `UPDATE follow_up_filing_intents
+			SET resolved_at = ? WHERE instance_id = ? AND outcome IS NULL`,
+			"2026-10-05T12:00:00Z", "proposal-moved")
+	})
+	if !errors.Is(err, errRowInconsistent) {
+		t.Fatalf("guarded write matching no row = %v, want errRowInconsistent", err)
 	}
 }

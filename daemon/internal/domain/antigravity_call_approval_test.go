@@ -93,3 +93,23 @@ func TestParseAntigravityCallKind(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateAntigravityCallKindsAcceptsNone(t *testing.T) {
+	if err := domain.ValidateAntigravityCallKinds(nil); err != nil {
+		t.Fatalf("ValidateAntigravityCallKinds(nil) = %v", err)
+	}
+}
+
+func TestAntigravityCallApprovalWithdrawalIsNotOrderedAgainstApproval(t *testing.T) {
+	a := callApproval()
+	before := a.ApprovedAt.Add(-time.Hour)
+	a.WithdrawnAt = &before
+	if err := a.Validate(); err != nil {
+		t.Fatalf("withdrawal stamped before approval: %v", err)
+	}
+	local := a.ApprovedAt.Add(time.Hour).In(time.FixedZone("PDT", -7*3600))
+	a.WithdrawnAt = &local
+	if err := a.Validate(); !errors.Is(err, domain.ErrTimestampNotUTC) {
+		t.Fatalf("non-UTC withdrawn_at: Validate() = %v, want ErrTimestampNotUTC", err)
+	}
+}

@@ -1,8 +1,10 @@
 package domain_test
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -399,4 +401,83 @@ func clonePtr[T any](p *T) *T {
 	}
 	v := *p
 	return &v
+}
+
+func TestDecisionSurfaceIgnoresPRReferenceReadinessRecoveryAndRecommendation(t *testing.T) {
+	item := surfaceItem(t)
+	current := mustSurface(t, item)
+	cases := map[string]func(*domain.AttentionItem){
+		"pr reference": func(i *domain.AttentionItem) { i.PRReference = &domain.PRReference{Repo: "owner/repo", Number: 7} },
+		"readiness": func(i *domain.AttentionItem) {
+			i.Readiness = &domain.ReadinessSummary{EvaluationSetDigest: "sha256:evaluation"}
+		},
+		"recovery binding": func(i *domain.AttentionItem) { i.ReviewRecoveryBinding = &domain.ReviewRecoveryBinding{} },
+		"recommendation":   func(i *domain.AttentionItem) { i.Recommendation = &domain.Recommendation{Reason: "source joined"} },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			changed := item
+			mutate(&changed)
+			unchanged(t, current, changed, name)
+		})
+	}
+}
+
+func TestDecisionSurfaceDigestOmitsTaskIDButMatchesComparesIt(t *testing.T) {
+	item := surfaceItem(t)
+	current := mustSurface(t, item)
+	retasked := item
+	other := domain.TaskID("task-other")
+	retasked.Subject.TaskID = &other
+	if fresh := mustSurface(t, retasked); fresh.Digest != current.Digest {
+		t.Fatalf("task id reached the digest preimage: %s vs %s", fresh.Digest, current.Digest)
+	}
+	if current.Matches(retasked) {
+		t.Fatal("Matches ignored a subject task id change")
+	}
+}
+
+func TestDecisionSurfaceEncodesNoOfferedActionAsEmptySet(t *testing.T) {
+	item := surfaceItem(t)
+	item.RequestedDecision = nil
+	surface := mustSurface(t, item)
+	body, err := json.Marshal(surface)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `"requested_decision":[]`) {
+		t.Fatalf("decision surface with no action = %s, want requested_decision []", body)
+	}
+}
+
+func TestDecisionSurfaceRefAcceptsZeroOrPositiveEpochWithDigest(t *testing.T) {
+	item := surfaceItem(t)
+	surface := mustSurface(t, item)
+	valid := []domain.DecisionSurfaceRef{{}, {Epoch: surface.Epoch, Digest: surface.Digest}}
+	for _, ref := range valid {
+		if err := ref.Validate(); err != nil {
+			t.Errorf("Validate(%+v) = %v", ref, err)
+		}
+	}
+	refused := []struct {
+		ref  domain.DecisionSurfaceRef
+		want error
+	}{
+		{domain.DecisionSurfaceRef{Digest: surface.Digest}, domain.ErrNonPositive},
+		{domain.DecisionSurfaceRef{Epoch: -1, Digest: surface.Digest}, domain.ErrNonPositive},
+		{domain.DecisionSurfaceRef{Epoch: 1}, domain.ErrInvalidDigest},
+		{domain.DecisionSurfaceRef{Epoch: 1, Digest: "sha256:short"}, domain.ErrInvalidDigest},
+	}
+	for _, tc := range refused {
+		if err := tc.ref.Validate(); !errors.Is(err, tc.want) {
+			t.Errorf("Validate(%+v) = %v, want %v", tc.ref, err, tc.want)
+		}
+	}
+}
+
+func TestPresentedArtifactDigestsEqualsTheItemBindingSet(t *testing.T) {
+	item := surfaceItem(t)
+	if got := domain.PresentedArtifactDigests(item); !slices.Equal(got, item.ArtifactDigests) {
+		t.Fatalf("presented set %v, binding set %v", got, item.ArtifactDigests)
+	}
 }

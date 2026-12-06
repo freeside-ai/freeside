@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -241,4 +242,84 @@ func readTrustProfile(
 		return err
 	})
 	return profile, err
+}
+
+func TestActivateShadowReviewConfigurationApprovalRefusesAStaleRepositoryID(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := openStore(t, store.Options{})
+	profile := trustProfileForRepo(t, "example/repo", 44, shadowConfigurationDigest("1"))
+	stale := shadowConfigurationApproval(t, profile.Repo, 43, shadowConfigurationDigest("a"))
+	t0 := time.Date(2026, 8, 25, 12, 0, 0, 0, time.UTC)
+	err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		if err := tx.RecordTrustProfile(ctx, profile, t0); err != nil {
+			return err
+		}
+		if err := tx.RecordInactiveShadowReviewConfigurationApproval(ctx, stale, t0); err != nil {
+			return err
+		}
+		return tx.ActivateShadowReviewConfigurationApproval(ctx, profile.Repo, stale.Source, stale.ApprovalDigest, t0)
+	})
+	if !errors.Is(err, domain.ErrRepositoryIdentityMismatch) {
+		t.Fatalf("stale repository id activation = %v, want %v", err, domain.ErrRepositoryIdentityMismatch)
+	}
+}
+
+func TestRotatingShadowApprovalLeavesTheSameRepositorysProfileAndRoutedGate(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := openStore(t, store.Options{})
+	routed := shadowConfigurationDigest("1")
+	profile := trustProfileForRepo(t, "example/alpha", 1, routed)
+	first := shadowConfigurationApproval(t, profile.Repo, profile.RepositoryID, shadowConfigurationDigest("a"))
+	second := shadowConfigurationApproval(t, profile.Repo, profile.RepositoryID, shadowConfigurationDigest("b"))
+	t0 := time.Date(2026, 8, 25, 12, 0, 0, 0, time.UTC)
+	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		if err := tx.RecordTrustProfile(ctx, profile, t0); err != nil {
+			return err
+		}
+		if err := tx.RecordInactiveShadowReviewConfigurationApproval(ctx, first, t0); err != nil {
+			return err
+		}
+		return tx.ActivateShadowReviewConfigurationApproval(
+			ctx, first.Repo, first.Source, first.ApprovalDigest, t0,
+		)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := readTrustProfile(st, profile.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		if err := tx.RecordInactiveShadowReviewConfigurationApproval(ctx, second, t0.Add(time.Minute)); err != nil {
+			return err
+		}
+		return tx.ActivateShadowReviewConfigurationApproval(
+			ctx, second.Repo, second.Source, second.ApprovalDigest, t0.Add(time.Minute),
+		)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readTrustProfile(st, profile.Repo); err != nil || !reflect.DeepEqual(got, before) || !reflect.DeepEqual(got, profile) {
+		t.Fatalf("profile after shadow rotation = %#v, %v; want %#v", got, err, profile)
+	}
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		if err := tx.RequireReviewConfigurationApproved(ctx, routed); err != nil {
+			return fmt.Errorf("routed gate: %w", err)
+		}
+		if err := tx.RequireShadowReviewConfigurationApproved(
+			ctx, domain.ShadowReviewClaudeLocal, second.ConfigurationDigest,
+		); err != nil {
+			return fmt.Errorf("rotated shadow gate: %w", err)
+		}
+		if err := tx.RequireShadowReviewConfigurationApproved(
+			ctx, domain.ShadowReviewClaudeLocal, first.ConfigurationDigest,
+		); !errors.Is(err, domain.ErrShadowReviewConfigUnapproved) {
+			t.Errorf("retired shadow gate = %v, want unapproved", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }

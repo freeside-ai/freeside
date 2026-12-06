@@ -217,3 +217,110 @@ func TestDecodeDuplicateSearchRejectsTamper(t *testing.T) {
 		t.Fatal("decode accepted an unknown field")
 	}
 }
+
+func TestDuplicateSearchRefusesIdentifiersJSONWouldRewrite(t *testing.T) {
+	t.Parallel()
+	for name, mutate := range map[string]func(*domain.DuplicateSearchInput){
+		"run_id":     func(in *domain.DuplicateSearchInput) { in.RunID = "run-\xff" },
+		"finding_id": func(in *domain.DuplicateSearchInput) { in.FindingID = "finding-\xff" },
+	} {
+		input := duplicateSearchInput("candidate-1")
+		mutate(&input)
+		if _, err := domain.NewDuplicateSearch(input); !errors.Is(err, domain.ErrDuplicateSearchInconsistent) {
+			t.Errorf("invalid UTF-8 %s: error = %v, want ErrDuplicateSearchInconsistent", name, err)
+		}
+	}
+}
+
+func TestDuplicateSearchWithoutCandidatesCarriesNoConfidenceOrReason(t *testing.T) {
+	t.Parallel()
+	for name, judged := range map[string]func(*domain.DuplicateSearchInput){
+		"confidence": func(in *domain.DuplicateSearchInput) { in.Reason = "" },
+		"reason":     func(in *domain.DuplicateSearchInput) { in.Confidence = "" },
+	} {
+		input := duplicateSearchInput("")
+		input.Candidates = nil
+		judged(&input)
+		if _, err := domain.NewDuplicateSearch(input); !errors.Is(err, domain.ErrDuplicateSearchInconsistent) {
+			t.Errorf("empty search with only a %s: error = %v, want ErrDuplicateSearchInconsistent", name, err)
+		}
+	}
+}
+
+func TestNewDuplicateSearchDetachesItsCandidates(t *testing.T) {
+	t.Parallel()
+	input := duplicateSearchInput("candidate-1")
+	input.Candidates = append([]domain.DuplicateSearchCandidate{}, input.Candidates...)
+	search, err := domain.NewDuplicateSearch(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input.Candidates[0].Number = 99
+	if search.Candidates[0].Number != 17 {
+		t.Fatalf("candidate number = %d after the caller's edit, want 17", search.Candidates[0].Number)
+	}
+	if err := search.Validate(); err != nil {
+		t.Fatalf("record after the caller's edit: %v", err)
+	}
+}
+
+func TestDuplicateSearchEncodeRefusesAnInvalidRecord(t *testing.T) {
+	t.Parallel()
+	search := duplicateSearchFixture(t, "candidate-1")
+	search.DuplicateOf = "candidate-2"
+	if _, err := search.Encode(); !errors.Is(err, domain.ErrDuplicateSearchDigestMismatch) {
+		t.Fatalf("Encode of an edited record = %v, want ErrDuplicateSearchDigestMismatch", err)
+	}
+}
+
+func TestDecodeDuplicateSearchRefusesOversizedInvalidUTF8AndTrailingBodies(t *testing.T) {
+	t.Parallel()
+	good, err := duplicateSearchFixture(t, "candidate-1").Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaced := duplicateSearchInput("candidate-1")
+	replaced.Candidates = append([]domain.DuplicateSearchCandidate{}, replaced.Candidates...)
+	replaced.Candidates[0].Title = "Retry the � read"
+	rewritten, err := domain.NewDuplicateSearch(replaced)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rewrittenBody, err := rewritten.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string][]byte{
+		"oversized":     append(append([]byte{}, good...), []byte(strings.Repeat(" ", domain.MaxDuplicateSearchBytes))...),
+		"invalid UTF-8": []byte(strings.Replace(string(rewrittenBody), "�", "\xff", 1)),
+		"trailing data": append(append([]byte{}, good...), []byte(" {}")...),
+	} {
+		if _, err := domain.DecodeDuplicateSearch(body); err == nil {
+			t.Errorf("%s body decoded", name)
+		}
+	}
+}
+
+func TestDuplicateSearchFullWorstCaseRecordFitsTheDecodeBound(t *testing.T) {
+	t.Parallel()
+	input := duplicateSearchInput("candidate-1")
+	input.Candidates = make([]domain.DuplicateSearchCandidate, domain.MaxDuplicateSearchCandidates)
+	for index := range input.Candidates {
+		input.Candidates[index] = domain.DuplicateSearchCandidate{
+			Handle: domain.DuplicateSearchHandle(index + 1), Number: 1000 + index,
+			Title: strings.Repeat("<", domain.MaxDuplicateSearchTitleBytes),
+		}
+	}
+	input.Reason = strings.Repeat("<", domain.MaxDuplicateSearchReasonBytes)
+	search, err := domain.NewDuplicateSearch(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := search.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := domain.DecodeDuplicateSearch(body); err != nil {
+		t.Fatalf("decode a full worst-case record of %d bytes: %v", len(body), err)
+	}
+}
