@@ -98,7 +98,7 @@ assert_rc 0
 assert_contains 'daemon       build test vet lint'
 assert_contains 'app          generate format test linux build-mac build-ios comment-tools'
 assert_contains 'api          lint'
-assert_contains 'scripts      syntax shellcheck suites vocabulary tier-a-paths skill-mirrors credential-literals recipe-selectors trackercollect'
+assert_contains 'scripts      syntax shellcheck suites vocabulary tier-a-paths skill-mirrors credential-literals recipe-selectors test-guards trackercollect'
 assert_contains 'convergence  run'
 assert_contains 'docs         plan-links'
 

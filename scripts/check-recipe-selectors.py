@@ -15,8 +15,8 @@ Rules:
 - A command maps to a selector by its `scripts/check.sh <component> [step...]`
   tokens. daemon, app, api, docs, and convergence map to the selector of the
   same name. scripts maps by step: vocabulary to the vocabulary selector;
-  tier-a-paths, credential-literals, and recipe-selectors, which CI runs on
-  every pull request, to no selector; any other step to the scripts
+  tier-a-paths, credential-literals, recipe-selectors, and test-guards, which
+  CI runs on every pull request, to no selector; any other step to the scripts
   selector. A scripts command with no steps, or with steps that map to more
   than one of these, is refused.
 - A command mapped to a selector carries "paths" equal, as a set, to that
@@ -46,7 +46,7 @@ COMPONENT_SELECTORS = {
     "docs": "docs",
     "convergence": "convergence",
 }
-ALWAYS_RUN_SCRIPTS_STEPS = {"tier-a-paths", "credential-literals", "recipe-selectors"}
+ALWAYS_RUN_SCRIPTS_STEPS = {"tier-a-paths", "credential-literals", "recipe-selectors", "test-guards"}
 REQUIRED_RUN_ALL_ON = (".github/workflows/", "scripts/check.sh")
 RECIPE_KEYS = {"commands", "capture", "run_all_on"}
 COMMAND_KEYS = {"argv", "room", "history", "paths"}
