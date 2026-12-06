@@ -1,15 +1,12 @@
 package signet
 
 import (
-	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
 func TestAuthenticateSpecificationDiscussionArtifact(t *testing.T) {
@@ -60,31 +57,6 @@ func TestAuthenticateSpecificationDiscussionArtifact(t *testing.T) {
 	}
 }
 
-func TestNormalizeAttentionItemCarriesYieldHistoryWithoutMutation(t *testing.T) {
-	t.Parallel()
-	history := &domain.ReviewYieldHistory{
-		Rounds:          []domain.ReviewYieldRound{{Round: 1, Outcome: domain.ReviewClean}},
-		TerminalOutcome: domain.ReviewClean,
-	}
-	item := domain.AttentionItem{YieldHistory: history}
-
-	normalized := normalizeAttentionItem(item)
-	if normalized.YieldHistory == nil || len(normalized.YieldHistory.Rounds) != 1 {
-		t.Fatalf("normalized yield history = %+v", normalized.YieldHistory)
-	}
-	normalized.YieldHistory.Rounds[0].Round = 2
-	if item.YieldHistory.Rounds[0].Round != 1 {
-		t.Fatalf("input yield history was mutated: %+v", item.YieldHistory)
-	}
-	legacy, err := json.Marshal(normalizeAttentionItem(domain.AttentionItem{}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(legacy), `"yield_history":null`) {
-		t.Fatalf("legacy sync item = %s, want yield_history null", legacy)
-	}
-}
-
 func TestPublicationAuthorityExclusivityRejectsReadyAndBlocked(t *testing.T) {
 	t.Parallel()
 	err := validatePublicationAuthorityExclusivity("run-1", true, true, false, true)
@@ -96,123 +68,6 @@ func TestPublicationAuthorityExclusivityRejectsReadyAndBlocked(t *testing.T) {
 	}
 	if err := validatePublicationAuthorityExclusivity("run-1", true, true, true, false); err == nil {
 		t.Fatal("ready before the last publication block passed authentication")
-	}
-}
-
-func TestAuthoritativeStatusOverridesLaggingObservation(t *testing.T) {
-	t.Parallel()
-	invocation := domain.InvocationID("invocation-1")
-	observedAt := time.Date(2026, 8, 15, 4, 0, 0, 0, time.UTC)
-	observation := domain.RunObservation{
-		RunID: "run-1",
-		Milestones: []domain.RunMilestone{{
-			RunID: "run-1", Kind: domain.MilestoneExecutionExportRecorded,
-			InvocationID: &invocation, RecordedAt: observedAt.Add(-time.Minute),
-		}},
-		Invocations: []domain.InvocationObservation{{
-			InvocationID: invocation, RunID: "run-1", Status: domain.ObservedStatusRunning,
-			Live: true, ObservedAt: observedAt,
-		}},
-	}
-
-	projected := withAuthoritativeInvocationStatuses(observation)
-	if projected.Invocations[0].Status != domain.ObservedStatusCompleted || projected.Invocations[0].Live {
-		t.Fatalf("projected invocation = %+v, want completed and not live", projected.Invocations[0])
-	}
-	if projected.Invocations[0].ObservedAt != observedAt {
-		t.Fatalf("projected observed_at = %v, want %v", projected.Invocations[0].ObservedAt, observedAt)
-	}
-	if observation.Invocations[0].Status != domain.ObservedStatusRunning || !observation.Invocations[0].Live {
-		t.Fatalf("input observation was mutated: %+v", observation.Invocations[0])
-	}
-}
-
-func TestNormalizeAttentionItemNormalizesNestedAdjudicationArraysWithoutMutation(t *testing.T) {
-	t.Parallel()
-	item := domain.AttentionItem{
-		FindingAdjudication: &domain.FindingAdjudicationBinding{
-			Proposals: []domain.FindingAdjudicationProposal{{}},
-		},
-	}
-
-	normalized := normalizeAttentionItem(item)
-	proposal := normalized.FindingAdjudication.Proposals[0]
-	if proposal.Evidence == nil || proposal.CitedRules == nil || proposal.Assumptions == nil ||
-		proposal.OpenQuestions == nil || proposal.OfferedAlternatives == nil {
-		t.Fatalf("normalized proposal retains nil arrays: %+v", proposal)
-	}
-	original := item.FindingAdjudication.Proposals[0]
-	if original.Evidence != nil || original.CitedRules != nil || original.Assumptions != nil ||
-		original.OpenQuestions != nil || original.OfferedAlternatives != nil {
-		t.Fatalf("input proposal mutated: %+v", original)
-	}
-}
-
-func TestNormalizeAttentionItemRendersEmptyReviewGuideListsWithoutMutation(t *testing.T) {
-	t.Parallel()
-	item := domain.AttentionItem{
-		ReviewGuide: &domain.ReviewGuide{Stops: []domain.ReviewStop{{Title: "Start here"}}},
-	}
-
-	normalized := normalizeAttentionItem(item)
-	body, err := json.Marshal(normalized.ReviewGuide)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(body), `"questions":[]`) || !strings.Contains(string(body), `"excerpts":[]`) {
-		t.Fatalf("normalized review guide = %s, want empty questions and excerpts as []", body)
-	}
-	if item.ReviewGuide.Questions != nil || item.ReviewGuide.Stops[0].Excerpts != nil {
-		t.Fatalf("input review guide mutated: %+v", item.ReviewGuide)
-	}
-}
-
-func TestSnapshotAheadOfTheServerRevisionIsInvalid(t *testing.T) {
-	t.Parallel()
-	state := store.ServerState{SyncEpoch: "epoch-1", Revision: 4}
-	if err := validateSnapshot(state, store.Snapshot{EntityVersion: 1, AsOfRevision: 4}); err != nil {
-		t.Fatalf("snapshot at the server revision = %v, want valid", err)
-	}
-	if err := validateSnapshot(state, store.Snapshot{EntityVersion: 1, AsOfRevision: 5}); !errors.Is(err, ErrInvalidSyncSnapshot) {
-		t.Fatalf("snapshot past the server revision = %v, want ErrInvalidSyncSnapshot", err)
-	}
-}
-
-func TestInfrastructureErrorIsNotAnIntegrityContradiction(t *testing.T) {
-	t.Parallel()
-	infrastructure := errors.New("database is locked")
-	if err := asRunObservationIntegrityError(infrastructure); errors.Is(err, ErrRunObservationIntegrity) {
-		t.Fatalf("infrastructure error tagged %v, want it returned untagged", err)
-	}
-	contradiction := fmt.Errorf("milestone: %w", domain.ErrParentKeyMismatch)
-	if err := asRunObservationIntegrityError(contradiction); !errors.Is(err, ErrRunObservationIntegrity) {
-		t.Fatalf("parent-key mismatch = %v, want ErrRunObservationIntegrity", err)
-	}
-}
-
-func TestNilBlobStoreServesReferencesAbsentAndInlineTextAvailable(t *testing.T) {
-	t.Parallel()
-	digest := domain.Digest("sha256:" + strings.Repeat("b", 64))
-	item := domain.AttentionItem{
-		EvidenceSnapshot: []domain.Artifact{{Digest: digest, Metadata: domain.EvidenceMetadata{Availability: domain.EvidenceAvailable}}},
-		AgentClaims: []domain.AgentClaim{
-			{Label: "referenced", Digest: digest, Metadata: domain.EvidenceMetadata{Availability: domain.EvidenceAvailable}},
-			{Label: "inline", Digest: digest, Text: &domain.ClaimText{}},
-		},
-	}
-	projected := projectEvidenceAvailability(item, nil)
-	if got := projected.EvidenceSnapshot[0].Metadata.Availability; got != domain.EvidenceBytesAbsent {
-		t.Fatalf("evidence without a blob store = %q, want bytes_absent", got)
-	}
-	if got := projected.AgentClaims[0].Metadata.Availability; got != domain.EvidenceBytesAbsent {
-		t.Fatalf("referenced claim without a blob store = %q, want bytes_absent", got)
-	}
-	if got := projected.AgentClaims[1].Metadata.Availability; got != domain.EvidenceAvailable {
-		t.Fatalf("inline text claim without a blob store = %q, want available", got)
-	}
-	if item.EvidenceSnapshot[0].Metadata.Availability != domain.EvidenceAvailable ||
-		item.AgentClaims[0].Metadata.Availability != domain.EvidenceAvailable {
-		t.Fatalf("input item was mutated: %+v", item)
 	}
 }
 

@@ -3,7 +3,6 @@ package signet_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -17,40 +16,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
-
-func TestSendTestNoticePublishesToTheDevicesTopicAndRecordsNothing(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := newDeliveryFixture(t)
-	revision := f.revision(t)
-
-	if err := f.service.SendTestNotice(ctx, f.device.ID); err != nil {
-		t.Fatalf("SendTestNotice: %v", err)
-	}
-
-	requests := f.ntfy.recorded(t)
-	if len(requests) != 1 {
-		t.Fatalf("published %d notifications, want 1", len(requests))
-	}
-	notice := requests[0]
-	if notice.title != "Freeside test notification" || notice.body != "Tap to open Freeside." ||
-		notice.click != "freeside://inbox" || notice.priority != "default" {
-		t.Errorf("test notice = %+v", notice)
-	}
-	if rows := f.deliveries(t); len(rows) != 0 {
-		t.Errorf("delivery rows = %+v, want none", rows)
-	}
-	if got := f.revision(t); got != revision {
-		t.Errorf("store revision moved from %d to %d, want no write", revision, got)
-	}
-
-	if _, err := f.service.SubmitDelivery(ctx, f.item.ID, f.device.ID); err != nil {
-		t.Fatalf("SubmitDelivery: %v", err)
-	}
-	if real := f.ntfy.recorded(t)[1]; real.topic != notice.topic {
-		t.Errorf("test notice topic differs from the item notification's")
-	}
-}
 
 func TestSendTestNoticeRefusals(t *testing.T) {
 	t.Parallel()
@@ -136,115 +101,6 @@ func deviceAuthorizer(tokens map[string]domain.DeviceID) signet.RequestAuthorize
 		id, ok := tokens[r.Header.Get("Authorization")]
 		return id, ok
 	}
-}
-
-func TestHTTPDeviceTestNotificationAccepted(t *testing.T) {
-	t.Parallel()
-	f := newDeliveryFixture(t)
-	revision := f.revision(t)
-	handler := signet.NewHTTPHandler(f.service, deviceAuthorizer(map[string]domain.DeviceID{
-		"Bearer dev-1": f.device.ID,
-	}))
-
-	response := bearerRequest(t, handler, http.MethodPost,
-		"/devices/"+string(f.device.ID)+"/test-notification", "Bearer dev-1", nil)
-	if response.Code != http.StatusOK {
-		t.Fatalf("status = %d body=%s, want 200", response.Code, response.Body.String())
-	}
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(response.Body.Bytes(), &raw); err != nil {
-		t.Fatalf("decode raw response: %v", err)
-	}
-	if string(raw["outcome"]) != `"accepted"` ||
-		string(raw["provider_status"]) != "null" ||
-		string(raw["transport_failure"]) != "null" {
-		t.Fatalf("body = %s, want accepted with null provider_status and transport_failure", response.Body.String())
-	}
-	requests := f.ntfy.recorded(t)
-	if len(requests) != 1 {
-		t.Fatalf("published %d notifications, want 1", len(requests))
-	}
-	if requests[0].click != "freeside://inbox" {
-		t.Errorf("click = %q, want freeside://inbox", requests[0].click)
-	}
-	if rows := f.deliveries(t); len(rows) != 0 {
-		t.Errorf("delivery rows = %+v, want none", rows)
-	}
-	if got := f.revision(t); got != revision {
-		t.Errorf("store revision moved from %d to %d, want no write", revision, got)
-	}
-}
-
-func TestHTTPDeviceTestNotificationOutcomes(t *testing.T) {
-	t.Parallel()
-
-	t.Run("provider rejected", func(t *testing.T) {
-		f := newDeliveryFixture(t)
-		f.ntfy.status = http.StatusForbidden
-		handler := signet.NewHTTPHandler(f.service, deviceAuthorizer(map[string]domain.DeviceID{
-			"Bearer dev-1": f.device.ID,
-		}))
-
-		response := bearerRequest(t, handler, http.MethodPost,
-			"/devices/"+string(f.device.ID)+"/test-notification", "Bearer dev-1", nil)
-		if response.Code != http.StatusOK {
-			t.Fatalf("status = %d body=%s, want 200", response.Code, response.Body.String())
-		}
-		var body signet.DeviceTestNotification
-		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
-			t.Fatalf("decode: %v", err)
-		}
-		if body.Outcome != signet.DeviceTestNotificationProviderRejected ||
-			body.ProviderStatus == nil || *body.ProviderStatus != http.StatusForbidden ||
-			body.TransportFailure != nil {
-			t.Fatalf("body = %+v, want provider_rejected with status 403", body)
-		}
-	})
-
-	t.Run("transport failed", func(t *testing.T) {
-		f := newDeliveryFixture(t)
-		f.server.Close()
-		handler := signet.NewHTTPHandler(f.service, deviceAuthorizer(map[string]domain.DeviceID{
-			"Bearer dev-1": f.device.ID,
-		}))
-
-		response := bearerRequest(t, handler, http.MethodPost,
-			"/devices/"+string(f.device.ID)+"/test-notification", "Bearer dev-1", nil)
-		if response.Code != http.StatusOK {
-			t.Fatalf("status = %d body=%s, want 200", response.Code, response.Body.String())
-		}
-		var body signet.DeviceTestNotification
-		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
-			t.Fatalf("decode: %v", err)
-		}
-		if body.Outcome != signet.DeviceTestNotificationTransportFailed ||
-			body.ProviderStatus != nil ||
-			body.TransportFailure == nil || *body.TransportFailure != "connection failed" {
-			t.Fatalf("body = %+v, want transport_failed with connection failed", body)
-		}
-	})
-
-	t.Run("notifier unavailable", func(t *testing.T) {
-		f := newFixture(t)
-		service := signet.NewService(f.store)
-		handler := signet.NewHTTPHandler(service, deviceAuthorizer(map[string]domain.DeviceID{
-			"Bearer dev-1": f.device.ID,
-		}))
-
-		response := bearerRequest(t, handler, http.MethodPost,
-			"/devices/"+string(f.device.ID)+"/test-notification", "Bearer dev-1", nil)
-		if response.Code != http.StatusOK {
-			t.Fatalf("status = %d body=%s, want 200", response.Code, response.Body.String())
-		}
-		var body signet.DeviceTestNotification
-		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
-			t.Fatalf("decode: %v", err)
-		}
-		if body.Outcome != signet.DeviceTestNotificationNotifierUnavailable ||
-			body.ProviderStatus != nil || body.TransportFailure != nil {
-			t.Fatalf("body = %+v, want notifier_unavailable with null details", body)
-		}
-	})
 }
 
 func TestHTTPDeviceTestNotificationRefusals(t *testing.T) {

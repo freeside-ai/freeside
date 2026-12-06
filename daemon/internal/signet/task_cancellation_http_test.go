@@ -2,10 +2,12 @@ package signet_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -156,4 +158,56 @@ func TestStopCommandCrossKindCollisions(t *testing.T) {
 			})
 		}
 	}
+}
+
+func seedUsageEnrollment(t *testing.T, st *store.Store, at time.Time) int {
+	t.Helper()
+	ctx := context.Background()
+	identity := domain.AuthIdentity{
+		ID: "auth-usage-1", Provider: "openai", AccountBinding: "acct-usage-1",
+		UsagePool: "pool-a", AuthStoreMutationLease: true, Enabled: true,
+	}
+	enrollment := domain.ClientEnrollment{
+		ID: "enrollment-usage-1", AuthIdentityID: identity.ID,
+		HarnessClient: domain.HarnessClientCodexCLI, Route: "openai_chatgpt_codex",
+		AuthMethod: domain.AuthMethodOAuth, CredentialMode: domain.CredentialSubscriptionContained,
+		RefreshStrategy: domain.RefreshOnDemand, SupportsReadOnlyAuthSnapshot: true,
+		AccountBinding: identity.AccountBinding,
+	}
+	manifest := domain.Digest("sha256:" + strings.Repeat("e", 64))
+	expiry := at.Add(24 * time.Hour)
+	var generation domain.EnrollmentGeneration
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.RecordUsagePool(ctx, domain.UsagePool{
+			ID: "pool-idle", Provider: domain.AuthProviderClaude, MaxParallelExecutions: 1, MaxCallsPerSite: 1,
+		}, at); err != nil {
+			return err
+		}
+		if err := tx.RecordAuthIdentity(ctx, identity, at); err != nil {
+			return err
+		}
+		if err := tx.RecordClientEnrollment(ctx, enrollment, at.Add(time.Minute)); err != nil {
+			return err
+		}
+		lease, err := tx.AcquireAuthStoreMutationLeaseBound(ctx, identity.ID, "inv-store-usage-1",
+			&domain.LeaseGenerationBinding{
+				EnrollmentID: enrollment.ID, Generation: 0,
+				AuthStoreVolume: "codex-usage-store", StoreManifestDigest: new(manifest),
+			}, at.Add(2*time.Minute), at.Add(10*time.Minute))
+		if err != nil {
+			return err
+		}
+		generation, err = tx.AppendEnrollmentGeneration(ctx, domain.EnrollmentGeneration{
+			EnrollmentID: enrollment.ID, AuthStoreVolume: "codex-usage-store",
+			StoreManifestDigest: new(manifest), LeaseFence: lease.Fence,
+			AccountBinding: identity.AccountBinding, TokenExpiry: &expiry, RecordedAt: at.Add(3 * time.Minute),
+		}, at.Add(3*time.Minute))
+		if err != nil {
+			return err
+		}
+		return tx.ReleaseAuthStoreMutationLease(ctx, identity.ID, "inv-store-usage-1", lease.Fence, at.Add(4*time.Minute))
+	}); err != nil {
+		t.Fatalf("seed enrollment: %v", err)
+	}
+	return generation.Ordinal
 }

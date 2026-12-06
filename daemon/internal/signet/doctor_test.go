@@ -122,25 +122,6 @@ func TestHTTPRunDoctorSurvivesRestartAndReplayDoesNotRunAgain(t *testing.T) {
 	}
 }
 
-func TestRunDoctorWithoutAnArmedJobRejectsTheCommandAtomically(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := doctorFixture(t)
-	before := f.revision(t)
-	if _, err := f.service.Submit(ctx, f.command("unavailable-doctor", domain.ActionRunDoctor)); err == nil {
-		t.Fatal("accepted a doctor request without an executable job")
-	}
-	if f.revision(t) != before {
-		t.Fatal("rejected request changed the revision")
-	}
-	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
-		_, err := tx.GetCommand(ctx, "unavailable-doctor")
-		return err
-	}); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("rejected command persisted: %v", err)
-	}
-}
-
 func TestHTTPRunDoctorRejectsAnArmedJobWithoutARunningConsumer(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

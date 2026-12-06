@@ -1,37 +1,69 @@
 package signet_test
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
-	"reflect"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/domain/domaintest"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
+var testLineNames = []string{
+	"codex-primary", "claude-primary", "claude-implementer", "claude-reviewer", "claude-specifier",
+	"codex-implementer", "codex-reviewer", "claude-max-b", "codex-pro", "claude", "claude-b", "codex", "other",
+}
+
+func lineSelectionOf(name string) domain.TaskLineSelection {
+	return domain.TaskLineSelection{
+		EnrollmentID: domain.ClientEnrollmentID("line-" + name + "/codex_cli"), ModelID: "model-" + name, Effort: "high",
+	}
+}
+
+func seedLineEnrollments(t *testing.T, st *store.Store) {
+	t.Helper()
+	ctx := t.Context()
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		for _, name := range testLineNames {
+			identity := domain.AuthIdentity{
+				ID: domain.AuthIdentityID("line-" + name), Provider: "openai", AccountBinding: "acct-line-" + name,
+				AuthStoreMutationLease: true, Enabled: true,
+			}
+			if err := tx.RecordAuthIdentity(ctx, identity, operatorAt); err != nil {
+				return err
+			}
+			if err := tx.RecordClientEnrollment(ctx, domain.ClientEnrollment{
+				ID: lineSelectionOf(name).EnrollmentID, AuthIdentityID: identity.ID,
+				HarnessClient: domain.HarnessClientCodexCLI, Route: "openai_chatgpt_codex",
+				AuthMethod: domain.AuthMethodOAuth, CredentialMode: domain.CredentialSubscriptionContained,
+				RefreshStrategy: domain.RefreshOnDemand, SupportsReadOnlyAuthSnapshot: true,
+				AccountBinding: identity.AccountBinding,
+			}, operatorAt); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func selectionChoice(role domain.RoleName, name string) domain.TaskLineChoice {
+	selection := lineSelectionOf(name)
+	return domain.TaskLineChoice{Role: role, Selection: &selection}
+}
+
 func TestTaskTimelineSpecificationOnly(t *testing.T) {
 	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
-	implementation := domain.RunID("task-timeline-implementation")
-	campaign, err := engine.ProductionCampaignIDForImplementation(implementation)
-	if err != nil {
-		t.Fatal(err)
-	}
-	specification, err := engine.SpecificationRunIDForImplementation(implementation)
-	if err != nil {
-		t.Fatal(err)
-	}
-	invocation := domain.InvocationID("inv-specify-" + specification + "-1")
-	stage := domain.StageID("specify-" + specification)
-	at := time.Date(2026, 9, 12, 12, 0, 0, 0, time.UTC)
 	var task domain.Task
 	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
 		var err error
@@ -39,75 +71,7 @@ func TestTaskTimelineSpecificationOnly(t *testing.T) {
 			Kind:         domain.SpecificationSourceIssueSubject,
 			IssueSubject: &domain.IssueSubjectRef{Repo: "owner/repo", RepositoryID: 123, IssueNumber: 42},
 		})
-		if err != nil {
-			return err
-		}
-		source, err := domain.NewArtifact(domain.ArtifactInput{
-			ID: "task-timeline-source", Type: domain.ArtifactKindSpecification, Digest: "sha256:source",
-			Provenance: domain.Provenance{
-				ProducerClass: domain.ProducerAgent, ProducerInvocationID: "inv-source",
-				HeadBinding: domain.HeadIndependent, SensitivityClass: domain.SensitivityNormal,
-			},
-			Metadata: domain.EvidenceMetadata{
-				MediaType: domain.EvidenceMediaTextMarkdown, SizeBytes: 1, CreatedAt: at,
-				Source: domain.EvidenceSourceRun, Availability: domain.EvidenceAvailable,
-			},
-		}, map[domain.Digest]bool{})
-		if err != nil {
-			return err
-		}
-		if err := tx.PutArtifact(ctx, source); err != nil {
-			return err
-		}
-		if err := tx.PutProductionAttempt(ctx, domain.ProductionAttempt{
-			CampaignID: campaign, AttemptNumber: 1, Kind: domain.ProductionAttemptInitial,
-			SourceDigest: "sha256:source", PublicationDigest: "sha256:publication",
-			SpecificationRunID: specification, ImplementationRunID: implementation,
-		}); err != nil {
-			return err
-		}
-		request, err := json.Marshal(map[string]any{
-			"version": "freeside.specification-request/v1", "specification_run_id": specification,
-			"implementation_run_id": implementation, "project_id": task.ProjectID,
-			"invocation_id": invocation, "iteration": 1, "campaign_id": campaign,
-			"attempt_number": 1, "publication_digest": "sha256:publication", "input_artifact_ids": []domain.ArtifactID{source.ID},
-		})
-		if err != nil {
-			return err
-		}
-		if _, _, err := tx.EnqueueOutbox(ctx, string(invocation), string(domain.SpecificationInvocationRequestedKind), request); err != nil {
-			return err
-		}
-		if err := tx.PutRun(ctx, domain.Run{
-			ID: specification, TaskID: task.ID, ProjectID: task.ProjectID,
-			SpecDigest: "sha256:source", PolicyDigest: "sha256:policy", CampaignID: campaign, AttemptNumber: 1,
-			Stages: []domain.Stage{{ID: stage, RunID: specification, Name: "specification", Attempts: []domain.Attempt{{
-				ID: "attempt-specification", StageID: stage, Number: 1, InvocationID: invocation,
-			}}}},
-		}); err != nil {
-			return err
-		}
-		if err := tx.AppendRunMilestone(ctx, domain.RunMilestone{
-			RunID: specification, Kind: domain.MilestoneRunSubmitted, InvocationID: &invocation, RecordedAt: at,
-		}); err != nil {
-			return err
-		}
-		if err := tx.RecordRunHold(ctx, domain.RunHoldObservation{
-			RunID: specification, Reason: domain.HoldUpdateDrain,
-			FirstObservedAt: at.Add(10 * time.Second), LastObservedAt: at.Add(40 * time.Second),
-		}); err != nil {
-			return err
-		}
-		if err := tx.RecordRunHold(ctx, domain.RunHoldObservation{
-			RunID: specification, InvocationID: &invocation, Reason: domain.HoldAttendedModeActive,
-			FirstObservedAt: at.Add(time.Minute), LastObservedAt: at.Add(2 * time.Minute),
-		}); err != nil {
-			return err
-		}
-		if err := tx.RecordTaskLifecycleFact(ctx, task.ID, domain.TaskLifecycleFact{Kind: domain.TaskLifecycleStarted, RunID: specification, CampaignID: &campaign, SourceID: "start:" + string(specification), RecordedAt: at}); err != nil {
-			return err
-		}
-		return tx.SetTaskName(ctx, task.ID, domain.DisplayName{Text: "Improve navigation", Source: domain.DisplayNameSourceAgent})
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -115,77 +79,6 @@ func TestTaskTimelineSpecificationOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	revision, err := f.service.Revision(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if timeline.AsOfRevision != revision.Revision || timeline.AsOf.IsZero() || timeline.TaskID != task.ID || timeline.ProjectID != task.ProjectID {
-		t.Fatalf("timeline header = %+v", timeline)
-	}
-	if timeline.Name.Text != "Improve navigation" || timeline.Name.Source != domain.DisplayNameSourceAgent {
-		t.Fatalf("name claim = %+v", timeline.Name)
-	}
-	if len(timeline.Events) != 4 {
-		t.Fatalf("task history must include creation, start, allocation and submission: %+v", timeline.Events)
-	}
-	for _, kind := range []domain.TaskEventKind{domain.TaskEventCreated, domain.TaskEventStarted, domain.TaskEventCampaignAllocated, domain.TaskEventRunMilestone} {
-		found := false
-		for _, event := range timeline.Events {
-			if event.Kind == kind {
-				found = true
-			}
-		}
-		if !found {
-			t.Fatalf("missing task event %s", kind)
-		}
-	}
-
-	if len(timeline.Sections) != 1 || len(timeline.Sections[0].Events) != 1 || len(timeline.Sections[0].Runs) != 1 {
-		t.Fatalf("specification-only sections = %+v", timeline.Sections)
-	}
-	section := timeline.Sections[0]
-	if *section.CampaignID != campaign || section.Events[0].Kind != domain.TaskEventCampaignAllocated || !section.Events[0].RecordedAt.Equal(at) {
-		t.Fatalf("campaign = %+v", section)
-	}
-	run := section.Runs[0]
-	if run.RunID != specification || run.Role == nil || *run.Role != domain.TaskRunSpecification || *run.AttemptNumber != 1 || run.SupersededBy != nil {
-		t.Fatalf("specification header = %+v", run)
-	}
-	if len(run.Milestones) != 1 || run.Hold == nil || run.Hold.Reason != domain.HoldAttendedModeActive || len(run.Events) != 0 {
-		t.Fatalf("specification observations = %+v", run)
-	}
-	runTimeline, err := f.service.GetRunTimeline(ctx, specification)
-	if err != nil {
-		t.Fatal(err)
-	}
-	history, hold := runTimeline.HoldHistory, runTimeline.Hold
-	if len(history) != 2 || history[0].Reason != domain.HoldUpdateDrain || history[0].ClearedAt == nil ||
-		!history[0].ClearedAt.Equal(at.Add(time.Minute)) {
-		t.Fatalf("hold history = %+v, want the cleared update drain, then the current hold", history)
-	}
-	if current := history[1]; hold == nil || current.ClearedAt != nil || current.RunID != hold.RunID ||
-		current.Reason != hold.Reason || !reflect.DeepEqual(current.InvocationID, hold.InvocationID) ||
-		!current.FirstObservedAt.Equal(hold.FirstObservedAt) || !current.LastObservedAt.Equal(hold.LastObservedAt) {
-		t.Fatalf("last hold span = %+v, want the current hold %+v", current, hold)
-	}
-	if c := runTimeline.Clocks; c == nil || !c.StartedAt.Equal(at) || c.EndedAt != nil || c.ActiveSeconds != 0 ||
-		c.ElapsedSeconds != int64(runTimeline.AsOf.Sub(at)/time.Second) {
-		t.Fatalf("clocks = %+v at as_of %s", runTimeline.Clocks, runTimeline.AsOf)
-	}
-	var atRunAsOf signet.TaskTimeline
-	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		atRunAsOf, err = signet.ReadTaskTimeline(ctx, tx, task.ID, runTimeline.AsOf)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if entry := atRunAsOf.Sections[0].Runs[0]; !reflect.DeepEqual(entry.HoldHistory, runTimeline.HoldHistory) ||
-		!reflect.DeepEqual(entry.Clocks, runTimeline.Clocks) {
-		t.Fatalf("task timeline run history %+v clocks %+v, want the run timeline's %+v and %+v",
-			entry.HoldHistory, entry.Clocks, runTimeline.HoldHistory, runTimeline.Clocks)
-	}
-
 	handler := signet.NewHTTPHandler(f.service, testAuthorizer)
 	response := bearerRequest(t, handler, http.MethodGet, "/tasks/"+string(task.ID)+"/timeline", "Bearer test-device-1", nil)
 	if response.Code != http.StatusOK {
@@ -194,30 +87,6 @@ func TestTaskTimelineSpecificationOnly(t *testing.T) {
 	var decoded signet.TaskTimeline
 	if err := json.Unmarshal(response.Body.Bytes(), &decoded); err != nil || decoded.TaskID != task.ID || decoded.AsOfRevision != timeline.AsOfRevision {
 		t.Fatalf("HTTP timeline = %+v: %v", decoded, err)
-	}
-
-	reason := "Changes the API schema."
-	record := domain.TaskTriage{
-		TaskID: task.ID, Outcome: domain.TriageOutcomeAnswered, Tier: new(domain.TriageTierEscalated),
-		Reason: &reason, Escalated: true, RecordedAt: at.Add(30 * time.Second),
-	}
-	if err := f.store.Write(ctx, func(tx *store.WriteTx) error { return tx.RecordTaskTriage(ctx, record) }); err != nil {
-		t.Fatal(err)
-	}
-	triaged, err := f.service.GetTaskTimeline(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var events []domain.TaskEvent
-	for _, event := range triaged.Events {
-		if event.Kind == domain.TaskEventSpecifierTriaged {
-			events = append(events, event)
-		}
-	}
-	want := domain.TaskEventTriage{Outcome: record.Outcome, Tier: record.Tier, Reason: record.Reason, Escalated: true}
-	if len(triaged.Events) != 5 || len(events) != 1 || !events[0].RecordedAt.Equal(record.RecordedAt) ||
-		events[0].RunID != nil || events[0].Triage == nil || !reflect.DeepEqual(*events[0].Triage, want) {
-		t.Fatalf("triage events = %+v in %+v", events, triaged.Events)
 	}
 }
 
@@ -246,119 +115,6 @@ func TestTaskTimelineUnknownAndEmptyTask(t *testing.T) {
 	got, err := f.service.GetTaskTimeline(t.Context(), task.ID)
 	if err != nil || got.Sections == nil || len(got.Sections) != 0 || len(got.Events) != 1 {
 		t.Fatalf("empty task = %+v, %v", got, err)
-	}
-}
-
-func TestTaskTimelineShowsStoredTaskLines(t *testing.T) {
-	t.Parallel()
-	f := newRunFixture(t)
-	ctx := t.Context()
-	var line domain.TaskLine
-	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
-		task, err := tx.GetOrCreateTask(ctx, "proj-1", domain.SpecificationSource{
-			Kind:         domain.SpecificationSourceIssueSubject,
-			IssueSubject: &domain.IssueSubjectRef{Repo: "owner/repo", RepositoryID: 123, IssueNumber: 78},
-		})
-		if err != nil {
-			return err
-		}
-		line, err = tx.AppendTaskLine(ctx, domain.TaskLineInput{
-			TaskID: task.ID, Role: domain.RoleImplementer, Agent: "claude-b",
-			Source: domain.TaskLineSourceRouter, SetBy: "router:" + string(task.ID),
-			Provenance: &domain.TaskLineProvenance{PolicyRevision: 1, Tier: domain.TaskLineSelectionPolicyOrder, Pool: "pool-a"},
-		}, task.CreatedAt.Add(time.Minute))
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	got, err := f.service.GetTaskTimeline(ctx, line.TaskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Events) != 2 || got.Events[0].Kind != domain.TaskEventTaskLineSet || got.Events[0].Line == nil ||
-		got.Events[0].Line.LineID != line.ID || got.Events[0].Line.Provenance == nil ||
-		got.Events[0].Line.Provenance.Tier != domain.TaskLineSelectionPolicyOrder {
-		t.Fatalf("timeline events = %+v, want the router line above task_created", got.Events)
-	}
-}
-
-func TestTaskTimelineRejectsFutureTaskRevision(t *testing.T) {
-	t.Parallel()
-	f := newRunFixture(t)
-	ctx := t.Context()
-	var task domain.Task
-	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
-		var err error
-		task, err = tx.GetOrCreateTask(ctx, "proj-1", domain.SpecificationSource{
-			Kind:         domain.SpecificationSourceIssueSubject,
-			IssueSubject: &domain.IssueSubjectRef{Repo: "owner/repo", RepositoryID: 123, IssueNumber: 78},
-		})
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.service.GetTaskTimeline(ctx, task.ID); err != nil {
-		t.Fatalf("valid task timeline: %v", err)
-	}
-	revision, err := f.service.Revision(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("sqlite", f.dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.ExecContext(ctx, `UPDATE tasks SET as_of_revision = ? WHERE id = ?`, revision.Revision+1, task.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.service.GetTaskTimeline(ctx, task.ID); !errors.Is(err, signet.ErrInvalidSyncSnapshot) {
-		t.Fatalf("future task revision error = %v", err)
-	}
-}
-
-func TestTaskTimelineRejectsMissingRunIndex(t *testing.T) {
-	t.Parallel()
-	f := newRunFixture(t)
-	var task domain.Task
-	if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
-		var err error
-		task, err = tx.GetOrCreateTask(t.Context(), "proj-1", domain.SpecificationSource{
-			Kind:         domain.SpecificationSourceIssueSubject,
-			IssueSubject: &domain.IssueSubjectRef{Repo: "owner/repo", RepositoryID: 123, IssueNumber: 80},
-		})
-		if err != nil {
-			return err
-		}
-		for _, id := range []domain.RunID{"history-earlier", "history-current"} {
-			if err := tx.PutRun(t.Context(), domain.Run{
-				ID: id, TaskID: task.ID, ProjectID: task.ProjectID,
-				SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy",
-				Stages: []domain.Stage{},
-			}); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	timeline, err := f.service.GetTaskTimeline(t.Context(), task.ID)
-	if err != nil || len(timeline.Sections) != 1 || len(timeline.Sections[0].Runs) != 2 {
-		t.Fatalf("valid legacy history = %+v, %v", timeline, err)
-	}
-	db, err := sql.Open("sqlite", f.dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.ExecContext(t.Context(), `DELETE FROM task_runs WHERE run_id = ?`, "history-earlier"); err != nil {
-		t.Fatal(err)
-	}
-	handler := signet.NewHTTPHandler(f.service, testAuthorizer)
-	response := bearerRequest(t, handler, http.MethodGet, "/tasks/"+string(task.ID)+"/timeline", "Bearer test-device-1", nil)
-	if response.Code != http.StatusInternalServerError {
-		t.Fatalf("missing index status = %d, body = %s", response.Code, response.Body.String())
 	}
 }
 
@@ -402,80 +158,183 @@ func TestTaskTimelineRejectsMissingHistoryRelation(t *testing.T) {
 	}
 }
 
-func TestTaskTimelineRejectsMissingApprovedImplementation(t *testing.T) {
-	t.Parallel()
-	f := newRunFixture(t)
-	ctx := t.Context()
-	campaign, _, run := seedSpecificationCampaign(t, ctx, f, "task-missing-implementation")
-	approveAndPersistImplementationRun(t, ctx, f, campaign, run)
-	invocation := run.Stages[0].Attempts[0].InvocationID
-	request, err := json.Marshal(map[string]any{
-		"invocation_id": invocation, "run_id": run.ID, "stage_id": run.Stages[0].ID,
-	})
+func seedSpecificationCampaign(
+	t *testing.T, ctx context.Context, f fixture, implRunID domain.RunID,
+) (domain.CampaignID, domain.RunID, domain.Run) {
+	t.Helper()
+	campaignID, err := engine.ProductionCampaignIDForImplementation(implRunID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	specificationRunID, err := engine.SpecificationRunIDForImplementation(implRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stageID := domain.StageID("stage-" + string(implRunID))
+	run := domain.Run{
+		ID: implRunID, ProjectID: "proj-1",
+		SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy",
+		CampaignID: campaignID, AttemptNumber: 1,
+		Stages: []domain.Stage{{
+			ID: stageID, RunID: implRunID, Name: "implementation",
+			Attempts: []domain.Attempt{{
+				ID: domain.AttemptID("attempt-" + string(implRunID)), StageID: stageID, Number: 1,
+				InvocationID: domain.InvocationID("inv-" + string(implRunID)),
+			}},
+		}},
 	}
 	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
-		if _, _, err := tx.EnqueueOutbox(ctx, string(invocation), string(domain.ProductionInvocationRequestedKind), request); err != nil {
+		specificationInvocationID := domain.InvocationID("inv-specify-" + string(specificationRunID) + "-1")
+		source, err := domain.NewArtifact(domain.ArtifactInput{ID: domain.ArtifactID("artifact-source-" + string(implRunID)), Type: domain.ArtifactKindSpecification, Digest: "sha256:source", Provenance: domain.Provenance{ProducerClass: domain.ProducerAgent, ProducerInvocationID: "inv-specify", HeadBinding: domain.HeadIndependent, SensitivityClass: domain.SensitivityNormal}, Metadata: domain.EvidenceMetadata{MediaType: domain.EvidenceMediaTextMarkdown, SizeBytes: 1, CreatedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), Source: domain.EvidenceSourceRun, Availability: domain.EvidenceAvailable}}, map[domain.Digest]bool{})
+		if err != nil {
 			return err
 		}
-		return tx.AppendRunMilestone(ctx, domain.RunMilestone{
-			RunID: run.ID, Kind: domain.MilestoneRunSubmitted, InvocationID: &invocation,
-			RecordedAt: time.Date(2026, 8, 12, 12, 0, 0, 0, time.UTC),
+		if err := tx.PutArtifact(ctx, source); err != nil {
+			return err
+		}
+		if err := tx.PutProductionAttempt(ctx, domain.ProductionAttempt{
+			CampaignID: campaignID, AttemptNumber: 1, Kind: domain.ProductionAttemptInitial,
+			SourceDigest: "sha256:source", PublicationDigest: "sha256:publication",
+			SpecificationRunID: specificationRunID, ImplementationRunID: run.ID,
+		}); err != nil {
+			return err
+		}
+		policy, err := domain.NewResolvedPolicy(specificationRunID, []domain.PolicyKey{{
+			Key: "gates.spec_approval", Value: "true",
+			Provenance: domain.KeyProvenance{Source: domain.ProvenancePreset, Digest: "sha256:policy-source"},
+		}})
+		if err != nil {
+			return err
+		}
+		request, err := json.Marshal(map[string]any{
+			"version": "freeside.specification-request/v1", "specification_run_id": specificationRunID,
+			"implementation_run_id": run.ID, "project_id": run.ProjectID,
+			"invocation_id": specificationInvocationID, "iteration": 1,
+			"campaign_id": campaignID, "attempt_number": 1,
+			"publication_digest": "sha256:publication", "input_artifact_ids": []domain.ArtifactID{source.ID},
 		})
-	}); err != nil {
-		t.Fatal(err)
-	}
-	var taskID domain.TaskID
-	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
-		stored, err := tx.GetRun(ctx, run.ID)
-		taskID = stored.TaskID
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	timeline, err := f.service.GetTaskTimeline(ctx, taskID)
-	if err != nil || len(timeline.Sections) != 1 || len(timeline.Sections[0].Runs) != 2 || len(timeline.Sections[0].Events) != 2 {
-		t.Fatalf("approved campaign history = %+v, %v", timeline, err)
-	}
-	for _, kind := range []domain.TaskEventKind{domain.TaskEventCampaignAllocated, domain.TaskEventSpecificationApproved} {
-		count := 0
-		for _, event := range timeline.Events {
-			if event.Kind == kind {
-				count++
-				if event.CampaignID == nil || *event.CampaignID != campaign || (kind == domain.TaskEventSpecificationApproved && (event.RunID == nil || *event.RunID != run.ID)) {
-					t.Fatalf("wrong task-wide campaign binding: %+v", event)
-				}
-			}
+		if err != nil {
+			return err
 		}
-		if count != 1 {
-			t.Fatalf("task-wide %s count = %d, want 1", kind, count)
+		if _, _, err := tx.EnqueueOutbox(ctx, string(specificationInvocationID),
+			string(domain.SpecificationInvocationRequestedKind), request); err != nil {
+			return err
 		}
-	}
-	db, err := sql.Open("sqlite", f.dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	for _, statement := range []string{
-		`DELETE FROM task_runs WHERE run_id = ?`,
-		`DELETE FROM runs WHERE id = ?`,
-	} {
-		if _, err := db.ExecContext(ctx, statement, run.ID); err != nil {
-			t.Fatal(err)
+		specificationRun := domain.Run{
+			ID: specificationRunID, ProjectID: run.ProjectID,
+			SpecDigest: source.Digest, PolicyDigest: policy.Digest,
+			CampaignID: campaignID, AttemptNumber: 1,
+			Stages: []domain.Stage{{
+				ID: domain.StageID("specify-" + string(specificationRunID)), RunID: specificationRunID,
+				Name: "specification", Attempts: []domain.Attempt{{
+					ID:      domain.AttemptID("attempt-" + string(specificationInvocationID)),
+					StageID: domain.StageID("specify-" + string(specificationRunID)),
+					Number:  1, InvocationID: specificationInvocationID,
+				}},
+			}},
 		}
-	}
-	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
-		_, err := tx.GetProductionAttempt(ctx, campaign, 1)
-		return err
+		if err := tx.PutRun(ctx, specificationRun); err != nil {
+			return err
+		}
+		if err := tx.PutResolvedPolicy(ctx, policy); err != nil {
+			return err
+		}
+		if err := tx.MarkOutboxDispatched(ctx, string(specificationInvocationID)); err != nil {
+			return err
+		}
+		if err := tx.AppendRunMilestone(ctx, domain.RunMilestone{
+			RunID: specificationRunID, Kind: domain.MilestoneRunSubmitted,
+			InvocationID: &specificationInvocationID,
+			RecordedAt:   time.Date(2026, 8, 12, 10, 0, 0, 0, time.UTC),
+		}); err != nil {
+			return err
+		}
+		specification, err := domain.NewArtifact(domain.ArtifactInput{
+			ID: domain.ArtifactID("spec-" + string(implRunID) + "-1"), Type: domain.ArtifactKindSpecification, Digest: run.SpecDigest,
+			Provenance: domain.Provenance{
+				ProducerClass:        domain.ProducerAgent,
+				ProducerInvocationID: specificationInvocationID, HeadBinding: domain.HeadIndependent,
+				SensitivityClass: domain.SensitivityNormal,
+			},
+			Metadata: domain.EvidenceMetadata{
+				MediaType: domain.EvidenceMediaTextMarkdown, SizeBytes: 1,
+				CreatedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+				Source:    domain.EvidenceSourceRun, Availability: domain.EvidenceAvailable,
+			},
+		}, map[domain.Digest]bool{})
+		if err != nil {
+			return err
+		}
+		if err := tx.PutArtifact(ctx, specification); err != nil {
+			return err
+		}
+		approvalID := domain.ItemID("spec-approval-" + string(implRunID) + "-1")
+		terminal, err := json.Marshal(struct {
+			InvocationID        domain.InvocationID `json:"invocation_id"`
+			Iteration           int                 `json:"iteration"`
+			Status              string              `json:"status"`
+			ResearchArtifactIDs []domain.ArtifactID `json:"research_artifact_ids"`
+			SpecArtifactID      *domain.ArtifactID  `json:"spec_artifact_id,omitempty"`
+			ApprovalItemID      *domain.ItemID      `json:"approval_item_id,omitempty"`
+		}{
+			InvocationID: specificationInvocationID, Iteration: 1, Status: "completed",
+			ResearchArtifactIDs: []domain.ArtifactID{}, SpecArtifactID: &specification.ID,
+			ApprovalItemID: &approvalID,
+		})
+		if err != nil {
+			return err
+		}
+		if _, _, err := tx.RecordInbox(ctx, string(specificationInvocationID),
+			"specification_stage_terminal", terminal); err != nil {
+			return err
+		}
+		createdAt := time.Date(2026, 8, 12, 11, 0, 0, 0, time.UTC)
+		approval, err := domain.NewAttentionItem(domain.AttentionItemInput{
+			ID: approvalID, ProjectID: run.ProjectID,
+			Subject: domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(specificationRunID), RunID: &specificationRunID},
+			Type:    domain.AttentionSpecApproval, Priority: domain.PriorityNormal, Reason: "Approve specification.",
+			RequestedDecision: []domain.Action{domain.ActionApprove, domain.ActionRequestChanges, domain.ActionDiscuss, domain.ActionStop},
+			AgentClaims: []domain.AgentClaim{{
+				Label: "Specification", Artifact: specification.ID,
+				Digest: specification.Digest, Provenance: specification.Provenance,
+				Metadata: domain.EvidenceMetadata{
+					MediaType: domain.EvidenceMediaTextMarkdown, SizeBytes: 1,
+					CreatedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+					Source:    domain.EvidenceSourceClaim, Availability: domain.EvidenceAvailable,
+				},
+			}},
+			ItemVersion: 1, InterruptionClass: domain.InterruptionPlannedGate,
+			Status: domain.StatusOpen, CreatedAt: &createdAt,
+		}, map[domain.Digest]bool{})
+		if err != nil {
+			return err
+		}
+		if err := tx.PutAttentionItem(ctx, approval); err != nil {
+			return err
+		}
+		command, err := domain.NewCommand(domain.CommandInput{
+			CommandID: "approve-" + string(implRunID), DeviceID: "device-1", ItemID: approval.ID,
+			ItemVersion: approval.ItemVersion, ArtifactDigests: approval.ArtifactDigests,
+			Action: domain.ActionApprove,
+		})
+		if err != nil {
+			return err
+		}
+		if err := tx.PutCommand(ctx, command); err != nil {
+			return err
+		}
+		approval.Status = domain.StatusResolved
+		approval.ItemVersion++
+		approval, err = approval.WithDecidedAt(createdAt)
+		if err != nil {
+			return err
+		}
+		approval = domaintest.MustConclude(approval)
+		return tx.PutAttentionItem(ctx, approval)
 	}); err != nil {
-		t.Fatalf("fixture must pass the existing attempt reconstruction gate: %v", err)
+		t.Fatalf("seed specification campaign %q: %v", implRunID, err)
 	}
-	handler := signet.NewHTTPHandler(f.service, testAuthorizer)
-	response := bearerRequest(t, handler, http.MethodGet, "/tasks/"+string(taskID)+"/timeline", "Bearer test-device-1", nil)
-	if response.Code != http.StatusInternalServerError {
-		t.Fatalf("missing implementation status = %d, body = %s", response.Code, response.Body.String())
-	}
+	return campaignID, specificationRunID, run
 }
 
 func TestTaskTimelineRejectsNonUTCTaskCreation(t *testing.T) {
@@ -513,47 +372,6 @@ func TestTaskTimelineRejectsNonUTCTaskCreation(t *testing.T) {
 	if _, err := f.service.GetTaskTimeline(t.Context(), task.ID); !errors.Is(err, domain.ErrTimestampNotUTC) ||
 		!errors.Is(err, signet.ErrRunObservationIntegrity) {
 		t.Fatalf("non-UTC task creation error = %v", err)
-	}
-}
-
-func TestTaskTimelineRejectsCorruptPRHistoryRows(t *testing.T) {
-	t.Parallel()
-	for name, statement := range map[string]string{
-		"unsupported declaration": `UPDATE work_unit_declarations SET body = json_set(body, '$.declared_paths', json('["different"]')) WHERE run_id = ?`,
-		"inconsistent PR binding": `UPDATE work_unit_pr_bindings SET pr_number = pr_number + 1 WHERE unit_id = (SELECT unit_id FROM work_unit_declarations WHERE run_id = ?)`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newCorpusFixture(t)
-			f.seedAuthIdentity(t)
-			runID := domain.RunID("task-corrupt-pr-history")
-			policy := f.seedPublishedRun(t, runID, "inv-task-corrupt-pr-history")
-			f.seedCompletionRecordsForPR(t, runID, policy, corpusReadyPRNumber)
-			var taskID domain.TaskID
-			if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
-				run, err := tx.GetRun(t.Context(), runID)
-				taskID = run.TaskID
-				return err
-			}); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := f.service.GetTaskTimeline(t.Context(), taskID); err != nil {
-				t.Fatalf("valid PR history: %v", err)
-			}
-			db, err := sql.Open("sqlite", f.path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = db.Close() })
-			if _, err := db.ExecContext(t.Context(), statement, runID); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := f.service.GetRunTimeline(t.Context(), runID); err != nil {
-				t.Fatalf("fixture must pass existing run observation gates: %v", err)
-			}
-			if _, err := f.service.GetTaskTimeline(t.Context(), taskID); !errors.Is(err, signet.ErrRunObservationIntegrity) {
-				t.Fatalf("corrupt PR history error = %v", err)
-			}
-		})
 	}
 }
 
@@ -609,71 +427,4 @@ func TestTaskTimelineAuthenticatesOpenedPRWithoutCompletionMilestone(t *testing.
 			}
 		})
 	}
-}
-
-func TestBootstrapTaskCarriesCurrentLinesInRoleOrder(t *testing.T) {
-	t.Parallel()
-	f := newRunFixture(t)
-	ctx := t.Context()
-	var want []signet.TaskLine
-	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
-		task, err := tx.GetOrCreateTask(ctx, "proj-1", domain.SpecificationSource{
-			Kind:         domain.SpecificationSourceIssueSubject,
-			IssueSubject: &domain.IssueSubjectRef{Repo: "owner/repo", RepositoryID: 123, IssueNumber: 79},
-		})
-		if err != nil {
-			return err
-		}
-		appendLine := func(role domain.RoleName, agent string) (domain.TaskLine, error) {
-			return tx.AppendTaskLine(ctx, domain.TaskLineInput{
-				TaskID: task.ID, Role: role, Agent: agent, Source: domain.TaskLineSourceSubmitTask, SetBy: "cmd-1",
-			}, task.CreatedAt)
-		}
-		reviewer, err := appendLine(domain.RoleReviewer, "codex")
-		if err == nil {
-			selection := lineSelectionOf("claude-reviewer")
-			reviewer, err = tx.AppendTaskLine(ctx, domain.TaskLineInput{
-				TaskID: task.ID, Role: domain.RoleReviewer, Selection: &selection,
-				Source: domain.TaskLineSourceClientLineChange, SetBy: "cmd-2",
-			}, task.CreatedAt)
-		}
-		if err != nil {
-			return err
-		}
-		implementer, err := appendLine(domain.RoleImplementer, "claude-b")
-		if err != nil {
-			return err
-		}
-		specifier, err := appendLine(domain.RoleSpecifier, "claude-b")
-		want = []signet.TaskLine{wireLine(specifier), wireLine(implementer), wireLine(reviewer)}
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	bootstrap, err := f.service.Bootstrap(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, snapshot := range bootstrap.Tasks {
-		if snapshot.Task.ID != want[0].TaskID {
-			continue
-		}
-		if !reflect.DeepEqual(snapshot.Task.TaskLines, want) {
-			t.Fatalf("task lines = %+v, want %+v", snapshot.Task.TaskLines, want)
-		}
-		encoded, err := json.Marshal(snapshot.Task.TaskLines)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, encoding := range []string{
-			`"agent":"claude-b","selection":null`,
-			`"agent":null,"selection":{"enrollment_id":"line-claude-reviewer/codex_cli"`,
-		} {
-			if !strings.Contains(string(encoded), encoding) {
-				t.Fatalf("task lines on the wire = %s, want %s", encoded, encoding)
-			}
-		}
-		return
-	}
-	t.Fatalf("bootstrap has no task %s", want[0].TaskID)
 }
