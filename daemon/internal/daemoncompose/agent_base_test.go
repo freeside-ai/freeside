@@ -2,11 +2,13 @@ package daemoncompose
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 )
 
 func TestNewerClaudeRelease(t *testing.T) {
@@ -214,5 +217,38 @@ func TestAgentBaseBumpFollowsTheSettingsRepository(t *testing.T) {
 	upkeeps[0].loop.Manual = nil
 	if bumps := composeAgentBaseBumps(nil, nil, cfg, &ClaudeComposition{}, upkeeps); len(bumps) != 1 || bumps[0].project != "project-b" {
 		t.Fatalf("bumps = %+v, want none without a manual project on the repository", bumps)
+	}
+}
+
+func TestReadLatestClaudeCodeRefusesAnOversizedDocument(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"version":"2.1.320","readme":"` + strings.Repeat("a", 4<<20) + `"}`))
+	})))
+	t.Cleanup(server.Close)
+	if got, err := readLatestClaudeCode(t.Context(), server.Client(), server.URL+"/latest"); err == nil {
+		t.Fatalf("read %q from a document past the bound, want an error", got)
+	}
+}
+
+func TestAgentBaseSourceSettingReadsTheStoredSectionEachCall(t *testing.T) {
+	t.Parallel()
+	st := schedTestStore(t)
+	source := agentBaseSourceSetting(st)
+	if got, err := source(t.Context()); err != nil || got != nil {
+		t.Fatalf("unset agent_base read %+v, %v; want nil", got, err)
+	}
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+		_, err := tx.AppendInstanceSettingsRevision(t.Context(), domain.InstanceSettingsInput{
+			Section: domain.InstanceSectionAgentBase, SetBy: "cli:operator",
+			Value: json.RawMessage(`{"repository_id":42,"repository":"owner/repo"}`),
+		}, time.Now().UTC())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := source(t.Context())
+	if err != nil || got == nil || *got != (domain.AgentBaseSettings{RepositoryID: 42, Repository: "owner/repo"}) {
+		t.Fatalf("agent_base read %+v, %v after a set; want the stored section", got, err)
 	}
 }
