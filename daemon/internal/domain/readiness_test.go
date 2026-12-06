@@ -31,16 +31,6 @@ func readinessTarget(base *domain.BaseRevision) domain.EvaluationTarget {
 	return domain.EvaluationTarget{CandidateHead: "head", Base: base}
 }
 
-func TestReadinessEnumsRegistered(t *testing.T) {
-	t.Parallel()
-	if len(domain.AllRequirementKinds) != 2 || len(domain.AllAdvisoryOutcomes) != 2 ||
-		len(domain.AllReadinessVerdictClasses) != 3 || len(domain.AllWaiverGrantingAuthorities) != 2 ||
-		len(domain.AllVerificationCheckClasses) != 3 || len(domain.AllWaiverLifecycleStatuses) != 3 ||
-		len(domain.AllReadinessRequirementStates) != 4 {
-		t.Fatal("readiness enum registry lost a member")
-	}
-}
-
 func TestEvaluateReadinessBlocksOnAbsentRecord(t *testing.T) {
 	t.Parallel()
 	r := readinessResolution(t, "verify", domain.CheckClassCleanVerification, domain.RequirementOptional, true)

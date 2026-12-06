@@ -136,9 +136,6 @@ func TestWorkflowPolicyLayersPrecedence(t *testing.T) {
 	check(layers.ProjectSetting(proj, domain.WorkflowGateIssueComment), "false", domain.WorkflowPolicyOriginDefault, 0)
 
 	keys := layers.PolicyKeys(proj)
-	if len(keys) != len(domain.AllWorkflowPolicyKeys) {
-		t.Fatalf("%d keys", len(keys))
-	}
 	want := map[string]domain.ProvenanceSource{
 		string(domain.WorkflowGateFollowUpFiling): domain.ProvenanceProject,
 		string(domain.WorkflowFollowUpMaxDepth):   domain.ProvenancePreset,

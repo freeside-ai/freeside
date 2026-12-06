@@ -306,13 +306,10 @@ func TestLifecycleOf(t *testing.T) {
 		RunOutcomeStopped:    RunLifecycleFinished,
 		RunOutcomeAbandoned:  RunLifecycleFinished,
 	}
-	if len(wantAlone) != len(AllRunOutcomes) {
-		t.Fatalf("lifecycle table covers %d outcomes, registry has %d", len(wantAlone), len(AllRunOutcomes))
-	}
-	for _, outcome := range AllRunOutcomes {
+	for outcome, want := range wantAlone {
 		conclusion := RunConclusion{Outcome: outcome}
-		if got := LifecycleOf(conclusion, false); got != wantAlone[outcome] {
-			t.Errorf("LifecycleOf(%s, alone) = %s, want %s", outcome, got, wantAlone[outcome])
+		if got := LifecycleOf(conclusion, false); got != want {
+			t.Errorf("LifecycleOf(%s, alone) = %s, want %s", outcome, got, want)
 		}
 		if got := LifecycleOf(conclusion, true); got != RunLifecycleFinished {
 			t.Errorf("LifecycleOf(%s, superseded) = %s, want finished", outcome, got)

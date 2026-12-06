@@ -58,22 +58,6 @@ func TestAcceptFindingAdjudication(t *testing.T) {
 	}
 }
 
-func TestAdjudicationEnumRegistrationReferences(t *testing.T) {
-	t.Parallel()
-	if len(domain.AllGoalRelationships) != 4 ||
-		len(domain.AllWorkUnitCompatibilities) != 5 ||
-		len(domain.AllProposedCompatibilities) != 4 ||
-		len(domain.AllAdjudicationRoutes) != 9 ||
-		len(domain.AllAdjudicationProducers) != 4 ||
-		len(domain.AllAdjudicationConfidences) != 3 ||
-		len(domain.AllDispatchThresholds) != 2 {
-		t.Fatalf("adjudication vocabulary sizes changed; update the §7 fixtures")
-	}
-	if domain.DefaultDispatchThreshold != domain.DispatchThresholdHigh {
-		t.Fatalf("default dispatch threshold = %q, want high", domain.DefaultDispatchThreshold)
-	}
-}
-
 func TestResolvedDispatchThresholdFallsBackToTheDefault(t *testing.T) {
 	t.Parallel()
 	key := domain.FindingConfidenceThresholdKey

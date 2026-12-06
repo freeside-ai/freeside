@@ -114,23 +114,6 @@ func textClaims(text domain.ClaimText, digest domain.Digest) []domain.AgentClaim
 	}}
 }
 
-func TestNewAttentionItemTypes(t *testing.T) {
-	if len(domain.AllAttentionTypes) != 14 {
-		t.Fatalf("expected fourteen Phase 1 attention types, got %d", len(domain.AllAttentionTypes))
-	}
-	for _, typ := range domain.AllAttentionTypes {
-		t.Run(string(typ), func(t *testing.T) {
-			item, err := domain.NewAttentionItem(validItemInput(typ), nil)
-			if err != nil {
-				t.Fatalf("NewAttentionItem(%s): %v", typ, err)
-			}
-			if item.Type != typ {
-				t.Errorf("Type = %q, want %q", item.Type, typ)
-			}
-		})
-	}
-}
-
 func TestAttentionItemReadinessSummaryIsReadyScopedAndLegacyOptional(t *testing.T) {
 	ready := validItemInput(domain.AttentionReadyForFinalReview)
 	ready.Readiness = &domain.ReadinessSummary{

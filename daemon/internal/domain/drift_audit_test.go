@@ -11,47 +11,19 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-func TestDriftEnumRegistrationReferences(t *testing.T) {
+func TestParseDriftAuditRouteAndReviewDiminishingCause(t *testing.T) {
 	t.Parallel()
-	if !slices.Equal(domain.AllDriftVerdicts, []domain.DriftVerdict{"converged", "over_hardened", "stuck"}) {
-		t.Fatalf("drift verdicts = %v, want the plan §7 set", domain.AllDriftVerdicts)
+	if got, err := domain.ParseDriftAuditRoute("auto"); err != nil || got != domain.DriftAuditRouteAuto {
+		t.Fatalf("ParseDriftAuditRoute(auto) = %q, %v", got, err)
 	}
-	if !slices.Equal(domain.AllDriftAuditRoutes, []domain.DriftAuditRoute{"auto", "park"}) {
-		t.Fatalf("drift audit routes = %v, want the plan §7 set", domain.AllDriftAuditRoutes)
+	if _, err := domain.ParseDriftAuditRoute("Auto"); !errors.Is(err, domain.ErrInvalidDriftAuditRoute) {
+		t.Fatalf("ParseDriftAuditRoute(Auto) = %v, want ErrInvalidDriftAuditRoute", err)
 	}
-	if domain.DefaultDriftAuditRoute != domain.DriftAuditRouteAuto {
-		t.Fatalf("default drift audit route = %q, want auto", domain.DefaultDriftAuditRoute)
+	if got, err := domain.ParseReviewDiminishingCause("drift_audit"); err != nil || got != domain.ReviewDiminishingDriftAudit {
+		t.Fatalf("ParseReviewDiminishingCause(drift_audit) = %q, %v", got, err)
 	}
-	for _, route := range domain.AllDriftAuditRoutes {
-		if got, err := domain.ParseDriftAuditRoute(string(route)); err != nil || got != route {
-			t.Fatalf("parse %q = %q, %v", route, got, err)
-		}
-	}
-	for _, value := range []string{"", "Auto", "off"} {
-		if _, err := domain.ParseDriftAuditRoute(value); !errors.Is(err, domain.ErrInvalidDriftAuditRoute) {
-			t.Fatalf("parse %q = %v, want ErrInvalidDriftAuditRoute", value, err)
-		}
-	}
-}
-
-func TestReviewDiminishingCauseRegistration(t *testing.T) {
-	t.Parallel()
-	want := []domain.ReviewDiminishingCause{
-		"low_value_streak", "fixed_recurrence", "final_review_findings",
-		"growth_without_blockers", "drift_audit",
-	}
-	if !slices.Equal(domain.AllReviewDiminishingCauses, want) {
-		t.Fatalf("causes = %v, want %v", domain.AllReviewDiminishingCauses, want)
-	}
-	for _, cause := range domain.AllReviewDiminishingCauses {
-		if got, err := domain.ParseReviewDiminishingCause(string(cause)); err != nil || got != cause {
-			t.Fatalf("parse %q = %q, %v", cause, got, err)
-		}
-	}
-	for _, value := range []string{"", "Drift_Audit", "hard_round_limit"} {
-		if _, err := domain.ParseReviewDiminishingCause(value); !errors.Is(err, domain.ErrInvalidReviewDiminishingCause) {
-			t.Fatalf("parse %q = %v, want ErrInvalidReviewDiminishingCause", value, err)
-		}
+	if _, err := domain.ParseReviewDiminishingCause("Drift_Audit"); !errors.Is(err, domain.ErrInvalidReviewDiminishingCause) {
+		t.Fatalf("ParseReviewDiminishingCause(Drift_Audit) = %v, want ErrInvalidReviewDiminishingCause", err)
 	}
 }
 

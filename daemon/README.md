@@ -902,12 +902,14 @@ still right.
   is the worked example: four kill points stand for twelve steps, and a
   pinned step list fails on a new step until someone places it
   (`devlog/2026-11-16-1330-trim-tier-a-test-matrices.md`).
-  `TestEnumRegistration` needs one test reference to each `AllX` slice, not a
-  fixture per member. Exceptions: the durable transition matrix keeps both
-  crash sides of every registered boundary, because each side is its own
-  state; the store round-trip of every `AllX` member for an enum column with
-  no CHECK list stays (Adding a Migration); and a table that only calls
-  `valid()` on each member is cheap and stays.
+  `TestEnumRegistration` checks from the AST that every declared const is in
+  its `AllX` slice and that the type's `valid()` switch has a case returning
+  true for every member, so no test needs to reference each `AllX` slice or
+  call `valid()` per member. Exceptions: the
+  durable transition matrix keeps both crash sides of every registered
+  boundary, because each side is its own state; and the store round-trip of
+  every `AllX` member for an enum column with no CHECK list stays (Adding a
+  Migration).
 
 **Adding a test.** A new non-gate test must justify a realistic production
 failure mode that no existing test catches. Do not write a non-gate test only
